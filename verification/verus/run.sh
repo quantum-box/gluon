@@ -10,4 +10,4 @@ for f in require_successor standing; do
   [ -s "$work/shipped" ] && cmp "$work/proved" "$work/shipped" || { echo "FAIL  the proved $f is not the shipped code"; exit 1; }
 done
 [ "$(grep -h '^pub const MAX_CATCH_UP' "$here/anchor.rs" "$top/crates/vault-protocol/src/rules.rs" | sort -u | wc -l)" -eq 1 ] || { echo "FAIL  MAX_CATCH_UP differs"; exit 1; }
-RUSTUP_HOME=$top/.tools/rustup RUSTUP_TOOLCHAIN=1.100.1-aarch64-apple-darwin "$top/.tools/verus-arm64-macos/verus" --triggers-mode silent "$here/anchor.rs"
+RUSTUP_HOME=$top/.tools/rustup RUSTUP_TOOLCHAIN=1.100.1 "${VERUS:-$top/.tools/verus-arm64-macos/verus}" --triggers-mode silent "$here/anchor.rs"
