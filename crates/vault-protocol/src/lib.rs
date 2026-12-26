@@ -1,0 +1,380 @@
+//! The only component that holds keys: creation, unlocking, reading, writing, recovery and locking.
+
+mod backup;
+mod create;
+mod rotate;
+mod rules;
+mod sealing;
+
+pub use backup::{Report, restore, verify_backup};
+pub use create::create;
+pub use rotate::NewRotation;
+pub use sealing::{Credential, Route};
+
+use create::Snapshot;
+use rules::Standing;
+use sealing::*;
+use std::path::Path;
+use vault_crypto::*;
+use vault_format::*;
+use vault_platform::{Checkpoint, CheckpointStore};
+use vault_store::{Change, Object, Storage, Store};
+use vault_types::*;
+use zeroize::Zeroizing;
+
+/// Proof of one unlock. Useless after a lock, a restart, or with another vault.
+pub struct Session {
+    instance: [u8; 16],
+    generation: u64,
+}
+
+struct Open {
+    snapshot: Snapshot,
+    /// The database is ahead of the checkpoint.
+    pending: bool,
+    /// The checkpoint announces a replacement, but this is the old vault.
+    interrupted: bool,
+    /// This unlock found the announced replacement in place.
+    replaced: bool,
+}
+
+/// What the owner should be told after unlocking.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Status {
+    Normal,
+    /// The checkpoint could not be brought up to date. Reading works, writing waits. If keys were
+    /// being replaced, that is not finished: someone could still put the old vault back.
+    Unconfirmed,
+    /// A replacement was announced but this is the old vault, with its old keys.
+    Interrupted,
+    /// This unlock finished a replacement that had stopped before its last step.
+    Replaced,
+}
+
+pub struct Vault<S: Storage, C: CheckpointStore> {
+    store: S,
+    checkpoint: C,
+    rng: Box<dyn Entropy>,
+    instance: [u8; 16],
+    generation: u64,
+    open: Option<Open>,
+}
+
+/// Everything the slow password step needs, detached so that locking never waits for it.
+pub struct UnlockAttempt {
+    generation: u64,
+    instance: [u8; 16],
+    bytes: Vec<u8>,
+    bootstrap: Bootstrap,
+}
+
+pub struct UnlockResult {
+    generation: u64,
+    instance: [u8; 16],
+    bytes: Vec<u8>,
+    identity: VaultIdentity,
+    keys: RootKeys,
+}
+
+/// A recovery slot that is not in use yet. It must first be opened with the code as typed back.
+pub struct NewRecovery {
+    generation: u64,
+    instance: [u8; 16],
+    slot: RootSlot,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Saved {
+    pub revision: RevisionId,
+    /// False: stored safely, but further writes wait until the checkpoint catches up.
+    pub anchored: bool,
+}
+
+impl UnlockAttempt {
+    /// Slow by design for a password. May run on another thread.
+    pub fn run(self, credential: Credential<'_>) -> Result<UnlockResult> {
+        let identity = self.bootstrap.identity;
+        let keys = root_keys(&open_root(&self.bootstrap, credential)?, &identity);
+        Ok(UnlockResult { generation: self.generation, instance: self.instance, bytes: self.bytes, identity, keys })
+    }
+}
+
+impl<C: CheckpointStore> Vault<Store, C> {
+    pub fn load(path: &Path, checkpoint: C, rng: Box<dyn Entropy>) -> Result<Self> {
+        Self::new(Store::open(path)?, checkpoint, rng)
+    }
+}
+
+impl<S: Storage, C: CheckpointStore> Vault<S, C> {
+    pub fn new(store: S, checkpoint: C, rng: Box<dyn Entropy>) -> Result<Self> {
+        Ok(Self { store, checkpoint, instance: random(&*rng)?, rng, generation: 0, open: None })
+    }
+
+    pub fn begin_unlock(&mut self) -> Result<UnlockAttempt> {
+        self.lock()?;
+        let note = self.checkpoint.load()?.ok_or(VaultError::AnchorMissing)?;
+        let bytes = self.store.bootstrap()?;
+        let bootstrap = Bootstrap::decode(&bytes)?;
+        let announced = note.next.is_some_and(|n| n.identity == bootstrap.identity);
+        if !(bootstrap.identity == note.identity || announced) || bootstrap.root_epoch != ROOT_EPOCH {
+            return Err(VaultError::IntegrityFailure);
+        }
+        Ok(UnlockAttempt { generation: self.generation, instance: self.instance, bytes, bootstrap })
+    }
+
+    pub fn finish_unlock(&mut self, r: UnlockResult) -> Result<Session> {
+        if r.generation != self.generation || r.instance != self.instance || self.open.is_some() {
+            return Err(VaultError::SessionExpired);
+        }
+        let head = self.store.head()?;
+        let snapshot =
+            Snapshot::with_keys(r.keys, &r.identity, &r.bytes, head, &self.store.object(&head, MANIFEST_MAX)?)?;
+        for e in snapshot.manifest.items.values() {
+            if !self.store.contains(&e.item_key_digest)? || !self.store.contains(&e.version_digest)? {
+                return Err(VaultError::IntegrityFailure);
+            }
+        }
+        let note = self.checkpoint.load()?.ok_or(VaultError::AnchorMissing)?;
+        let next = note.next.map(|n| (n.identity, n.head));
+        let standing = rules::standing((note.identity, note.head), next, (r.identity, head), || {
+            if note.identity != r.identity {
+                return Err(VaultError::IntegrityFailure);
+            }
+            self.require_successor(&snapshot, note.head)
+        })?;
+        let mut open = Open {
+            snapshot,
+            pending: match standing {
+                Standing::Current => note.head != head || !note.established,
+                Standing::Interrupted => false,
+                Standing::Replacement => true,
+            },
+            interrupted: standing == Standing::Interrupted,
+            replaced: standing == Standing::Replacement,
+        };
+        if open.pending {
+            open.pending = !Self::advance(&self.store, &mut self.checkpoint, &open);
+        }
+        self.open = Some(open);
+        Ok(self.session())
+    }
+
+    fn session(&self) -> Session {
+        Session { instance: self.instance, generation: self.generation }
+    }
+
+    pub fn unlock(&mut self, credential: Credential<'_>) -> Result<Session> {
+        let result = self.begin_unlock()?.run(credential)?;
+        self.finish_unlock(result)
+    }
+
+    /// Follows authenticated parent links back to the known head.
+    fn require_successor(&self, s: &Snapshot, known: Digest) -> Result<()> {
+        let mut context = s.context;
+        rules::require_successor(s.head, known, |_| {
+            let Some(parent) = context.previous else { return Ok(None) };
+            if !self.store.contains(&parent)? {
+                return Ok(None);
+            }
+            let bytes = self.store.object(&parent, MANIFEST_MAX)?;
+            let (older, _) = open_manifest(&s.keys.manifest, &context.identity, &parent, &bytes)?;
+            if older.sequence.checked_add(1) != Some(context.sequence) {
+                return Err(VaultError::IntegrityFailure);
+            }
+            context = older;
+            Ok(Some(parent))
+        })
+    }
+
+    /// Names the open state as the last one accepted, but only once it cannot be undone.
+    fn advance(store: &S, checkpoint: &mut C, open: &Open) -> bool {
+        let s = &open.snapshot;
+        let note = Checkpoint { identity: s.context.identity, head: s.head, established: true, next: None };
+        store.settle().and_then(|()| checkpoint.save(&note)).is_ok()
+    }
+
+    /// Wipes every key. Results of an unlock already in progress will be refused.
+    pub fn lock(&mut self) -> Result<()> {
+        self.open = None;
+        self.generation = rules::next_generation(self.generation)?;
+        Ok(())
+    }
+
+    fn check(&self, s: &Session) -> Result<&Open> {
+        let now = (&self.instance, self.generation);
+        self.open
+            .as_ref()
+            .filter(|_| rules::session_is_current(self.open.is_some(), (&s.instance, s.generation), now))
+            .ok_or(VaultError::SessionExpired)
+    }
+
+    pub fn items(&self, s: &Session) -> Result<Vec<ItemId>> {
+        Ok(self.check(s)?.snapshot.manifest.items.keys().copied().collect())
+    }
+
+    pub fn status(&self, s: &Session) -> Result<Status> {
+        let open = self.check(s)?;
+        Ok(match (open.interrupted, open.pending, open.replaced) {
+            (true, ..) => Status::Interrupted,
+            (_, true, _) => Status::Unconfirmed,
+            (_, _, true) => Status::Replaced,
+            _ => Status::Normal,
+        })
+    }
+
+    /// Set when this vault was restored from a backup.
+    pub fn origin(&self, s: &Session) -> Result<Option<Origin>> {
+        Ok(self.check(s)?.snapshot.manifest.origin)
+    }
+
+    pub fn read(&self, s: &Session, item: ItemId) -> Result<(RevisionId, ItemPayload)> {
+        let Snapshot { keys, context, manifest, .. } = &self.check(s)?.snapshot;
+        let e = manifest.items.get(&item).ok_or(VaultError::NotFound)?;
+        Ok((e.revision, read_item(&self.store, &keys.items, context.identity, item, e)?))
+    }
+
+    /// Gives a lagging checkpoint another chance before anything new is written.
+    fn catch_up(&mut self, s: &Session) -> Result<()> {
+        self.check(s)?;
+        let open = self.open.as_mut().ok_or(VaultError::SessionExpired)?;
+        if open.pending {
+            open.pending = !Self::advance(&self.store, &mut self.checkpoint, open);
+        }
+        Ok(())
+    }
+
+    /// `base` is the revision being replaced, or `None` for a new item.
+    /// Repeating the same request returns the first result.
+    pub fn put(&mut self, s: &Session, request: RequestId, item: ItemId, base: Option<RevisionId>, payload: &ItemPayload) -> Result<Saved> {
+        self.catch_up(s)?;
+        let plain = payload.encode()?;
+        let intent = {
+            let mut w = cbor::Writer::with_capacity(plain.len() + 64);
+            w.array(3).bytes(&item.0).bytes(base.as_ref().map_or(&[], |b| &b.0)).bytes(&plain);
+            let encoded: Zeroizing<Vec<u8>> = w.finish();
+            intent_digest(&encoded)
+        };
+        let open = self.check(s)?;
+        let Snapshot { keys, context, manifest, .. } = &open.snapshot;
+        if let Some(r) = manifest.receipts.iter().find(|r| r.request == request) {
+            return if r.intent == intent {
+                Ok(Saved { revision: r.revision, anchored: !open.pending })
+            } else {
+                Err(VaultError::RequestIdReused)
+            };
+        }
+        let old = manifest.items.get(&item);
+        if old.map(|e| e.revision) != base {
+            return Err(VaultError::RevisionConflict);
+        }
+        let (mut add, mut drop) = (Vec::new(), Vec::new());
+        let key = match old {
+            Some(e) => {
+                drop.push(e.version_digest);
+                let bytes = self.store.object(&e.item_key_digest, ITEM_KEY_MAX)?;
+                open_item_key(&keys.items, context.identity, item, e, &bytes)?
+            }
+            None => {
+                let (key, wrapped) = new_item_key(&*self.rng, &keys.items, context.identity, item)?;
+                add.push(wrapped);
+                key
+            }
+        };
+        let (entry, version) = seal_version(&*self.rng, &key, &plain)?;
+        add.push(version);
+        let mut manifest = manifest.clone();
+        manifest.items.insert(item, entry);
+        if manifest.receipts.len() == limits::RECEIPTS {
+            manifest.receipts.remove(0);
+        }
+        manifest.receipts.push(Receipt { request, intent, item, revision: entry.revision });
+        let anchored = self.publish(manifest, add, drop, None)?;
+        Ok(Saved { revision: entry.revision, anchored })
+    }
+
+    /// Moves to a new manifest: database first, checkpoint second. Returns whether both are done.
+    fn publish(&mut self, manifest: Manifest, mut add: Vec<Object>, mut drop: Vec<Digest>, bootstrap: Option<Vec<u8>>) -> Result<bool> {
+        let open = self.open.as_ref().ok_or(VaultError::SessionExpired)?;
+        if open.pending {
+            return Err(VaultError::AnchorPending);
+        }
+        if open.interrupted {
+            return Err(VaultError::RotationInterrupted);
+        }
+        let s = &open.snapshot;
+        let next = ManifestContext {
+            commit: CommitId(random(&*self.rng)?),
+            sequence: s.context.sequence.checked_add(1).ok_or(VaultError::ResourceLimit)?,
+            previous: Some(s.head),
+            ..s.context
+        };
+        let sealed = seal_manifest(&*self.rng, &s.keys.manifest, next, &manifest)?;
+        let (base, head) = (s.head, sealed.digest);
+        add.push(sealed);
+        // The checkpoint sits at `base`, so only its parent can go; `base` proves the next step.
+        drop.extend(s.context.previous);
+        let change = Change { base, head, add: &add, drop: &drop, bootstrap: bootstrap.as_deref() };
+        if let Err(e) = self.store.commit(&change) {
+            if e != VaultError::NotCommitted {
+                self.lock()?;
+            }
+            return Err(e);
+        }
+        let open = self.open.as_mut().ok_or(VaultError::SessionExpired)?;
+        (open.snapshot.manifest, open.snapshot.context, open.snapshot.head) = (manifest, next, head);
+        open.pending = !Self::advance(&self.store, &mut self.checkpoint, open);
+        Ok(!open.pending)
+    }
+
+    /// The stored bootstrap, confirmed against the open manifest.
+    fn bootstrap(&self, open: &Open) -> Result<Bootstrap> {
+        let bytes = self.store.bootstrap()?;
+        if digest(ObjectKind::Bootstrap, &bytes) != open.snapshot.manifest.bootstrap {
+            return Err(VaultError::IntegrityFailure);
+        }
+        Bootstrap::decode(&bytes)
+    }
+
+    /// Makes a recovery code. Asks for a credential again because this adds a second way in.
+    /// Nothing is stored until `confirm_recovery`.
+    pub fn prepare_recovery(&self, s: &Session, credential: Credential<'_>) -> Result<(NewRecovery, Zeroizing<String>)> {
+        let b = self.bootstrap(self.check(s)?)?;
+        let root = open_root(&b, credential)?;
+        let secret: Key<RecoverySecret> = Key::generate(&*self.rng)?;
+        let slot = create::recovery_slot(&*self.rng, b.identity, &root, &secret)?;
+        let Session { instance, generation } = self.session();
+        Ok((NewRecovery { instance, generation, slot }, secret.to_code()))
+    }
+
+    /// Stores the recovery slot only if the code, as the user typed it back, really opens this vault.
+    /// Replaces an earlier code here, but older backups still open with the code they were made with.
+    pub fn confirm_recovery(&mut self, s: &Session, new: &NewRecovery, typed: &Key<RecoverySecret>) -> Result<bool> {
+        self.catch_up(s)?;
+        let open = self.check(s)?;
+        if (new.instance, new.generation) != (self.instance, self.generation) {
+            return Err(VaultError::SessionExpired);
+        }
+        let mut b = self.bootstrap(open)?;
+        b.slots.retain(|x| x.context.kind != SlotKind::Recovery);
+        b.slots.push(RootSlot { context: new.slot.context, root: new.slot.root.clone() });
+        b.slots.sort_by_key(|x| x.context.slot);
+        let bytes = b.encode();
+
+        // Rehearse from the exact bytes about to be stored, all the way to the current manifest.
+        let b = Bootstrap::decode(&bytes)?;
+        let keys = root_keys(&open_root(&b, Credential::Recovery(typed))?, &b.identity);
+        let head = open.snapshot.head;
+        open_manifest(&keys.manifest, &b.identity, &head, &self.store.object(&head, MANIFEST_MAX)?)?;
+
+        let mut manifest = open.snapshot.manifest.clone();
+        manifest.bootstrap = digest(ObjectKind::Bootstrap, &bytes);
+        self.publish(manifest, vec![], vec![], Some(bytes))
+    }
+
+    /// Writes a backup and proves it by opening the finished file with `credential` alone.
+    pub fn backup(&self, s: &Session, path: &Path, credential: Credential<'_>) -> Result<Report> {
+        let Snapshot { context, manifest, head, .. } = &self.check(s)?.snapshot;
+        let snapshot = backup::SnapshotRef { context, manifest, head: *head };
+        backup::write(&self.store, snapshot, path, credential, &*self.rng)
+    }
+}

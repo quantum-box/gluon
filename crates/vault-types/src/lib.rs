@@ -1,0 +1,106 @@
+//! Identifiers, limits and errors. No cryptography, no I/O.
+
+use core::fmt;
+
+/// 0 means draft: the byte layout may still change and no real secret may be stored.
+pub const FORMAT_VERSION: u64 = 0;
+/// Argon2id / HKDF-SHA256 / XChaCha20-Poly1305 with an HMAC-SHA256 context commitment.
+/// New suites get a new number; there is no fallback. Suite 1 was a draft without the commitment.
+pub const SUITE_ID: u64 = 2;
+
+pub mod limits {
+    pub const PASSWORD: usize = 1024;
+    pub const BOOTSTRAP: usize = 64 * 1024;
+    pub const SLOTS: usize = 8;
+    pub const ITEM_PLAIN: usize = 1024 * 1024;
+    pub const ITEM_ENVELOPE: usize = ITEM_PLAIN + 64 * 1024;
+    pub const SHORT_FIELD: usize = 4 * 1024;
+    pub const URLS: usize = 32;
+    pub const MANIFEST: usize = 16 * 1024 * 1024;
+    pub const ITEMS: usize = 10_000;
+    pub const RECEIPTS: usize = 256;
+    pub const BACKUP: u64 = 2 * 1024 * 1024 * 1024;
+}
+
+macro_rules! ids {
+    ($($(#[$doc:meta])* $name:ident),* $(,)?) => {$(
+        $(#[$doc])*
+        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub struct $name(pub [u8; 16]);
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                self.0.iter().try_for_each(|b| write!(f, "{b:02x}"))
+            }
+        }
+        impl fmt::Debug for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                write!(f, concat!(stringify!($name), "({})"), self)
+            }
+        }
+    )*};
+}
+ids!(OwnerId, VaultId, SlotId, ItemId, KeyId, RevisionId, CommitId, RequestId);
+
+/// Digest of a complete stored envelope. A match proves reference, not origin or freshness.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct Digest(pub [u8; 32]);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct VaultIdentity {
+    pub owner: OwnerId,
+    pub vault: VaultId,
+}
+
+/// Every sealed value names exactly one purpose, bound into its authenticated context.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u64)]
+pub enum Purpose {
+    PasswordRootSlot = 1,
+    RecoveryRootSlot = 2,
+    ItemKeyWrap = 3,
+    ContentKeyWrap = 4,
+    ItemPayload = 5,
+    ManifestKeyWrap = 6,
+    ManifestPayload = 7,
+}
+
+/// Stable codes only. Never carries a secret, a title, a URL or a path.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum VaultError {
+    /// Wrong password or damaged slot; the two cannot be told apart.
+    UnlockFailed,
+    RecoveryNotConfigured,
+    /// The recovery code was mistyped: its built-in check does not match.
+    CodeMistyped,
+    UnsupportedFormat,
+    IntegrityFailure,
+    RevisionConflict,
+    RollbackRejected,
+    AnchorMissing,
+    /// Saved, but the independent checkpoint is behind. Further writes wait.
+    AnchorPending,
+    /// A key replacement was announced but this is still the old vault. Reading works;
+    /// writing waits until the owner repeats or cancels the replacement.
+    RotationInterrupted,
+    /// The new password already opens the old vault, so it would protect nothing.
+    PasswordReused,
+    NotCommitted,
+    Indeterminate,
+    ResourceLimit,
+    SessionExpired,
+    RequestIdReused,
+    NotFound,
+    AlreadyExists,
+    Busy,
+    RandomUnavailable,
+    Storage,
+}
+
+impl fmt::Display for VaultError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self, f)
+    }
+}
+impl std::error::Error for VaultError {}
+
+pub type Result<T, E = VaultError> = core::result::Result<T, E>;

@@ -1,0 +1,168 @@
+//! Kills a process that is busy writing and checks that everything it confirmed is still there.
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::time::Duration;
+use vault_crypto::{OsEntropy, random};
+use vault_format::{ItemKind, ItemPayload};
+use vault_platform::FileCheckpoint;
+use vault_protocol::{Credential, Status, Vault, create};
+use vault_types::*;
+
+const PASSWORD: Credential<'static> = Credential::Password(b"dummy");
+const ITEM: ItemId = ItemId([9; 16]);
+const KILLS: u64 = 40;
+
+fn note(p: u32) -> ItemPayload {
+    let mut x = ItemPayload::new(ItemKind::Note, "dummy");
+    x.secret = p.to_string();
+    x
+}
+
+fn load(dir: &std::path::Path) -> Vault<vault_store::Store, FileCheckpoint> {
+    Vault::load(&dir.join("vault.db"), FileCheckpoint::new(dir.join("checkpoint")), Box::new(OsEntropy)).unwrap()
+}
+
+/// Not a test by itself: the process that gets killed.
+#[test]
+#[ignore = "helper process"]
+fn writer() {
+    let Some(dir) = std::env::var_os("VLT_KILL_DIR").map(PathBuf::from) else { return };
+    let mut v = load(&dir);
+    let s = v.unlock(PASSWORD).unwrap();
+    let (mut base, p) = v.read(&s, ITEM).unwrap();
+    let mut n: u32 = p.secret.parse().unwrap();
+    let mut out = std::io::stderr();
+    writeln!(out, "ack {n}").unwrap();
+    loop {
+        n += 1;
+        base = v.put(&s, RequestId(random(&OsEntropy).unwrap()), ITEM, Some(base), &note(n)).unwrap().revision;
+        writeln!(out, "ack {n}").unwrap();
+    }
+}
+
+#[test]
+fn killed_writers_lose_nothing_they_confirmed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    create(&dir.join("vault.db"), &mut FileCheckpoint::new(dir.join("checkpoint")), b"dummy", &OsEntropy).unwrap();
+    let mut v = load(dir);
+    let s = v.unlock(PASSWORD).unwrap();
+    v.put(&s, RequestId([1; 16]), ITEM, None, &note(0)).unwrap();
+    drop(v);
+    let mut written = 0;
+    for i in 0..KILLS {
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "writer", "--ignored", "--nocapture"])
+            .env("VLT_KILL_DIR", dir)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
+        let mut acked = None;
+        let mut take = |l: String| if let Some(n) = l.strip_prefix("ack ") { acked = n.parse::<u32>().ok() };
+        take(lines.next().unwrap().unwrap());
+        // Spread the kill over the whole write cycle.
+        std::thread::sleep(Duration::from_micros(i * 1_700));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        lines.map_while(|l| l.ok()).for_each(take);
+        let acked = acked.expect("the writer started");
+        let mut v = load(dir);
+        let s = v.unlock(PASSWORD).unwrap();
+        let found: u32 = v.read(&s, ITEM).unwrap().1.secret.parse().unwrap();
+        assert!(found == acked || found == acked + 1, "confirmed {acked}, found {found}");
+        written = found;
+    }
+    println!("{KILLS} kills, {written} writes");
+    assert!(written > KILLS as u32 / 4, "the kills must land among real writes");
+}
+
+fn password(n: u32) -> Vec<u8> {
+    format!("dummy {n}").into_bytes()
+}
+
+/// Large enough that SQLite writes to disk long before the new file is complete.
+const BIG_ITEMS: u8 = 6;
+fn big(n: u8) -> String {
+    char::from(b'a' + n).to_string().repeat(600_000)
+}
+
+#[test]
+#[ignore = "helper process"]
+fn rotator() {
+    let Some(dir) = std::env::var_os("VLT_KILL_DIR").map(PathBuf::from) else { return };
+    let mut n: u32 = std::env::var("VLT_KILL_FROM").unwrap().parse().unwrap();
+    let mut v = load(&dir);
+    let mut out = std::io::stderr();
+    loop {
+        let old = password(n);
+        let s = v.unlock(Credential::Password(&old)).unwrap();
+        let (new, code) = v.prepare_rotation(&s, Credential::Password(&old)).unwrap();
+        writeln!(out, "start {n}").unwrap();
+        assert!(v.rotate(&s, new, &vault_crypto::Key::from_code(&code).unwrap(), &password(n + 1)).unwrap());
+        n += 1;
+        writeln!(out, "ack {n}").unwrap();
+    }
+}
+
+#[test]
+fn killing_a_key_replacement_leaves_the_old_vault_or_the_new_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let mut now = 0;
+    create(&dir.join("vault.db"), &mut FileCheckpoint::new(dir.join("checkpoint")), &password(0), &OsEntropy).unwrap();
+    let mut v = load(dir);
+    let s = v.unlock(Credential::Password(&password(0))).unwrap();
+    for i in 0..BIG_ITEMS {
+        let mut p = ItemPayload::new(ItemKind::Note, "dummy");
+        p.secret = big(i);
+        v.put(&s, RequestId([i; 16]), ItemId([i; 16]), None, &p).unwrap();
+    }
+    drop(v);
+    let (mut interrupted, mut moved) = (0, 0);
+    for i in 0..24u64 {
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "rotator", "--ignored", "--nocapture"])
+            .env("VLT_KILL_DIR", dir)
+            .env("VLT_KILL_FROM", now.to_string())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(child.stderr.take().unwrap()).lines().map(|l| l.unwrap());
+        assert!(lines.by_ref().any(|l| l.starts_with("start ")));
+        if i % 2 == 0 {
+            // Anywhere in the long part: resealing, writing and rereading.
+            std::thread::sleep(Duration::from_millis(i * 40));
+        } else {
+            // Around the swap itself, which begins when the checkpoint announces it.
+            use std::os::unix::fs::MetadataExt;
+            let inode = |f| std::fs::metadata(dir.join(f)).map(|m| m.ino()).ok();
+            let before = inode("checkpoint");
+            while inode("checkpoint") == before {
+                std::thread::sleep(Duration::from_micros(50));
+            }
+            std::thread::sleep(Duration::from_micros(i * i * 150));
+        }
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let acked = lines.filter_map(|l| l.strip_prefix("ack ")?.parse::<u32>().ok()).last().unwrap_or(now);
+        let mut v = load(dir);
+        let opened = [acked, acked + 1].into_iter().find_map(|n| Some((n, v.unlock(Credential::Password(&password(n))).ok()?)));
+        let (n, s) = opened.expect("one of the two passwords opens it");
+        let ids: Vec<_> = (0..BIG_ITEMS).map(|i| ItemId([i; 16])).collect();
+        assert!(v.items(&s).unwrap() == ids);
+        assert!((0..BIG_ITEMS).all(|i| v.read(&s, ItemId([i; 16])).unwrap().1.secret == big(i)));
+        if v.status(&s).unwrap() == Status::Interrupted {
+            interrupted += 1;
+            v.cancel_rotation(&s).unwrap();
+        }
+        moved += u32::from(n != now);
+        now = n;
+    }
+    println!("24 kills during replacement: {interrupted} reported as interrupted, reached {now}");
+    assert!(interrupted > 0 && moved > 0 && moved < 24, "the kills must land on every side");
+}

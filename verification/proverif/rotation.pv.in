@@ -1,0 +1,92 @@
+(* Replacing the root key after a leak. The attacker has the old root key, the old password, the old
+   recovery code and every old item key, and owns the storage before, during and after.
+   Same ideal primitives as vault.pv.in. run.sh fills in the parts between @ signs. *)
+
+free c: channel.
+type key.
+type nonce.
+
+fun b(key): bitstring [data, typeConverter].
+fun argon2(bitstring, bitstring): key.
+fun hkdf(key, bitstring): key.
+fun h(bitstring): bitstring.
+fun enc(key, nonce, bitstring, bitstring): bitstring.
+reduc forall k: key, n: nonce, a: bitstring, m: bitstring; dec(k, a, enc(k, n, a, m)) = m.
+reduc forall k: key, n: nonce, a: bitstring, m: bitstring; force(k, enc(k, n, a, m)) = m.
+reduc forall k: key, n: nonce, a: bitstring, m: bitstring; visible(enc(k, n, a, m)) = (n, a).
+
+const pRootPw, pRootRec, pItemKey, pCek, pItem, pManKey, pMan: bitstring [data].
+const uPw, uRec, uItems, uManifest: bitstring [data].
+
+event Put(bitstring, bitstring, bitstring, bitstring).
+event Read(bitstring, bitstring, bitstring, bitstring).
+
+(* Whatever is saved after the replacement stays secret, and nothing is read that was not saved. *)
+query attacker(new later).
+query attacker(new newroot).
+query v: bitstring, i: bitstring, r: bitstring, x: bitstring;
+  event(Read(v, i, r, x)) ==> event(Put(v, i, r, x)).
+(* Sanity: reading does happen. *)
+query v: bitstring, i: bitstring, r: bitstring, x: bitstring; event(Read(v, i, r, x)).
+
+let Version(vid: bitstring, root: key, hboot: bitstring, ci: bitstring, item: bitstring, ikid: bitstring, ik: key, ei: bitstring, x: bitstring) =
+  new rev: bitstring; new ckid: bitstring; new ck: key;
+  new n2: nonce; new n3: nonce; new n4: nonce; new n5: nonce; new commit: bitstring; new mk: key;
+  let cv = (ci, rev, ckid) in
+  let ev = (cv, enc(ik, n2, (pCek, cv), b(ck)), enc(ck, n3, (pItem, cv), x)) in
+  event Put(vid, item, rev, x);
+  let cm = (vid, commit) in
+  let em = (cm, enc(hkdf(root, (uManifest, vid)), n4, (pManKey, cm), b(mk)),
+                enc(mk, n5, (pMan, cm), (hboot, (item, ikid, h(ei), rev, ckid, h(ev))))) in
+  out(c, (ev, em)).
+
+let Load(boot: bitstring, vid: bitstring, root: key) =
+  in(c, (em: bitstring, ei: bitstring, ev: bitstring));
+  let (cm: bitstring, em1: bitstring, em2: bitstring) = em in
+  let (=vid, commit: bitstring) = cm in
+  let b(mk) = dec(hkdf(root, (uManifest, vid)), (pManKey, cm), em1) in
+  let (=h(boot), (item: bitstring, ikid: bitstring, hi: bitstring, rev: bitstring, ckid: bitstring, hv: bitstring)) =
+    dec(mk, (pMan, cm), em2) in
+  let ci = (vid, item, ikid) in
+  let cv = (ci, rev, ckid) in
+  let (=hi, =hv) = (h(ei), h(ev)) in
+  let (cix: bitstring, ei1: bitstring) = ei in
+  let b(ik) = dec(hkdf(root, (uItems, vid)), (pItemKey, ci), ei1) in
+  let (cvx: bitstring, ev1: bitstring, ev2: bitstring) = ev in
+  let b(ck) = dec(ik, (pCek, cv), ev1) in
+  let x = dec(ck, (pItem, cv), ev2) in
+  event Read(vid, item, rev, x).
+
+let ByPassword(pw: bitstring) =
+  in(c, boot: bitstring);
+  let (vid: bitstring, (sp: bitstring, salt: bitstring, ep: bitstring), slot2: bitstring) = boot in
+  let b(root) = dec(hkdf(argon2(pw, salt), (uPw, vid, sp)), (pRootPw, vid, sp, salt), ep) in
+  Load(boot, vid, root).
+
+let ByCode(rec: key) =
+  in(c, boot: bitstring);
+  let (vid: bitstring, slot1: bitstring, (sr: bitstring, er: bitstring)) = boot in
+  let b(root) = dec(hkdf(rec, (uRec, vid, sr)), (pRootRec, vid, sr), er) in
+  Load(boot, vid, root).
+
+let Owner =
+  (* The old vault, lost completely: publishing its keys gives the attacker everything in it. *)
+  new oldpw: bitstring; new oldrec: key; new oldroot: key; new item: bitstring; new oldik: key;
+  out(c, (oldpw, oldrec, oldroot, item, oldik));
+  (* The replacement. Old contents may have been forged by now, so they are simply attacker input. *)
+  new vid: bitstring; new newroot: key; new newpw: bitstring; new newrec: key; new newik: key; new ikid: bitstring;
+  new salt: bitstring; new sp: bitstring; new sr: bitstring; new n0: nonce; new n1: nonce; new n2: nonce;
+  let pw = @PW@ in
+  let rec = @REC@ in
+  let ik = @IK@ in
+  let ep = enc(hkdf(argon2(pw, salt), (uPw, vid, sp)), n1, (pRootPw, vid, sp, salt), b(newroot)) in
+  let er = enc(hkdf(rec, (uRec, vid, sr)), n2, (pRootRec, vid, sr), b(newroot)) in
+  let boot = (vid, (sp, salt, ep), (sr, er)) in
+  let ci = (vid, item, ikid) in
+  let ei = (ci, enc(hkdf(newroot, (uItems, vid)), n0, (pItemKey, ci), b(ik))) in
+  out(c, (boot, ei));
+  ( (in(c, carried: bitstring); Version(vid, newroot, h(boot), ci, item, ikid, ik, ei, carried))
+  | !(new later: bitstring; Version(vid, newroot, h(boot), ci, item, ikid, ik, ei, later))
+  | !ByPassword(pw) | !ByCode(rec) ).
+
+process !Owner
