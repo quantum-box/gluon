@@ -375,6 +375,6 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
     pub fn backup(&self, s: &Session, path: &Path, credential: Credential<'_>) -> Result<Report> {
         let Snapshot { context, manifest, head, .. } = &self.check(s)?.snapshot;
         let snapshot = backup::SnapshotRef { context, manifest, head: *head };
-        backup::write(&self.store, snapshot, path, credential, &*self.rng)
+        backup::write(&self.store, snapshot, path, credential)
     }
 }
