@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use vault_types::*;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
-pub(crate) const ITEM_SCHEMA: u64 = 0;
+pub(crate) const ITEM_SCHEMA: u64 = 1;
 pub(crate) const MANIFEST_SCHEMA: u64 = 1;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -17,6 +17,66 @@ pub enum ItemKind {
     SshKey = 4,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u64)]
+pub enum TotpHash {
+    Sha1 = 1,
+    Sha256 = 2,
+    Sha512 = 3,
+}
+
+#[derive(Zeroize, ZeroizeOnDrop)]
+pub struct Totp {
+    /// Raw bytes, already decoded from base32.
+    pub seed: Vec<u8>,
+    #[zeroize(skip)]
+    pub hash: TotpHash,
+    pub digits: u64,
+    pub period: u64,
+}
+
+impl Totp {
+    pub fn new(seed: Vec<u8>) -> Self {
+        Self { seed, hash: TotpHash::Sha1, digits: 6, period: 30 }
+    }
+
+    fn is_valid(&self) -> bool {
+        (1..=limits::SHORT_FIELD).contains(&self.seed.len()) && (6..=8).contains(&self.digits) && (1..=3600).contains(&self.period)
+    }
+}
+
+/// Anything the fixed fields have no place for. Named so that `op://vault/item/field` can find it.
+#[derive(Zeroize, ZeroizeOnDrop)]
+pub struct Field {
+    pub name: String,
+    pub value: String,
+    /// Whether to hide it on screen. It is encrypted either way.
+    pub hidden: bool,
+}
+
+/// A WebAuthn credential using ES256, the only algorithm so far.
+#[derive(Zeroize, ZeroizeOnDrop)]
+pub struct Passkey {
+    /// The site it belongs to. Must match exactly before it may sign.
+    pub rp_id: String,
+    pub credential_id: Vec<u8>,
+    pub user_handle: Vec<u8>,
+    pub user_name: String,
+    /// P-256 private scalar. Whether it is in range is checked where it is used.
+    pub private_key: [u8; 32],
+}
+
+impl Passkey {
+    const ES256: u64 = 1;
+
+    fn is_valid(&self) -> bool {
+        (1..=limits::SHORT_FIELD).contains(&self.rp_id.len())
+            && (16..=limits::CREDENTIAL_ID).contains(&self.credential_id.len())
+            && (1..=limits::USER_HANDLE).contains(&self.user_handle.len())
+            && self.user_name.len() <= limits::SHORT_FIELD
+    }
+}
+
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct ItemPayload {
     #[zeroize(skip)]
@@ -24,10 +84,11 @@ pub struct ItemPayload {
     pub title: String,
     pub username: String,
     pub secret: String,
-    /// Raw TOTP seed; empty when unused.
-    pub totp_seed: Vec<u8>,
+    pub totp: Option<Totp>,
     pub urls: Vec<String>,
     pub notes: String,
+    pub fields: Vec<Field>,
+    pub passkeys: Vec<Passkey>,
 }
 
 impl ItemPayload {
@@ -37,39 +98,61 @@ impl ItemPayload {
             title: title.into(),
             username: String::new(),
             secret: String::new(),
-            totp_seed: Vec::new(),
             urls: Vec::new(),
             notes: String::new(),
+            totp: None,
+            fields: Vec::new(),
+            passkeys: Vec::new(),
         }
     }
 
     pub fn encode(&self) -> Result<Zeroizing<Vec<u8>>> {
         let short = |s: &str| s.len() <= limits::SHORT_FIELD;
-        let sizes = [self.title.len(), self.username.len(), self.secret.len(), self.totp_seed.len(), self.notes.len()];
-        let size = sizes.iter().sum::<usize>() + self.urls.iter().map(|u| u.len() + 5).sum::<usize>() + 64;
+        // Sized up front: a growing buffer would leave unwiped copies behind.
+        let size = 128
+            + [&self.title, &self.username, &self.secret, &self.notes].iter().map(|s| s.len()).sum::<usize>()
+            + self.totp.iter().map(|t| t.seed.len() + 32).sum::<usize>()
+            + self.urls.iter().map(|u| u.len() + 8).sum::<usize>()
+            + self.fields.iter().map(|f| f.name.len() + f.value.len() + 32).sum::<usize>()
+            + self.passkeys.iter().map(|k| k.rp_id.len() + k.credential_id.len() + k.user_handle.len() + k.user_name.len() + 96).sum::<usize>();
         if !short(&self.title)
             || !short(&self.username)
-            || self.totp_seed.len() > limits::SHORT_FIELD
+            || !self.totp.iter().all(Totp::is_valid)
             || self.urls.len() > limits::URLS
             || !self.urls.iter().all(|u| short(u))
+            || self.fields.len() > limits::FIELDS
+            || !self.fields.iter().all(|f| short(&f.name))
+            || self.passkeys.len() > limits::PASSKEYS
+            || !self.passkeys.iter().all(Passkey::is_valid)
             || size > limits::ITEM_PLAIN
         {
             return Err(VaultError::ResourceLimit);
         }
-        // Sized up front: a growing buffer would leave unwiped copies behind.
         let mut w = Writer::with_capacity(size);
-        w.map(7).f(0).u64(self.kind as u64).f(1).text(&self.title).f(2).text(&self.username);
-        w.f(3).text(&self.secret).f(4).bytes(&self.totp_seed).f(5).array(self.urls.len());
+        w.map(9).f(0).u64(self.kind as u64).f(1).text(&self.title).f(2).text(&self.username);
+        w.f(3).text(&self.secret).f(4).array(self.totp.iter().len());
+        if let Some(t) = &self.totp {
+            w.map(4).f(0).bytes(&t.seed).f(1).u64(t.hash as u64).f(2).u64(t.digits).f(3).u64(t.period);
+        }
+        w.f(5).array(self.urls.len());
         for u in &self.urls {
             w.text(u);
         }
-        w.f(6).text(&self.notes);
+        w.f(6).text(&self.notes).f(7).array(self.fields.len());
+        for x in &self.fields {
+            w.map(3).f(0).text(&x.name).f(1).text(&x.value).f(2).u64(x.hidden.into());
+        }
+        w.f(8).array(self.passkeys.len());
+        for k in &self.passkeys {
+            w.map(6).f(0).u64(Passkey::ES256).f(1).text(&k.rp_id).f(2).bytes(&k.credential_id);
+            w.f(3).bytes(&k.user_handle).f(4).text(&k.user_name).f(5).bytes(&k.private_key);
+        }
         Ok(w.finish())
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         let mut r = Reader::new(bytes, limits::ITEM_PLAIN)?;
-        r.map(7)?;
+        r.map(9)?;
         let kind = match r.f(0)?.u64()? {
             1 => ItemKind::Login,
             2 => ItemKind::Note,
@@ -80,11 +163,55 @@ impl ItemPayload {
         let mut p = Self::new(kind, r.f(1)?.text(limits::SHORT_FIELD)?);
         p.username = r.f(2)?.text(limits::SHORT_FIELD)?.into();
         p.secret = r.f(3)?.text(limits::ITEM_PLAIN)?.into();
-        p.totp_seed = r.f(4)?.bytes(limits::SHORT_FIELD)?.into();
+        if r.f(4)?.array(1)? == 1 {
+            r.map(4)?;
+            let mut t = Totp::new(r.f(0)?.bytes(limits::SHORT_FIELD)?.into());
+            t.hash = match r.f(1)?.u64()? {
+                1 => TotpHash::Sha1,
+                2 => TotpHash::Sha256,
+                3 => TotpHash::Sha512,
+                _ => return Err(VaultError::UnsupportedFormat),
+            };
+            (t.digits, t.period) = (r.f(2)?.u64()?, r.f(3)?.u64()?);
+            if !t.is_valid() {
+                return Err(VaultError::IntegrityFailure);
+            }
+            p.totp = Some(t);
+        }
         for _ in 0..r.f(5)?.array(limits::URLS)? {
             p.urls.push(r.text(limits::SHORT_FIELD)?.into());
         }
         p.notes = r.f(6)?.text(limits::ITEM_PLAIN)?.into();
+        for _ in 0..r.f(7)?.array(limits::FIELDS)? {
+            r.map(3)?;
+            let (name, value) = (r.f(0)?.text(limits::SHORT_FIELD)?.into(), r.f(1)?.text(limits::ITEM_PLAIN)?.into());
+            let hidden = match r.f(2)?.u64()? {
+                0 => false,
+                1 => true,
+                _ => return Err(VaultError::IntegrityFailure),
+            };
+            p.fields.push(Field { name, value, hidden });
+        }
+        // Reserved up front: growing would move private keys and leave unwiped copies.
+        let count = r.f(8)?.array(limits::PASSKEYS)?;
+        p.passkeys.reserve_exact(count);
+        for _ in 0..count {
+            r.map(6)?;
+            if r.f(0)?.u64()? != Passkey::ES256 {
+                return Err(VaultError::UnsupportedFormat);
+            }
+            let k = Passkey {
+                rp_id: r.f(1)?.text(limits::SHORT_FIELD)?.into(),
+                credential_id: r.f(2)?.bytes(limits::CREDENTIAL_ID)?.into(),
+                user_handle: r.f(3)?.bytes(limits::USER_HANDLE)?.into(),
+                user_name: r.f(4)?.text(limits::SHORT_FIELD)?.into(),
+                private_key: r.f(5)?.fixed()?,
+            };
+            if !k.is_valid() {
+                return Err(VaultError::IntegrityFailure);
+            }
+            p.passkeys.push(k);
+        }
         r.end()?;
         Ok(p)
     }
@@ -106,6 +233,7 @@ pub struct Receipt {
     pub request: RequestId,
     pub intent: [u8; 32],
     pub item: ItemId,
+    /// The revision written, or for a deletion the one removed.
     pub revision: RevisionId,
 }
 

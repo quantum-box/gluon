@@ -198,3 +198,18 @@ fn announce(old: &[u8], new: &[u8]) -> Vec<u8> {
     let (owner, vault, head) = (renumber(owner), renumber(vault), renumber(&head[..35]));
     [&old[..old.len() - 1], &[0x81, 0xA3], &owner, &vault, &head].concat()
 }
+
+#[test]
+fn a_secret_can_be_changed_and_removed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("v");
+    assert!(vlt(&dir, &["init"], &[PASSWORD]).status.success());
+    assert!(vlt(&dir, &["add", TITLE, USER], &[PASSWORD, "first"]).status.success());
+    assert!(vlt(&dir, &["edit", TITLE], &[PASSWORD, SECRET]).status.success());
+    assert_eq!(vlt(&dir, &["show", TITLE], &[PASSWORD]).stdout, format!("{SECRET}\n").as_bytes());
+    assert!(vlt(&dir, &["remove", TITLE], &[PASSWORD]).status.success());
+    assert!(vlt(&dir, &["list"], &[PASSWORD]).stdout.is_empty());
+    for command in ["show", "edit", "remove"] {
+        assert!(!vlt(&dir, &[command, TITLE], &[PASSWORD, "x"]).status.success());
+    }
+}

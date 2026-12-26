@@ -9,7 +9,7 @@ mod proofs;
 
 use cbor::{Reader, Writer};
 pub use padding::{pad, unpad};
-pub use payload::{Entry, Freshness, ItemKind, ItemPayload, Manifest, Origin, Receipt};
+pub use payload::{Entry, Field, Freshness, ItemKind, ItemPayload, Manifest, Origin, Passkey, Receipt, Totp, TotpHash};
 use sha2::{Digest as _, Sha256};
 use vault_types::*;
 

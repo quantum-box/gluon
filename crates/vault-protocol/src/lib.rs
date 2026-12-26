@@ -255,14 +255,10 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
             intent_digest(&encoded)
         };
         let open = self.check(s)?;
-        let Snapshot { keys, context, manifest, .. } = &open.snapshot;
-        if let Some(r) = manifest.receipts.iter().find(|r| r.request == request) {
-            return if r.intent == intent {
-                Ok(Saved { revision: r.revision, anchored: !open.pending })
-            } else {
-                Err(VaultError::RequestIdReused)
-            };
+        if let Some(done) = Self::already_done(open, request, &intent)? {
+            return Ok(done);
         }
+        let Snapshot { keys, context, manifest, .. } = &open.snapshot;
         let old = manifest.items.get(&item);
         if old.map(|e| e.revision) != base {
             return Err(VaultError::RevisionConflict);
@@ -284,12 +280,48 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
         add.push(version);
         let mut manifest = manifest.clone();
         manifest.items.insert(item, entry);
+        Self::remember(&mut manifest, Receipt { request, intent, item, revision: entry.revision });
+        let anchored = self.publish(manifest, add, drop, None)?;
+        Ok(Saved { revision: entry.revision, anchored })
+    }
+
+    /// Removes an item and wipes its stored envelopes. Older backups still contain it.
+    /// `base` must be the current revision, so an edit the owner has not seen is never deleted.
+    pub fn delete(&mut self, s: &Session, request: RequestId, item: ItemId, base: RevisionId) -> Result<Saved> {
+        self.catch_up(s)?;
+        let intent = {
+            // Two parts where saving has three, so neither can be mistaken for the other.
+            let mut w = cbor::Writer::with_capacity(64);
+            w.array(2).bytes(&item.0).bytes(&base.0);
+            intent_digest(&w.finish())
+        };
+        let open = self.check(s)?;
+        if let Some(done) = Self::already_done(open, request, &intent)? {
+            return Ok(done);
+        }
+        let mut manifest = open.snapshot.manifest.clone();
+        let old = manifest.items.remove(&item).ok_or(VaultError::NotFound)?;
+        if old.revision != base {
+            return Err(VaultError::RevisionConflict);
+        }
+        Self::remember(&mut manifest, Receipt { request, intent, item, revision: base });
+        let anchored = self.publish(manifest, vec![], vec![old.item_key_digest, old.version_digest], None)?;
+        Ok(Saved { revision: base, anchored })
+    }
+
+    fn already_done(open: &Open, request: RequestId, intent: &[u8; 32]) -> Result<Option<Saved>> {
+        match open.snapshot.manifest.receipts.iter().find(|r| r.request == request) {
+            None => Ok(None),
+            Some(r) if r.intent == *intent => Ok(Some(Saved { revision: r.revision, anchored: !open.pending })),
+            Some(_) => Err(VaultError::RequestIdReused),
+        }
+    }
+
+    fn remember(manifest: &mut Manifest, receipt: Receipt) {
         if manifest.receipts.len() == limits::RECEIPTS {
             manifest.receipts.remove(0);
         }
-        manifest.receipts.push(Receipt { request, intent, item, revision: entry.revision });
-        let anchored = self.publish(manifest, add, drop, None)?;
-        Ok(Saved { revision: entry.revision, anchored })
+        manifest.receipts.push(receipt);
     }
 
     /// Moves to a new manifest: database first, checkpoint second. Returns whether both are done.

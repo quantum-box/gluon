@@ -17,6 +17,8 @@ const USAGE: &str = "\
   vlt --dir <フォルダ> add <名前> [ユーザー名]  秘密を1件保存する
   vlt --dir <フォルダ> list                    名前の一覧
   vlt --dir <フォルダ> show <名前>             秘密を表示する
+  vlt --dir <フォルダ> edit <名前>             秘密を新しいものに変える
+  vlt --dir <フォルダ> remove <名前>           1件消す。前に作ったバックアップには残る
   vlt --dir <フォルダ> recovery                復旧コード（合鍵）を作る。前のコードは使えなくなる
   vlt --dir <フォルダ> rotate                  鍵を全部替える（パスワードや復旧コードが漏れたとき）
   vlt --dir <フォルダ> rotate-cancel           途中で止まった入れ替えを取りやめる
@@ -57,6 +59,7 @@ enum Failure {
     OtherPassword,
     Usage,
     Input,
+    SeveralMatches,
     Vault(VaultError),
 }
 impl From<VaultError> for Failure {
@@ -127,12 +130,12 @@ fn ask(stdin: bool, prompt: &str) -> Result<Zeroizing<String>, Failure> {
     rpassword::prompt_password(prompt).map(Zeroizing::new).map_err(|_| Failure::Input)
 }
 
-fn find(v: &Vault<Store, FileCheckpoint>, s: &Session, title: &str) -> Result<Vec<ItemPayload>, Failure> {
+fn find(v: &Vault<Store, FileCheckpoint>, s: &Session, title: &str) -> Result<Vec<(ItemId, RevisionId, ItemPayload)>, Failure> {
     let mut found = Vec::new();
     for id in v.items(s)? {
-        let (_, p) = v.read(s, id)?;
+        let (revision, p) = v.read(s, id)?;
         if p.title == title {
-            found.push(p);
+            found.push((id, revision, p));
         }
     }
     Ok(found)
@@ -170,7 +173,7 @@ fn run() -> Result<(), Failure> {
         describe(&verify_backup(file.as_ref(), secret.credential(), Some(&known))?);
         return Ok(());
     }
-    if !matches!(args[..], ["add", _] | ["add", _, _] | ["list" | "recovery" | "rotate" | "rotate-cancel"] | ["show" | "backup", _]) {
+    if !matches!(args[..], ["add", _] | ["add", _, _] | ["list" | "recovery" | "rotate" | "rotate-cancel"] | ["show" | "edit" | "remove" | "backup", _]) {
         return Err(Failure::Usage);
     }
 
@@ -198,9 +201,24 @@ fn run() -> Result<(), Failure> {
             let saved = v.put(&s, RequestId(random(&OsEntropy)?), ItemId(random(&OsEntropy)?), None, &p)?;
             println!("{}", if saved.anchored { "保存しました" } else { "保存しましたが、控えの更新が残っています" });
         }
+        ["edit" | "remove", title] => {
+            let mut found = find(&v, &s, title)?;
+            let (id, base, mut p) = found.pop().ok_or(VaultError::NotFound)?;
+            if !found.is_empty() {
+                return Err(Failure::SeveralMatches); // changing the wrong one could not be undone
+            }
+            let request = RequestId(random(&OsEntropy)?);
+            let (saved, done) = if args[0] == "edit" {
+                p.secret = std::mem::take(&mut *ask(stdin, "新しい秘密（ダミー）: ")?);
+                (v.put(&s, request, id, Some(base), &p)?, "変えました")
+            } else {
+                (v.delete(&s, request, id, base)?, "消しました")
+            };
+            println!("{done}{}", if saved.anchored { "" } else { "が、控えの更新が残っています" });
+        }
         ["show", title] => match &find(&v, &s, title)?[..] {
             [] => return Err(VaultError::NotFound.into()),
-            [p, ..] => {
+            [(_, _, p), ..] => {
                 let mut out = std::io::stdout().lock();
                 out.write_all(p.secret.as_bytes()).and_then(|()| out.write_all(b"\n")).map_err(|_| Failure::Input)?;
             }
@@ -279,6 +297,7 @@ fn main() -> ExitCode {
         }
         Err(Failure::Usage) => USAGE,
         Err(Failure::Input) => "入力を読めないか、2回の入力が一致しません",
+        Err(Failure::SeveralMatches) => "同じ名前のものが2件以上あります。何も変えていません",
         Err(Failure::Vault(e)) => match e {
             VaultError::UnlockFailed => "開けません。パスワードが違うか、保管庫が壊れています",
             VaultError::CodeMistyped => "復旧コードの打ち間違いです。何も変えていません",

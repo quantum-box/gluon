@@ -16,6 +16,11 @@ pub mod limits {
     pub const ITEM_ENVELOPE: usize = ITEM_PLAIN + 64 * 1024;
     pub const SHORT_FIELD: usize = 4 * 1024;
     pub const URLS: usize = 32;
+    pub const FIELDS: usize = 128;
+    pub const PASSKEYS: usize = 16;
+    /// WebAuthn caps for a credential ID and a user handle.
+    pub const CREDENTIAL_ID: usize = 1023;
+    pub const USER_HANDLE: usize = 64;
     pub const MANIFEST: usize = 16 * 1024 * 1024;
     pub const ITEMS: usize = 10_000;
     pub const RECEIPTS: usize = 256;
