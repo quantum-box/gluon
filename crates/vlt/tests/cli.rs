@@ -213,3 +213,24 @@ fn a_secret_can_be_changed_and_removed() {
         assert!(!vlt(&dir, &[command, TITLE], &[PASSWORD, "x"]).status.success());
     }
 }
+
+#[test]
+fn a_1password_export_is_brought_in() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (dir, file) = (tmp.path().join("v"), tmp.path().join("export.1pux"));
+    let mut z = zip::ZipWriter::new(std::fs::File::create(&file).unwrap());
+    z.start_file("export.data", zip::write::SimpleFileOptions::default()).unwrap();
+    write!(z, r#"{{"accounts":[{{"vaults":[{{"items":[{{"categoryUuid":"001","overview":{{"title":"{TITLE}"}},
+        "details":{{"loginFields":[{{"value":"{SECRET}","designation":"password"}}],"passwordHistory":[{{"value":"{USER}"}}]}}}}]}}]}}]}}"#).unwrap();
+    z.finish().unwrap();
+    assert!(vlt(&dir, &["init"], &[PASSWORD]).status.success());
+    let o = vlt(&dir, &["import", file.to_str().unwrap()], &[PASSWORD]);
+    assert!(o.status.success());
+    let said = String::from_utf8(o.stdout).unwrap();
+    assert!(said.contains("1件を取り込みました") && said.contains("古いパスワードの履歴: 1件"));
+    assert_clean("import output", &[said.into_bytes(), o.stderr].concat());
+    assert_eq!(vlt(&dir, &["show", TITLE], &[PASSWORD]).stdout, format!("{SECRET}\n").as_bytes());
+    assert!(file.exists(), "the owner deletes it, not us");
+    std::fs::write(&file, "broken").unwrap();
+    assert!(!vlt(&dir, &["import", file.to_str().unwrap()], &[PASSWORD]).status.success());
+}

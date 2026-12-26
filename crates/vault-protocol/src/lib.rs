@@ -285,6 +285,41 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
         Ok(Saved { revision: entry.revision, anchored })
     }
 
+    /// Adds many new items in one step: after any interruption either all are there or none.
+    pub fn add_all(&mut self, s: &Session, request: RequestId, payloads: &[ItemPayload]) -> Result<bool> {
+        self.catch_up(s)?;
+        let mut plains = Vec::with_capacity(payloads.len());
+        let mut w = cbor::Writer::with_capacity(16 + payloads.len() * 40);
+        w.array(1).array(payloads.len());
+        for p in payloads {
+            let plain = p.encode()?;
+            w.bytes(&intent_digest(&plain));
+            plains.push(plain);
+        }
+        let intent = intent_digest(&w.finish());
+        let open = self.check(s)?;
+        if let Some(done) = Self::already_done(open, request, &intent)? {
+            return Ok(done.anchored);
+        }
+        let Snapshot { keys, context, manifest, .. } = &open.snapshot;
+        if manifest.items.len() + payloads.len() > limits::ITEMS {
+            return Err(VaultError::ResourceLimit);
+        }
+        let (mut manifest, mut add) = (manifest.clone(), Vec::with_capacity(payloads.len() * 2 + 1));
+        let mut last = None;
+        for plain in &plains {
+            let item = ItemId(random(&*self.rng)?);
+            let (key, wrapped) = new_item_key(&*self.rng, &keys.items, context.identity, item)?;
+            let (entry, version) = seal_version(&*self.rng, &key, plain)?;
+            add.extend([wrapped, version]);
+            manifest.items.insert(item, entry);
+            last = Some((item, entry.revision));
+        }
+        let Some((item, revision)) = last else { return Ok(!open.pending) };
+        Self::remember(&mut manifest, Receipt { request, intent, item, revision });
+        self.publish(manifest, add, vec![], None)
+    }
+
     /// Removes an item and wipes its stored envelopes. Older backups still contain it.
     /// `base` must be the current revision, so an edit the owner has not seen is never deleted.
     pub fn delete(&mut self, s: &Session, request: RequestId, item: ItemId, base: RevisionId) -> Result<Saved> {

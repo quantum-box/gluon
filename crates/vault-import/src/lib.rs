@@ -1,0 +1,243 @@
+//! Reads a 1Password export (1PUX: a zip with JSON inside). Knows nothing of the vault.
+//!
+//! The file is plaintext from someone else's program, so this parser should run in a process that
+//! holds no keys. Whatever has no place in an item is counted, never dropped in silence.
+
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::io::{Read, Seek};
+use vault_crypto::parse_totp;
+use vault_format::{Field, ItemKind, ItemPayload};
+use vault_types::limits;
+use zeroize::{Zeroize, Zeroizing};
+
+/// Far beyond any real export; stops a tiny file that unpacks to fill the memory.
+const DATA_MAX: u64 = 256 * 1024 * 1024;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ImportError {
+    /// Not a 1PUX file, or damaged.
+    NotAnExport,
+    TooLarge,
+}
+
+/// Why something did not make it. Holds no titles or values, so it may be shown and logged.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Left {
+    /// A stored document or an attached file.
+    File,
+    /// An earlier password kept as history.
+    OldPassword,
+    /// A one-time code whose settings are not understood. Kept as a hidden extra field instead.
+    CodeAsField,
+    /// A second one-time code in the same item. Kept as a hidden extra field instead.
+    ExtraCode,
+    /// A field of a kind unknown to this version.
+    UnknownField,
+    /// Tags and favourites have no place yet.
+    Tag,
+    /// An item beyond the size limits, left out as a whole.
+    ItemTooLarge,
+    /// Something that is not an item at all.
+    UnreadableItem,
+}
+
+#[derive(Default)]
+pub struct Import {
+    pub items: Vec<ItemPayload>,
+    pub left: BTreeMap<Left, usize>,
+    /// How many of the items were archived. They are included.
+    pub archived: usize,
+}
+
+pub fn read_1pux(file: impl Read + Seek) -> Result<Import, ImportError> {
+    let mut zip = zip::ZipArchive::new(file).map_err(|_| ImportError::NotAnExport)?;
+    let mut entry = zip.by_name("export.data").map_err(|_| ImportError::NotAnExport)?;
+    let size = entry.size();
+    if size > DATA_MAX {
+        return Err(ImportError::TooLarge);
+    }
+    // The stated size is a claim; the limit below is what holds.
+    let mut data = Zeroizing::new(Vec::with_capacity(size as usize + 1));
+    entry.by_ref().take(DATA_MAX + 1).read_to_end(&mut data).map_err(|_| ImportError::NotAnExport)?;
+    if data.len() as u64 > DATA_MAX {
+        return Err(ImportError::TooLarge);
+    }
+    read_data(&data)
+}
+
+fn read_data(json: &[u8]) -> Result<Import, ImportError> {
+    let mut root: Value = serde_json::from_slice(json).map_err(|_| ImportError::NotAnExport)?;
+    let mut out = Import::default();
+    let found = root["accounts"].as_array().ok_or(ImportError::NotAnExport).map(|accounts| {
+        for vault in accounts.iter().flat_map(|a| list(&a["vaults"])) {
+            for item in list(&vault["items"]) {
+                out.item(item);
+            }
+        }
+    });
+    wipe(&mut root);
+    found.map(|()| out)
+}
+
+fn list(v: &Value) -> impl Iterator<Item = &Value> {
+    v.as_array().into_iter().flatten()
+}
+
+fn text(v: &Value) -> &str {
+    v.as_str().unwrap_or_default()
+}
+
+fn wipe(v: &mut Value) {
+    match v {
+        Value::String(s) => s.zeroize(),
+        Value::Array(a) => a.iter_mut().for_each(wipe),
+        Value::Object(o) => o.values_mut().for_each(wipe),
+        _ => {}
+    }
+}
+
+impl Import {
+    fn leave(&mut self, what: Left, n: usize) {
+        if n > 0 {
+            *self.left.entry(what).or_default() += n;
+        }
+    }
+
+    fn item(&mut self, v: &Value) {
+        let (overview, details) = (&v["overview"], &v["details"]);
+        if !overview.is_object() || !details.is_object() {
+            return self.leave(Left::UnreadableItem, 1);
+        }
+        let kind = match text(&v["categoryUuid"]) {
+            "001" | "005" => ItemKind::Login,
+            "112" => ItemKind::ApiToken,
+            "114" => ItemKind::SshKey,
+            _ => ItemKind::Note,
+        };
+        let title = Some(text(&overview["title"])).filter(|t| !t.is_empty()).unwrap_or("（名前なし）");
+        let mut p = ItemPayload::new(kind, title);
+        p.notes = text(&details["notesPlain"]).into();
+        p.secret = text(&details["password"]).into(); // where plain "Password" items keep it
+        for url in list(&overview["urls"]).map(|u| text(&u["url"])).chain([text(&overview["url"])]) {
+            if !url.is_empty() && !p.urls.iter().any(|u| u == url) {
+                p.urls.push(url.into());
+            }
+        }
+        for f in list(&details["loginFields"]) {
+            let value = text(&f["value"]);
+            match text(&f["designation"]) {
+                "username" if p.username.is_empty() => p.username = value.into(),
+                "password" if p.secret.is_empty() => p.secret = value.into(),
+                _ if value.is_empty() => {}
+                _ => {
+                    let hidden = [&f["fieldType"], &f["type"]].iter().any(|t| text(t) == "P");
+                    push(&mut p, text(&f["name"]), value.into(), hidden);
+                }
+            }
+        }
+        for section in list(&details["sections"]) {
+            for f in list(&section["fields"]) {
+                self.field(&mut p, text(&section["title"]), f);
+            }
+        }
+        if details["documentAttributes"].is_object() {
+            self.leave(Left::File, 1);
+        }
+        self.leave(Left::File, usize::from(v["file"].is_object()));
+        self.leave(Left::OldPassword, list(&details["passwordHistory"]).count());
+        self.leave(Left::Tag, list(&overview["tags"]).count() + usize::from(v["favIndex"].as_i64().unwrap_or(0) > 0));
+        if p.encode().is_err() {
+            return self.leave(Left::ItemTooLarge, 1);
+        }
+        self.archived += usize::from(text(&v["state"]) == "archived");
+        self.items.push(p);
+    }
+
+    /// `value` is an object with one member, named after the kind of field.
+    fn field(&mut self, p: &mut ItemPayload, section: &str, f: &Value) {
+        let Some((kind, value)) = f["value"].as_object().and_then(|o| o.iter().next()) else {
+            if !f["value"].is_null() {
+                self.leave(Left::UnknownField, 1);
+            }
+            return;
+        };
+        let title = Some(text(&f["title"])).filter(|t| !t.is_empty()).unwrap_or(text(&f["id"]));
+        let name = match (section, title) {
+            ("", t) => t.to_string(),
+            (s, t) => format!("{s} / {t}"),
+        };
+        if value.is_null() || value.as_str() == Some("") {
+            return;
+        }
+        let plain: Option<Zeroizing<String>> = match kind.as_str() {
+            "concealed" | "string" | "url" | "phone" | "menu" | "gender" | "creditCardNumber" | "creditCardType" => value.as_str().map(|s| s.to_string().into()),
+            "email" => value.as_str().or(value["email_address"].as_str()).map(|s| s.to_string().into()),
+            "date" | "monthYear" => value.as_i64().map(|n| if kind == "date" { date(n) } else { month(n) }.into()),
+            "address" => value.as_object().map(|o| {
+                let parts = ["street", "city", "state", "zip", "country"].map(|k| o.get(k).map(text).unwrap_or_default());
+                parts.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ").into()
+            }),
+            "totp" => match value.as_str().map(|s| (s, parse_totp(s))) {
+                Some((_, Some(t))) if p.totp.is_none() => {
+                    p.totp = Some(t);
+                    return;
+                }
+                Some((s, parsed)) => {
+                    self.leave(if parsed.is_some() { Left::ExtraCode } else { Left::CodeAsField }, 1);
+                    Some(s.to_string().into())
+                }
+                None => None,
+            },
+            "sshKey" => match value["privateKey"].as_str().filter(|_| p.secret.is_empty()) {
+                Some(key) => {
+                    p.secret = key.into();
+                    return;
+                }
+                None => value["privateKey"].as_str().map(|s| s.to_string().into()),
+            },
+            "file" => return self.leave(Left::File, 1),
+            _ => None, // includes links between items, whose targets get new names here
+        };
+        let Some(mut plain) = plain else { return self.leave(Left::UnknownField, 1) };
+        let hidden = matches!(kind.as_str(), "concealed" | "totp" | "sshKey" | "creditCardNumber");
+        // Templates keep the main secret in a known field. Put it where every item has it.
+        let main = matches!(text(&f["id"]), "credential" | "password") && kind == "concealed";
+        if main && p.secret.is_empty() {
+            p.secret = std::mem::take(&mut *plain);
+        } else if text(&f["id"]) == "username" && p.username.is_empty() {
+            p.username = std::mem::take(&mut *plain);
+        } else {
+            push(p, &name, std::mem::take(&mut *plain), hidden);
+        }
+    }
+}
+
+fn push(p: &mut ItemPayload, name: &str, value: String, hidden: bool) {
+    // A label is not worth losing the item for.
+    let mut end = name.len().min(limits::SHORT_FIELD);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    p.fields.push(Field { name: name[..end].into(), value, hidden });
+}
+
+/// Civil date from Unix seconds (Howard Hinnant's algorithm).
+fn date(seconds: i64) -> String {
+    let z = seconds.div_euclid(86_400) + 719_468;
+    let era = z.div_euclid(146_097);
+    let day_of_era = z.rem_euclid(146_097);
+    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted = (5 * day_of_year + 2) / 153;
+    let (day, month) = (day_of_year - (153 * shifted + 2) / 5 + 1, if shifted < 10 { shifted + 3 } else { shifted - 9 });
+    format!("{:04}-{month:02}-{day:02}", year_of_era + era * 400 + i64::from(month <= 2))
+}
+
+/// 203012 means December 2030.
+fn month(n: i64) -> String {
+    if (1..=12).contains(&(n % 100)) { format!("{:04}-{:02}", n / 100, n % 100) } else { n.to_string() }
+}
+
+#[cfg(test)]
+mod tests;

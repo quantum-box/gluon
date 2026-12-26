@@ -147,6 +147,28 @@ fn a_deleted_item_is_gone_and_leaves_nothing_behind() {
 }
 
 #[test]
+fn many_items_are_added_together_or_not_at_all() {
+    let bed = Bed::new();
+    bed.add("before");
+    let (mut v, s) = bed.unlocked().unwrap();
+    let request = RequestId(id());
+    let mut many: Vec<_> = (0..300).map(|n| login(&n.to_string())).collect();
+    many[299].title = "x".repeat(limits::SHORT_FIELD + 1);
+    assert_eq!(err(v.add_all(&s, request, &many)), VaultError::ResourceLimit);
+    assert_eq!(v.items(&s).unwrap().len(), 1);
+    many[299].title.truncate(5);
+    assert!(v.add_all(&s, request, &many).unwrap());
+    assert!(v.add_all(&s, request, &many).unwrap(), "a retry adds nothing");
+    assert_eq!(err(v.add_all(&s, request, &many[1..])), VaultError::RequestIdReused);
+    assert!(v.add_all(&s, RequestId(id()), &[]).unwrap());
+    drop(v);
+    let (v, s) = bed.unlocked().unwrap();
+    let mut got: Vec<_> = v.items(&s).unwrap().iter().filter_map(|i| v.read(&s, *i).unwrap().1.secret.parse::<u32>().ok()).collect();
+    got.sort_unstable();
+    assert!(got.into_iter().eq(0..300));
+}
+
+#[test]
 fn putting_a_deleted_item_back_is_noticed() {
     let bed = Bed::new();
     let item = bed.add("dummy");

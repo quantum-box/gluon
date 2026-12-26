@@ -2,6 +2,9 @@
 //! Keys carry their usage as a type and are never printable, cloneable or serialisable.
 
 mod code;
+mod totp;
+
+pub use totp::{parse_totp, totp_code};
 
 use argon2::{Algorithm, Argon2, Block, Params, Version};
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305, aead::{Aead, Payload}};
