@@ -547,7 +547,7 @@ fn stored(db: &Path) -> Vec<Vec<u8>> {
 fn leftovers(file: &[u8], values: &[Vec<u8>]) -> usize {
     // Skip each envelope's start: it holds format numbers and identifiers, which may repeat.
     let pieces: std::collections::HashSet<&[u8]> =
-        values.iter().flat_map(|v| v[v.len().min(200)..].chunks_exact(24)).collect();
+        values.iter().flat_map(|v| v[v.len().min(200)..].as_chunks::<24>().0).map(|c| &c[..]).collect();
     file.windows(24).filter(|w| pieces.contains(w)).count()
 }
 

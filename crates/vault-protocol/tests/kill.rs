@@ -3,7 +3,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use vault_crypto::{OsEntropy, random};
 use vault_format::{ItemKind, ItemPayload};
 use vault_platform::FileCheckpoint;
@@ -23,6 +23,8 @@ fn note(p: u32) -> ItemPayload {
 fn load(dir: &std::path::Path) -> Vault<vault_store::Store, FileCheckpoint> {
     Vault::load(&dir.join("vault.db"), FileCheckpoint::new(dir.join("checkpoint")), Box::new(OsEntropy)).unwrap()
 }
+
+const TIMED: u32 = 8;
 
 /// Not a test by itself: the process that gets killed.
 #[test]
@@ -49,7 +51,13 @@ fn killed_writers_lose_nothing_they_confirmed() {
     create(&dir.join("vault.db"), &mut FileCheckpoint::new(dir.join("checkpoint")), b"dummy", &OsEntropy).unwrap();
     let mut v = load(dir);
     let s = v.unlock(PASSWORD).unwrap();
-    v.put(&s, RequestId([1; 16]), ITEM, None, &note(0)).unwrap();
+    let mut base = v.put(&s, RequestId([1; 16]), ITEM, None, &note(0)).unwrap().revision;
+    // How long one write takes depends on the disk, so measure it.
+    let start = Instant::now();
+    for n in 1..=TIMED {
+        base = v.put(&s, RequestId(random(&OsEntropy).unwrap()), ITEM, Some(base), &note(n)).unwrap().revision;
+    }
+    let cycle = start.elapsed() / TIMED;
     drop(v);
     let mut written = 0;
     for i in 0..KILLS {
@@ -64,8 +72,8 @@ fn killed_writers_lose_nothing_they_confirmed() {
         let mut acked = None;
         let mut take = |l: String| if let Some(n) = l.strip_prefix("ack ") { acked = n.parse::<u32>().ok() };
         take(lines.next().unwrap().unwrap());
-        // Spread the kill over the whole write cycle.
-        std::thread::sleep(Duration::from_micros(i * 1_700));
+        // Spread the kill over three whole writes.
+        std::thread::sleep(cycle * 3 * i as u32 / KILLS as u32);
         child.kill().unwrap();
         child.wait().unwrap();
         lines.map_while(|l| l.ok()).for_each(take);
@@ -74,7 +82,7 @@ fn killed_writers_lose_nothing_they_confirmed() {
         let s = v.unlock(PASSWORD).unwrap();
         let found: u32 = v.read(&s, ITEM).unwrap().1.secret.parse().unwrap();
         assert!(found == acked || found == acked + 1, "confirmed {acked}, found {found}");
-        written = found;
+        written = found - TIMED;
     }
     println!("{KILLS} kills, {written} writes");
     assert!(written > KILLS as u32 / 4, "the kills must land among real writes");

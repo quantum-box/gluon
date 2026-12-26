@@ -31,10 +31,10 @@ jobs:
       matrix:
         include:
           - name: Lint and tests
-            # Skips by name, so a new or renamed test runs here unless it is listed below.
+            # Runs every test except these two exact names, so a new or renamed one is never lost.
             run: |
               cargo clippy --workspace --all-targets --locked -- -D warnings
-              cargo test --workspace --locked -- --skip a_power_cut_at_any_moment_loses_nothing_confirmed --skip a_missing_sync_would_be_noticed
+              cargo test --workspace --locked -- --exact --skip a_power_cut_at_any_moment_loses_nothing_confirmed --skip a_missing_sync_would_be_noticed
           - name: Power cuts
             run: cargo test -p vault-protocol --locked --test power -- --exact a_power_cut_at_any_moment_loses_nothing_confirmed --nocapture
           - name: Power cut test finds faults
@@ -89,7 +89,11 @@ jobs:
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           cargo install --locked --root .tools kani-verifier --version 0.69.0
+          sum=1e1085ea784c153027bc0160b37fc530efbebad31751158f2a8063684de23e35
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/kani.tar.gz" \
+            https://github.com/model-checking/kani/releases/download/kani-0.69.0/kani-0.69.0-x86_64-unknown-linux-gnu.tar.gz
+          echo "$sum  $RUNNER_TEMP/kani.tar.gz" | sha256sum -c
           # Kani picks its own compiler.
-          env -u RUSTUP_TOOLCHAIN RUSTUP_HOME="$PWD/.tools/rustup" KANI_HOME="$PWD/.tools/kani" .tools/bin/cargo-kani kani setup
+          env -u RUSTUP_TOOLCHAIN RUSTUP_HOME="$PWD/.tools/rustup" KANI_HOME="$PWD/.tools/kani" .tools/bin/cargo-kani kani setup --use-local-bundle "$RUNNER_TEMP/kani.tar.gz"
 
       - run: env -u RUSTUP_TOOLCHAIN verification/run.sh ${{ matrix.tool }}
