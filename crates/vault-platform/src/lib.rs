@@ -30,6 +30,15 @@ pub trait CheckpointStore {
     fn save(&mut self, checkpoint: &Checkpoint) -> Result<()>;
 }
 
+impl<C: CheckpointStore + ?Sized> CheckpointStore for Box<C> {
+    fn load(&self) -> Result<Option<Checkpoint>> {
+        (**self).load()
+    }
+    fn save(&mut self, checkpoint: &Checkpoint) -> Result<()> {
+        (**self).save(checkpoint)
+    }
+}
+
 /// Development stand-in. Someone who can replace the database can usually replace this file too,
 /// so it catches accidents and partial restores, not a determined attacker. The macOS Keychain
 /// must replace it before real secrets are stored.

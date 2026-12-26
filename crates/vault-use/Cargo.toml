@@ -11,4 +11,10 @@ workspace = true
 vault-types.workspace = true
 vault-format.workspace = true
 vault-crypto.workspace = true
-zeroize.workspace = true
+p256.workspace = true
+psl.workspace = true
+sha2.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+ring.workspace = true

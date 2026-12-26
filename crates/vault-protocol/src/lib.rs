@@ -242,6 +242,11 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
         })
     }
 
+    /// How many changes this vault has seen. Its only sign of age: no dates are stored.
+    pub fn sequence(&self, s: &Session) -> Result<u64> {
+        Ok(self.check(s)?.snapshot.context.sequence)
+    }
+
     /// Set when this vault was restored from a backup.
     pub fn origin(&self, s: &Session) -> Result<Option<Origin>> {
         Ok(self.check(s)?.snapshot.manifest.origin)

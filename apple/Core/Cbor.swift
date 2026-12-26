@@ -1,0 +1,131 @@
+import Foundation
+
+/// The strict subset the vault speaks: numbers, bytes, text and arrays, each with one encoding.
+enum Value: Equatable, Sendable {
+    case number(UInt64)
+    case bytes(Data)
+    case text(String)
+    case list([Value])
+
+    static func flag(_ on: Bool) -> Value { .number(on ? 1 : 0) }
+    static func maybe(_ v: Value?) -> Value { .list(v.map { [$0] } ?? []) }
+}
+
+struct BadMessage: Error {}
+
+extension Value {
+    func write(to out: inout [UInt8]) {
+        switch self {
+        case .number(let n): Self.head(0, n, &out)
+        case .bytes(let b):
+            Self.head(2, UInt64(b.count), &out)
+            out.append(contentsOf: b)
+        case .text(let s):
+            Self.head(3, UInt64(s.utf8.count), &out)
+            out.append(contentsOf: s.utf8)
+        case .list(let l):
+            Self.head(4, UInt64(l.count), &out)
+            for v in l { v.write(to: &out) }
+        }
+    }
+
+    /// So that a buffer of this size never grows, which would leave a copy behind.
+    var room: Int {
+        switch self {
+        case .number: 9
+        case .bytes(let b): 9 + b.count
+        case .text(let s): 9 + s.utf8.count
+        case .list(let l): l.reduce(9) { $0 + $1.room }
+        }
+    }
+
+    private static func head(_ major: UInt8, _ n: UInt64, _ out: inout [UInt8]) {
+        let width = n < 24 ? 0 : n <= 0xff ? 1 : n <= 0xffff ? 2 : n <= 0xffff_ffff ? 4 : 8
+        out.append(major << 5 | (width == 0 ? UInt8(n) : [1: 24, 2: 25, 4: 26, 8: 27][width]!))
+        for i in (0..<width).reversed() { out.append(UInt8(truncatingIfNeeded: n >> (8 * i))) }
+    }
+
+    init(reading b: UnsafeRawBufferPointer) throws {
+        var at = 0
+        self = try Self.read(b, &at, depth: 0)
+        guard at == b.count else { throw BadMessage() }
+    }
+
+    private static func read(_ b: UnsafeRawBufferPointer, _ at: inout Int, depth: Int) throws -> Value {
+        guard depth < 8, at < b.count else { throw BadMessage() }
+        let first = b[at]
+        at += 1
+        var n = UInt64(first & 31)
+        if n >= 24 {
+            guard n <= 27 else { throw BadMessage() }
+            let width = 1 << Int(n - 24)
+            guard b.count - at >= width else { throw BadMessage() }
+            n = b[at..<at + width].reduce(0) { $0 << 8 | UInt64($1) }
+            at += width
+            guard n >= [1: 24, 2: 0x100, 4: 0x1_0000, 8: 0x1_0000_0000][width]! else { throw BadMessage() }
+        }
+        if first >> 5 == 0 { return .number(n) }
+        // Every element takes at least a byte, so this also bounds the size of a list.
+        guard n <= UInt64(b.count - at) else { throw BadMessage() }
+        let count = Int(n)
+        switch first >> 5 {
+        case 2, 3:
+            let part = UnsafeRawBufferPointer(rebasing: b[at..<at + count])
+            at += count
+            if first >> 5 == 2 { return .bytes(Data(part)) }
+            guard let s = String(validating: part, as: UTF8.self) else { throw BadMessage() }
+            return .text(s)
+        case 4:
+            return .list(try (0..<count).map { _ in try read(b, &at, depth: depth + 1) })
+        default: throw BadMessage()
+        }
+    }
+}
+
+/// Takes the parts of a reply in order.
+struct Parts {
+    private var rest: ArraySlice<Value>
+
+    init(_ v: Value, _ count: Int? = nil) throws {
+        guard case .list(let l) = v, count == nil || l.count == count else { throw BadMessage() }
+        rest = l[...]
+    }
+    var isEmpty: Bool { rest.isEmpty }
+
+    mutating func next() throws -> Value {
+        guard let v = rest.popFirst() else { throw BadMessage() }
+        return v
+    }
+    mutating func number() throws -> UInt64 {
+        guard case .number(let n) = try next() else { throw BadMessage() }
+        return n
+    }
+    mutating func count() throws -> Int {
+        guard let n = Int(exactly: try number()) else { throw BadMessage() }
+        return n
+    }
+    mutating func flag() throws -> Bool {
+        switch try number() {
+        case 0: false
+        case 1: true
+        default: throw BadMessage()
+        }
+    }
+    mutating func bytes() throws -> Data {
+        guard case .bytes(let b) = try next() else { throw BadMessage() }
+        return b
+    }
+    mutating func text() throws -> String {
+        guard case .text(let s) = try next() else { throw BadMessage() }
+        return s
+    }
+    mutating func each<T>(_ read: (inout Parts) throws -> T) throws -> [T] {
+        guard case .list(let l) = try next() else { throw BadMessage() }
+        return try l.map {
+            var p = try Parts($0)
+            let t = try read(&p)
+            guard p.isEmpty else { throw BadMessage() }
+            return t
+        }
+    }
+}

@@ -1,0 +1,272 @@
+import XCTest
+@testable import GluonCore
+
+private let password = "dummy-master-password-for-tests"
+private let other = "another-dummy-password-entirely"
+
+@MainActor private final class FakeClipboard: Clipboard {
+    var text: String?
+    func put(_ text: String, secret: Bool) { self.text = text }
+    func clearOurs() { text = nil }
+}
+
+@MainActor private final class FakeSurroundings: Surroundings {
+    var leave: @MainActor () -> Void = {}
+    var screenLocked = false
+    var idle = Duration.zero
+    var now = ContinuousClock.now
+    func onLeaving(_ act: @escaping @MainActor () -> Void) { leave = act }
+}
+
+/// Runs something right after one kind of call finished, before its result arrives.
+private struct Interrupting: VaultTransport {
+    let op: Op
+    let act: @Sendable () -> Void
+    func send(_ handle: UInt64, _ op: UInt32, _ request: consuming [UInt8]) throws -> VaultReply {
+        let reply = try LocalTransport().send(handle, op, request)
+        if op == self.op.rawValue { act() }
+        return reply
+    }
+}
+
+/// Everything here uses the real vault on a temporary folder.
+@MainActor final class AppModelTests: XCTestCase {
+    private var root: URL!
+    private let clipboard = FakeClipboard()
+
+    override func setUp() async throws {
+        root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    }
+    override func tearDown() async throws { try? FileManager.default.removeItem(at: root) }
+
+    private func model(_ transport: any VaultTransport = LocalTransport(), now: @escaping @MainActor () -> Date = { Date() }) -> AppModel {
+        AppModel(folder: root.appending(path: "v", directoryHint: .notDirectory), clipboard: clipboard, transport: transport, now: now)
+    }
+    private func opened() async throws -> AppModel {
+        let m = model()
+        await m.start()
+        XCTAssertEqual(m.phase, .new)
+        try await m.create(password: password)
+        XCTAssertEqual(m.phase, .open)
+        return m
+    }
+    private func login(_ title: String, secret: String = "dummy-secret") -> Patch {
+        var d = Draft()
+        (d.title, d.username, d.secret) = (title, "me", secret)
+        return d.patch
+    }
+    private func assertThrows(_ expected: Failure, line: UInt = #line, _ work: () async throws -> Void) async {
+        do {
+            try await work()
+            XCTFail("expected \(expected)", line: line)
+        } catch { XCTAssertEqual(error as? Failure, expected, line: line) }
+    }
+
+    func testAnItemIsAddedFoundEditedCopiedAndDeleted() async throws {
+        let m = try await opened()
+        var d = Draft()
+        (d.title, d.username, d.secret, d.oneTimeCode, d.notes) = ("Example", "me", "s3cret", "JBSWY3DPEHPK3PXP", "a note")
+        d.addresses = [.init(Site(url: " https://example.test ")), .init()]
+        d.fields = [.init(name: "PIN", hidden: true), .init()]
+        d.fields[0].value = "1234"
+        let request = UUID()
+        try await m.add(.login, d.patch, request: request)
+        try await m.add(.login, d.patch, request: request)
+        try await m.add(.note, login("Other"), request: UUID())
+        XCTAssertEqual(m.items.map(\.title), ["Example", "Other"])
+
+        m.search = "exam me"
+        XCTAssertEqual(m.shown.map(\.title), ["Example"])
+        m.selection = m.shown[0].id
+        let item = try XCTUnwrap(m.selected)
+        XCTAssertEqual(item.sites, [Site(url: "https://example.test")])
+        XCTAssertTrue(m.revealed.isEmpty)
+        try await m.reveal(.field(0))
+        XCTAssertEqual(m.revealed, [.field(0): "1234"])
+        try await m.copy(.secret)
+        XCTAssertEqual(clipboard.text, "s3cret")
+
+        var edit = Draft(item, notes: try await m.notes(of: item))
+        XCTAssertEqual(edit.patch, Patch(), "opening the editor changes nothing")
+        edit.removesCode = true
+        XCTAssertEqual(edit.patch.oneTimeCode, "")
+        XCTAssertNil(edit.patch.secret)
+        edit.removesCode = false
+        edit.title = "Renamed"
+        edit.fields.insert(.init(name: "new"), at: 0)
+        edit.fields[0].value = "v"
+        try await m.edit(item, edit.patch)
+        XCTAssertTrue(m.revealed.isEmpty)
+        try await m.reveal(.secret)
+        try await m.reveal(.field(1))
+        XCTAssertEqual(m.revealed, [.secret: "s3cret", .field(1): "1234"])
+        await assertThrows(.revisionConflict) { try await m.edit(item, edit.patch) }
+
+        try await m.delete(try XCTUnwrap(m.selected))
+        XCTAssertEqual(m.items.map(\.title), ["Other"])
+        XCTAssertNil(m.selection)
+    }
+
+    func testOneTimeCodesMatchThePublishedExample() async throws {
+        let m = model(now: { Date(timeIntervalSince1970: 59) })
+        await m.start()
+        try await m.create(password: password)
+        var d = Draft()
+        (d.title, d.oneTimeCode) = ("t", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ") // RFC 6238
+        try await m.add(.login, d.patch, request: UUID())
+        try await m.copyCode()
+        XCTAssertEqual(clipboard.text, "287082")
+        XCTAssertEqual(m.code?.until, Date(timeIntervalSince1970: 60))
+    }
+
+    func testLockingForgetsEverything() async throws {
+        let m = try await opened()
+        try await m.add(.login, login("Example"), request: UUID())
+        try await m.reveal(.secret)
+        try await m.copy(.secret)
+        m.lock()
+        XCTAssertEqual(m.phase, .locked)
+        XCTAssertTrue(m.items.isEmpty && m.revealed.isEmpty && m.selection == nil && clipboard.text == nil)
+        await assertThrows(.sessionExpired) { try await m.add(.login, login("late"), request: UUID()) }
+        await assertThrows(.unlockFailed) { try await m.unlock(.password("wrong")) }
+        XCTAssertEqual(m.phase, .locked)
+        try await m.unlock(.password(password))
+        XCTAssertEqual(m.items.map(\.title), ["Example"])
+    }
+
+    /// The vault said yes, and the lock came before the window heard of it.
+    func testALockDuringAnUnlockWins() async throws {
+        final class Box: @unchecked Sendable { weak var model: AppModel? }
+        let box = Box()
+        let m = model(Interrupting(op: .unlock) { DispatchQueue.main.sync { MainActor.assumeIsolated { box.model?.lock() } } })
+        await m.start()
+        try await m.create(password: password)
+        m.lock()
+        box.model = m
+        await assertThrows(.sessionExpired) { try await m.unlock(.password(password)) }
+        XCTAssertEqual(m.phase, .locked)
+        XCTAssertTrue(m.items.isEmpty)
+    }
+
+    func testEveryReasonToLockLocks() async throws {
+        let m = try await opened()
+        let around = FakeSurroundings()
+        let auto = AutoLock(m, around)
+        auto.check()
+        XCTAssertEqual(m.phase, .open)
+        let reasons: [@MainActor () -> Void] = [
+            { around.leave() },
+            { around.screenLocked = true },
+            { around.idle = AutoLock.idleLimit },
+            { around.now = .now + AutoLock.openLimit },
+        ]
+        for reason in reasons {
+            (around.screenLocked, around.idle, around.now) = (false, .zero, .now)
+            if m.phase == .locked { try await m.unlock(.password(password)) }
+            reason()
+            auto.check()
+            XCTAssertEqual(m.phase, .locked)
+        }
+    }
+
+    func testRecoveryBackupRestoreAndRotation() async throws {
+        let m = try await opened()
+        try await m.add(.login, login("Example"), request: UUID())
+        let code = try await m.prepareRecovery(.password(password))
+        await assertThrows(.codeMistyped) { try await m.confirmRecovery(typed: code + "A") }
+        try await m.confirmRecovery(typed: code)
+        let file = root.appending(path: "backup")
+        let report = try await m.backup(to: file, .password(password))
+        XCTAssertEqual(report, Report(items: 1, freshness: .matchesKnown))
+
+        let new = try await m.prepareRotation(.recoveryCode(code))
+        await assertThrows(.weakPassword) { try await m.rotate(typed: new, newPassword: "password1234") }
+        XCTAssertEqual(m.phase, .open, "a refused password can be corrected")
+        try await m.rotate(typed: new, newPassword: other)
+        XCTAssertEqual(m.phase, .locked)
+        XCTAssertNotNil(m.notice)
+        await assertThrows(.unlockFailed) { try await m.unlock(.password(password)) }
+        try await m.unlock(.recoveryCode(new))
+        XCTAssertEqual(m.items.map(\.title), ["Example"])
+
+        try FileManager.default.removeItem(at: root.appending(path: "v"))
+        let fresh = model()
+        await fresh.start()
+        await assertThrows(.weakPassword) { try await fresh.restore(file, .recoveryCode(code), newPassword: "short") }
+        try await fresh.restore(file, .recoveryCode(code), newPassword: other)
+        XCTAssertEqual(fresh.items.map(\.title), ["Example"])
+        XCTAssertEqual(fresh.origin, .unknown)
+    }
+
+    /// Replacing keys goes on in the vault, so the owner must hear that the password has changed.
+    func testALockDuringARotationStillTellsTheResult() async throws {
+        final class Box: @unchecked Sendable { weak var model: AppModel? }
+        let box = Box()
+        let m = model(Interrupting(op: .rotate) { DispatchQueue.main.sync { MainActor.assumeIsolated { box.model?.lock() } } })
+        box.model = m
+        await m.start()
+        try await m.create(password: password)
+        let code = try await m.prepareRotation(.password(password))
+        try await m.rotate(typed: code, newPassword: other)
+        XCTAssertTrue(try XCTUnwrap(m.notice).contains("鍵を入れ替えました"))
+        m.notice = nil
+        try await m.unlock(.password(other))
+
+        let again = try await m.prepareRotation(.password(other))
+        await assertThrows(.passwordReused) { try await m.rotate(typed: again, newPassword: other) }
+        XCTAssertTrue(try XCTUnwrap(m.notice).contains("今までのパスワードで開いて"))
+        try await m.unlock(.password(other))
+    }
+
+    /// Saved is saved, also when the independent note could not be written.
+    func testAFailedNoteIsShownButNotCalledAFailure() async throws {
+        let m = try await opened()
+        let folder = root.appending(path: "v").path(percentEncoded: false)
+        let note = folder + "/checkpoint.new"
+        try FileManager.default.createDirectory(atPath: note, withIntermediateDirectories: false)
+        try await m.add(.login, login("Example"), request: UUID())
+        XCTAssertEqual(m.status, .unconfirmed)
+        XCTAssertEqual(m.items.map(\.title), ["Example"])
+        await assertThrows(.anchorPending) { try await m.add(.login, login("Second"), request: UUID()) }
+        try FileManager.default.removeItem(atPath: note)
+        m.lock()
+        try await m.unlock(.password(password))
+        XCTAssertEqual(m.status, .normal)
+    }
+
+    func testAMissingNoteIsNotAFirstStart() async throws {
+        let first = try await opened()
+        first.lock()
+        try FileManager.default.removeItem(at: root.appending(path: "v/checkpoint"))
+        let m = model()
+        await m.start()
+        XCTAssertEqual(m.phase, .needsRescue)
+        await assertThrows(.alreadyExists) { try await m.create(password: password) }
+    }
+
+    func testSuggestedPasswordsAreAccepted() async throws {
+        let m = model()
+        await m.start()
+        let words = try await m.suggestPassword()
+        let (good, bad) = (try await m.isStrong(words), try await m.isStrong("password1234"))
+        XCTAssertTrue(good && !bad)
+        XCTAssertNotEqual(randomPassword(), randomPassword())
+    }
+}
+
+@MainActor final class ClipboardTests: XCTestCase {
+    func testOnlyOurOwnTextIsCleared() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let c = SystemClipboard(board, keep: .milliseconds(50))
+        c.put("dummy", secret: true)
+        XCTAssertEqual(board.string(forType: .string), "dummy")
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertNil(board.string(forType: .string))
+        c.put("dummy", secret: true)
+        board.clearContents()
+        board.setString("theirs", forType: .string)
+        c.clearOurs()
+        XCTAssertEqual(board.string(forType: .string), "theirs")
+    }
+}
