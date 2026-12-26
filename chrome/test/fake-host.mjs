@@ -1,0 +1,20 @@
+// Stands in for the real host with dummy values. Usage: fake-host.mjs <folder> <caller>
+// The folder holds state.json (the answers), calls.log (what was asked) and, to delay a fill, a file named hold.
+import { appendFileSync, existsSync, readFileSync, readSync, writeSync } from 'node:fs';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+const [folder, caller] = process.argv.slice(2);
+const read = (length) => {
+  const buffer = Buffer.alloc(length);
+  for (let at = 0; at < length;) at += readSync(0, buffer, at, length - at) || process.exit(1);
+  return buffer;
+};
+const request = JSON.parse(read(read(4).readUInt32LE()));
+appendFileSync(join(folder, 'calls.log'), `${JSON.stringify({ caller, ...request })}\n`);
+const { state, fill } = JSON.parse(readFileSync(join(folder, 'state.json')));
+while (request.op === 'fill' && existsSync(join(folder, 'hold'))) await sleep(20);
+const body = Buffer.from(JSON.stringify(request.op === 'available' ? { state } : fill[request.kind]));
+const head = Buffer.alloc(4);
+head.writeUInt32LE(body.length);
+writeSync(1, Buffer.concat([head, body]));
