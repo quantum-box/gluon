@@ -15,6 +15,31 @@ enum PromptText {
     static func delete(_ i: Item) -> String { "\(from)、\(name(i))を削除" }
     static func commitImport(_ n: Int) -> String { "\(from)、1Passwordの\(n)件を取り込み" }
 
+    /// The page first: whatever else the text says, the owner must see where this goes. A saved address
+    /// that is not the page's own is shown beside it.
+    static func fill(_ c: Candidate, _ f: Filling, _ page: Page, from program: Program) -> String {
+        let saved = c.saved == page.origin ? "" : "\(shown(c.saved))用に保存した"
+        let what = f.wanted == .password && c.username.isEmpty ? "パスワード" : wanted(f)
+        return "\(browser(program))から、\(place(page))のページに、\(saved)\(named(c.title, c.username))の\(what)を入力"
+    }
+    /// The names are still locked away, so only one item, saved for just this page, may follow without
+    /// another question. At a page that is not fully known, none may.
+    static func unlock(for f: Filling, _ page: Page, from program: Program) -> String {
+        "\(browser(program))から、\(place(page))のページに\(wanted(f))を入力するため、保管庫のロックを解除" + (page.addressKnown ? "（合う項目が1つなら、そのまま入力）" : "")
+    }
+    static func choose(_ f: Filling, _ page: Page, from program: Program) -> String {
+        "\(browser(program))から、\(place(page))のページに入力する\(wanted(f))を選んでください"
+    }
+    static func choice(_ c: Candidate, _ page: Page) -> String {
+        named(c.title, c.username) + (c.saved == page.origin ? "" : "、\(shown(c.saved))用")
+    }
+    private static func wanted(_ f: Filling) -> String { f.wanted == .password ? "ユーザー名とパスワード" : "ワンタイムコード" }
+    private static func place(_ p: Page) -> String { shown(p.origin) + (p.addressKnown ? "" : "（httpsかどうかと、ポート番号は不明）") }
+    private static func browser(_ p: Program) -> String {
+        // macOS does not tell the extension which app called it.
+        p == .chromeHost ? "Chrome" : "Safariなどの自動入力"
+    }
+
     static func edit(_ i: Item, _ patch: Message) throws -> String {
         var what = [String]()
         func given(_ at: Int) throws -> Bool { try patch.list(at).count > 0 }
@@ -67,8 +92,10 @@ enum PromptText {
     private static func name(_ i: Item) -> String {
         if i.damaged { return "読めない項目" }
         let places = i.sites.compactMap(host)
-        return (places.isEmpty ? "" : short(places, 1) + "の") + "「\(clean(i.title))」"
-            + (i.username.isEmpty ? "" : "（ユーザー名「\(clean(i.username))」）")
+        return (places.isEmpty ? "" : short(places, 1) + "の") + named(i.title, i.username)
+    }
+    private static func named(_ title: String, _ username: String) -> String {
+        "「\(clean(title))」" + (username.isEmpty ? "" : "（ユーザー名「\(clean(username))」）")
     }
 
     private static func short(_ all: [String], _ shown: Int) -> String {
@@ -80,9 +107,12 @@ enum PromptText {
     static func host(_ s: Site) -> String? {
         guard let reply = try? RustVault().call(0, .siteOrigin, .of(.text(s.url))),
               case .text(let origin)? = try? Message(reply).list(0).value(0) else { return nil }
+        return shown(origin) + (s.wholeSite ? "（サイト全体）" : "")
+    }
+    private static func shown(_ origin: String) -> String {
         let h = origin.hasPrefix("https://") ? String(origin.dropFirst(8)) : origin
         // The end says whose site it is.
-        return (h.count > 60 ? "…" + h.suffix(59) : h) + (s.wholeSite ? "（サイト全体）" : "")
+        return h.count > 60 ? "…" + h.suffix(59) : h
     }
 
     static func clean(_ title: String) -> String {

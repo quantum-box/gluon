@@ -7,7 +7,10 @@ import Security
 
     package var fingers: Data? {
         let c = LAContext()
-        guard c.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) else { return nil }
+        var why: NSError?
+        guard c.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &why) else {
+            return why?.domain == LAError.errorDomain && why?.code == LAError.biometryNotEnrolled.rawValue ? Data() : nil
+        }
         return c.domainState.biometry.stateHash
     }
 
@@ -26,10 +29,15 @@ private func access() throws -> SecAccessControl {
     return a
 }
 
-@MainActor private final class MacPrompt: Prompt {
+@MainActor final class MacPrompt: Prompt {
     private let context = LAContext()
+    private var picker: Picker?
+    private var over = false
+    private let showing: Bool
 
-    init() {
+    /// Tests ask without a window on the owner's screen. Nobody can answer then.
+    init(showing: Bool = true) {
+        self.showing = showing
         context.touchIDAuthenticationAllowableReuseDuration = 0
     }
 
@@ -46,7 +54,18 @@ private func access() throws -> SecAccessControl {
             .sharedSecretFromKeyAgreement(with: partner)
     }
 
-    func cancel() { context.invalidate() }
+    func choose(_ text: String, from names: [String]) async throws -> Int {
+        guard !over else { throw PromptEnd.withdrawn }
+        let p = Picker(text, names)
+        picker = p
+        return try await p.ask(show: showing)
+    }
+
+    func cancel() {
+        over = true
+        context.invalidate()
+        picker?.end(.failure(PromptEnd.withdrawn))
+    }
 
     private func answer(_ ask: (@escaping @Sendable (Bool, (any Error)?) -> Void) -> Void) async throws {
         try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, any Error>) in

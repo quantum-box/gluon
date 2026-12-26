@@ -37,7 +37,7 @@ struct Direct: VaultTransport {
         guard let op = Op(rawValue: op) else { throw Failure.notAllowed }
         return VaultReply(value: try call(op, try Message(request)).withUnsafeBytes { try Value(reading: $0) })
     }
-    func onEnd(_ act: @escaping @Sendable (UInt64?) -> Void) {}
+    func onNews(_ act: @escaping @Sendable (AgentNews) -> Void) {}
 
     func item(_ session: UInt64, _ id: Data) throws -> Item {
         guard let i = try VaultClient(self).items(.init(number: session)).first(where: { $0.id == id }) else { throw Failure.notFound }

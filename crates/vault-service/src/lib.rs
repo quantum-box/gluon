@@ -20,7 +20,7 @@ use vault_protocol::{
 };
 use vault_store::{Store, create_folder, hold};
 use vault_types::*;
-use vault_use::site::{is_valid, parse_origin};
+use vault_use::site::{Origin, fitting, from_safari_domain, is_valid, parse_origin};
 use wire::*;
 use zeroize::Zeroizing;
 
@@ -168,14 +168,25 @@ pub enum Op {
     ForgetDevice = 30,
     /// `[address]` → `[origin?]`: what the address means when it is compared with a page. Needs no handle.
     SiteOrigin = 31,
+    /// `[named, page]` → `[origin?, scheme known]`: the page as the owner is shown it. Named 1 is an address,
+    /// 2 a host alone, which Safari may give and which does not say whether the page is `https`. Needs no
+    /// handle.
+    PageOrigin = 32,
+    /// `[session, wanted, named, page]` → `[[item, revision, title, username, saved origin]...]`: the logins
+    /// that may be used there. Wanted 1 is user name and password, 2 the one-time code.
+    Match = 33,
+    /// `[session, wanted, named, page, item, base, unix time]` → `[username, password]` or `[code, seconds
+    /// left]`. Compares the item with the page itself, whatever was listed before.
+    Fill = 34,
 }
 
 impl Op {
-    pub const ALL: [Op; 31] = [
+    pub const ALL: [Op; 34] = [
         Op::Open, Op::Close, Op::Create, Op::Unlock, Op::Lock, Op::State, Op::List, Op::Reveal, Op::OneTimeCode, Op::Add, Op::Edit,
         Op::Delete, Op::PrepareRecovery, Op::ConfirmRecovery, Op::PrepareRotation, Op::Rotate, Op::CancelRotation, Op::Backup,
         Op::VerifyBackup, Op::Restore, Op::PreviewImport, Op::CommitImport, Op::CheckPassword, Op::SuggestPassword,
         Op::ListRescuable, Op::Examine, Op::Rescue, Op::UnlockEnrolling, Op::UnlockDevice, Op::ForgetDevice, Op::SiteOrigin,
+        Op::PageOrigin, Op::Match, Op::Fill,
     ];
 
     fn from_number(n: u32) -> Option<Self> {
@@ -263,6 +274,18 @@ impl Service {
                     if let Some(o) = &origin {
                         w.text(o);
                     }
+                });
+            }
+            Op::PageOrigin => {
+                r.tuple(2)?;
+                let (origin, known) = r.page()?;
+                r.end()?;
+                return reply(2, 512, |w| {
+                    w.array(origin.iter().len());
+                    if let Some(o) = &origin {
+                        w.text(&o.to_string());
+                    }
+                    w.u64(known.into());
                 });
             }
             Op::Close => {
@@ -658,6 +681,34 @@ impl Slot {
                 let (_, p) = vault.read(session, item)?;
                 let (code, left) = p.totp.as_ref().and_then(|t| totp_code(t, now)).ok_or(Code::NotFound)?;
                 reply(2, 32, |w| _ = w.text(&code).u64(left))
+            }
+            Op::Match => {
+                expects(4)?;
+                let (wanted, (page, _)) = (r.wanted()?, r.page()?);
+                r.end()?;
+                usable(vault, session, wanted, &page.ok_or(Code::BadSite)?)
+            }
+            Op::Fill => {
+                expects(7)?;
+                let (wanted, (page, _)) = (r.wanted()?, r.page()?);
+                let (item, base, now) = (ItemId(r.id()?), RevisionId(r.id()?), r.u64()?);
+                r.end()?;
+                let page = page.ok_or(Code::BadSite)?;
+                let (current, p) = vault.read(session, item)?;
+                if current != base {
+                    return Err(Code::RevisionConflict);
+                }
+                // Here and not only in the list, so that no caller can bring an item to another page.
+                if !wanted.is_in(&p) || fitting(&p.urls, &page, true).is_none() {
+                    return Err(Code::NotFound);
+                }
+                match wanted {
+                    Wanted::Password => reply(2, p.username.len() + p.secret.len(), |w| _ = w.text(&p.username).text(&p.secret)),
+                    Wanted::Code => {
+                        let (code, left) = p.totp.as_ref().and_then(|t| totp_code(t, now)).ok_or(Code::NotFound)?;
+                        reply(2, 32, |w| _ = w.text(&code).u64(left))
+                    }
+                }
             }
             Op::Add => {
                 expects(4)?;

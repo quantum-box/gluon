@@ -17,15 +17,20 @@ struct Enrolment {
 
     /// The key made here for one agreement is dropped, so only the enclave can open the box again.
     @MainActor init(_ secret: Data, _ touch: any Touch, now: ContinuousClock.Instant) throws {
-        guard let fingers = touch.fingers else { throw PromptEnd.failed }
+        guard let fingers = touch.fingers, !fingers.isEmpty else { throw PromptEnd.failed }
         let (key, lock) = try touch.makeKey()
         let once = P256.KeyAgreement.PrivateKey()
         box = try AES.GCM.seal(secret, using: Self.wrapping(try once.sharedSecretFromKeyAgreement(with: lock)))
         (self.key, partner, self.fingers, since) = (key, once.publicKey, fingers, now)
     }
 
-    @MainActor func isGood(_ touch: any Touch, now: ContinuousClock.Instant) -> Bool {
-        failures < Self.failuresAllowed && now - since < Self.life && touch.fingers == fingers
+    enum State { case good, notNow, over }
+
+    @MainActor func state(_ touch: any Touch, now: ContinuousClock.Instant) -> State {
+        guard failures < Self.failuresAllowed, now - since < Self.life else { return .over }
+        // A sensor that is away for a moment says nothing about the fingers.
+        guard let seen = touch.fingers else { return .notNow }
+        return seen == fingers ? .good : .over
     }
 
     mutating func countFailure() { failures += 1 }

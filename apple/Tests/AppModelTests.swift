@@ -13,7 +13,7 @@ private struct Interrupting: VaultTransport {
         if op == self.op.rawValue { act() }
         return reply
     }
-    func onEnd(_ act: @escaping @Sendable (UInt64?) -> Void) { inner.onEnd(act) }
+    func onNews(_ act: @escaping @Sendable (AgentNews) -> Void) { inner.onNews(act) }
 }
 
 /// Everything here uses the real vault on a temporary folder, through a real XPC connection.
@@ -120,7 +120,7 @@ private struct Interrupting: VaultTransport {
             if op == self.op { DispatchQueue.main.sync { MainActor.assumeIsolated { model?.lock() } } }
             return reply
         }
-        func onEnd(_ act: @escaping @Sendable (UInt64?) -> Void) { inner.onEnd(act) }
+        func onNews(_ act: @escaping @Sendable (AgentNews) -> Void) { inner.onNews(act) }
         /// Asks for the list again, exactly as the window last did.
         func stillOpen() async -> Bool {
             guard let asked else { return false }

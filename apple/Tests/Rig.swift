@@ -33,6 +33,9 @@ final class FakeClock: Sendable {
     var answersLate = false
     var fingers: Data? = Data([1])
     private(set) var texts: [String] = []
+    /// What was offered to choose from, and which one the owner takes.
+    private(set) var offered: [[String]] = []
+    var choice = 0
     private(set) var cancelled = 0
     private var keys: [Data: (P256.KeyAgreement.PrivateKey, Data?)] = [:]
 
@@ -65,6 +68,11 @@ final class FakeClock: Sendable {
             guard let (key, fingers) = touch.keys[key], fingers == touch.fingers else { throw CryptoKitError.authenticationFailure }
             return try key.sharedSecretFromKeyAgreement(with: partner)
         }
+        func choose(_ text: String, from names: [String]) async throws -> Int {
+            touch.offered.append(names)
+            try await confirm(text)
+            return touch.choice
+        }
         func cancel() {
             if !over { touch.cancelled += 1 }
             over = true
@@ -78,6 +86,7 @@ final class FakeClock: Sendable {
 final class Watched: VaultEngine {
     /// The vault that was last used.
     let handle = Mutex<UInt64>(0)
+    private let used = Mutex<Set<UInt64>>([])
     /// In the order they were asked for, and in the order the vault finished them.
     let ops = Mutex<[Op]>([]), done = Mutex<[Op]>([])
     let failing = Mutex<[Op: Failure]>([:])
@@ -91,17 +100,19 @@ final class Watched: VaultEngine {
     func call(_ handle: UInt64, _ op: Op, _ request: Message) throws -> Data {
         ops.withLock { $0.append(op) }
         self.handle.withLock { $0 = handle }
+        _ = used.withLock { $0.insert(handle) }
         before.withLock { $0 }?(op)
         if let f = failing.withLock({ $0[op] }) { throw f }
         let reply = try RustVault().call(handle, op, request)
         done.withLock { $0.append(op) }
+        if op == .open { _ = try used.withLock { $0.insert(try Message(reply).number(0)) } }
         after.withLock { $0 }?(op)
         if let f = lying.withLock({ $0[op] }) { throw f }
         return reply
     }
     /// As when the agent's process ends.
     func end() {
-        for handle in 1...100 { _ = try? RustVault().call(UInt64(handle), .close, .of()) }
+        for handle in used.withLock({ $0 }) { _ = try? RustVault().call(handle, .close, .of()) }
     }
     func count(_ op: Op) -> Int { ops.withLock { $0.filter { $0 == op }.count } }
 }
@@ -126,7 +137,10 @@ final class Hold: Sendable {
 /// A client without a connection, so that a test decides exactly when it comes and goes.
 final class Caller: Listening {
     let id = UUID()
+    let program: Program
+    init(_ program: Program = .app) { self.program = program }
     @MainActor func ended(_ session: UInt64) {}
+    @MainActor func opened() {}
 }
 
 /// The agent as it is shipped, behind a real XPC connection. Only what surrounds it is ours.
@@ -138,23 +152,29 @@ final class Caller: Listening {
     let clipboard = FakeClipboard()
     let clock = FakeClock()
     let agent: Agent
-    private let door: Remembering
-    private let listener: NSXPCListener
+    private let doors: [Program: Remembering]
+    private let listeners: [Program: NSXPCListener]
 
     /// The empty group selects notes in files, which only the library linked into the tests can do.
     init(_ folder: URL, promptLimit: Duration = .seconds(30), team: String? = nil, time: @escaping @Sendable () -> Date = { Date() }) {
         agent = Agent(
             folder: folder, group: "", build: Self.build, engine: engine, touch: touch, around: around, clipboard: clipboard,
             promptLimit: promptLimit, clock: { [clock] in clock.now }, time: time)
-        door = Remembering(Door(agent))
-        listener = team.flatMap { Door.listener(team: $0) { _ in .anonymous() } } ?? .anonymous()
-        listener.delegate = door
-        listener.activate()
+        var (doors, listeners) = ([Program: Remembering](), [Program: NSXPCListener]())
+        for p in [Program.app, .autofill, .chromeHost] {
+            let door = Door(agent, for: p)
+            let l = team.flatMap { door.listener(team: $0) { _ in .anonymous() } } ?? .anonymous()
+            doors[p] = Remembering(door)
+            l.delegate = doors[p]
+            l.activate()
+            listeners[p] = l
+        }
+        (self.doors, self.listeners) = (doors, listeners)
     }
 
-    func connection() -> NSXPCConnection { NSXPCConnection(listenerEndpoint: listener.endpoint) }
+    func connection(as program: Program = .app) -> NSXPCConnection { NSXPCConnection(listenerEndpoint: listeners[program]!.endpoint) }
     /// As when the agent crashes.
-    func dropConnections() { for c in door.all { c.invalidate() } }
+    func dropConnections() { for c in doors.values.flatMap(\.all) { c.invalidate() } }
 
     private final class Remembering: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
         private let door: Door
@@ -169,11 +189,11 @@ final class Caller: Listening {
     }
 
     /// With a team, over the connection that the app makes. Only the way to the listener is ours.
-    func transport(build: String = Rig.build, patience: Double = 30, team: String? = nil) -> XPCTransport {
-        let endpoint = listener.endpoint
+    func transport(as program: Program = .app, build: String = Rig.build, patience: Double = 30, team: String? = nil) -> XPCTransport {
+        let endpoint = listeners[program]!.endpoint
         return XPCTransport(build: build, patience: patience) {
             guard let team else { return NSXPCConnection(listenerEndpoint: endpoint) }
-            return try XPCTransport.connection(team: team) { _ in NSXPCConnection(listenerEndpoint: endpoint) }
+            return try XPCTransport.connection(as: program, team: team) { _ in NSXPCConnection(listenerEndpoint: endpoint) }
         }
     }
 }

@@ -48,6 +48,7 @@ import XCTest
         let forbidden: [(UInt32, [Value])] = [
             (Op.open.rawValue, [.text(root.path), .text("")]), (Op.close.rawValue, []), (Op.unlockEnrolling.rawValue, [.text(password)]),
             (Op.unlockDevice.rawValue, [secret]), (Op.forgetDevice.rawValue, []), (0, []), (31, []), (1000, []), (1005, []), (.max, []),
+            (32, [.number(1), .text("https://a.test")]), (33, []), (34, []), (2001, []), (2002, []),
         ]
         for (op, values) in forbidden { await assertThrows(.notAllowed, "\(op)") { _ = try await ask(o.raw, op, values) } }
         XCTAssertEqual(rig.engine.ops.withLock { $0 }, [])
@@ -241,11 +242,11 @@ import XCTest
         rig.touch.owner = .silent
         let (values, id): ([Value], UInt32) = ([o.session, .bytes(o.item.id), .number(1), .number(0)], AgentOp.copy.rawValue)
         let leaving = rig.connection()
-        leaving.remoteObjectInterface = NSXPCInterface(with: AdminLink.self)
+        leaving.remoteObjectInterface = NSXPCInterface(with: AgentLink.self)
         leaving.activate()
         var bytes = [UInt8]()
         Value.list(values).write(to: &bytes)
-        (leaving.remoteObjectProxy as? any AdminLink)?.send(id, Data(bytes), nil) { _, _ in }
+        (leaving.remoteObjectProxy as? any AgentLink)?.send(id, Data(bytes), nil) { _, _ in }
         await eventually { self.rig.touch.texts.count == 1 }
         leaving.invalidate()
         await eventually { self.rig.touch.cancelled == 1 }
@@ -313,7 +314,7 @@ import XCTest
 
         let locks = rig.engine.count(.lock)
         let leaving = rig.connection()
-        leaving.remoteObjectInterface = NSXPCInterface(with: AdminLink.self)
+        leaving.remoteObjectInterface = NSXPCInterface(with: AgentLink.self)
         leaving.activate()
         let (left, gone) = (expectation(description: "left"), DispatchSemaphore(value: 0))
         rig.engine.after.withLock {
@@ -325,7 +326,7 @@ import XCTest
         }
         var bytes = [UInt8]()
         Value.list([.number(1), .text(password)]).write(to: &bytes)
-        (leaving.remoteObjectProxy as? any AdminLink)?.send(Op.unlock.rawValue, Data(bytes), nil) { _, _ in }
+        (leaving.remoteObjectProxy as? any AgentLink)?.send(Op.unlock.rawValue, Data(bytes), nil) { _, _ in }
         await fulfillment(of: [left], timeout: 30)
         leaving.invalidate()
         try await Task.sleep(for: .milliseconds(300))
@@ -354,7 +355,7 @@ import XCTest
                 await fulfillment(of: [hold.reached], timeout: 30)
                 rig.engine.ops.withLock { $0 = [] }
                 let asked = rig.touch.texts.count
-                let answer = Task { await agent.answer(op, request, nil, from: caller.id).0 }
+                let answer = Task { await agent.answer(op, request, nil, from: caller).0 }
                 for _ in 0..<10 { await Task.yield() } // until it waits for the lock
                 again()
                 hold.release()
@@ -403,7 +404,7 @@ import XCTest
         agent.joined(caller)
         let hold = Hold(rig, .list)
         let request = message(o.session, .bytes(o.item.id), .number(1), .number(0))
-        let answer = Task { await agent.answer(Op.reveal.rawValue, request, nil, from: caller.id).0 }
+        let answer = Task { await agent.answer(Op.reveal.rawValue, request, nil, from: caller).0 }
         await fulfillment(of: [hold.reached], timeout: 30)
         agent.left(caller.id)
         hold.release()
@@ -411,7 +412,7 @@ import XCTest
         XCTAssertEqual(code, Failure.sessionExpired.rawValue)
         o.model.lock()
         await o.model.refreshTouchID()
-        let touch = await agent.answer(AgentOp.unlockByTouch.rawValue, message(), nil, from: caller.id).0
+        let touch = await agent.answer(AgentOp.unlockByTouch.rawValue, message(), nil, from: caller).0
         XCTAssertEqual(touch, Failure.sessionExpired.rawValue)
         XCTAssertEqual(rig.touch.texts, [])
     }
@@ -477,11 +478,18 @@ import XCTest
     func testAnotherTeamGetsNothingInEitherDirection() async throws {
         let foreign = "ABCDE12345"
         let guarded = Rig(root.appending(path: "guarded"), team: foreign)
-        await assertThrows(.unreachable, "the agent refuses us") { try await background { [t = guarded.transport()] in try t.greet() } }
+        for p in [Program.app, .autofill, .chromeHost] {
+            await assertThrows(.unreachable, "the agent refuses us") { try await background { [t = guarded.transport(as: p)] in try t.greet() } }
+        }
         XCTAssertEqual(guarded.engine.ops.withLock { $0 }, [])
         let open = newRig()
         await assertThrows(.impostor, "we refuse the agent") {
             _ = try await background { [t = open.transport(team: foreign)] in try VaultClient(t).unlock(.password(password)) }
+        }
+        for p in [Program.autofill, .chromeHost] {
+            await assertThrows(.impostor, "we refuse the agent") {
+                _ = try await background { [t = open.transport(as: p, team: foreign)] in try FillClient(t).find(.password, .address("https://a.test")) }
+            }
         }
         XCTAssertEqual(open.engine.count(.unlockEnrolling), 0)
     }
@@ -493,15 +501,29 @@ import XCTest
     }
 
     func testRequirementsAreValidAndAMissingTeamMeansNoService() {
-        for p in [Program.app, .agent] {
+        for p in [Program.app, .agent, .autofill, .chromeHost] {
             var r: SecRequirement?
             let text = p.requirement(team: "ABCDE12345")
             XCTAssertEqual(SecRequirementCreateWithString(text as CFString, [], &r), errSecSuccess)
             XCTAssertTrue(text.contains("identifier \"\(p.rawValue)\"") && text.contains("get-task-allow"))
         }
-        XCTAssertNil(Door.listener(team: nil))
+        let agent = newRig().agent
+        var names = [String]()
+        for p in [Program.app, .autofill, .chromeHost] {
+            XCTAssertNil(Door(agent, for: p).listener(team: nil))
+            XCTAssertNotNil(Door(agent, for: p).listener(team: "ABCDE12345") {
+                names.append($0)
+                return .anonymous()
+            })
+            XCTAssertNotNil(try? XPCTransport.connection(as: p, team: "ABCDE12345") {
+                XCTAssertEqual($0, names.last, "both ends mean the same service")
+                return rig.connection(as: p)
+            })
+            XCTAssertThrowsError(try XPCTransport.connection(as: p, team: nil)) { XCTAssertEqual($0 as? Failure, .unsigned) }
+        }
+        XCTAssertEqual(names, ["admin", "fill", "browser"].map { "ABCDE12345.com.quantum-box.gluon-dev.\($0)" })
+        XCTAssertNil(Door(agent, for: .agent).listener(team: "ABCDE12345") { _ in .anonymous() })
         XCTAssertNil(Identity.team, "the tests are not signed by a team")
-        XCTAssertThrowsError(try XPCTransport.connection(team: nil)) { XCTAssertEqual($0 as? Failure, .unsigned) }
         XCTAssertThrowsError(try XPCTransport().greet()) { XCTAssertEqual($0 as? Failure, .unsigned) }
         XCTAssertFalse(Identity.holds(keychainGroup: "ABCDE12345.com.quantum-box.gluon-dev.agent"))
     }
@@ -579,7 +601,7 @@ import XCTest
         rig.touch.fingers = Data([1, 2])
         await assertEnded(m, "changed fingers")
         try await again()
-        rig.touch.fingers = nil
+        rig.touch.fingers = Data()
         await assertEnded(m, "no fingers left")
         rig.touch.fingers = Data([1])
 
@@ -607,6 +629,25 @@ import XCTest
         try await m.restore(backup, .password(password), newPassword: password, settingAside: true)
         XCTAssertNotEqual(try Data(contentsOf: old), before)
         XCTAssertGreaterThanOrEqual(rig.engine.count(.forgetDevice), 6)
+    }
+
+    /// As with the lid closed. A page can make the agent look at any moment, so looking must not cost
+    /// the owner anything.
+    func testASensorThatIsAwayForAMomentEndsNothing() async throws {
+        let m = try await locked()
+        let chrome = FillClient(rig.transport(as: .chromeHost)), page = FillClient.Page.address("https://example.test")
+        rig.touch.fingers = nil
+        let r = try await background { try chrome.find(.password, page) }
+        XCTAssertEqual(r.ready, .openGluon)
+        await m.refreshTouchID()
+        XCTAssertFalse(m.touchID)
+        await assertThrows(.passwordNeeded) { try await m.unlockByTouch() }
+        XCTAssertEqual(rig.touch.texts, [])
+        rig.touch.fingers = Data([1])
+        await m.refreshTouchID()
+        XCTAssertTrue(m.touchID)
+        try await m.unlockByTouch()
+        XCTAssertEqual(rig.engine.count(.forgetDevice), 0)
     }
 
     /// Changed while the prompt is open: the enclave's key refuses, whatever we believe.

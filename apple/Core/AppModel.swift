@@ -53,7 +53,7 @@ public final class AppModel {
 
     public init(_ transport: any VaultTransport, now: @escaping @MainActor () -> Date = { Date() }) {
         (client, self.now) = (VaultClient(transport), now)
-        transport.onEnd { [weak self] session in Task { @MainActor in self?.end(session) } }
+        transport.onNews { [weak self] news in Task { @MainActor in await self?.hear(news) } }
     }
 
     // MARK: Opening and locking
@@ -88,11 +88,14 @@ public final class AppModel {
         }
     }
 
-    /// For the locked screen. Does not disturb a vault that was refused.
+    /// For the locked screen. Does not disturb a vault that was refused. If another program has opened the
+    /// vault, the window shows that: it must not say locked, and the owner must be able to lock it here.
     public func refreshTouchID() async {
         await closing?.value
         let client = client
-        touchID = (try? await background { try client.look(again: false).touchID }) ?? false
+        let look = try? await background { try client.look(again: false) }
+        touchID = look?.touchID ?? false
+        if look?.open != nil, phase == .locked, !working { await start() }
     }
 
     public func create(password: String, startingOver: Bool = false) async throws {
@@ -177,14 +180,19 @@ public final class AppModel {
         }
     }
 
-    /// The agent has locked, or is gone.
-    private func end(_ session: UInt64?) {
-        guard let session else {
+    private func hear(_ news: AgentNews) async {
+        switch news {
+        case .lost:
             forget()
-            return phase = .unavailable("Gluonの本体との接続が切れました。保管庫はロックされています")
+            phase = .unavailable("Gluonの本体との接続が切れました。保管庫はロックされています")
+        case .ended(let session):
+            ended = session
+            if session == self.session?.number || examined && self.session == nil { forget() }
+        case .opened:
+            // What the window is doing may end with the vault open or locked, so look only after it.
+            while working || starting { try? await Task.sleep(for: .milliseconds(100)) }
+            if phase == .locked { await refreshTouchID() }
         }
-        ended = session
-        if session == self.session?.number || examined && self.session == nil { forget() }
     }
 
     // MARK: Items

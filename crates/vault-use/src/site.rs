@@ -56,7 +56,8 @@ pub fn parse_origin(url: &str, allow_loopback_http: bool) -> Option<Origin> {
     Some(Origin { scheme, host: normal_host(&url.host()?)?, port: url.port_or_known_default()? })
 }
 
-/// Safari may name a page by its host alone, which says nothing of the connection. Taken as `https`.
+/// Safari may name a page by its host alone, which says nothing of the connection. Taken as `https` at
+/// the usual port, though it could be neither. So whoever asks the owner must say that both are unknown.
 pub fn from_safari_domain(domain: &str) -> Option<Origin> {
     let host = normal_host(&Host::parse(domain).ok()?)?;
     Some(Origin { scheme: Scheme::Https, host, port: 443 })
@@ -69,6 +70,16 @@ pub fn matches(site: &Site, origin: &Origin, allow_loopback_http: bool) -> bool 
         (saved.scheme, saved.port) == (origin.scheme, origin.port)
             && (without_www(&saved.host) == without_www(&origin.host) || site.whole_site && same_domain())
     })
+}
+
+/// The saved address that lets an item be used at `page`, if one does. The page's own comes first:
+/// the owner has to be told about any other.
+pub fn fitting(sites: &[Site], page: &Origin, allow_loopback_http: bool) -> Option<Origin> {
+    let all = || {
+        let matching = sites.iter().filter(|s| matches(s, page, allow_loopback_http));
+        matching.filter_map(|s| parse_origin(&s.url, allow_loopback_http))
+    };
+    all().find(|o| o == page).or_else(|| all().next())
 }
 
 /// Whether the owner may save this. Imports keep what fails here as text that never matches.
@@ -304,6 +315,26 @@ mod tests {
         for unusable in ["", "Example.com", "example.com.", "127.0.0.1", "[::1]"] {
             assert!(!rp_id_matches(unusable, unusable), "{unusable}");
         }
+    }
+
+    #[test]
+    fn the_address_that_fits_is_the_pages_own_if_there_is_one() {
+        let sites = [
+            Site::exact("https://other.test"),
+            Site { url: "https://login.example.com".into(), whole_site: true },
+            Site::exact("router.local"),
+            Site::exact("https://www.example.com/start"),
+            Site::exact("https://example.com"),
+        ];
+        let at = |sites: &[Site], page: &str| fitting(sites, &parse_origin(page, true).unwrap(), true).map(|o| o.to_string());
+        assert_eq!(at(&sites, "https://example.com/x").as_deref(), Some("https://example.com"));
+        assert_eq!(at(&sites, "https://www.example.com").as_deref(), Some("https://www.example.com"));
+        assert_eq!(at(&sites, "https://a.example.com").as_deref(), Some("https://login.example.com"));
+        assert_eq!(at(&sites[3..], "https://a.example.com"), None);
+        for page in ["https://example.com.evil.test", "https://example.com:444", "https://xn--exmple-cua.com", "http://localhost"] {
+            assert_eq!(at(&sites, page), None, "{page}");
+        }
+        assert_eq!(at(&[], "https://example.com"), None);
     }
 
     /// https://github.com/publicsuffix/list/blob/main/tests/test_psl.txt (public domain).

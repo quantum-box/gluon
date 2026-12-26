@@ -10,6 +10,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import test, { after, afterEach, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { launch, until } from './browser.mjs';
+import { buildHost } from './build-host.mjs';
 
 const path = (relative) => fileURLToPath(new URL(relative, import.meta.url));
 const id = readFileSync(path('../extension-id.txt'), 'utf8').trim();
@@ -22,6 +23,9 @@ const PAGES = {
   '/bare': `${LOGIN}`,
   '/unmarked': '<form><input id=search type=search><input id=user type=email><input id=pass type=password></form>',
   '/otp': '<form><input id=otp autocomplete=one-time-code></form>',
+  '/digits': `<form>${[1, 2, 3, 4, 5, 6].map((n) => `<input id=d${n} autocomplete=one-time-code maxlength=1>`).join('')}</form>`,
+  '/number': '<form><input id=otp type=number autocomplete=one-time-code></form>',
+  '/http-action': `<form action="http://gluon.test:PORT/login">${LOGIN}</form>`,
   '/new': '<form><input id=pass type=password autocomplete=new-password></form>',
   '/frame': '<input id=pass type=password><br><iframe id=frame src="/login" width=600 height=200></iframe>',
   '/other-frame': '<input id=pass type=password><br><iframe id=frame src="http://127.0.0.1:PORT/login" width=600 height=200></iframe>',
@@ -45,16 +49,29 @@ const PAGES = {
 const dir = mkdtempSync(join(tmpdir(), 'gluon-e2e-'));
 const hold = join(dir, 'hold');
 const log = join(dir, 'calls.log');
-let servers, browser, page, base, secure, port;
+const agentLog = join(dir, 'agent.log');
+const hostFile = join(dir, 'host.sh');
+const NAME = 'com.quantum_box.gluon_dev';
+const manifest = join(dir, `profile/NativeMessagingHosts/${NAME}.json`);
+let servers, browser, page, base, secure, port, standIn;
 
 const calls = (op) => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [])
   .filter((call) => !op || call.op === op);
 const answer = (change) => writeFileSync(join(dir, 'state.json'), JSON.stringify({ ...ANSWERS, ...change }));
+const runHost = (command) => writeFileSync(hostFile, `#!/bin/sh\n${command}\n`, { mode: 0o755 });
+const fakeHost = () => runHost(`exec '${process.execPath}' '${path('fake-host.mjs')}' '${dir}' "$@"`);
+// The shipped host's own code, with an agent that answers as told.
+const swiftHost = (script = {}) => {
+  writeFileSync(join(dir, 'agent.json'), JSON.stringify(script));
+  runHost(`exec '${standIn}' serve '${dir}' "$@"`);
+};
+const setManifest = () => writeFileSync(manifest, JSON.stringify({ name: NAME, description: 'fake', path: hostFile, type: 'stdio', allowed_origins: [caller] }));
+const agentCalls = () => (existsSync(agentLog) ? readFileSync(agentLog, 'utf8').trim().split('\n') : []);
 const values = () => page.run("[...document.querySelectorAll('input')].map((i) => i.value).join('|')");
 const focus = (field) => page.run(`document.getElementById('${field}').focus()`);
 const hintFor = async (field) => { await focus(field); return until(page.hint, 'the hint'); };
 const clickHint = async () => {
-  await sleep(400); // the browser needs a moment to confirm that the button is really visible
+  await sleep(900); // the button must have been visible at its place for a while
   const { x, y } = await page.hint();
   await page.click(x, y);
 };
@@ -89,13 +106,9 @@ before(async () => {
   base = `http://localhost:${port}`;
   secure = `https://gluon.test:${servers[1].address().port}`;
 
-  const host = join(dir, 'host.sh');
-  writeFileSync(host, `#!/bin/sh\nexec '${process.execPath}' '${path('fake-host.mjs')}' '${dir}' "$@"\n`, { mode: 0o755 });
+  ({ standIn } = buildHost(dir));
   const profile = join(dir, 'profile');
   mkdirSync(join(profile, 'NativeMessagingHosts'), { recursive: true });
-  const name = 'com.quantum_box.gluon_dev';
-  writeFileSync(join(profile, `NativeMessagingHosts/${name}.json`),
-    JSON.stringify({ name, description: 'fake', path: host, type: 'stdio', allowed_origins: [caller] }));
   browser = launch(profile, path('../extension'), ['--host-resolver-rules=MAP gluon.test 127.0.0.1', '--ignore-certificate-errors']);
   await until(async () => (await browser.send('Target.getTargets')).targetInfos.some((t) => t.url === `${caller}background.js`), 'the extension', 20000);
 });
@@ -104,7 +117,7 @@ after(async () => {
   for (const server of servers ?? []) { server.closeAllConnections(); server.close(); }
   rmSync(dir, { recursive: true, force: true });
 });
-beforeEach(() => { answer(); rmSync(log, { force: true }); });
+beforeEach(() => { answer(); fakeHost(); setManifest(); rmSync(log, { force: true }); rmSync(agentLog, { force: true }); });
 afterEach(async () => { rmSync(hold, { force: true }); await page?.close(); page = null; });
 
 test('focus shows a hint without a username and releases nothing', async () => {
@@ -227,6 +240,14 @@ for (const [what, name] of [['new-password', '/new'], ['card security code', '/c
 // The last value: whether the field is still there to show a notice at.
 const CHANGES = {
   'the password field is replaced': ['pass.replaceWith(pass.cloneNode())', false],
+  'the username field is replaced': ['user.replaceWith(user.cloneNode())', true],
+  'the whole form is replaced by a copy': ['document.forms[0].replaceWith(document.forms[0].cloneNode(true))', false],
+  'the document is written anew': ['document.body.innerHTML = document.body.innerHTML', false],
+  'the password field moves into a frame': ["const f = document.createElement('iframe'); document.body.append(f); f.contentDocument.body.append(pass)", false],
+  'the password field is no longer displayed': ["pass.style.display = 'none'", false],
+  'the password field is moved out of the window': ["pass.style = 'position:fixed;left:-9000px'", false],
+  'the username field becomes hidden': ["user.style.visibility = 'hidden'", true],
+  'the password field becomes read-only': ['pass.readOnly = true', true],
   'the password field becomes hidden': ['pass.style.opacity = 0', false],
   'the password field is covered': ["const c = document.createElement('div'); c.style = 'position:fixed;inset:0;background:#fff'; document.body.append(c)", false],
   'the password field becomes readable text': ["pass.type = 'text'", true],
@@ -239,10 +260,11 @@ const CHANGES = {
 for (const [name, [script, notice]] of Object.entries(CHANGES)) {
   test(`nothing is filled if ${name} before the answer`, async () => {
     await visit('/login');
-    await changeDuringFill(() => page.run(script));
+    await page.run("window.first = [...document.querySelectorAll('input')]");
+    await changeDuringFill(() => page.run(`{ ${script} }`));
     if (notice) await until(async () => (await page.hint())?.text === '画面が変わったため入力しませんでした', 'the notice');
     else await sleep(1000);
-    assert.equal(await values(), '|');
+    assert.equal(await page.run("first.concat(...document.querySelectorAll('input')).map((i) => i.value).join('')"), '', 'also not in fields that were taken out');
   });
 }
 
@@ -257,6 +279,10 @@ test('nothing is filled after navigation, or after going back', async () => {
   assert.equal(await values(), '|');
 });
 
+const cover = (css, tag = 'div') => `{ const c = document.createElement('${tag}'), b = pass.getBoundingClientRect(); c.width = c.height = 300;
+  c.style.cssText = \`position:fixed;left:\${b.x}px;top:\${b.y}px;width:\${b.width}px;height:\${b.height}px;pointer-events:none;${css}\`; document.body.append(c);
+  const g = c.getContext?.('2d'); if (g) { g.fillStyle = '#fff'; g.fillRect(0, 0, 300, 300); } }`;
+const style = (css) => `document.head.append(Object.assign(document.createElement('style'), { textContent: \`${css}\` }))`;
 const UNSEEN = {
   'not displayed': "pass.style.display = 'none'",
   'off the right of the window': "pass.style = 'position:fixed;left:9000px'",
@@ -264,7 +290,18 @@ const UNSEEN = {
   'almost transparent': 'pass.style.opacity = .001',
   'inside something almost transparent': "const s = document.createElement('span'); s.style.opacity = .001; pass.before(s); s.append(pass)",
   'under a cover that lets clicks through':
-    "const c = document.createElement('div'), b = pass.getBoundingClientRect(); c.style = `position:fixed;left:${b.x}px;top:${b.y}px;width:${b.width}px;height:${b.height}px;background:#fff;pointer-events:none`; document.body.append(c)",
+    cover('background:#fff'),
+  'under a cover painted by an image': cover('background-image:linear-gradient(#fff,#fff)'),
+  'under a picture': cover('', 'canvas'),
+  'under a cover that blurs': cover('backdrop-filter:blur(30px)'),
+  'under many thin covers': `for (let i = 0; i < 8; i++) ${cover('background:rgba(255,255,255,.49)')}`,
+  'under something that CSS adds to a cover': `${style('i::after { content:""; position:absolute; inset:0; background:#fff }')}; ${cover('', 'i')}`,
+  'under something that CSS adds to what holds it': `const s = document.createElement('span'); pass.before(s); s.append(pass);
+    ${style('span { position:relative; display:inline-block } span::after { content:""; position:absolute; inset:0; background:#fff; pointer-events:none }')}`,
+  'made transparent by a filter': "pass.style.filter = 'opacity(0)'",
+  'inside something with a filter': "const s = document.createElement('span'); s.style.filter = 'opacity(0)'; pass.before(s); s.append(pass)",
+  'behind a transparent mask': "pass.style.maskImage = 'linear-gradient(transparent,transparent)'",
+  'cut down to a dot': "pass.style.clipPath = 'circle(2px)'",
 };
 for (const [name, script] of Object.entries(UNSEEN)) {
   test(`a password field ${name} is not filled`, async () => {
@@ -289,6 +326,11 @@ for (const name of ['/frame', '/other-frame']) {
     await hintFor('pass'); // the outer page still works
   });
 }
+
+test('an https page whose form sends without encryption gets no hint', async () => {
+  await visit('/http-action', secure);
+  await noHint('pass');
+});
 
 for (const name of ['/cross-action', '/cross-button']) {
   test(`a form that sends to another host gets no hint (${name})`, async () => {
@@ -336,3 +378,204 @@ for (const [name, script] of Object.entries(TRICKS)) {
     assert.equal(await values(), '|');
   });
 }
+
+// Each with real clicks, but not one that the owner meant for the button.
+const pressed = async () => { await sleep(500); return calls('fill').length; };
+
+test('a button that appears under repeated clicks is not pressed', async () => {
+  await visit('/login');
+  const { x, y } = await hintFor('pass');
+  await page.run('pass.blur()');
+  for (let i = 0; i < 12; i++) {
+    await page.click(x, y);
+    if (i === 1) await focus('pass');
+    await sleep(100);
+  }
+  assert.notEqual(await page.hint(), null);
+  assert.equal(await pressed(), 0);
+  await clickHint(); // and then a click that is meant for it
+  assert.equal(await pressed(), 1);
+});
+
+test('a button that the page moves under a click is not pressed', async () => {
+  await visit('/login');
+  await hintFor('pass');
+  await sleep(900);
+  await page.run("(() => { const host = document.documentElement.lastElementChild; host.style.setProperty('left', '300px', 'important'); host.style.setProperty('top', '200px', 'important'); })()");
+  await page.click(320, 215);
+  assert.equal(await pressed(), 0);
+});
+
+test('a press that began elsewhere does not count', async () => {
+  await visit('/login');
+  const { x, y } = await hintFor('pass');
+  await sleep(900);
+  for (const [type, dx] of [['mousePressed', 400], ['mouseMoved', 0], ['mouseReleased', 0]]) {
+    await page.call('Input.dispatchMouseEvent', { type, x: x + dx, y, button: 'left', clickCount: 1 });
+  }
+  assert.equal(await pressed(), 0);
+});
+
+test('a button that the page brings back is dead', async () => {
+  await visit('/login');
+  await hintFor('pass');
+  await sleep(900);
+  await page.run("(() => { const host = document.documentElement.lastElementChild; window.kept = host; pass.blur(); document.documentElement.append(host); host.showPopover(); })()");
+  assert.equal(await page.run('kept.isConnected'), true);
+  await clickHint();
+  assert.equal(await pressed(), 0);
+  assert.equal(await values(), '|');
+});
+
+test('a page cannot tell from the button what Gluon said', async () => {
+  const seen = [];
+  for (const state of ['yes', 'locked', 'openGluon']) {
+    answer({ state });
+    await visit('/login');
+    await hintFor('pass');
+    await sleep(4500); // longer than a notice stays
+    seen.push(await page.run(`(() => {
+      const host = document.documentElement.lastElementChild, { x, y, width, height } = host.getBoundingClientRect();
+      const found = [host.outerHTML, x, y, width, height, host.scrollWidth, host.scrollHeight, getComputedStyle(document.elementFromPoint(x + 9, y + 9)).cssText];
+      pass.blur();
+      return JSON.stringify([...found, host.isConnected]);
+    })()`));
+    await page.close();
+  }
+  page = null;
+  assert.match(seen[0], /popover/);
+  assert.equal(new Set(seen).size, 1);
+});
+
+const NOTHING = '入力できませんでした';
+const notice = (text) => until(async () => (await page.hint())?.text === text, `the notice ${text}`);
+
+test('boxes for single digits get no hint', async () => {
+  await visit('/digits');
+  await noHint('d1');
+});
+
+test('a code that starts with zero is filled into a number field', async () => {
+  answer({ fill: { otp: { code: '012345' } } });
+  await visit('/number');
+  await hintFor('otp');
+  await clickHint();
+  await until(async () => (await values()) === '012345', 'the code');
+});
+
+for (const [name, script] of Object.entries({
+  replaced: 'otp.replaceWith(otp.cloneNode())', hidden: 'otp.style.opacity = 0', 'pointed at another host': "document.forms[0].action = 'https://example.com/'",
+})) {
+  test(`a one-time code is not filled if its field is ${name} before the answer`, async () => {
+    await visit('/otp');
+    writeFileSync(hold, '');
+    await hintFor('otp');
+    await clickHint();
+    await until(() => calls('fill').length, 'the fill request');
+    await page.run(script);
+    rmSync(hold);
+    await sleep(1000);
+    assert.equal(await values(), '');
+  });
+}
+
+test('a missing host means no hint', async () => {
+  rmSync(manifest);
+  await visit('/login');
+  await noHint('pass');
+});
+
+test('a host that disappears before the click fills nothing and says so', async () => {
+  await visit('/login');
+  await hintFor('pass');
+  rmSync(manifest);
+  await clickHint();
+  await notice(NOTHING);
+  assert.equal(await values(), '|');
+});
+
+for (const [name, reply] of Object.entries({
+  'without a password': { user: 'dummy-user' }, 'with a wrong type': { user: 'dummy-user', password: { a: 1 } }, 'that is a list': ['dummy-user', PASSWORD],
+  'that is long': { user: 'dummy-user', password: 'x'.repeat(20000) }, 'over the limit of the browser': { user: 'dummy-user', password: 'x'.repeat(1100000) },
+})) {
+  test(`an answer ${name} fills nothing and says so`, async () => {
+    answer({ fill: { password: reply } });
+    await visit('/login');
+    await hintFor('pass');
+    await clickHint();
+    await notice(NOTHING);
+    assert.equal(await values(), '|');
+  });
+}
+
+for (const [name, command] of Object.entries({ 'talks nonsense': "printf 'nonsense and more nonsense'", 'ends without a word': 'exit 0', 'announces more than it sends': "printf '\\100\\0\\0\\0{'" })) {
+  test(`a host that ${name} fills nothing and says so`, async () => {
+    await visit('/login');
+    await hintFor('pass');
+    runHost(command);
+    await clickHint();
+    await notice(NOTHING);
+    assert.equal(await values(), '|');
+  });
+}
+
+// From here on the shipped host's code answers, and only the agent is played.
+
+test('the real host fills a password for the page that the browser named', async () => {
+  swiftHost();
+  await visit('/login', secure);
+  await hintFor('pass');
+  await clickHint();
+  await until(async () => (await values()) === `dummy-user|${PASSWORD}`, 'the values');
+  assert.deepEqual(agentCalls(), [
+    `2001 list([GluonCore.Value.number(1), GluonCore.Value.number(1), GluonCore.Value.text("${secure}")])`,
+    `2002 list([GluonCore.Value.number(1), GluonCore.Value.number(1), GluonCore.Value.text("${secure}"), GluonCore.Value.list([])])`,
+  ]);
+});
+
+test('the real host fills a one-time code', async () => {
+  swiftHost({ ready: 2 });
+  await visit('/otp');
+  assert.equal((await hintFor('otp')).text, 'Gluon のロックを解除して入力');
+  await clickHint();
+  await until(async () => (await values()) === '123456', 'the code');
+});
+
+for (const [name, failure, text] of [
+  ['refuses', 101, NOTHING], ['locks meanwhile', 24, NOTHING], ['finds nothing', 26, 'このページに合う項目がありません'],
+  ['needs the master password', 112, 'Gluon を開いてロックを解除してください'],
+]) {
+  test(`nothing is filled if the owner or the agent ${name}`, async () => {
+    swiftHost({ ready: 2 });
+    await visit('/login');
+    await hintFor('pass');
+    swiftHost({ failure });
+    await clickHint();
+    await notice(text);
+    assert.equal(await values(), '|');
+  });
+}
+
+test('a vault that only the master password opens is said, and nothing can be clicked', async () => {
+  swiftHost({ ready: 3 });
+  await visit('/login');
+  assert.equal((await hintFor('pass')).text, 'Gluon を開いてロックを解除してください');
+  await clickHint();
+  await sleep(500);
+  assert.equal(agentCalls().length, 1);
+});
+
+test('leaving the page ends the host, and the question with it', async () => {
+  swiftHost();
+  await visit('/login');
+  const running = () => { try { return execFileSync('pgrep', ['-f', `${standIn} serve`]).length > 0; } catch { return false; } };
+  writeFileSync(hold, '');
+  await hintFor('pass');
+  await clickHint();
+  await until(() => agentCalls().length === 2, 'the question');
+  assert.equal(running(), true);
+  await page.go(`${base}/bare`);
+  await until(() => !running(), 'the end of the host', 1500);
+  await sleep(500);
+  assert.equal(await values(), '|');
+});

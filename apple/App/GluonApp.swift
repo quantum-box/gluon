@@ -26,7 +26,8 @@ struct GluonApp: App {
             CommandMenu("保管庫") {
                 Button("今すぐロック") { model.lock() }
                     .keyboardShortcut("l")
-                    .disabled(model.phase != .open)
+                    // In every phase: locking twice does no harm, but a vault that nobody can lock would.
+                    .disabled(setup.step != .ready)
             }
         }
     }

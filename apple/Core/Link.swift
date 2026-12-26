@@ -1,8 +1,9 @@
 import Foundation
 import Security
 
-/// What the app may ask the agent. The numbers and messages are those of `Op` and `AgentOp`.
-@objc package protocol AdminLink {
+/// How every program asks the agent. The numbers and messages are those of `Op`, `AgentOp` and `FillOp`.
+/// Which of them count depends on who is connected.
+@objc package protocol AgentLink {
     /// Replies with 0 and a message, or with the number of a `Failure` and nothing.
     func send(_ op: UInt32, _ request: Data, _ file: FileHandle?, _ reply: @escaping @Sendable (Int32, Data) -> Void)
 }
@@ -10,6 +11,8 @@ import Security
 /// What the agent tells the app.
 @objc package protocol WindowLink {
     func ended(_ session: UInt64)
+    /// By another program, for example to fill in a page.
+    func opened()
 }
 
 package let messageMax = 2 * 1024 * 1024
@@ -18,6 +21,21 @@ package let messageMax = 2 * 1024 * 1024
 package enum Program: String, Sendable {
     case app = "com.quantum-box.gluon-dev"
     case agent = "com.quantum-box.gluon-dev.agent"
+    /// The extension that Safari and other apps call through macOS.
+    case autofill = "com.quantum-box.gluon-dev.autofill"
+    /// Started by Chrome for our extension there.
+    case chromeHost = "com.quantum-box.gluon-dev.chrome-host"
+
+    /// Each kind of client has a service of its own, so that each listener lets in exactly one program.
+    private var service: String? {
+        switch self {
+        case .app: "admin"
+        case .autofill: "fill"
+        case .chromeHost: "browser"
+        case .agent: nil
+        }
+    }
+    package func service(team: String) -> String? { service.map { "\(team).\(Program.app.rawValue).\($0)" } }
 
     /// Dummy data only: a build for real secrets must also require a Developer ID certificate.
     package func requirement(team: String) -> String {
@@ -46,8 +64,6 @@ package enum Identity {
         guard let task = SecTaskCreateFromSelf(nil) else { return false }
         return (SecTaskCopyValueForEntitlement(task, "keychain-access-groups" as CFString, nil) as? [String])?.contains(keychainGroup) ?? false
     }
-
-    package static func service(team: String) -> String { "\(team).\(Program.app.rawValue).admin" }
 
     package static var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "" }
 }

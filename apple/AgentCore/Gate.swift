@@ -4,7 +4,8 @@ import GluonCore
 
 /// The checks that need the owner at this Mac.
 @MainActor package protocol Touch {
-    /// Changes when a finger is added or removed. Nil without Touch ID.
+    /// Changes when a finger is added or removed, and is empty if there is none. Nil if Touch ID cannot
+    /// be used now, for whatever reason: it may come back with the same fingers.
     var fingers: Data? { get }
     /// A key that only these fingers can use, held by the Secure Enclave.
     func makeKey() throws -> (key: Data, lock: P256.KeyAgreement.PublicKey)
@@ -18,6 +19,8 @@ import GluonCore
     func confirm(_ text: String) async throws
     /// Touch ID only. Succeeds only if the key really worked.
     func agree(_ key: Data, with partner: P256.KeyAgreement.PublicKey, _ text: String) async throws -> SharedSecret
+    /// Which one is meant. No proof of who chose it, so another question must follow.
+    func choose(_ text: String, from names: [String]) async throws -> Int
     func cancel()
 }
 
@@ -33,6 +36,9 @@ package enum PromptEnd: Error {
 @MainActor final class Gate {
     static let cancelsAllowed = 3
     static let cancelWindow = Duration.seconds(60)
+    /// Questions without a yes, however they ended: a program could also take each one back itself.
+    static let unansweredAllowed = 6
+    static let unansweredWindow = Duration.seconds(5 * 60)
     static let block = Duration.seconds(5 * 60)
 
     private struct Asking {
@@ -47,6 +53,7 @@ package enum PromptEnd: Error {
     private var asking: Asking?
     /// By kind of client: connecting again does not start a new count.
     private var cancels: [Program: [ContinuousClock.Instant]] = [:]
+    private var unanswered: [Program: [ContinuousClock.Instant]] = [:]
     private var blocked: [Program: ContinuousClock.Instant] = [:]
 
     init(_ touch: any Touch, limit: Duration, clock: @escaping @Sendable () -> ContinuousClock.Instant) {
@@ -60,6 +67,7 @@ package enum PromptEnd: Error {
         let prompt = touch.prompt()
         asking = Asking(client: client, prompt: prompt)
         let until = clock() + limit
+        var yes = false
         let timer = Task { [limit] in
             try await Task.sleep(for: limit)
             withdraw()
@@ -68,13 +76,15 @@ package enum PromptEnd: Error {
             timer.cancel()
             prompt.cancel() // never good for a second question
             asking = nil
+            if yes { unanswered[kind] = [] } else { count(kind, in: &unanswered, Self.unansweredAllowed, Self.unansweredWindow) }
         }
         do {
             let answer = try await show(prompt)
             guard asking?.withdrawn == false, clock() < until else { throw Failure.notConfirmed }
+            yes = true
             return (answer, until)
         } catch PromptEnd.cancelled {
-            if asking?.withdrawn == false { count(kind) }
+            if asking?.withdrawn == false { count(kind, in: &cancels, Self.cancelsAllowed, Self.cancelWindow) }
             throw Failure.notConfirmed
         }
     }
@@ -86,10 +96,10 @@ package enum PromptEnd: Error {
         now.prompt.cancel()
     }
 
-    private func count(_ kind: Program) {
+    private func count(_ kind: Program, in all: inout [Program: [ContinuousClock.Instant]], _ allowed: Int, _ window: Duration) {
         let now = clock()
-        let recent = cancels[kind, default: []].filter { now - $0 < Self.cancelWindow } + [now]
-        cancels[kind] = recent
-        if recent.count >= Self.cancelsAllowed { (blocked[kind], cancels[kind]) = (now + Self.block, []) }
+        let recent = all[kind, default: []].filter { now - $0 < window } + [now]
+        all[kind] = recent
+        if recent.count >= allowed { (blocked[kind], all[kind]) = (now + Self.block, []) }
     }
 }

@@ -13,7 +13,7 @@ func refuse(_ why: String) -> Never {
     exit(0)
 }
 
-guard let listener = Door.listener(team: Identity.team), let team = Identity.team else { refuse("Not signed by a team, so nobody could be told apart. Not serving.") }
+guard let team = Identity.team else { refuse("Not signed by a team, so nobody could be told apart. Not serving.") }
 let group = "\(team).\(Program.agent.rawValue)"
 // With the wrong group macOS says "not found", which would look like a missing vault.
 guard Identity.holds(keychainGroup: group) else { refuse("Signed without the keychain group. Not serving.") }
@@ -36,9 +36,9 @@ stop.setEventHandler {
 }
 stop.activate()
 
-let door = Door(agent)
-listener.delegate = door
-listener.activate()
+let doors = [Program.app, .autofill, .chromeHost].map { Door(agent, for: $0) }
+let listeners = doors.compactMap { $0.listener(team: team) }
+for l in listeners { l.activate() }
 Task { await agent.watch() }
 NSApplication.shared.setActivationPolicy(.accessory)
 NSApplication.shared.run()

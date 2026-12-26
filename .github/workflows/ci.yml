@@ -67,6 +67,11 @@ jobs:
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
       # Signed for this machine only; no Apple account is involved.
       - run: apple/build.sh build test
+      # A test browser that is already on GitHub's Mac. The tests never use an ordinary Chrome.
+      - name: Chrome extension and host
+        env:
+          CHROMIUM: /Applications/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing
+        run: node --test chrome/test/*.test.mjs
 
   formal:
     name: Formal (${{ matrix.tool }})

@@ -274,6 +274,112 @@ fn an_address_is_read_in_one_way_and_a_useless_one_is_not_saved() {
     assert_eq!(edit(&mut p, &["other.local"]), Err(Code::BadSite));
 }
 
+/// Title and saved origin of what may be used at a page.
+fn found(bed: &Bed, s: u64, wanted: u64, named: u64, page: &str) -> Outcome<Vec<(String, String)>> {
+    let b = bed.call(Op::Match, |w| _ = w.array(4).u64(s).u64(wanted).u64(named).text(page))?;
+    let mut r = Request::new(&b)?;
+    let n = r.array(100)?;
+    (0..n)
+        .map(|_| {
+            r.tuple(5)?;
+            let (_, _, title) = (r.id()?, r.id()?, r.text(100)?.to_owned());
+            assert_eq!(r.text(100)?, "me");
+            Ok((title, r.text(300)?.to_owned()))
+        })
+        .collect()
+}
+
+#[test]
+fn an_item_is_filled_only_into_its_own_pages() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let mut base = HashMap::new();
+    let mut add = |id: u8, kind: u64, title: &str, secret: &str, code: &str, url: &str, whole: u64| {
+        let b = bed.call(Op::Add, |w| {
+            w.array(4).u64(s).bytes(&[id; 16]).u64(kind).array(8);
+            for t in [title, "me", secret, code] {
+                w.array(1).text(t);
+            }
+            w.array(1).array(1).array(2).text(url).u64(whole);
+            w.array(0).array(0).array(0);
+        });
+        let b = b.unwrap();
+        let mut r = Request::new(&b).unwrap();
+        r.tuple(3).unwrap();
+        assert_eq!(r.id().unwrap(), [id; 16]);
+        base.insert(id, r.id().unwrap());
+    };
+    add(1, 1, "exact", "CANARY-one", "JBSWY3DPEHPK3PXP", "https://example.com/login", 0);
+    add(2, 1, "whole", "CANARY-two", "", "https://login.example.com", 1);
+    add(3, 1, "local", "CANARY-local", "", "http://localhost:3000", 0);
+    add(4, 3, "token", "CANARY-token", "JBSWY3DPEHPK3PXP", "https://example.com", 0);
+    add(5, 1, "empty", "", "", "https://example.com", 0);
+
+    let titles = |wanted, named, page: &str| -> Vec<(String, String)> {
+        let mut all = found(&bed, s, wanted, named, page).unwrap();
+        all.sort();
+        all
+    };
+    let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+    let both = vec![pair("exact", "https://example.com"), pair("whole", "https://login.example.com")];
+    assert_eq!(titles(1, 1, "https://EXAMPLE.com/other?x"), both);
+    assert_eq!(titles(1, 2, "example.com"), both, "a host alone is taken for https");
+    assert_eq!(titles(2, 1, "https://example.com"), both[..1]);
+    assert_eq!(titles(1, 1, "https://a.example.com"), both[1..]);
+    assert_eq!(titles(1, 1, "http://localhost:3000"), [pair("local", "http://localhost:3000")]);
+
+    let fill = |wanted: u64, named: u64, page: &str, item: [u8; 16], base: [u8; 16]| -> Outcome<(String, Option<String>)> {
+        let b = bed.call(Op::Fill, |w| _ = w.array(7).u64(s).u64(wanted).u64(named).text(page).bytes(&item).bytes(&base).u64(59))?;
+        let mut r = Request::new(&b)?;
+        r.tuple(2)?;
+        Ok((r.text(100)?.into(), if wanted == 1 { Some(r.text(100)?.into()) } else { None }))
+    };
+    assert_eq!(fill(1, 1, "https://example.com", [1; 16], base[&1]).unwrap(), ("me".into(), Some("CANARY-one".into())));
+    assert_eq!(fill(1, 2, "example.com", [2; 16], base[&2]).unwrap().1.as_deref(), Some("CANARY-two"));
+    assert_eq!(fill(2, 1, "https://example.com", [1; 16], base[&1]).unwrap().0.len(), 6);
+
+    // The caller knows the item and its revision, and still gets it nowhere else.
+    for page in [
+        "https://example.com.evil.test", "https://evil.test/https://example.com", "https://evil.test\\@example.com", "https://example.com:444",
+        "https://ex\u{430}mple.com", "https://login.example.com", "https://examp1e.com", "http://localhost", "https://com",
+    ] {
+        assert!(!titles(1, 1, page).iter().any(|f| f.0 == "exact"), "{page}");
+        assert_eq!(fill(1, 1, page, [1; 16], base[&1]).err(), Some(Code::NotFound), "{page}");
+        assert_eq!(fill(2, 1, page, [1; 16], base[&1]).err(), Some(Code::NotFound), "{page}");
+    }
+    for (named, page) in [(1, "http://example.com"), (1, "example.com"), (1, "null"), (1, "https://me@example.com"), (2, "https://example.com"), (2, "example.com:443"), (2, "")] {
+        assert_eq!(found(&bed, s, 1, named, page).err(), Some(Code::BadSite), "{page}");
+        assert_eq!(fill(1, named, page, [1; 16], base[&1]).err(), Some(Code::BadSite), "{page}");
+    }
+    for (item, wanted) in [(4, 1), (4, 2), (5, 1), (2, 2)] {
+        assert_eq!(fill(wanted, 1, "https://example.com", [item; 16], base[&item]).err(), Some(Code::NotFound), "{item}");
+    }
+    assert_eq!(fill(1, 1, "https://example.com", [9; 16], base[&1]).err(), Some(Code::NotFound));
+    assert_eq!(fill(1, 1, "https://example.com", [1; 16], base[&2]).err(), Some(Code::RevisionConflict));
+    for (wanted, named) in [(0, 1), (3, 1), (1, 0), (1, 3)] {
+        assert_eq!(fill(wanted, named, "https://example.com", [1; 16], base[&1]).err(), Some(Code::BadRequest));
+    }
+    bed.call(Op::Lock, |w| _ = w.array(0)).unwrap();
+    assert_eq!(fill(1, 1, "https://example.com", [1; 16], base[&1]).err(), Some(Code::SessionExpired));
+    assert_eq!(found(&bed, s, 1, 1, "https://example.com").err(), Some(Code::SessionExpired));
+}
+
+#[test]
+fn a_page_is_shown_as_it_is_compared() {
+    let bed = Bed::new();
+    let page = |named: u64, page: &str| {
+        let b = bed.call(Op::PageOrigin, |w| _ = w.array(2).u64(named).text(page)).unwrap();
+        let mut r = Request::new(&b).unwrap();
+        r.tuple(2).unwrap();
+        (r.some(|r| r.text(300).map(String::from)).unwrap(), r.flag().unwrap())
+    };
+    assert_eq!(page(1, "https://evil.test\\@bank.test/"), (Some("https://evil.test".into()), true));
+    assert_eq!(page(2, "Example.COM."), (Some("https://example.com".into()), false));
+    assert_eq!(page(1, "http://127.0.0.1:8000/x"), (Some("http://127.0.0.1:8000".into()), true));
+    assert_eq!(page(1, "http://example.com"), (None, true));
+    assert_eq!(page(2, "https://example.com"), (None, false));
+}
+
 /// A named pipe that nobody writes to stands for a drive that stopped answering.
 #[test]
 fn locking_never_waits_for_an_import_file() {
@@ -512,6 +618,7 @@ fn a_damaged_item_does_not_hide_the_others_and_can_be_deleted() {
     assert!(has(b"fine") && !has(b"broken") && has(&bad) && has(&base));
     assert_eq!(bed.reveal(s, bad, 1, 0), Err(Code::IntegrityFailure));
     assert_eq!(bed.reveal(s, good, 1, 0).unwrap(), "v");
+    assert_eq!(found(&bed, s, 1, 1, "https://a.test").unwrap(), []);
     bed.call(Op::Delete, |w| _ = w.array(4).u64(s).bytes(&[4; 16]).bytes(&bad).bytes(&base)).unwrap();
     assert_eq!(bed.reveal(s, bad, 1, 0), Err(Code::NotFound));
 }
@@ -574,6 +681,9 @@ fn damaged_requests_are_refused_and_change_nothing() {
             Op::Open => _ = w.array(2).text(file).text(""),
             Op::CheckPassword | Op::UnlockEnrolling | Op::SiteOrigin => _ = w.array(1).text(file),
             Op::Unlock => _ = w.array(2).u64(1).text(PASSWORD),
+            Op::PageOrigin => _ = w.array(2).u64(1).text("https://a.test"),
+            Op::Match => { head(w, 4); w.u64(1).u64(1).text("https://a.test"); }
+            Op::Fill => { head(w, 7); w.u64(1).u64(1).text("https://a.test").bytes(&item).bytes(&base).u64(0); }
             Op::State | Op::List | Op::CancelRotation => head(w, 1),
             Op::Reveal => { head(w, 4); w.bytes(&item).u64(1).u64(0); }
             Op::OneTimeCode => { head(w, 3); w.bytes(&item).u64(0); }
@@ -619,7 +729,7 @@ fn the_app_uses_the_same_numbers() {
             })
             .collect()
     };
-    for (s, r, n) in [("enum Op:", "pub enum Op {", 31), ("enum Failure:", "pub enum Code {", 28)] {
+    for (s, r, n) in [("enum Op:", "pub enum Op {", 34), ("enum Failure:", "pub enum Code {", 28)] {
         let (s, r) = (numbers(swift, s, "case "), numbers(rust, r, ""));
         assert_eq!(s, r);
         assert_eq!(r.len(), n);

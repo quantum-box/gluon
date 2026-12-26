@@ -76,3 +76,19 @@ test('an incomplete or failed fill releases nothing', () => {
     assert.deepEqual(pageReply({ op: 'fill', kind: 'password' }, reply), refused);
   }
 });
+
+test('only the two reasons that help the owner are passed on', () => {
+  for (const kind of ['password', 'otp']) {
+    for (const error of ['openGluon', 'notFound']) assert.deepEqual(pageReply({ op: 'fill', kind }, { error, code: '1', password: 'p', user: 'u' }), { error });
+    for (const error of ['locked', 'toString', 1, {}]) assert.deepEqual(pageReply({ op: 'fill', kind }, { error }), refused);
+  }
+  assert.deepEqual(pageReply({ op: 'available', kind: 'otp' }, { state: 'openGluon', error: 'x' }), { state: 'openGluon' });
+});
+
+test('an oversized or malformed answer releases nothing', () => {
+  const long = 'x'.repeat(10001);
+  for (const reply of ['text', 7, [], ['u', 'p'], { user: 'u', password: long }, { user: long, password: 'p' }, Object.create({ user: 'u', password: 'p' })]) {
+    assert.deepEqual(pageReply({ op: 'fill', kind: 'password' }, reply), refused);
+  }
+  for (const code of ['', 'abc', '12 34 56', '123456\n', '１２３４５６', 123456, null]) assert.deepEqual(pageReply({ op: 'fill', kind: 'otp' }, { code }), refused);
+});

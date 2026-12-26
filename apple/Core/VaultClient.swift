@@ -3,8 +3,16 @@ import Foundation
 /// Carries one message to the vault, and a file the owner chose if the message is about one.
 public protocol VaultTransport: Sendable {
     func send(_ op: UInt32, _ request: consuming [UInt8], _ file: FileHandle?) throws -> VaultReply
-    /// Calls back with the session that ended, 0 if there was none yet, or nil if the way to the vault is gone.
-    func onEnd(_ act: @escaping @Sendable (UInt64?) -> Void)
+    func onNews(_ act: @escaping @Sendable (AgentNews) -> Void)
+}
+
+public enum AgentNews: Sendable {
+    /// The session, or 0 if there was none yet.
+    case ended(UInt64)
+    /// By another program.
+    case opened
+    /// The way to the vault is gone.
+    case lost
 }
 
 public struct VaultReply: Sendable {

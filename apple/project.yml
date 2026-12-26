@@ -8,10 +8,12 @@ settings:
     ARCHS: arm64
     MARKETING_VERSION: "0.1"
     CURRENT_PROJECT_VERSION: "1"
-    # build.sh changes these three when it is given a team.
+    # build.sh changes these when it is given a team.
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: "-"
     AGENT_ENTITLEMENTS: ""
+    FILL_ENTITLEMENTS: ""
+    APP_ENTITLEMENTS: ""
     # Otherwise a debugger could read the vault, and each program refuses one that allows it.
     CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
     ENABLE_HARDENED_RUNTIME: YES
@@ -36,14 +38,17 @@ targets:
   Gluon:
     type: application
     platform: macOS
-    sources: [App]
+    sources: [App, ChromeHost/App]
     dependencies:
       - {target: GluonCore}
       - {target: GluonAgent, embed: true, link: false, copy: {destination: wrapper, subpath: Contents/Helpers}}
+      - {target: GluonChromeHost, embed: true, link: false, copy: {destination: wrapper, subpath: Contents/Helpers}}
+      - {target: GluonAutoFill}
     settings:
       base:
         # Dummy data only: the real name is kept for the build that may hold real secrets.
         PRODUCT_BUNDLE_IDENTIFIER: com.quantum-box.gluon-dev
+        CODE_SIGN_ENTITLEMENTS: $(APP_ENTITLEMENTS)
         OTHER_CODE_SIGN_FLAGS: &runtime --options runtime # Xcode leaves it out without an Apple account
     info:
       path: App/Info.plist
@@ -83,10 +88,54 @@ targets:
         LSUIElement: true
         NSSupportsAutomaticTermination: false
         NSSupportsSuddenTermination: false
+  # What Safari and other apps show when Gluon is to fill in something. Asks the agent for everything.
+  GluonAutoFill:
+    type: app-extension
+    platform: macOS
+    sources: [AutoFill]
+    dependencies: [{target: GluonCore}]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.quantum-box.gluon-dev.autofill
+        OTHER_CODE_SIGN_FLAGS: *runtime
+        CODE_SIGN_ENTITLEMENTS: $(FILL_ENTITLEMENTS)
+        SKIP_INSTALL: YES
+    info:
+      path: AutoFill/Info.plist
+      properties:
+        CFBundleDisplayName: Gluon Dev
+        CFBundleDevelopmentRegion: ja
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.authentication-services-credential-provider-ui
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ProviderViewController
+          NSExtensionAttributes:
+            ASCredentialProviderExtensionCapabilities: {ProvidesPasswords: true, ProvidesOneTimeCodes: true}
+  # Started by Chrome. Asks the agent for everything.
+  GluonChromeHost:
+    type: tool
+    platform: macOS
+    sources: [{path: ChromeHost, excludes: [App]}]
+    dependencies: [{target: GluonCore}]
+    settings:
+      base:
+        PRODUCT_NAME: gluon-chrome-host
+        PRODUCT_BUNDLE_IDENTIFIER: com.quantum-box.gluon-dev.chrome-host
+        OTHER_CODE_SIGN_FLAGS: *runtime
+        SKIP_INSTALL: YES
+        # It has no bundle, and the agent lets in nobody without a build number.
+        GENERATE_INFOPLIST_FILE: YES
+        CREATE_INFOPLIST_SECTION_IN_BINARY: YES
+        # Xcode would give it its own name as a right. macOS stops a program that has that without a
+        # profile, and a bare file has no place for one.
+        ENTITLEMENTS_REQUIRED: NO
+        ENTITLEMENTS_ALLOWED: NO
   GluonTests:
     type: bundle.unit-test
     platform: macOS
-    sources: [Tests]
+    # Programs cannot be linked into a test, so their files are.
+    sources: [Tests, {path: AutoFill, includes: ["*.swift"]}, {path: ChromeHost, excludes: [main.swift]}]
     dependencies: [{target: GluonCore}, {target: GluonAgentCore}]
     settings:
       base:

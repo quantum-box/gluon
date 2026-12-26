@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the Rust part, the agent and the app, and checks what came out.
+# Builds the Rust part and every program of the app, and checks what came out.
 #
 #   apple/build.sh build test                 without an Apple account; the tests run, the app opens nothing
 #   DEVELOPMENT_TEAM=<team ID> apple/build.sh  signed, the only kind that opens a vault
@@ -15,7 +15,8 @@ if [ -n "${DEVELOPMENT_TEAM:-}" ]; then
     configuration=Release
     # Seconds since 2026: tells the app that a running agent is from another build.
     set -- DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY="Apple Development" \
-        AGENT_ENTITLEMENTS=Agent/Agent.entitlements CURRENT_PROJECT_VERSION="$(($(date +%s) - 1767225600))" "${@:-build}"
+        AGENT_ENTITLEMENTS=Agent/Agent.entitlements FILL_ENTITLEMENTS=AutoFill/AutoFill.entitlements \
+        APP_ENTITLEMENTS=AutoFill/App.entitlements CURRENT_PROJECT_VERSION="$(($(date +%s) - 1767225600))" "${@:-build}"
 else
     configuration=Debug
     # A test of a protection that waits for ever must fail, not hang.
@@ -23,7 +24,7 @@ else
     cargo build --release --locked -p vault-ffi --features file-notes --target-dir ../target/app-tests
 fi
 app=$data/Build/Products/$configuration/Gluon.app
-rm -rf "$app" # Xcode does not copy the agent again when only its signature changed
+rm -rf "$app" # Xcode does not copy a helper again when only its signature changed
 xcodegen generate --quiet
 xcodebuild -project Gluon.xcodeproj -scheme Gluon -destination 'platform=macOS,arch=arm64' \
     -configuration "$configuration" -derivedDataPath "$data" -quiet "${@:-build}"

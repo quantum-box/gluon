@@ -33,6 +33,9 @@ package enum Op: UInt32, CaseIterable, Sendable {
     case unlockDevice = 29
     case forgetDevice = 30
     case siteOrigin = 31
+    case pageOrigin = 32
+    case match = 33
+    case fill = 34
 }
 
 public enum Failure: Int32, Error, CaseIterable, Sendable {
@@ -77,6 +80,9 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
     case outdated = 109
     case unsigned = 110
     case tooManySites = 111
+    case openGluon = 112
+    case badPage = 113
+    case chooseOne = 114
 
     public var message: String {
         switch self {
@@ -109,13 +115,16 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
         case .checkpointUnavailable: "今は控えを確かめられません。保管庫が壊れたわけではありません。少し待ってから、もう一度試してください"
         case .notConfirmed: "本人の確認ができなかったので、何もしていません"
         case .promptOpen: "ほかの確認が出ています。先にそちらを終えてください"
-        case .tooManyCancels: "確認が続けて取り消されました。5分たってから、もう一度試してください"
+        case .tooManyCancels: "確認が続けて取り消されたか、答えがありませんでした。5分たってから、もう一度試してください"
         case .cannotWatch: "画面のロックなどをMacから知らせてもらえないため、安全のため開けません"
         case .passwordNeeded: "今はTouch IDで開けません。マスターパスワードを入れてください"
         case .unreachable: "Gluonの本体に接続できません"
         case .impostor: "別のプログラムがGluonを名乗っています。秘密は送っていません"
         case .outdated: "Gluonの本体が、画面とは違う版です。登録し直してください"
         case .tooManySites: "使える場所は、一度に3つまで足せます。何回かに分けて保存してください"
+        case .openGluon: "Gluonを開いて、マスターパスワードでロックを解除してから、もう一度試してください"
+        case .badPage: "このページには入力できません。「https」で始まるページだけに入力します"
+        case .chooseOne: "このページに合う項目がいくつもあります。どれかを選んでください"
         case .unsigned: "このGluonは署名されていないので、保管庫を開けません"
         }
     }
@@ -158,6 +167,34 @@ package enum AgentOp: UInt32, CaseIterable, Sendable {
     case copy = 1003
     /// `[]` → `[session, status]`
     case unlockByTouch = 1004
+}
+
+/// Asked by the programs that fill in pages, which can ask nothing else but `hello`. `wanted` is a `Wanted`.
+/// `named` says what `page` is: 1 an address, 2 a host alone, as Safari sometimes gives it.
+package enum FillOp: UInt32, CaseIterable, Sendable {
+    /// `[wanted, named, page]` → `[ready, [[item, title, username]...]]`. Asks the owner nothing. The list
+    /// is only for the extension; the browser's is always empty.
+    case find = 2001
+    /// `[wanted, named, page, item?]` → `[username, password]` or `[code, seconds left]`, after the owner
+    /// said yes. Opens a locked vault by Touch ID first. The browser may not name an item: the agent lets
+    /// the owner choose. The extension gets `chooseOne` if it named none and several fit.
+    case fill = 2002
+}
+
+package enum Wanted: UInt64, Sendable {
+    /// User name and password.
+    case password = 1
+    case code = 2
+}
+
+/// What a page can hope for.
+package enum Ready: UInt64, Sendable {
+    case nothing = 0
+    case yes = 1
+    /// Touch ID opens it as part of filling. Whether anything fits is not known yet.
+    case locked = 2
+    /// Only Gluon's own window can open it.
+    case openGluon = 3
 }
 
 /// What the list shows. Secrets are asked for one at a time.

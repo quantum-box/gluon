@@ -51,6 +51,24 @@ impl<'a> Request<'a> {
     pub fn some<T>(&mut self, read: impl FnOnce(&mut Self) -> Outcome<T>) -> Outcome<Option<T>> {
         if self.array(1)? == 1 { read(self).map(Some) } else { Ok(None) }
     }
+    pub fn wanted(&mut self) -> Outcome<Wanted> {
+        match self.u64()? {
+            1 => Ok(Wanted::Password),
+            2 => Ok(Wanted::Code),
+            _ => Err(Code::BadRequest),
+        }
+    }
+    /// Where something is to be filled in, and whether the browser told us its scheme and port.
+    /// None if nothing may ever be filled in there.
+    pub fn page(&mut self) -> Outcome<(Option<Origin>, bool)> {
+        let named = self.u64()?;
+        let page = self.text(limits::ITEM_PLAIN)?; // addresses can be long
+        match named {
+            1 => Ok((parse_origin(page, true), true)),
+            2 => Ok((from_safari_domain(page), false)),
+            _ => Err(Code::BadRequest),
+        }
+    }
     pub fn end(self) -> Outcome<()> {
         self.0.end().map_err(bad)
     }
@@ -149,6 +167,42 @@ pub(crate) fn list(vault: &Vault<Store, Checkpoints>, s: &Session) -> Outcome<Re
         }
     }
     Ok(w.finish())
+}
+
+/// What a browser asks for.
+#[derive(Clone, Copy)]
+pub(crate) enum Wanted {
+    Password,
+    Code,
+}
+
+impl Wanted {
+    pub fn is_in(self, p: &ItemPayload) -> bool {
+        p.kind == ItemKind::Login
+            && match self {
+                Self::Password => !p.secret.is_empty(),
+                Self::Code => p.totp.is_some(),
+            }
+    }
+}
+
+/// The items for one page. One that cannot be read is left out: it could not be filled in either.
+pub(crate) fn usable(vault: &Vault<Store, Checkpoints>, s: &Session, wanted: Wanted, page: &Origin) -> Outcome<Reply> {
+    let mut found = Vec::new();
+    for id in vault.items(s)? {
+        let (revision, p) = match vault.read(s, id) {
+            Err(VaultError::IntegrityFailure | VaultError::UnsupportedFormat | VaultError::ResourceLimit) => continue,
+            other => other?,
+        };
+        if let Some(saved) = fitting(&p.urls, page, true).filter(|_| wanted.is_in(&p)) {
+            found.push((id, revision, p, saved));
+        }
+    }
+    reply(found.len(), found.len() * 512, |w| {
+        for (id, revision, p, saved) in &found {
+            w.array(5).bytes(&id.0).bytes(&revision.0).text(&p.title).text(&p.username).text(&saved.to_string());
+        }
+    })
 }
 
 /// `[title?, username?, secret?, one-time code?, sites?, notes?, fields?, removed passkeys]`.
