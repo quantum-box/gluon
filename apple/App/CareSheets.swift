@@ -188,6 +188,8 @@ struct VerifySheet: View {
 
 struct RestoreSheet: View {
     let model: AppModel
+    /// There is a vault already, which the owner gives up by doing this.
+    var settingAside = false
     @State private var file: URL?
     @State private var useCode = false
     @State private var text = ""
@@ -200,10 +202,32 @@ struct RestoreSheet: View {
             BackupSource(file: $file, useCode: $useCode, text: $text)
             Divider()
             NewPassword(model: model, password: $password, accepted: $accepted)
+            if settingAside { Text(setAsideNote).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
         }
         SheetButtons(attempt: attempt, action: "復元", enabled: file != nil && !text.isEmpty && accepted) {
             guard let file else { return }
-            try await model.restore(file, useCode ? .recoveryCode(text) : .password(text), newPassword: password)
+            try await model.restore(file, useCode ? .recoveryCode(text) : .password(text), newPassword: password, settingAside: settingAside)
+        }
+    }
+}
+
+private let setAsideNote = "今の保管庫は使わなくなり、アプリからは開けなくなります。ファイルは消しません。"
+
+/// For an owner with neither the password, nor the code, nor a backup.
+struct StartOverSheet: View {
+    let model: AppModel
+    @State private var password = ""
+    @State private var accepted = false
+    @State private var understood = false
+    @State private var attempt = Attempt()
+
+    var body: some View {
+        Frame(title: "空の保管庫で新しく始める", detail: "今までの項目は、新しい保管庫には入りません。" + setAsideNote) {
+            NewPassword(model: model, password: $password, accepted: $accepted)
+            Toggle("今までの項目が入らないことを確認しました", isOn: $understood)
+        }
+        SheetButtons(attempt: attempt, action: "新しく始める", enabled: accepted && understood) {
+            try await model.create(password: password, startingOver: true)
         }
     }
 }

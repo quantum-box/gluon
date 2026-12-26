@@ -47,8 +47,7 @@ struct RootView: View {
                 case .new: SetupView(model: model)
                 case .locked: UnlockView(model: model)
                 case .open: VaultView(model: model)
-                case .needsRescue:
-                    Stopped(title: "保管庫か、その控えが見つかりません", detail: "差し替えられたか、消えた可能性があります。新しく作り直すと元に戻せないため、ここで止めています。バックアップがあれば、消さずに残してください。") { await model.start() }
+                case .needsRescue: RescueView(model: model).id(model.locks)
                 case .unavailable(let why):
                     Stopped(title: "今は保管庫を使えません", detail: why) { await model.start() }
                 }

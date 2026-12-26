@@ -85,6 +85,7 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
         let mut note = Checkpoint { identity: old.context.identity, head: old.head, established: true, next: None };
         let was_interrupted = open.interrupted;
         self.lock()?;
+        self.device = None;
         note.next = Some(Successor { identity, head });
         self.checkpoint.save(&note)?;
         if let Err(e) = self.store.replace(stage) {

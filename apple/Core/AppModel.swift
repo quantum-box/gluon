@@ -23,6 +23,8 @@ public final class AppModel {
     public private(set) var working = false
     /// Shown once, also after a lock.
     public var notice: String?
+    /// Why the vault itself, not the password, was refused at the last attempt.
+    public private(set) var refused: Failure?
     public var search = ""
     public var selection: Data? {
         didSet { if selection != oldValue { hide() } }
@@ -39,8 +41,12 @@ public final class AppModel {
     private let now: @MainActor () -> Date
     private var client: VaultClient?
     private var session: VaultClient.Session?
-    /// Counts locks. A result that comes back after one belongs to the past and is dropped.
-    private var locks = 0
+    /// Counts locks. A result that comes back after one belongs to the past and is dropped, and so is
+    /// whatever a view shown before it still holds.
+    public private(set) var locks = 0
+    /// A rescue is one step from being done, so leaving the Mac now matters as much as when open.
+    public private(set) var examined = false
+    private var starting = false
     public private(set) var unlockedAt: ContinuousClock.Instant?
 
     public init(folder: URL, clipboard: any Clipboard, transport: any VaultTransport = LocalTransport(), now: @escaping @MainActor () -> Date = { Date() }) {
@@ -50,7 +56,11 @@ public final class AppModel {
     // MARK: Opening and locking
 
     public func start() async {
+        guard !starting else { return }
+        starting = true
+        defer { starting = false }
         lock()
+        refused = nil
         if let client { try? client.close() }
         client = nil
         do {
@@ -67,15 +77,20 @@ public final class AppModel {
         }
     }
 
-    public func create(password: String) async throws {
-        try await build(password) { try $0.create(password: password) }
+    public func create(password: String, startingOver: Bool = false) async throws {
+        do {
+            try await build(password) { try $0.create(password: password, startingOver: startingOver) }
+        } catch Failure.alreadyExists {
+            await start() // the first look is out of date; show what is really there
+            throw Failure.alreadyExists
+        }
     }
 
     /// Opens the new vault, unless something asked to lock while it was being made.
     private func build(_ password: String, _ work: @escaping @Sendable (VaultClient) throws -> Void) async throws {
         let before = locks
         try await run(work)
-        phase = .locked
+        (phase, refused, examined) = (.locked, nil, false)
         guard before == locks else { throw Failure.sessionExpired }
         try await unlock(.password(password))
     }
@@ -91,9 +106,11 @@ public final class AppModel {
             guard before == locks else { throw Failure.sessionExpired }
             (self.session, self.status, self.origin) = (session, status, origin)
             self.items = Self.sorted(items)
+            refused = nil
         } catch {
             // The vault may have opened although the window did not. Nothing else would close it.
             if error as? Failure != .busy { try? client.lock() }
+            if let f = error as? Failure, [.rollbackRejected, .integrityFailure, .anchorMissing, .unsupportedFormat, .resourceLimit].contains(f) { refused = f }
             throw error
         }
         unlockedAt = .now
@@ -104,7 +121,7 @@ public final class AppModel {
     /// is about to sleep; otherwise a long operation would freeze the window with secrets still drawn.
     public func lock(waiting: Bool = false) {
         locks += 1
-        (session, unlockedAt, items, search, selection) = (nil, nil, [], "", nil)
+        (session, unlockedAt, items, search, selection, examined) = (nil, nil, [], "", nil, false)
         hide()
         clipboard.clearOurs()
         if phase == .open { phase = .locked }
@@ -232,8 +249,20 @@ public final class AppModel {
 
     public func backup(to file: URL, _ c: Credential) async throws -> Report { try await run { try $0.backup($1, to: file, c) } }
     public func verifyBackup(_ file: URL, _ c: Credential) async throws -> Report { try await run { try $0.verifyBackup(file, c) } }
-    public func restore(_ file: URL, _ c: Credential, newPassword: String) async throws {
-        try await build(newPassword) { _ = try $0.restore(file, c, newPassword: newPassword) }
+    public func restore(_ file: URL, _ c: Credential, newPassword: String, settingAside: Bool = false) async throws {
+        try await build(newPassword) { _ = try $0.restore(file, c, newPassword: newPassword, settingAside: settingAside) }
+    }
+
+    public func rescuable() async throws -> [Rescuable] { try await run { try $0.rescuable() } }
+    public func examine(_ r: Rescuable, _ c: Credential) async throws -> Found {
+        let before = locks
+        let found = try await run { try $0.examine(r, c) }
+        guard before == locks else { throw Failure.sessionExpired }
+        examined = true
+        return found
+    }
+    public func rescue(_ r: Rescuable, _ c: Credential, newPassword: String) async throws {
+        try await build(newPassword) { try $0.rescue(r, c, newPassword: newPassword) }
     }
 
     public func previewImport(_ file: URL) async throws -> ImportPreview { try await run { try $0.previewImport($1, file) } }

@@ -44,7 +44,25 @@ macro_rules! ids {
         }
     )*};
 }
-ids!(OwnerId, VaultId, SlotId, ItemId, KeyId, RevisionId, CommitId, RequestId);
+ids!(
+    OwnerId, VaultId, SlotId, ItemId, KeyId, RevisionId, CommitId, RequestId,
+    /// Where a vault is stored on this Mac. Says nothing about which vault it is.
+    PlaceId,
+);
+
+impl PlaceId {
+    /// Reads what `to_string` wrote, and nothing else.
+    pub fn from_name(name: &str) -> Option<Self> {
+        let mut id = [0; 16];
+        if name.len() != 32 || !name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            return None;
+        }
+        for (i, to) in id.iter_mut().enumerate() {
+            *to = u8::from_str_radix(&name[2 * i..2 * i + 2], 16).ok()?;
+        }
+        Some(Self(id))
+    }
+}
 
 /// Digest of a complete stored envelope. A match proves reference, not origin or freshness.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -67,6 +85,9 @@ pub enum Purpose {
     ItemPayload = 5,
     ManifestKeyWrap = 6,
     ManifestPayload = 7,
+    /// Only ever in memory: the keys kept for the next unlock with a device secret.
+    DeviceItemWrap = 8,
+    DeviceManifestWrap = 9,
 }
 
 /// Stable codes only. Never carries a secret, a title, a URL or a path.

@@ -14,9 +14,9 @@ struct VaultView: View {
         NavigationSplitView {
             List(model.shown, selection: $model.selection) { item in
                 HStack(spacing: 10) {
-                    Image(systemName: item.kind.symbol).foregroundStyle(.secondary).frame(width: 18)
+                    Image(systemName: item.damaged ? "exclamationmark.triangle" : item.kind.symbol).foregroundStyle(.secondary).frame(width: 18)
                     VStack(alignment: .leading) {
-                        Text(item.title).lineLimit(1)
+                        Text(item.damaged ? "読めない項目" : item.title).lineLimit(1)
                         if !item.username.isEmpty { Text(item.username).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                     }
                 }
@@ -35,7 +35,7 @@ struct VaultView: View {
             VStack(spacing: 0) {
                 StatusBanner(model: model) { sheet = .rotation }
                 if let item = model.selected {
-                    ItemView(model: model, item: item).id(item.revision)
+                    if item.damaged { DamagedView(model: model, item: item) } else { ItemView(model: model, item: item).id(item.revision) }
                 } else {
                     ContentUnavailableView("項目を選んでください", systemImage: "key")
                 }
@@ -86,7 +86,7 @@ private struct StatusBanner: View {
             case .replaced: Text("途中だった鍵の入れ替えを終えました。")
             }
             if let origin = model.origin, origin != .matchesKnown {
-                Text("この保管庫はバックアップから復元したものです。\(origin.message)。前の復旧コードは使えません。")
+                Text("この保管庫は、前の保管庫かバックアップから移したものです。\(origin.message)。前の復旧コードは使えません。")
             }
             AttemptStatus(attempt: attempt)
         }
@@ -94,6 +94,29 @@ private struct StatusBanner: View {
         .padding(model.status == .normal && (model.origin ?? .matchesKnown) == .matchesKnown ? 0 : 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.orange.opacity(0.15))
+    }
+}
+
+private struct DamagedView: View {
+    let model: AppModel
+    let item: Item
+    @State private var deleting = false
+    @State private var attempt = Attempt()
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("この項目は読めません", systemImage: "exclamationmark.triangle")
+        } description: {
+            Text("書き換えられているか、壊れています。ほかの項目は使えます。前に作ったバックアップがあれば、そこに残っているかもしれません。この項目がある間は、新しいバックアップと鍵の入れ替えはできません。")
+        } actions: {
+            Button("削除…", role: .destructive) { deleting = true }
+            AttemptStatus(attempt: attempt)
+        }
+        .confirmationDialog("読めない項目を削除しますか？", isPresented: $deleting) {
+            Button("削除", role: .destructive) { attempt { try await model.delete(item) } }
+        } message: {
+            Text("元に戻せません。")
+        }
     }
 }
 

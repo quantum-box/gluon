@@ -26,6 +26,12 @@ enum Op: UInt32, CaseIterable, Sendable {
     case commitImport = 22
     case checkPassword = 23
     case suggestPassword = 24
+    case listRescuable = 25
+    case examine = 26
+    case rescue = 27
+    case unlockEnrolling = 28
+    case unlockDevice = 29
+    case forgetDevice = 30
 }
 
 public enum Failure: Int32, Error, CaseIterable, Sendable {
@@ -33,6 +39,7 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
     case weakPassword = 2
     case badOneTimeCode = 3
     case notAnExport = 4
+    case notABackup = 5
     case unlockFailed = 10
     case recoveryNotConfigured = 11
     case codeMistyped = 12
@@ -61,6 +68,7 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
         case .weakPassword: "パスワードが弱すぎます。12文字以上の、推測されにくいものにしてください"
         case .badOneTimeCode: "ワンタイムコードの設定を読めません"
         case .notAnExport: "1Passwordの書き出しファイル（.1pux）として読めません"
+        case .notABackup: "選んだファイルは、Gluonのバックアップではないか、壊れています。保管庫には影響ありません"
         case .unlockFailed: "開けません。パスワードか復旧コードが違うか、保管庫が壊れています"
         case .recoveryNotConfigured: "復旧コードは登録されていません"
         case .codeMistyped: "復旧コードの打ち間違いです。何も変えていません"
@@ -133,6 +141,23 @@ public struct Item: Identifiable, Equatable, Sendable {
     public let hasCode: Bool
     public let fields: [Field]
     public let passkeys: [Passkey]
+    /// Its contents cannot be read. It can only be deleted.
+    public var damaged = false
+}
+
+/// A vault on this disk that is not accepted as it is.
+public struct Rescuable: Identifiable, Equatable, Sendable {
+    public let place: Data
+    public let changed: Date
+    public let inUse: Bool
+    public var id: Data { place }
+}
+
+public struct Found: Equatable, Sendable {
+    public let items: Int
+    /// Cannot be read, and will not be moved.
+    public let lost: Int
+    public let changes: Int
 }
 
 public enum SecretPart: Hashable, Sendable {

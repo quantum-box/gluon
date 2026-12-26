@@ -24,8 +24,9 @@ import AppKit
 
     /// Also catches a missed notification.
     public func check() {
-        guard let since = model.unlockedAt else { return }
-        if around.screenLocked || around.idle >= Self.idleLimit || around.now - since >= Self.openLimit { model.lock() }
+        guard model.unlockedAt != nil || model.examined else { return }
+        let tooLong = model.unlockedAt.map { around.now - $0 >= Self.openLimit } ?? false
+        if around.screenLocked || around.idle >= Self.idleLimit || tooLong { model.lock() }
     }
 
     public func run() async {

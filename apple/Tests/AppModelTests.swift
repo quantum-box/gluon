@@ -50,6 +50,11 @@ private struct Interrupting: VaultTransport {
         XCTAssertEqual(m.phase, .open)
         return m
     }
+    /// Where the vault in use is stored.
+    private func place() throws -> URL {
+        let current = try String(contentsOf: root.appending(path: "v/current"), encoding: .utf8)
+        return root.appending(path: "v/vaults/\(current)")
+    }
     private func login(_ title: String, secret: String = "dummy-secret") -> Patch {
         var d = Draft()
         (d.title, d.username, d.secret) = (title, "me", secret)
@@ -289,8 +294,7 @@ private struct Interrupting: VaultTransport {
     /// Saved is saved, also when the independent note could not be written.
     func testAFailedNoteIsShownButNotCalledAFailure() async throws {
         let m = try await opened()
-        let folder = root.appending(path: "v").path(percentEncoded: false)
-        let note = folder + "/checkpoint.new"
+        let note = try place().appending(path: "checkpoint.new").path(percentEncoded: false)
         try FileManager.default.createDirectory(atPath: note, withIntermediateDirectories: false)
         try await m.add(.login, login("Example"), request: UUID())
         XCTAssertEqual(m.status, .unconfirmed)
@@ -305,11 +309,80 @@ private struct Interrupting: VaultTransport {
     func testAMissingNoteIsNotAFirstStart() async throws {
         let first = try await opened()
         first.lock()
-        try FileManager.default.removeItem(at: root.appending(path: "v/checkpoint"))
+        try FileManager.default.removeItem(at: try place().appending(path: "checkpoint"))
         let m = model()
         await m.start()
         XCTAssertEqual(m.phase, .needsRescue)
         await assertThrows(.alreadyExists) { try await m.create(password: password) }
+    }
+
+    func testARefusedVaultIsRescuedIntoANewOne() async throws {
+        let m = try await opened()
+        try await m.add(.login, login("Example"), request: UUID())
+        let old = try place()
+        m.lock()
+        try FileManager.default.removeItem(at: old.appending(path: "checkpoint"))
+        await assertThrows(.anchorMissing) { try await m.unlock(.password(password)) }
+        XCTAssertEqual(m.refused, .anchorMissing)
+        let all = try await m.rescuable()
+        XCTAssertEqual(all.map(\.inUse), [true])
+        await assertThrows(.unlockFailed) { _ = try await m.examine(all[0], .password(other)) }
+        let found = try await m.examine(all[0], .password(password))
+        XCTAssertEqual(found, Found(items: 1, lost: 0, changes: 1))
+        try await m.rescue(all[0], .password(password), newPassword: other)
+        XCTAssertEqual(m.phase, .open)
+        XCTAssertNil(m.refused)
+        XCTAssertEqual(m.items.map(\.title), ["Example"])
+        XCTAssertEqual(m.origin, .unknown)
+        XCTAssertNotEqual(try place(), old)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: old.appending(path: "vault.db").path(percentEncoded: false)))
+    }
+
+    func testARescueLeftUnattendedIsForgotten() async throws {
+        let m = try await opened()
+        m.lock()
+        try FileManager.default.removeItem(at: try place().appending(path: "checkpoint"))
+        let around = FakeSurroundings()
+        let auto = AutoLock(m, around)
+        await m.start()
+        XCTAssertEqual(m.phase, .needsRescue)
+        let vault = try await m.rescuable()[0]
+        _ = try await m.examine(vault, .password(password))
+        let before = m.locks
+        auto.check()
+        XCTAssertEqual(m.locks, before)
+        around.idle = AutoLock.idleLimit
+        auto.check()
+        XCTAssertNotEqual(m.locks, before, "the view and what was typed in it are replaced")
+        await assertThrows(.notFound) { try await m.rescue(vault, .password(password), newPassword: other) }
+        _ = try await m.examine(vault, .password(password))
+        try await m.rescue(vault, .password(password), newPassword: other)
+        XCTAssertEqual(m.phase, .open)
+        XCTAssertFalse(m.examined)
+    }
+
+    func testDamagedFilesLeadToTheWaysOutNotToADeadEnd() async throws {
+        let m = try await opened()
+        m.lock()
+        try Data().write(to: root.appending(path: "v/current"))
+        async let first: Void = m.start()
+        async let second: Void = m.start() // pressed twice
+        _ = await (first, second)
+        XCTAssertEqual(m.phase, .needsRescue)
+        try await m.create(password: other, startingOver: true)
+        XCTAssertEqual(m.phase, .open)
+        XCTAssertEqual(m.items, [])
+    }
+
+    func testAForgottenPasswordStillAllowsARestore() async throws {
+        let m = try await opened()
+        try await m.add(.login, login("Example"), request: UUID())
+        let file = root.appending(path: "backup")
+        _ = try await m.backup(to: file, .password(password))
+        m.lock()
+        await assertThrows(.alreadyExists) { try await m.restore(file, .password(password), newPassword: other) }
+        try await m.restore(file, .password(password), newPassword: other, settingAside: true)
+        XCTAssertEqual(m.items.map(\.title), ["Example"])
     }
 
     func testSuggestedPasswordsAreAccepted() async throws {

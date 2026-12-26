@@ -5,6 +5,12 @@ use std::sync::LazyLock;
 use vault_service::{Code, MESSAGE_MAX, Service};
 use zeroize::{Zeroize, Zeroizing};
 
+mod wipe;
+
+/// Copies of secrets end up in places we do not control, such as inside the password checker.
+#[global_allocator]
+static MEMORY: wipe::Wiping = wipe::Wiping;
+
 static SERVICE: LazyLock<Service> = LazyLock::new(Service::default);
 
 #[repr(C)]

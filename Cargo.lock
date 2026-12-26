@@ -1288,6 +1288,7 @@ dependencies = [
 name = "vault-service"
 version = "0.0.1"
 dependencies = [
+ "rusqlite",
  "tempfile",
  "vault-crypto",
  "vault-format",

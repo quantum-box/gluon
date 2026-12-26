@@ -60,7 +60,10 @@ public struct VaultClient: Sendable {
 
     public func close() throws { _ = try call(.close) }
     public func lock() throws { _ = try call(.lock) }
-    public func create(password: String) throws { _ = try call(.create, [.text(password)]) }
+    /// `startingOver` sets a locked vault aside. It stays on disk.
+    public func create(password: String, startingOver: Bool = false) throws {
+        _ = try call(.create, [.text(password), .number(startingOver ? 1 : 0)])
+    }
 
     public func unlock(_ c: Credential) throws -> (Session, Status) {
         var p = try call(.unlock, c.values, 2)
@@ -83,13 +86,14 @@ public struct VaultClient: Sendable {
         while !p.isEmpty {
             var i = try Parts(try p.next(), 11)
             let (id, revision) = (try i.bytes(), try i.bytes())
-            guard let kind = Kind(rawValue: try i.number()) else { throw BadMessage() }
+            let number = try i.number()
+            guard let kind = number == 0 ? .note : Kind(rawValue: number) else { throw BadMessage() }
             all.append(Item(
                 id: id, revision: revision, kind: kind, title: try i.text(), username: try i.text(),
                 sites: try i.each { Site(url: try $0.text(), wholeSite: try $0.flag()) },
                 hasSecret: try i.flag(), hasNotes: try i.flag(), hasCode: try i.flag(),
                 fields: try i.each { Item.Field(name: try $0.text(), hidden: try $0.flag()) },
-                passkeys: try i.each { Item.Passkey(site: try $0.text(), user: try $0.text()) }))
+                passkeys: try i.each { Item.Passkey(site: try $0.text(), user: try $0.text()) }, damaged: number == 0))
         }
         return all
     }
@@ -157,8 +161,28 @@ public struct VaultClient: Sendable {
     public func verifyBackup(_ file: URL, _ c: Credential) throws -> Report {
         try report(call(.verifyBackup, [file.value] + c.values, 2))
     }
-    public func restore(_ file: URL, _ c: Credential, newPassword: String) throws -> Report {
-        try report(call(.restore, [file.value] + c.values + [.text(newPassword)], 2))
+    /// `settingAside` replaces a locked vault that was not refused. It stays on disk.
+    public func restore(_ file: URL, _ c: Credential, newPassword: String, settingAside: Bool = false) throws -> Report {
+        try report(call(.restore, [file.value] + c.values + [.text(newPassword), .number(settingAside ? 1 : 0)], 2))
+    }
+
+    /// Vaults to rescue from: the one in use first, then the latest.
+    public func rescuable() throws -> [Rescuable] {
+        var all = [Rescuable]()
+        var p = try call(.listRescuable, [], nil)
+        while !p.isEmpty {
+            var r = try Parts(try p.next(), 3)
+            all.append(Rescuable(place: try r.bytes(), changed: Date(timeIntervalSince1970: Double(try r.number())), inUse: try r.flag()))
+        }
+        return all
+    }
+    public func examine(_ r: Rescuable, _ c: Credential) throws -> Found {
+        var p = try call(.examine, [.bytes(r.place)] + c.values, 3)
+        return Found(items: try p.count(), lost: try p.count(), changes: try p.count())
+    }
+    /// Works only for what `examine` has just shown. Leaves the new vault locked.
+    public func rescue(_ r: Rescuable, _ c: Credential, newPassword: String) throws {
+        _ = try call(.rescue, [.bytes(r.place)] + c.values + [.text(newPassword)])
     }
 
     public func previewImport(_ s: Session, _ file: URL) throws -> ImportPreview {

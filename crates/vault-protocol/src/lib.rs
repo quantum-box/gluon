@@ -2,16 +2,20 @@
 
 mod backup;
 mod create;
+mod device;
+mod rescue;
 mod rotate;
 mod rules;
 mod sealing;
 
 pub use backup::{Report, restore, verify_backup};
 pub use create::create;
+pub use rescue::{Found, examine, rescue};
 pub use rotate::NewRotation;
 pub use sealing::{Credential, Route};
 
 use create::Snapshot;
+use device::DeviceBox;
 use rules::Standing;
 use sealing::*;
 use std::path::Path;
@@ -61,6 +65,8 @@ pub struct Vault<S: Storage, C: CheckpointStore> {
     instance: [u8; 16],
     generation: u64,
     open: Option<Open>,
+    /// Outlives a lock, but not this process nor any change of the ways in.
+    device: Option<DeviceBox>,
 }
 
 /// Everything the slow password step needs, detached so that locking never waits for it.
@@ -77,6 +83,22 @@ pub struct UnlockResult {
     bytes: Vec<u8>,
     identity: VaultIdentity,
     keys: RootKeys,
+    /// None: opened with the device secret.
+    route: Option<Route>,
+    device: Option<DeviceBox>,
+}
+
+impl UnlockResult {
+    /// Makes a secret that opens this vault again until this process ends, if this unlock is accepted.
+    /// Only a password earns one: a recovery code is used when something has gone wrong.
+    pub fn enroll_device(&mut self, rng: &dyn Entropy) -> Result<Key<DeviceSecret>> {
+        if self.route != Some(Route::Password) {
+            return Err(VaultError::UnlockFailed);
+        }
+        let (sealed, secret) = DeviceBox::seal(rng, self.identity, &self.keys)?;
+        self.device = Some(sealed);
+        Ok(secret)
+    }
 }
 
 /// A recovery slot that is not in use yet. It must first be opened with the code as typed back.
@@ -98,7 +120,8 @@ impl UnlockAttempt {
     pub fn run(self, credential: Credential<'_>) -> Result<UnlockResult> {
         let identity = self.bootstrap.identity;
         let keys = root_keys(&open_root(&self.bootstrap, credential)?, &identity);
-        Ok(UnlockResult { generation: self.generation, instance: self.instance, bytes: self.bytes, identity, keys })
+        let route = Some(credential.route());
+        Ok(UnlockResult { generation: self.generation, instance: self.instance, bytes: self.bytes, identity, keys, route, device: None })
     }
 }
 
@@ -110,7 +133,7 @@ impl<C: CheckpointStore> Vault<Store, C> {
 
 impl<S: Storage, C: CheckpointStore> Vault<S, C> {
     pub fn new(store: S, checkpoint: C, rng: Box<dyn Entropy>) -> Result<Self> {
-        Ok(Self { store, checkpoint, instance: random(&*rng)?, rng, generation: 0, open: None })
+        Ok(Self { store, checkpoint, instance: random(&*rng)?, rng, generation: 0, open: None, device: None })
     }
 
     pub fn begin_unlock(&mut self) -> Result<UnlockAttempt> {
@@ -130,6 +153,7 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
             return Err(VaultError::SessionExpired);
         }
         let head = self.store.head()?;
+        let (route, device) = (r.route, r.device);
         let snapshot =
             Snapshot::with_keys(r.keys, &r.identity, &r.bytes, head, &self.store.object(&head, MANIFEST_MAX)?)?;
         for e in snapshot.manifest.items.values() {
@@ -159,6 +183,10 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
         if open.pending {
             open.pending = !Self::advance(&self.store, &mut self.checkpoint, &open);
         }
+        // Each real credential starts afresh: whatever was enrolled before ends here.
+        if route.is_some() {
+            self.device = device;
+        }
         self.open = Some(open);
         Ok(self.session())
     }
@@ -170,6 +198,22 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
     pub fn unlock(&mut self, credential: Credential<'_>) -> Result<Session> {
         let result = self.begin_unlock()?.run(credential)?;
         self.finish_unlock(result)
+    }
+
+    /// Every check of a normal unlock still runs.
+    pub fn unlock_device(&mut self, secret: &Key<DeviceSecret>) -> Result<Session> {
+        let UnlockAttempt { generation, instance, bytes, bootstrap } = self.begin_unlock()?;
+        let identity = bootstrap.identity;
+        let keys = self.device.as_ref().ok_or(VaultError::NotFound)?.open(&identity, secret)?;
+        self.finish_unlock(UnlockResult { generation, instance, bytes, identity, keys, route: None, device: None })
+    }
+
+    pub fn forget_device(&mut self) {
+        self.device = None;
+    }
+
+    pub fn device_enrolled(&self) -> bool {
+        self.device.is_some()
     }
 
     /// Follows authenticated parent links back to the known head.
@@ -250,6 +294,11 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
     /// Set when this vault was restored from a backup.
     pub fn origin(&self, s: &Session) -> Result<Option<Origin>> {
         Ok(self.check(s)?.snapshot.manifest.origin)
+    }
+
+    /// Known even for an item whose contents are damaged, so that it can still be deleted.
+    pub fn revision(&self, s: &Session, item: ItemId) -> Result<RevisionId> {
+        self.check(s)?.snapshot.manifest.items.get(&item).map(|e| e.revision).ok_or(VaultError::NotFound)
     }
 
     pub fn read(&self, s: &Session, item: ItemId) -> Result<(RevisionId, ItemPayload)> {
@@ -463,6 +512,7 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
 
         let mut manifest = open.snapshot.manifest.clone();
         manifest.bootstrap = digest(ObjectKind::Bootstrap, &bytes);
+        self.device = None;
         self.publish(manifest, vec![], vec![], Some(bytes))
     }
 

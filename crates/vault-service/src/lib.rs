@@ -10,13 +10,15 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use vault_crypto::{Key, OsEntropy, RecoverySecret, parse_totp, random, totp_code};
+use vault_crypto::{DeviceSecret, Key, OsEntropy, RecoverySecret, parse_totp, random, totp_code};
 use vault_format::cbor::{Reader, Writer};
 use vault_format::{Field, Freshness, ItemKind, ItemPayload, Passkey, Site};
 use vault_import::{Import, ImportError, read_1pux};
-use vault_platform::{CheckpointStore, FileCheckpoint};
-use vault_protocol::{Credential, NewRecovery, NewRotation, Report, Saved, Session, Status, Vault, create, restore, verify_backup};
-use vault_store::{Store, create_folder};
+use vault_platform::{CheckpointStore, FileRegistry, Registry, place_folder};
+use vault_protocol::{
+    Credential, Found, NewRecovery, NewRotation, Report, Saved, Session, Status, Vault, create, examine, rescue, restore, verify_backup,
+};
+use vault_store::{Store, create_folder, hold};
 use vault_types::*;
 use wire::*;
 use zeroize::Zeroizing;
@@ -35,6 +37,8 @@ pub enum Code {
     WeakPassword = 2,
     BadOneTimeCode = 3,
     NotAnExport = 4,
+    /// The chosen file is not a backup, or is a damaged one. Says nothing about the vault.
+    NotABackup = 5,
     UnlockFailed = 10,
     RecoveryNotConfigured = 11,
     CodeMistyped = 12,
@@ -94,7 +98,7 @@ pub enum Op {
     Open = 1,
     /// `[]` → `[]`. The next use of the handle fails.
     Close = 2,
-    /// `[password]` → `[]`, leaving it locked.
+    /// `[password, start over]` → `[]`, leaving it locked. Starting over sets a locked vault aside.
     Create = 3,
     /// `[route, secret]` → `[session, status]`. Route 1 is the password, 2 the recovery code.
     Unlock = 4,
@@ -129,7 +133,8 @@ pub enum Op {
     Backup = 18,
     /// `[file, route, secret]` → `[items, freshness]`
     VerifyBackup = 19,
-    /// `[file, route, secret, new password]` → `[items, freshness]`, leaving it locked.
+    /// `[file, route, secret, new password, set aside]` → `[items, freshness]`, leaving it locked.
+    /// Replaces a vault that was refused, or with `set aside` any that is locked. It stays on disk.
     Restore = 20,
     /// `[session, file]` → `[items, archived, [[reason, count]...]]`
     PreviewImport = 21,
@@ -139,13 +144,27 @@ pub enum Op {
     CheckPassword = 23,
     /// `[]` → `[words]`. Needs no handle.
     SuggestPassword = 24,
+    /// `[]` → `[[place, last change, in use]...]`: vaults on this disk that `Rescue` could start from.
+    ListRescuable = 25,
+    /// `[place, route, secret]` → `[readable items, unreadable items, sequence]`. Changes nothing.
+    Examine = 26,
+    /// `[place, route, secret, new password]` → `[]`, leaving it locked. Moves the readable items of what
+    /// was just examined.
+    Rescue = 27,
+    /// `[password]` → `[session, status, device secret]`
+    UnlockEnrolling = 28,
+    /// `[device secret]` → `[session, status]`
+    UnlockDevice = 29,
+    /// `[]` → `[]`
+    ForgetDevice = 30,
 }
 
 impl Op {
-    pub const ALL: [Op; 24] = [
+    pub const ALL: [Op; 30] = [
         Op::Open, Op::Close, Op::Create, Op::Unlock, Op::Lock, Op::State, Op::List, Op::Reveal, Op::OneTimeCode, Op::Add, Op::Edit,
         Op::Delete, Op::PrepareRecovery, Op::ConfirmRecovery, Op::PrepareRotation, Op::Rotate, Op::CancelRotation, Op::Backup,
         Op::VerifyBackup, Op::Restore, Op::PreviewImport, Op::CommitImport, Op::CheckPassword, Op::SuggestPassword,
+        Op::ListRescuable, Op::Examine, Op::Rescue, Op::UnlockEnrolling, Op::UnlockDevice, Op::ForgetDevice,
     ];
 
     fn from_number(n: u32) -> Option<Self> {
@@ -156,13 +175,42 @@ impl Op {
 type Checkpoints = Box<dyn CheckpointStore + Send>;
 
 struct Slot {
-    folder: PathBuf,
+    root: PathBuf,
+    registry: Box<dyn Registry>,
     vault: Option<Vault<Store, Checkpoints>>,
     /// The caller only ever sees the number.
     session: Option<(u64, Session)>,
     recovery: Option<NewRecovery>,
     rotation: Option<NewRotation>,
     import: Option<Vec<ItemPayload>>,
+    /// What the owner was shown before a rescue, and where.
+    found: Option<(Option<PlaceId>, Found)>,
+    /// The vault in use was not accepted, and no unlock has succeeded since. A wrong password in
+    /// between changes nothing.
+    refused: bool,
+}
+
+/// Which vault in use may be replaced. None is ever deleted.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Replacing {
+    Nothing,
+    Refused,
+    /// The owner said so. Without this, a forgotten password would make every backup useless.
+    Locked,
+}
+
+/// The file is there but cannot be used, now or later. Unlike a busy or failing disk, trying again
+/// does not help, so the owner must get to the ways out.
+fn unusable(e: Code) -> bool {
+    matches!(e, Code::IntegrityFailure | Code::UnsupportedFormat | Code::ResourceLimit)
+}
+
+/// What is on disk.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Situation {
+    NothingYet = 0,
+    Ready = 1,
+    NeedsRescue = 2,
 }
 
 /// Every open vault. Handles are never reused, so a stale one cannot reach another vault.
@@ -204,18 +252,26 @@ impl Service {
             _ => {}
         }
         let slot = guard(&self.slots).get(&handle).cloned().ok_or(Code::SessionExpired)?;
-        if op == Op::Unlock {
-            return unlock(&slot, r);
+        if matches!(op, Op::Unlock | Op::UnlockEnrolling) {
+            return unlock(&slot, op == Op::UnlockEnrolling, r);
         }
-        guard(&slot).run(op, r)
+        let mut slot = guard(&slot);
+        let done = slot.run(op, r);
+        if done.as_ref().is_err_and(|e| *e == Code::Indeterminate) {
+            // Its view of the file may no longer hold. The next unlock opens the file afresh.
+            slot.lock();
+            slot.vault = None;
+        }
+        done
     }
 
     fn open(&self, mut r: Request<'_>) -> Outcome<Reply> {
         r.tuple(1)?;
-        let folder = path(&mut r)?;
+        let root = path(&mut r)?;
         r.end()?;
-        let mut slot = Slot { folder, vault: None, session: None, recovery: None, rotation: None, import: None };
-        let situation = slot.load()?;
+        let registry = Box::new(FileRegistry::new(root.clone()));
+        let mut slot = Slot { root, registry, vault: None, session: None, recovery: None, rotation: None, import: None, found: None, refused: false };
+        let situation = slot.load()? as u64;
         let handle = self.last.fetch_add(1, Ordering::Relaxed) + 1;
         guard(&self.slots).insert(handle, Arc::new(Mutex::new(slot)));
         reply(2, 16, |w| _ = w.u64(handle).u64(situation))
@@ -223,52 +279,155 @@ impl Service {
 }
 
 /// Holds the vault only before and after the slow password step, so locking never waits for it.
-fn unlock(slot: &Mutex<Slot>, mut r: Request<'_>) -> Outcome<Reply> {
-    r.tuple(2)?;
-    let secret = Secret::read(&mut r)?;
+fn unlock(slot: &Mutex<Slot>, enrolling: bool, mut r: Request<'_>) -> Outcome<Reply> {
+    let secret = if enrolling {
+        r.tuple(1)?;
+        Secret::Password(r.text(limits::PASSWORD)?.as_bytes())
+    } else {
+        r.tuple(2)?;
+        Secret::read(&mut r)?
+    };
     r.end()?;
     let attempt = {
         let mut slot = guard(slot);
         slot.forget();
-        slot.vault()?.begin_unlock()?
+        let begun = slot.ready()?.begin_unlock();
+        slot.judge(begun)?
     };
-    let result = attempt.run(secret.credential())?;
+    let mut result = attempt.run(secret.credential())?;
+    let device = if enrolling { Some(result.enroll_device(&OsEntropy)?) } else { None };
     let mut slot = guard(slot);
-    let vault = slot.vault()?;
-    let session = vault.finish_unlock(result)?;
-    let status = vault.status(&session)?;
-    let n = u64::from_le_bytes(random(&OsEntropy)?);
-    slot.session = Some((n, session));
-    reply(2, 16, |w| _ = w.u64(n).u64(status_number(status)))
+    let finished = slot.vault.as_mut().ok_or(Code::SessionExpired)?.finish_unlock(result);
+    let session = slot.judge(finished)?;
+    let (n, status) = slot.begin(session)?;
+    match device {
+        None => reply(2, 16, |w| _ = w.u64(n).u64(status)),
+        Some(d) => reply(3, 64, |w| _ = w.u64(n).u64(status).bytes(&*d.expose())),
+    }
 }
 
 impl Slot {
-    fn files(&self) -> (PathBuf, PathBuf) {
-        (self.folder.join("vault.db"), self.folder.join("checkpoint"))
+    /// None stands for the place used before there were several.
+    fn database(&self, place: Option<PlaceId>) -> PathBuf {
+        place.map_or(self.root.clone(), |p| place_folder(&self.root, p)).join("vault.db")
     }
 
-    fn checkpoint(&self) -> Checkpoints {
-        Box::new(FileCheckpoint::new(self.files().1))
+    fn load(&mut self) -> Outcome<Situation> {
+        self.vault = None;
+        match self.try_load() {
+            Err(e) if unusable(e) => Ok(Situation::NeedsRescue),
+            other => other,
+        }
     }
 
-    fn vault(&mut self) -> Outcome<&mut Vault<Store, Checkpoints>> {
+    fn try_load(&mut self) -> Outcome<Situation> {
+        let Some(place) = self.registry.current()? else {
+            return Ok(if self.rescuable()?.is_empty() { Situation::NothingYet } else { Situation::NeedsRescue });
+        };
+        let (db, note) = (self.database(Some(place)), self.registry.checkpoint(place));
+        if !has_content(&db) || note.load()?.is_none() {
+            return Ok(Situation::NeedsRescue);
+        }
+        self.vault = Some(Vault::load(&db, note, Box::new(OsEntropy))?);
+        Ok(Situation::Ready)
+    }
+
+    /// The vault, opened again if something had to let go of it.
+    fn ready(&mut self) -> Outcome<&mut Vault<Store, Checkpoints>> {
+        if self.vault.is_none() && self.load()? == Situation::NeedsRescue {
+            return Err(Code::AnchorMissing);
+        }
         self.vault.as_mut().ok_or(Code::NotFound)
     }
 
-    fn load(&mut self) -> Outcome<u64> {
-        let db = self.files().0;
-        let note = self.checkpoint().load()?;
-        let present = std::fs::symlink_metadata(&db).is_ok_and(|m| m.len() > 0);
-        match (present, note) {
-            // Also when creating one stopped halfway: it is safe to repeat.
-            (false, None) => Ok(0),
-            (false, Some(n)) if !n.established => Ok(0),
-            (true, Some(_)) => {
-                self.vault = Some(Vault::load(&db, self.checkpoint(), Box::new(OsEntropy))?);
-                Ok(1)
-            }
-            _ => Ok(2),
+    /// Remembers whether the vault itself was refused, as opposed to the password.
+    fn judge<T>(&mut self, result: Result<T>) -> Outcome<T> {
+        let result = result.map_err(Code::from);
+        self.refused |= result.as_ref().is_err_and(|e| unusable(*e) || matches!(e, Code::RollbackRejected | Code::AnchorMissing));
+        result
+    }
+
+    fn begin(&mut self, session: Session) -> Outcome<(u64, u64)> {
+        let status = self.vault.as_ref().ok_or(Code::NotFound)?.status(&session)?;
+        let n = u64::from_le_bytes(random(&OsEntropy)?);
+        self.session = Some((n, session));
+        self.refused = false;
+        Ok((n, status_number(status)))
+    }
+
+    /// The vault in use, or none if its name cannot be read.
+    fn named(&self) -> Outcome<Option<PlaceId>> {
+        match self.registry.current().map_err(Code::from) {
+            Err(e) if unusable(e) => Ok(None),
+            other => other,
         }
+    }
+
+    /// Every stored vault, the one in use first, then the latest.
+    fn rescuable(&self) -> Outcome<Vec<(Option<PlaceId>, u64, bool)>> {
+        let current = self.named()?;
+        let mut all = Vec::new();
+        let mut look = |place: Option<PlaceId>| {
+            let db = self.database(place);
+            if has_content(&db) {
+                let changed = std::fs::metadata(&db).and_then(|m| m.modified()).ok();
+                let seconds = changed.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+                all.push((place, seconds, place.is_some() && place == current));
+            }
+        };
+        look(None);
+        let names = match std::fs::read_dir(self.root.join("vaults")) {
+            Ok(names) => names,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(all),
+            Err(_) => return Err(Code::Storage),
+        };
+        for name in names {
+            let name = name.map_err(|_| Code::Storage)?.file_name();
+            if let Some(place) = name.to_str().and_then(PlaceId::from_name) {
+                look(Some(place));
+            }
+        }
+        all.sort_by_key(|(place, changed, current)| (!current, std::cmp::Reverse(*changed), *place));
+        Ok(all)
+    }
+
+    /// Builds a vault in a place of its own and only then puts it in use. Whatever was in use stays on
+    /// disk.
+    fn build(&mut self, replacing: Replacing, make: impl FnOnce(&Path, &mut Checkpoints) -> Outcome<()>) -> Outcome<()> {
+        if self.session.is_some() {
+            return Err(Code::AlreadyExists);
+        }
+        create_folder(&self.root)?;
+        let _only_one = hold(&self.root.join("vaults"))?;
+        let refused = self.refused;
+        let allowed = match self.load()? {
+            Situation::NothingYet => true,
+            Situation::NeedsRescue => replacing != Replacing::Nothing,
+            Situation::Ready => replacing == Replacing::Locked || replacing == Replacing::Refused && refused,
+        };
+        if !allowed {
+            return Err(Code::AlreadyExists);
+        }
+        self.forget();
+        self.vault = None; // a rescue reads its file
+        let place = PlaceId(random(&OsEntropy)?);
+        let (folder, db) = (place_folder(&self.root, place), self.database(Some(place)));
+        create_folder(&folder)?;
+        let made = make(&db, &mut self.registry.checkpoint(place));
+        if made.is_err() && !has_content(&db) {
+            let _ = std::fs::remove_dir_all(&folder); // ours alone, and there is no vault in it
+        }
+        made?;
+        if let Err(e) = self.registry.set_current(place) {
+            // Unless it was named after all, nobody will ever look for it.
+            if self.registry.current().is_ok_and(|now| now != Some(place)) {
+                let _ = std::fs::remove_dir_all(&folder);
+            }
+            return Err(e.into());
+        }
+        (self.refused, self.found) = (false, None);
+        self.load()?;
+        Ok(())
     }
 
     fn forget(&mut self) {
@@ -277,6 +436,7 @@ impl Slot {
 
     fn lock(&mut self) {
         self.forget();
+        self.found = None;
         if self.vault.as_mut().is_some_and(|v| v.lock().is_err()) {
             self.vault = None; // out of lock numbers: gone is locked too
         }
@@ -290,31 +450,84 @@ impl Slot {
                 return reply(0, 8, |_| ());
             }
             Op::Create => {
-                r.tuple(1)?;
+                r.tuple(2)?;
                 let password = strong(r.text(limits::PASSWORD)?)?;
+                let replacing = if r.flag()? { Replacing::Locked } else { Replacing::Nothing };
                 r.end()?;
-                self.start()?;
-                create(&self.files().0, &mut self.checkpoint(), password, &OsEntropy)?;
-                self.load()?;
+                self.build(replacing, |db, note| Ok(create(db, note, password, &OsEntropy)?))?;
                 return reply(0, 8, |_| ());
             }
             Op::Restore => {
-                r.tuple(4)?;
+                r.tuple(5)?;
                 let (file, secret) = (path(&mut r)?, Secret::read(&mut r)?);
                 let password = strong(r.text(limits::PASSWORD)?)?;
+                let replacing = if r.flag()? { Replacing::Locked } else { Replacing::Refused };
                 r.end()?;
-                self.start()?;
-                let db = self.files().0;
-                let done = restore(&file, secret.credential(), None, &db, &mut self.checkpoint(), password, &OsEntropy)?;
-                self.load()?;
-                return report(&done);
+                let mut done = None;
+                self.build(replacing, |db, note| {
+                    done = Some(restore(&file, secret.credential(), None, db, note, password, &OsEntropy).map_err(about_backup)?);
+                    Ok(())
+                })?;
+                return report(&done.ok_or(Code::Storage)?);
             }
             Op::VerifyBackup => {
                 r.tuple(3)?;
                 let (file, secret) = (path(&mut r)?, Secret::read(&mut r)?);
                 r.end()?;
-                let known = self.checkpoint().load()?;
-                return report(&verify_backup(&file, secret.credential(), known.as_ref())?);
+                let note = self.named()?.map(|place| self.registry.checkpoint(place).load().map_err(Code::from));
+                let known = match note {
+                    Some(Err(e)) if !unusable(e) => return Err(e),
+                    Some(Ok(known)) => known,
+                    _ => None,
+                };
+                return report(&verify_backup(&file, secret.credential(), known.as_ref()).map_err(about_backup)?);
+            }
+            Op::ListRescuable => {
+                r.nothing()?;
+                let all = self.rescuable()?;
+                return reply(all.len(), all.len() * 32, |w| {
+                    for (place, changed, current) in &all {
+                        w.array(3).bytes(place.as_ref().map_or(&[], |p| &p.0)).u64(*changed).u64((*current).into());
+                    }
+                });
+            }
+            Op::Examine => {
+                r.tuple(3)?;
+                let (place, secret) = (r.place()?, Secret::read(&mut r)?);
+                r.end()?;
+                self.found = None;
+                self.release()?;
+                let found = examine(&self.database(place), secret.credential())?;
+                let (items, lost, sequence) = (found.items as u64, found.lost.len() as u64, found.sequence);
+                self.found = Some((place, found));
+                return reply(3, 32, |w| _ = w.u64(items).u64(lost).u64(sequence));
+            }
+            Op::Rescue => {
+                r.tuple(4)?;
+                let (place, secret) = (r.place()?, Secret::read(&mut r)?);
+                let password = strong(r.text(limits::PASSWORD)?)?;
+                r.end()?;
+                let shown = self.found.clone().filter(|(p, _)| *p == place).ok_or(Code::NotFound)?.1;
+                let refused = self.database(place);
+                self.build(Replacing::Refused, |db, note| Ok(rescue(&refused, secret.credential(), shown, db, note, password, &OsEntropy)?))?;
+                return reply(0, 8, |_| ());
+            }
+            Op::UnlockDevice => {
+                r.tuple(1)?;
+                let secret = r.device_secret()?;
+                r.end()?;
+                self.forget();
+                let opened = self.ready()?.unlock_device(&secret);
+                let session = self.judge(opened)?;
+                let (n, status) = self.begin(session)?;
+                return reply(2, 16, |w| _ = w.u64(n).u64(status));
+            }
+            Op::ForgetDevice => {
+                r.nothing()?;
+                if let Some(v) = &mut self.vault {
+                    v.forget_device();
+                }
+                return reply(0, 8, |_| ());
             }
             _ => {}
         }
@@ -444,7 +657,10 @@ impl Slot {
                 expects(2)?;
                 let file = path(&mut r)?;
                 r.end()?;
-                let file = std::fs::File::open(file).map_err(|_| Code::NotFound)?;
+                let file = std::fs::File::open(file).map_err(|e| match e.kind() {
+                    std::io::ErrorKind::NotFound => Code::NotFound,
+                    _ => Code::Storage,
+                })?;
                 let Import { items, left, archived } = read_1pux(file).map_err(|e| match e {
                     ImportError::NotAnExport => Code::NotAnExport,
                     ImportError::TooLarge => Code::ResourceLimit,
@@ -464,19 +680,35 @@ impl Slot {
                 r.end()?;
                 let items = self.import.as_ref().ok_or(Code::NotFound)?;
                 let done = vault.add_all(session, request, items)?;
-                self.import = None;
+                if done {
+                    self.import = None; // until then a retry must find it, to be recognised as one
+                }
                 confirmed(done)
             }
             _ => Err(Code::BadRequest),
         }
     }
 
-    /// A new vault may only be made where there is none.
-    fn start(&mut self) -> Outcome<()> {
-        if self.vault.is_some() || self.load()? != 0 {
+    /// Lets go of a vault that was refused, so that its file can be read. One that works stays closed to this.
+    fn release(&mut self) -> Outcome<()> {
+        if self.vault.is_some() && !self.refused {
             return Err(Code::AlreadyExists);
         }
-        Ok(create_folder(&self.folder)?)
+        self.forget();
+        self.vault = None;
+        Ok(())
+    }
+}
+
+fn has_content(db: &Path) -> bool {
+    std::fs::symlink_metadata(db).is_ok_and(|m| m.len() > 0)
+}
+
+/// The file that was chosen is at fault, not the vault.
+fn about_backup(e: VaultError) -> Code {
+    match e {
+        VaultError::IntegrityFailure | VaultError::UnsupportedFormat => Code::NotABackup,
+        other => other.into(),
     }
 }
 

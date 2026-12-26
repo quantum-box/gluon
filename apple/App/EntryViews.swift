@@ -102,6 +102,7 @@ struct UnlockView: View {
     @State private var text = ""
     @State private var attempt = Attempt()
     @FocusState private var focused: Bool
+    @State private var rescuing = false
 
     var body: some View {
         VStack(spacing: 16) {
@@ -112,9 +113,14 @@ struct UnlockView: View {
             Button("開く", action: unlock)
                 .keyboardShortcut(.defaultAction)
                 .disabled(text.isEmpty || attempt.running)
+            Button("開けないとき…") { rescuing = true }.buttonStyle(.link)
         }
         .frame(width: 340)
         .onAppear { focused = true }
+        .sheet(isPresented: $rescuing) {
+            RescueView(model: model).id(model.locks).padding()
+            Button("戻る") { rescuing = false }.keyboardShortcut(.cancelAction).padding(.bottom)
+        }
     }
 
     private func unlock() {

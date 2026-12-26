@@ -2,6 +2,7 @@
 
 use super::*;
 use vault_import::Left;
+use zeroize::Zeroize;
 
 /// A malformed request is the caller's mistake and must not look like a damaged vault.
 pub(crate) struct Request<'a>(Reader<'a>);
@@ -29,6 +30,16 @@ impl<'a> Request<'a> {
             1 => Ok(true),
             _ => Err(Code::BadRequest),
         }
+    }
+    /// Empty stands for the place used before there were several.
+    pub fn place(&mut self) -> Outcome<Option<PlaceId>> {
+        match self.0.bytes(16).map_err(bad)? {
+            [] => Ok(None),
+            b => Ok(Some(PlaceId(b.try_into().map_err(|_| Code::BadRequest)?))),
+        }
+    }
+    pub fn device_secret(&mut self) -> Outcome<Key<DeviceSecret>> {
+        Key::from_bytes(self.0.bytes(32).map_err(bad)?).map_err(bad)
     }
     pub fn id(&mut self) -> Outcome<[u8; 16]> {
         self.0.fixed().map_err(bad)
@@ -110,12 +121,20 @@ pub(crate) fn kind(n: u64) -> Outcome<ItemKind> {
 }
 
 /// `[id, revision, kind, title, username, sites, has secret, has notes, has code, fields, passkeys]` each.
+/// Kind 0 is an item that cannot be read. It must not keep the owner from all the others.
 pub(crate) fn list(vault: &Vault<Store, Checkpoints>, s: &Session) -> Outcome<Reply> {
     let ids = vault.items(s)?;
     let mut w = Writer::with_capacity(16 + ids.len() * 512);
     w.array(ids.len());
     for id in ids {
-        let (revision, p) = vault.read(s, id)?;
+        let (revision, p) = match vault.read(s, id) {
+            Err(VaultError::IntegrityFailure | VaultError::UnsupportedFormat | VaultError::ResourceLimit) => {
+                w.array(11).bytes(&id.0).bytes(&vault.revision(s, id)?.0).u64(0).text("").text("").array(0);
+                w.u64(0).u64(0).u64(0).array(0).array(0);
+                continue;
+            }
+            other => other?,
+        };
         w.array(11).bytes(&id.0).bytes(&revision.0).u64(p.kind as u64).text(&p.title).text(&p.username).array(p.urls.len());
         for u in &p.urls {
             w.array(2).text(&u.url).u64(u.whole_site.into());
@@ -140,6 +159,7 @@ pub(crate) fn change(r: &mut Request<'_>, p: &mut ItemPayload) -> Outcome<()> {
     r.tuple(8)?;
     for to in [&mut p.title, &mut p.username, &mut p.secret] {
         if let Some(text) = r.some(|r| r.text(limits::ITEM_PLAIN))? {
+            to.zeroize();
             *to = text.into();
         }
     }
@@ -154,6 +174,7 @@ pub(crate) fn change(r: &mut Request<'_>, p: &mut ItemPayload) -> Outcome<()> {
         }
     }
     if let Some(text) = r.some(|r| r.text(limits::ITEM_PLAIN))? {
+        p.notes.zeroize();
         p.notes = text.into();
     }
     if let Some(n) = r.some(|r| r.array(limits::FIELDS))? {
