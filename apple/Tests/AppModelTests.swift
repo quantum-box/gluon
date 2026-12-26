@@ -134,18 +134,86 @@ private struct Interrupting: VaultTransport {
         XCTAssertEqual(m.items.map(\.title), ["Example"])
     }
 
-    /// The vault said yes, and the lock came before the window heard of it.
-    func testALockDuringAnUnlockWins() async throws {
-        final class Box: @unchecked Sendable { weak var model: AppModel? }
-        let box = Box()
-        let m = model(Interrupting(op: .unlock) { DispatchQueue.main.sync { MainActor.assumeIsolated { box.model?.lock() } } })
+    /// Locks when the vault has answered and the window has not heard it yet.
+    private final class LockAfter: VaultTransport, @unchecked Sendable {
+        var op: Op?
+        weak var model: AppModel?
+        private var asked: (UInt64, [UInt8])?
+        func send(_ handle: UInt64, _ op: UInt32, _ request: consuming [UInt8]) throws -> VaultReply {
+            let copy = request
+            let reply = try LocalTransport().send(handle, op, copy)
+            if op == Op.list.rawValue { asked = (handle, copy) }
+            if op == self.op?.rawValue { DispatchQueue.main.sync { MainActor.assumeIsolated { model?.lock() } } }
+            return reply
+        }
+        /// Asks for the list again, exactly as the window last did.
+        func stillOpen() -> Bool {
+            guard let (handle, request) = asked else { return false }
+            return (try? LocalTransport().send(handle, Op.list.rawValue, request)) != nil
+        }
+    }
+
+    /// Whatever the vault was doing, a lock wins, and the vault itself is closed too.
+    func testALockWinsOverEveryLateResult() async throws {
+        let t = LockAfter(), m = model(t)
+        t.model = m
+        await m.start()
+        try await m.create(password: password)
+        try await m.add(.login, login("Example"), request: UUID())
+        XCTAssertTrue(t.stillOpen())
+        for op in [Op.unlock, .list, .state] {
+            t.op = nil
+            m.lock()
+            t.op = op
+            await assertThrows(.sessionExpired) { try await m.unlock(.password(password)) }
+            XCTAssertEqual(m.phase, .locked, "\(op)")
+            XCTAssertTrue(m.items.isEmpty)
+            XCTAssertNil(m.unlockedAt)
+            XCTAssertFalse(t.stillOpen(), "\(op)")
+        }
+        for copying in [false, true] {
+            t.op = nil
+            try await m.unlock(.password(password))
+            m.selection = m.items[0].id
+            t.op = .reveal
+            await assertThrows(.sessionExpired) { copying ? try await m.copy(.secret) : try await m.reveal(.secret) }
+            XCTAssertTrue(m.revealed.isEmpty)
+            XCTAssertNil(clipboard.text)
+            XCTAssertEqual(m.phase, .locked)
+        }
+    }
+
+    /// The vault opened, but its list could not be read: the window stays shut, so the vault must too.
+    func testAnUnlockThatFailsHalfwayClosesTheVault() async throws {
+        final class NoList: VaultTransport, @unchecked Sendable {
+            var fails = false
+            var asked: (UInt64, [UInt8])?
+            func send(_ handle: UInt64, _ op: UInt32, _ request: consuming [UInt8]) throws -> VaultReply {
+                let copy = request
+                if op == Op.list.rawValue {
+                    asked = (handle, copy)
+                    if fails { throw Failure.integrityFailure }
+                }
+                return try LocalTransport().send(handle, op, copy)
+            }
+        }
+        let t = NoList(), m = model(t)
         await m.start()
         try await m.create(password: password)
         m.lock()
-        box.model = m
-        await assertThrows(.sessionExpired) { try await m.unlock(.password(password)) }
+        t.fails = true
+        await assertThrows(.integrityFailure) { try await m.unlock(.password(password)) }
+        let (handle, request) = try XCTUnwrap(t.asked)
+        XCTAssertThrowsError(try LocalTransport().send(handle, Op.list.rawValue, request))
+    }
+
+    func testALockWhileAVaultIsMadeLeavesItLocked() async throws {
+        let t = LockAfter(), m = model(t)
+        (t.model, t.op) = (m, .create)
+        await m.start()
+        await assertThrows(.sessionExpired) { try await m.create(password: password) }
         XCTAssertEqual(m.phase, .locked)
-        XCTAssertTrue(m.items.isEmpty)
+        try await m.unlock(.password(password))
     }
 
     func testEveryReasonToLockLocks() async throws {

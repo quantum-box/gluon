@@ -68,21 +68,34 @@ public final class AppModel {
     }
 
     public func create(password: String) async throws {
-        try await run { try $0.create(password: password) }
+        try await build(password) { try $0.create(password: password) }
+    }
+
+    /// Opens the new vault, unless something asked to lock while it was being made.
+    private func build(_ password: String, _ work: @escaping @Sendable (VaultClient) throws -> Void) async throws {
+        let before = locks
+        try await run(work)
         phase = .locked
+        guard before == locks else { throw Failure.sessionExpired }
         try await unlock(.password(password))
     }
 
     public func unlock(_ credential: Credential) async throws {
         let client = try ready()
         let before = locks
-        let (session, status, items, origin) = try await busy {
-            let (s, status) = try client.unlock(credential)
-            return (s, status, try client.items(s), try client.origin(s))
+        do {
+            let (session, status, items, origin) = try await busy {
+                let (s, status) = try client.unlock(credential)
+                return (s, status, try client.items(s), try client.origin(s))
+            }
+            guard before == locks else { throw Failure.sessionExpired }
+            (self.session, self.status, self.origin) = (session, status, origin)
+            self.items = Self.sorted(items)
+        } catch {
+            // The vault may have opened although the window did not. Nothing else would close it.
+            if error as? Failure != .busy { try? client.lock() }
+            throw error
         }
-        guard before == locks else { throw Failure.sessionExpired }
-        (self.session, self.status, self.origin) = (session, status, origin)
-        self.items = Self.sorted(items)
         unlockedAt = .now
         phase = .open
     }
@@ -119,11 +132,15 @@ public final class AppModel {
 
     private func hide() { (revealed, code) = ([:], nil) }
 
-    public func refreshCode() async throws {
-        guard let item = selected, item.hasCode else { return }
+    public func refreshCode() async throws { _ = try await currentCode() }
+
+    /// The code of the item selected now, whatever is selected when it arrives.
+    private func currentCode() async throws -> String? {
+        guard let item = selected, item.hasCode else { return nil }
         let time = now()
         let c = try await run(quietly: true) { try $0.oneTimeCode($1, item.id, at: time) }
         if selection == item.id { code = OneTimeCode(text: c.code, until: time.addingTimeInterval(Double(c.secondsLeft))) }
+        return c.code
     }
 
     public func copy(_ part: SecretPart) async throws {
@@ -131,8 +148,7 @@ public final class AppModel {
         clipboard.put(try await secret(item, part), secret: true)
     }
     public func copyCode() async throws {
-        try await refreshCode()
-        if let code { clipboard.put(code.text, secret: true) }
+        if let text = try await currentCode() { clipboard.put(text, secret: true) }
     }
     public func copy(username: String) { clipboard.put(username, secret: false) }
 
@@ -217,9 +233,7 @@ public final class AppModel {
     public func backup(to file: URL, _ c: Credential) async throws -> Report { try await run { try $0.backup($1, to: file, c) } }
     public func verifyBackup(_ file: URL, _ c: Credential) async throws -> Report { try await run { try $0.verifyBackup(file, c) } }
     public func restore(_ file: URL, _ c: Credential, newPassword: String) async throws {
-        _ = try await run { try $0.restore(file, c, newPassword: newPassword) }
-        phase = .locked
-        try await unlock(.password(newPassword))
+        try await build(newPassword) { _ = try $0.restore(file, c, newPassword: newPassword) }
     }
 
     public func previewImport(_ file: URL) async throws -> ImportPreview { try await run { try $0.previewImport($1, file) } }
