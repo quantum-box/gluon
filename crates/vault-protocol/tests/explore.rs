@@ -135,6 +135,8 @@ struct State {
 struct World {
     disk: Disk,
     note: Checkpoint,
+    /// The checkpoint before that, which returns if a power cut undoes the last save.
+    older: Checkpoint,
     item: ItemId,
     /// Every database that ever existed. The attacker keeps copies of all of them.
     past: Vec<Disk>,
@@ -143,15 +145,9 @@ struct World {
 }
 
 impl World {
+    /// Whether `known` is `head` or one of its last four ancestors.
     fn follows(&self, head: Digest, known: Digest) -> bool {
-        let mut at = Some(head);
-        while let Some(d) = at {
-            if d == known {
-                return true;
-            }
-            at = self.record[&d].parent;
-        }
-        false
+        std::iter::successors(Some(head), |d| self.record[d].parent).take(5).any(|d| d == known)
     }
 
     /// Runs `act` in a fresh process and records any new database state it left behind.
@@ -181,7 +177,9 @@ impl World {
         let new = act(&mut v, &s, &was);
         drop(v);
         self.disk = disk.borrow().clone();
-        self.note = note.get();
+        if note.get() != self.note {
+            (self.older, self.note) = (self.note, note.get());
+        }
         if self.disk.head != before {
             self.record.insert(self.disk.head, State { parent: Some(before), ..new });
             self.past.push(self.disk.clone());
@@ -263,6 +261,11 @@ impl World {
             w.change_code(fault);
             w.explore(left - 1, seen);
         }
+        if self.older != self.note {
+            let mut w = self.clone();
+            w.note = w.older;
+            w.explore(left - 1, seen);
+        }
         for fault in DELETIONS {
             let mut w = self.clone();
             w.delete(fault);
@@ -307,7 +310,7 @@ fn start() -> World {
         .collect();
     let disk = Disk { bootstrap, head: Digest(head.try_into().unwrap()), objects };
     let first = State { parent: None, value: Some(0), code: Arc::new(code.to_string()) };
-    World { record: [(disk.head, first)].into(), past: vec![disk.clone()], disk, note: note.get(), item, next: 1 }
+    World { record: [(disk.head, first)].into(), past: vec![disk.clone()], disk, note: note.get(), older: note.get(), item, next: 1 }
 }
 
 #[test]
