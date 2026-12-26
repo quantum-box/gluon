@@ -1,0 +1,45 @@
+name: AutofillSpike
+options:
+  deploymentTarget: {macOS: "15.0"}
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_HARDENED_RUNTIME: YES
+targets:
+  AutofillSpike:
+    type: application
+    platform: macOS
+    sources: [App]
+    dependencies: [{target: AutofillSpikeExtension}]
+    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: com.quantum-box.autofill-spike}}
+    info:
+      path: App/Info.plist
+      properties: {CFBundleDisplayName: Autofill Spike}
+    entitlements:
+      path: App/App.entitlements
+      properties: &ent
+        com.apple.security.app-sandbox: true
+        com.apple.developer.authentication-services.autofill-credential-provider: true
+  AutofillSpikeExtension:
+    type: app-extension
+    platform: macOS
+    sources: [Extension]
+    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: com.quantum-box.autofill-spike.extension}}
+    info:
+      path: Extension/Info.plist
+      properties:
+        CFBundleDisplayName: Autofill Spike
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.authentication-services-credential-provider-ui
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ProviderViewController
+          NSExtensionAttributes:
+            ASCredentialProviderExtensionCapabilities:
+              ProvidesPasswords: true
+              ProvidesPasskeys: true
+              ProvidesOneTimeCodes: true
+    entitlements:
+      path: Extension/Extension.entitlements
+      properties: *ent

@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "Autofill Spike（ダミー専用）",
+  "version": "0.1",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsGL7IQHSIrzHW8f4ura6xopvG2wMGw6E7x9sEl9bYLAi0v9qhXvSBi13U9mJuh6c9rHD2aw63iBqU6JBT1ioa190bF0ObmM/4WCzIsWO66dh8CFudLpzi4Gn42PVtDrG0LvdOausW5DDYmbPvxG31Iw73sNNrJPm4HbxFpbYfXCcuJhFNHjbhVwiyqgR2cAm061COizDGe7eoXIhaXEnbzdI8DGC5XY6e3qjQ+8sY3whKBUJzZ0UvKBh2knDOWEfwhO6LsvWa5la0lMiC/4W1k5euNgicLHd1fly6koi+D3hGBpnez+TdYu7pRlUH643rJFdwOAOh+PzZg90J+lrCwIDAQAB",
+  "permissions": [
+    "nativeMessaging"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://localhost/*",
+        "http://127.0.0.1/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ]
+}
