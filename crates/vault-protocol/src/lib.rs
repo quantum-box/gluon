@@ -30,6 +30,9 @@ pub struct Session {
 
 struct Open {
     snapshot: Snapshot,
+    /// Earlier lists still stored, oldest first. They prove succession if saves of the checkpoint
+    /// were lost, so there are as many as `rules::require_successor` would follow.
+    ancestors: Vec<Digest>,
     /// The database is ahead of the checkpoint.
     pending: bool,
     /// The checkpoint announces a replacement, but this is the old vault.
@@ -143,6 +146,7 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
             self.require_successor(&snapshot, note.head)
         })?;
         let mut open = Open {
+            ancestors: self.ancestors(&snapshot)?,
             snapshot,
             pending: match standing {
                 Standing::Current => note.head != head || !note.established,
@@ -184,6 +188,22 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
             context = older;
             Ok(Some(parent))
         })
+    }
+
+    /// Finds what is still stored of the history. A damaged link only ends the search:
+    /// history is not needed to read the vault, and `require_successor` judges it separately.
+    fn ancestors(&self, s: &Snapshot) -> Result<Vec<Digest>> {
+        let (mut found, mut at) = (Vec::new(), s.context.previous);
+        while let Some(d) = at.filter(|_| found.len() < rules::MAX_CATCH_UP) {
+            if !self.store.contains(&d)? {
+                break;
+            }
+            found.push(d);
+            let older = self.store.object(&d, MANIFEST_MAX).and_then(|b| open_manifest(&s.keys.manifest, &s.context.identity, &d, &b));
+            at = older.ok().and_then(|(context, _)| context.previous);
+        }
+        found.reverse();
+        Ok(found)
     }
 
     /// Names the open state as the last one accepted, but only once it cannot be undone.
@@ -378,8 +398,10 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
         let sealed = seal_manifest(&*self.rng, &s.keys.manifest, next, &manifest)?;
         let (base, head) = (s.head, sealed.digest);
         add.push(sealed);
-        // The checkpoint sits at `base`, so only its parent can go; `base` proves the next step.
-        drop.extend(s.context.previous);
+        let mut ancestors = open.ancestors.clone();
+        ancestors.push(base);
+        let excess = ancestors.len().saturating_sub(rules::MAX_CATCH_UP);
+        drop.extend(ancestors.drain(..excess));
         let change = Change { base, head, add: &add, drop: &drop, bootstrap: bootstrap.as_deref() };
         if let Err(e) = self.store.commit(&change) {
             if e != VaultError::NotCommitted {
@@ -389,6 +411,7 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
         }
         let open = self.open.as_mut().ok_or(VaultError::SessionExpired)?;
         (open.snapshot.manifest, open.snapshot.context, open.snapshot.head) = (manifest, next, head);
+        open.ancestors = ancestors;
         open.pending = !Self::advance(&self.store, &mut self.checkpoint, open);
         Ok(!open.pending)
     }

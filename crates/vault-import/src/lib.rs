@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::io::{Read, Seek};
 use vault_crypto::parse_totp;
-use vault_format::{Field, ItemKind, ItemPayload};
+use vault_format::{Field, ItemKind, ItemPayload, Site};
 use vault_types::limits;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -120,8 +120,8 @@ impl Import {
         p.notes = text(&details["notesPlain"]).into();
         p.secret = text(&details["password"]).into(); // where plain "Password" items keep it
         for url in list(&overview["urls"]).map(|u| text(&u["url"])).chain([text(&overview["url"])]) {
-            if !url.is_empty() && !p.urls.iter().any(|u| u == url) {
-                p.urls.push(url.into());
+            if !url.is_empty() && !p.urls.iter().any(|u| u.url == url) {
+                p.urls.push(Site::exact(url));
             }
         }
         for f in list(&details["loginFields"]) {

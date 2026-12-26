@@ -49,7 +49,7 @@ fn a_login_keeps_everything_that_has_a_place() {
     assert_eq!((i.items.len(), i.archived), (1, 1));
     let p = &i.items[0];
     assert!(p.kind == ItemKind::Login && p.title == "Dummy" && p.username == "me" && p.secret == "dummy-password");
-    assert!(p.notes == "a *note*" && p.urls == ["https://example.test/", "https://other.test/"] && p.totp.is_some());
+    assert!(p.notes == "a *note*" && p.urls == ["https://example.test/", "https://other.test/"].map(Site::exact) && p.totp.is_some());
     let fields: Vec<_> = p.fields.iter().map(|f| (f.name.as_str(), f.value.as_str(), f.hidden)).collect();
     assert!(fields == [
         ("colour", "blue", false),

@@ -108,7 +108,7 @@ fn slot_purposes_have_different_contexts() {
 fn full_item() -> ItemPayload {
     let mut p = ItemPayload::new(ItemKind::Login, "t");
     p.totp = Some(Totp::new(vec![1, 2, 3]));
-    p.urls.push("https://example.test".into());
+    p.urls.push(Site::exact("https://example.test"));
     p.fields.push(Field { name: "f".into(), value: "v".into(), hidden: true });
     p.passkeys.push(Passkey {
         rp_id: "example.test".into(),

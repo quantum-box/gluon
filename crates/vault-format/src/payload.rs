@@ -45,6 +45,20 @@ impl Totp {
     }
 }
 
+/// Where an item may be filled.
+#[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
+pub struct Site {
+    pub url: String,
+    /// Also on other hosts of the same registrable domain. Off unless the owner asks for it.
+    pub whole_site: bool,
+}
+
+impl Site {
+    pub fn exact(url: &str) -> Self {
+        Self { url: url.into(), whole_site: false }
+    }
+}
+
 /// Anything the fixed fields have no place for. Named so that `op://vault/item/field` can find it.
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct Field {
@@ -85,7 +99,7 @@ pub struct ItemPayload {
     pub username: String,
     pub secret: String,
     pub totp: Option<Totp>,
-    pub urls: Vec<String>,
+    pub urls: Vec<Site>,
     pub notes: String,
     pub fields: Vec<Field>,
     pub passkeys: Vec<Passkey>,
@@ -112,14 +126,14 @@ impl ItemPayload {
         let size = 128
             + [&self.title, &self.username, &self.secret, &self.notes].iter().map(|s| s.len()).sum::<usize>()
             + self.totp.iter().map(|t| t.seed.len() + 32).sum::<usize>()
-            + self.urls.iter().map(|u| u.len() + 8).sum::<usize>()
+            + self.urls.iter().map(|u| u.url.len() + 8).sum::<usize>()
             + self.fields.iter().map(|f| f.name.len() + f.value.len() + 32).sum::<usize>()
             + self.passkeys.iter().map(|k| k.rp_id.len() + k.credential_id.len() + k.user_handle.len() + k.user_name.len() + 96).sum::<usize>();
         if !short(&self.title)
             || !short(&self.username)
             || !self.totp.iter().all(Totp::is_valid)
             || self.urls.len() > limits::URLS
-            || !self.urls.iter().all(|u| short(u))
+            || !self.urls.iter().all(|u| short(&u.url))
             || self.fields.len() > limits::FIELDS
             || !self.fields.iter().all(|f| short(&f.name))
             || self.passkeys.len() > limits::PASSKEYS
@@ -136,7 +150,7 @@ impl ItemPayload {
         }
         w.f(5).array(self.urls.len());
         for u in &self.urls {
-            w.text(u);
+            w.map(2).f(0).text(&u.url).f(1).u64(u.whole_site.into());
         }
         w.f(6).text(&self.notes).f(7).array(self.fields.len());
         for x in &self.fields {
@@ -179,17 +193,14 @@ impl ItemPayload {
             p.totp = Some(t);
         }
         for _ in 0..r.f(5)?.array(limits::URLS)? {
-            p.urls.push(r.text(limits::SHORT_FIELD)?.into());
+            r.map(2)?;
+            p.urls.push(Site { url: r.f(0)?.text(limits::SHORT_FIELD)?.into(), whole_site: flag(r.f(1)?.u64()?)? });
         }
         p.notes = r.f(6)?.text(limits::ITEM_PLAIN)?.into();
         for _ in 0..r.f(7)?.array(limits::FIELDS)? {
             r.map(3)?;
             let (name, value) = (r.f(0)?.text(limits::SHORT_FIELD)?.into(), r.f(1)?.text(limits::ITEM_PLAIN)?.into());
-            let hidden = match r.f(2)?.u64()? {
-                0 => false,
-                1 => true,
-                _ => return Err(VaultError::IntegrityFailure),
-            };
+            let hidden = flag(r.f(2)?.u64()?)?;
             p.fields.push(Field { name, value, hidden });
         }
         // Reserved up front: growing would move private keys and leave unwiped copies.
@@ -214,6 +225,14 @@ impl ItemPayload {
         }
         r.end()?;
         Ok(p)
+    }
+}
+
+fn flag(n: u64) -> Result<bool> {
+    match n {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(VaultError::IntegrityFailure),
     }
 }
 

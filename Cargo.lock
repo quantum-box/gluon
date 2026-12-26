@@ -750,6 +750,16 @@ name = "vault-types"
 version = "0.0.1"
 
 [[package]]
+name = "vault-use"
+version = "0.0.1"
+dependencies = [
+ "vault-crypto",
+ "vault-format",
+ "vault-types",
+ "zeroize",
+]
+
+[[package]]
 name = "vcpkg"
 version = "0.2.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
