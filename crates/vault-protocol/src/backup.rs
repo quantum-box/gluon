@@ -6,14 +6,13 @@
 
 use crate::create::{Snapshot, build};
 use crate::sealing::*;
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{BufReader, BufWriter, ErrorKind, Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use vault_crypto::*;
 use vault_format::*;
 use vault_platform::{Checkpoint, CheckpointStore};
-use vault_store::{Storage, directory, place};
+use vault_store::{Storage, partial, place};
 use vault_types::*;
 
 /// Issued only after every item was decrypted from the file itself.
@@ -110,10 +109,17 @@ fn read_all(path: &Path, credential: Credential<'_>, known: Option<&Checkpoint>,
     })
 }
 
-struct Partial(PathBuf);
+struct Partial {
+    path: PathBuf,
+    /// Holding it open keeps the name ours.
+    _held: File,
+    placed: bool,
+}
 impl Drop for Partial {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        if !self.placed {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -133,13 +139,13 @@ impl FrameWriter {
 }
 
 /// Writes to a temporary name, rereads the file from nothing but `credential`, and only then names it.
-pub(crate) fn write(store: &impl Storage, s: SnapshotRef<'_>, path: &Path, credential: Credential<'_>, rng: &dyn Entropy) -> Result<Report> {
+pub(crate) fn write(store: &impl Storage, s: SnapshotRef<'_>, path: &Path, credential: Credential<'_>) -> Result<Report> {
     if path.try_exists().map_err(|_| VaultError::Storage)? {
         return Err(VaultError::AlreadyExists);
     }
     path.file_name().ok_or(VaultError::Storage)?;
-    let partial = Partial(directory(path)?.join(format!(".vlt-{}.partial", RequestId(random(rng)?))));
-    let file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&partial.0).map_err(|_| VaultError::Storage)?;
+    let (file, name) = partial(path)?;
+    let mut partial = Partial { path: name, _held: file.try_clone().map_err(|_| VaultError::Storage)?, placed: false };
     let mut w = FrameWriter { file: BufWriter::new(file), total: 0 };
     let id = s.context.identity;
     w.frame(&ArchiveHeader { identity: id, head: s.head, items: s.manifest.items.len() as u64 }.encode())?;
@@ -152,11 +158,12 @@ pub(crate) fn write(store: &impl Storage, s: SnapshotRef<'_>, path: &Path, crede
     w.file.into_inner().map_err(|_| VaultError::Storage)?.sync_all().map_err(|_| VaultError::Storage)?;
 
     let known = Checkpoint { identity: id, head: s.head, established: true, next: None };
-    let report = read_all(&partial.0, credential, Some(&known), |_| Ok(()))?;
+    let report = read_all(&partial.path, credential, Some(&known), |_| Ok(()))?;
     if report.freshness != Freshness::MatchesKnown {
         return Err(VaultError::IntegrityFailure);
     }
-    place(&partial.0, path)?;
+    place(&partial.path, path)?;
+    partial.placed = true;
     Ok(report)
 }
 

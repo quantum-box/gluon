@@ -24,6 +24,7 @@ pub struct Successor {
 }
 
 pub trait CheckpointStore {
+    /// What it returns must be durable, even if a killed process left it.
     fn load(&self) -> Result<Option<Checkpoint>>;
     /// Must be durable when it returns.
     fn save(&mut self, checkpoint: &Checkpoint) -> Result<()>;
@@ -40,6 +41,10 @@ impl FileCheckpoint {
     pub fn new(path: PathBuf) -> Self {
         Self { path }
     }
+
+    fn sync_name(&self) -> std::io::Result<()> {
+        File::open(self.path.parent().ok_or(ErrorKind::InvalidInput)?)?.sync_all()
+    }
 }
 
 const MAX: usize = 256;
@@ -51,6 +56,9 @@ impl CheckpointStore for FileCheckpoint {
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err(VaultError::Storage),
         };
+        // A note left by a process that was killed may be visible but not yet safe from a power cut.
+        // Building on it before it is would let the vault move on without it.
+        self.sync_name().map_err(|_| VaultError::Storage)?;
         let mut bytes = Vec::new();
         file.take(MAX as u64 + 1).read_to_end(&mut bytes).map_err(|_| VaultError::Storage)?;
         let mut r = Reader::new(&bytes, MAX)?;
@@ -93,7 +101,7 @@ impl CheckpointStore for FileCheckpoint {
             f.write_all(&w.finish())?;
             f.sync_all()?;
             fs::rename(&staging, &self.path)?;
-            File::open(self.path.parent().ok_or(ErrorKind::InvalidInput)?)?.sync_all()
+            self.sync_name()
         })()
         .map_err(|_| VaultError::Storage)
     }

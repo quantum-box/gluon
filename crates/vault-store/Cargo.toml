@@ -10,3 +10,6 @@ workspace = true
 [dependencies]
 vault-types.workspace = true
 rusqlite.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

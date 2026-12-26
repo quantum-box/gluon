@@ -84,17 +84,27 @@ pub(crate) fn build(
     rng: &dyn Entropy,
     fill: impl FnOnce(&mut Seeder<'_, Staging>) -> Result<Option<Origin>>,
 ) -> Result<()> {
-    let vacant = |checkpoint: &mut dyn CheckpointStore| {
-        let taken = path.try_exists().map_err(|_| VaultError::Storage)? || checkpoint.load()?.is_some_and(|c| c.established);
-        if taken { Err(VaultError::AlreadyExists) } else { Ok(()) }
+    // True if an earlier attempt claimed the name and got no further (see `place`).
+    let claimed = |checkpoint: &mut dyn CheckpointStore| {
+        let note = checkpoint.load()?;
+        match std::fs::symlink_metadata(path) {
+            _ if note.is_some_and(|c| c.established) => Err(VaultError::AlreadyExists),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Ok(m) if m.is_file() && m.len() == 0 && note.is_some() => Ok(true),
+            Ok(_) => Err(VaultError::AlreadyExists),
+            Err(_) => Err(VaultError::Storage),
+        }
     };
-    vacant(checkpoint)?;
+    claimed(checkpoint)?;
     let identity = new_identity(rng)?;
     let root: Key<RootSeed> = Key::generate(rng)?;
     let slots = vec![password_slot(rng, identity, &root, password)?];
     let bootstrap = Bootstrap { identity, root_epoch: ROOT_EPOCH, slots }.encode();
     let staging = Staging::begin(path)?;
-    vacant(checkpoint)?; // someone else may have created one before we got the lock
+    // Again: someone else may have created one before we got the lock.
+    if claimed(checkpoint)? {
+        std::fs::remove_file(path).map_err(|_| VaultError::Storage)?;
+    }
     let mut seeder = Seeder::new(staging, &root, identity, rng);
     drop(root);
     let origin = fill(&mut seeder)?;

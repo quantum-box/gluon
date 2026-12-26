@@ -1,0 +1,99 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash # stops at the first failure, also inside a pipe
+
+env:
+  RUSTUP_TOOLCHAIN: 1.100.1
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # The vault is for macOS, and how files are forced to disk differs elsewhere.
+  test:
+    name: ${{ matrix.name }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Lint and tests
+            # Runs every test except these two exact names, so a new or renamed one is never lost.
+            run: |
+              cargo clippy --workspace --all-targets --locked -- -D warnings
+              cargo test --workspace --locked -- --exact --skip a_power_cut_at_any_moment_loses_nothing_confirmed --skip a_missing_sync_would_be_noticed
+          - name: Power cuts
+            run: cargo test -p vault-protocol --locked --test power -- --exact a_power_cut_at_any_moment_loses_nothing_confirmed --nocapture
+          - name: Power cut test finds faults
+            run: cargo test -p vault-protocol --locked --test power -- --exact a_missing_sync_would_be_noticed --nocapture
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy
+      - run: ${{ matrix.run }}
+
+  formal:
+    name: Formal (${{ matrix.tool }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: [proverif, verus, kani]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install ProVerif 2.05
+        if: matrix.tool == 'proverif'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends ocaml-nox ocaml-findlib
+          sum=4871f53c32ab4a04669a060c4886ba5d9080496963fb980a9a62d2c429ceabc4
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/proverif.tgz" "https://opam.ocaml.org/cache/sha256/48/$sum"
+          echo "$sum  $RUNNER_TEMP/proverif.tgz" | sha256sum -c
+          mkdir -p .tools/bin "$RUNNER_TEMP/proverif"
+          tar -xzf "$RUNNER_TEMP/proverif.tgz" -C "$RUNNER_TEMP/proverif" --strip-components=1
+          (cd "$RUNNER_TEMP/proverif" && ./build -nointeract)
+          cp "$RUNNER_TEMP/proverif/proverif" .tools/bin/
+
+      - name: Install Verus 0.2026.12.20
+        if: matrix.tool == 'verus'
+        run: |
+          sum=eadaef1792343e7bb8c220d63411d228d898085f5a66bca79e15754cf443b365
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/verus.zip" \
+            https://github.com/verus-lang/verus/releases/download/release/0.2026.12.20.7c69201/verus-0.2026.12.20.7c69201-x86-linux.zip
+          echo "$sum  $RUNNER_TEMP/verus.zip" | sha256sum -c
+          mkdir -p .tools
+          unzip -q "$RUNNER_TEMP/verus.zip" -d .tools
+          RUSTUP_HOME="$PWD/.tools/rustup" rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          echo "VERUS=$PWD/.tools/verus-x86-linux/verus" >> "$GITHUB_ENV"
+
+      - name: Install Kani 0.69.0
+        if: matrix.tool == 'kani'
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          cargo install --locked --root .tools kani-verifier --version 0.69.0
+          sum=1e1085ea784c153027bc0160b37fc530efbebad31751158f2a8063684de23e35
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/kani.tar.gz" \
+            https://github.com/model-checking/kani/releases/download/kani-0.69.0/kani-0.69.0-x86_64-unknown-linux-gnu.tar.gz
+          echo "$sum  $RUNNER_TEMP/kani.tar.gz" | sha256sum -c
+          # Kani picks its own compiler.
+          env -u RUSTUP_TOOLCHAIN RUSTUP_HOME="$PWD/.tools/rustup" KANI_HOME="$PWD/.tools/kani" .tools/bin/cargo-kani kani setup --use-local-bundle "$RUNNER_TEMP/kani.tar.gz"
+
+      - run: env -u RUSTUP_TOOLCHAIN verification/run.sh ${{ matrix.tool }}

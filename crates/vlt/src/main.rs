@@ -7,7 +7,7 @@ use vault_crypto::{Key, OsEntropy, RecoverySecret, random};
 use vault_format::{Freshness, ItemKind, ItemPayload};
 use vault_platform::{CheckpointStore, FileCheckpoint};
 use vault_protocol::{Credential, Report, Session, Status, Vault, create, restore, verify_backup};
-use vault_store::Store;
+use vault_store::{Store, create_folder};
 use vault_types::*;
 use zeroize::Zeroizing;
 
@@ -39,6 +39,7 @@ const UNCONFIRMED: &str = "\
 const REPLACED: &str = "\
 鍵の入れ替えが完了しました。この保管庫は、古いパスワードと復旧コードでは開けません。
 1. 前に作ったバックアップは、古いパスワードで開けるままです。新しく作り直してから消してください。
+   名前の最後が .vlt-partial のファイルが残っていれば、それも消してください。
 2. 漏れた可能性がある秘密は、それぞれのサービスでも変更してください。";
 
 const UNCLEAR: &str = "\
@@ -148,7 +149,7 @@ fn run() -> Result<(), Failure> {
 
     if args == ["init"] {
         let password = new_password(stdin)?;
-        std::fs::create_dir_all(&dir).map_err(|_| VaultError::Storage)?;
+        create_folder(&dir)?;
         create(&db, &mut FileCheckpoint::new(checkpoint), password.as_bytes(), &OsEntropy)?;
         println!("保管庫を作りました（ロック中）");
         return Ok(());
@@ -156,7 +157,7 @@ fn run() -> Result<(), Failure> {
     if let ["restore", file] = args[..] {
         let secret = Secret::ask(stdin, recovery, "バックアップのマスターパスワード: ")?;
         let password = new_password(stdin)?;
-        std::fs::create_dir_all(&dir).map_err(|_| VaultError::Storage)?;
+        create_folder(&dir)?;
         let note = &mut FileCheckpoint::new(checkpoint);
         let r = restore(file.as_ref(), secret.credential(), None, &db, note, password.as_bytes(), &OsEntropy)?;
         describe(&r);

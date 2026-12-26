@@ -526,6 +526,7 @@ name = "vault-store"
 version = "0.0.1"
 dependencies = [
  "rusqlite",
+ "tempfile",
  "vault-types",
 ]
 

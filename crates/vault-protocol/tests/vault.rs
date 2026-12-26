@@ -547,7 +547,7 @@ fn stored(db: &Path) -> Vec<Vec<u8>> {
 fn leftovers(file: &[u8], values: &[Vec<u8>]) -> usize {
     // Skip each envelope's start: it holds format numbers and identifiers, which may repeat.
     let pieces: std::collections::HashSet<&[u8]> =
-        values.iter().flat_map(|v| v[v.len().min(200)..].chunks_exact(24)).collect();
+        values.iter().flat_map(|v| v[v.len().min(200)..].as_chunks::<24>().0).map(|c| &c[..]).collect();
     file.windows(24).filter(|w| pieces.contains(w)).count()
 }
 
@@ -863,4 +863,18 @@ fn creating_the_same_vault_twice_at_once_leaves_one_that_opens() {
         let s = v.unlock(Credential::Password(&password(winners[0]))).unwrap();
         assert_eq!(v.status(&s).unwrap(), Status::Normal);
     }
+}
+
+/// Where there are no hard links, a vault's name is first claimed with an empty file.
+#[test]
+fn a_creation_that_stopped_after_claiming_the_name_can_be_repeated() {
+    let bed = Bed::new();
+    let note = bed.checkpoint().load().unwrap().unwrap();
+    fs::write(&bed.db, b"").unwrap();
+    let again = || create(&bed.db, &mut bed.checkpoint(), b"dummy", &OsEntropy);
+    // An established vault that became empty is damage, not an unfinished creation.
+    assert_eq!(again(), Err(VaultError::AlreadyExists));
+    bed.checkpoint().save(&Checkpoint { established: false, ..note }).unwrap();
+    again().unwrap();
+    bed.load().unwrap().unlock(Credential::Password(b"dummy")).unwrap();
 }

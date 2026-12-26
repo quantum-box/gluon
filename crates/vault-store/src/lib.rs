@@ -98,20 +98,60 @@ fn io(_: std::io::Error) -> VaultError {
 
 /// Publishes a finished file under its final name. Never replaces an existing file.
 pub fn place(staged: &Path, path: &Path) -> Result<()> {
-    let taken = |e: std::io::Error| match e.kind() {
-        ErrorKind::AlreadyExists => VaultError::AlreadyExists,
-        _ => VaultError::Storage,
-    };
     match fs::hard_link(staged, path) {
         Ok(()) => fs::remove_file(staged).map_err(io)?,
         Err(e) if e.kind() == ErrorKind::AlreadyExists => return Err(VaultError::AlreadyExists),
-        // Some external drives have no hard links: claim the name first, then replace our own claim.
-        Err(_) => {
-            OpenOptions::new().write(true).create_new(true).mode(0o600).open(path).map_err(taken)?;
-            fs::rename(staged, path).map_err(io)?;
-        }
+        Err(_) => place_by_claim(staged, path)?,
     }
     sync_directory(path)
+}
+
+/// Some external drives have no hard links: claim the name first, then replace our own claim.
+/// Stopped in between, this leaves an empty file under the final name.
+fn place_by_claim(staged: &Path, path: &Path) -> Result<()> {
+    OpenOptions::new().write(true).create_new(true).mode(0o600).open(path).map_err(|e| match e.kind() {
+        ErrorKind::AlreadyExists => VaultError::AlreadyExists,
+        _ => VaultError::Storage,
+    })?;
+    fs::rename(staged, path).map_err(|_| {
+        let _ = fs::remove_file(path);
+        VaultError::Storage
+    })
+}
+
+/// A temporary file next to `target`, held by one process at a time. The name is fixed, so an
+/// abandoned one is found and replaced by the next attempt instead of staying behind unnoticed.
+pub fn partial(target: &Path) -> Result<(File, PathBuf)> {
+    let path = beside(target, ".vlt-partial");
+    let hold = |f: &File| -> Result<()> {
+        f.try_lock().map_err(|_| VaultError::Busy)?;
+        // Whoever held it before may have finished and moved on to another file.
+        let m = f.metadata().map_err(io)?;
+        if inode(&path).is_ok_and(|i| i == (m.dev(), m.ino())) { Ok(()) } else { Err(VaultError::Busy) }
+    };
+    if let Ok(old) = File::open(&path) {
+        hold(&old)?;
+        // Not truncated: it may still share its contents with a finished backup.
+        fs::remove_file(&path).map_err(io)?;
+    }
+    let new = OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(&path).map_err(io)?;
+    hold(&new)?;
+    Ok((new, path))
+}
+
+/// Creates a folder whose name, and those of any new parents, will survive a power cut.
+pub fn create_folder(path: &Path) -> Result<()> {
+    let new = path.ancestors().take_while(|p| !p.as_os_str().is_empty() && !p.exists()).count();
+    fs::create_dir_all(path).map_err(io)?;
+    let full = path.canonicalize().map_err(io)?;
+    for (i, parent) in full.ancestors().skip(1).take(path.components().count()).enumerate() {
+        let synced = File::open(parent).and_then(|d| d.sync_all());
+        // The others may be left from an attempt that stopped early, or may not be ours to sync.
+        if i < new {
+            synced.map_err(io)?;
+        }
+    }
+    Ok(())
 }
 
 fn sync_directory(path: &Path) -> Result<()> {
@@ -223,9 +263,11 @@ impl Store {
                 return Err(VaultError::Storage);
             }
         }
+        // fullfsync comes first: the others read the file, which is when SQLite undoes a write cut
+        // short by a power cut. Without it, a second cut could lose that repair but not the journal's end.
         c.execute_batch(
-            "PRAGMA locking_mode=EXCLUSIVE; PRAGMA journal_mode=TRUNCATE; PRAGMA synchronous=EXTRA;
-             PRAGMA fullfsync=ON; PRAGMA temp_store=MEMORY; PRAGMA cell_size_check=ON;
+            "PRAGMA fullfsync=ON; PRAGMA locking_mode=EXCLUSIVE; PRAGMA journal_mode=TRUNCATE;
+             PRAGMA synchronous=EXTRA; PRAGMA temp_store=MEMORY; PRAGMA cell_size_check=ON;
              PRAGMA secure_delete=ON;",
         )
         .map_err(storage)?;
@@ -369,5 +411,48 @@ impl Store {
             return Err(rusqlite::Error::StatementChangedRows(0));
         }
         tx.commit()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn a_partial_file_has_one_owner_and_an_abandoned_one_is_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("backup");
+        let (first, path) = partial(&target).unwrap();
+        assert_eq!(partial(&target).err(), Some(VaultError::Busy));
+        // Abandoned, and still sharing its contents with a finished file.
+        (&first).write_all(b"finished").unwrap();
+        fs::hard_link(&path, &target).unwrap();
+        drop(first);
+        let (second, _) = partial(&target).unwrap();
+        assert_eq!(second.metadata().unwrap().len(), 0);
+        assert_eq!(fs::read(&target).unwrap(), b"finished");
+    }
+
+    #[test]
+    fn without_hard_links_a_failed_move_gives_the_name_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (dir.path().join("a"), dir.path().join("b"));
+        assert_eq!(place_by_claim(&from, &to), Err(VaultError::Storage));
+        assert!(!to.exists());
+        fs::write(&from, "new").unwrap();
+        place_by_claim(&from, &to).unwrap();
+        fs::write(&from, "other").unwrap();
+        assert_eq!(place_by_claim(&from, &to), Err(VaultError::AlreadyExists));
+        assert_eq!(fs::read(&to).unwrap(), b"new");
+    }
+
+    #[test]
+    fn folders_are_created_with_their_parents() {
+        let dir = tempfile::tempdir().unwrap();
+        let deep = dir.path().join("a/b/c");
+        create_folder(&deep).unwrap();
+        create_folder(&deep).unwrap();
+        assert!(deep.is_dir());
     }
 }
