@@ -55,7 +55,11 @@ struct EditorSheet: View {
                     Button("欄を足す") { draft.fields.append(.init()) }
                 }
                 Section("メモ") {
-                    TextEditor(text: $draft.notes).frame(minHeight: 70)
+                    if let item, draft.notesAreHidden {
+                        Button("メモを表示して編集") { attempt { draft.show(notes: try await model.notes(of: item)) } }
+                    } else {
+                        TextEditor(text: $draft.notes).frame(minHeight: 70)
+                    }
                 }
             }
             .formStyle(.grouped)

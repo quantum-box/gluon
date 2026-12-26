@@ -1,3 +1,4 @@
+import AppKit
 import GluonCore
 import SwiftUI
 
@@ -29,6 +30,10 @@ struct VaultView: View {
                     ContentUnavailableView.search(text: model.search)
                 }
             }
+            .safeAreaInset(edge: .bottom) {
+                Text("ウインドウを閉じても、Gluonを終了しても、ロックはかかりません。ロックは⌘Lです。")
+                    .font(.caption).foregroundStyle(.secondary).padding(8)
+            }
             .navigationSplitViewColumnWidth(min: 220, ideal: 260)
             .searchable(text: $model.search, placement: .sidebar, prompt: "検索")
         } detail: {
@@ -55,14 +60,17 @@ struct VaultView: View {
             }
         }
         .sheet(item: $sheet) { s in
-            switch s {
-            case .add: EditorSheet(model: model, item: nil, draft: Draft())
-            case .recovery: RecoverySheet(model: model)
-            case .rotation: RotationSheet(model: model)
-            case .backup: BackupSheet(model: model)
-            case .verify: VerifySheet(model: model)
-            case .importing: ImportSheet(model: model)
+            Group {
+                switch s {
+                case .add: EditorSheet(model: model, item: nil, draft: Draft())
+                case .recovery: RecoverySheet(model: model)
+                case .rotation: RotationSheet(model: model)
+                case .backup: BackupSheet(model: model)
+                case .verify: VerifySheet(model: model)
+                case .importing: ImportSheet(model: model)
+                }
             }
+            .unrecorded()
         }
     }
 }
@@ -134,7 +142,10 @@ struct ItemView: View {
                 if !item.username.isEmpty {
                     LabeledContent("ユーザー名") {
                         Text(item.username).textSelection(.enabled)
-                        Button("コピー", systemImage: "doc.on.doc") { model.copy(username: item.username) }
+                        Button("コピー", systemImage: "doc.on.doc") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(item.username, forType: .string)
+                        }
                     }
                 }
                 if item.hasSecret { SecretRow(model: model, attempt: attempt, title: item.kind == .login ? "パスワード" : "秘密の値", part: .secret) }
@@ -150,7 +161,7 @@ struct ItemView: View {
             if !item.fields.isEmpty {
                 Section("追加の欄") {
                     ForEach(Array(item.fields.enumerated()), id: \.offset) { i, f in
-                        SecretRow(model: model, attempt: attempt, title: f.name, part: .field(i), hidden: f.hidden)
+                        SecretRow(model: model, attempt: attempt, title: f.name, part: .field(i))
                     }
                 }
             }
@@ -160,7 +171,7 @@ struct ItemView: View {
                 }
             }
             if item.hasNotes {
-                Section("メモ") { SecretRow(model: model, attempt: attempt, title: "メモ", part: .notes, hidden: item.kind == .note) }
+                Section("メモ") { SecretRow(model: model, attempt: attempt, title: "メモ", part: .notes) }
             }
             AttemptStatus(attempt: attempt)
         }
@@ -168,10 +179,10 @@ struct ItemView: View {
         .labelStyle(.iconOnly)
         .navigationTitle(item.title)
         .toolbar {
-            Button("編集") { attempt { editing = Draft(item, notes: try await model.notes(of: item)) } }
+            Button("編集") { editing = Draft(item) }
             Button("削除", systemImage: "trash", role: .destructive) { deleting = true }
         }
-        .sheet(item: $editing) { EditorSheet(model: model, item: item, draft: $0) }
+        .sheet(item: $editing) { EditorSheet(model: model, item: item, draft: $0).unrecorded() }
         .confirmationDialog("「\(item.title)」を削除しますか？", isPresented: $deleting) {
             Button("削除", role: .destructive) { attempt { try await model.delete(item) } }
         } message: {
@@ -180,12 +191,12 @@ struct ItemView: View {
     }
 }
 
+/// Every value is asked for one at a time, because the agent checks who is there each time.
 private struct SecretRow: View {
     let model: AppModel
     let attempt: Attempt
     let title: String
     let part: SecretPart
-    var hidden = true
 
     var body: some View {
         LabeledContent(title) {
@@ -194,14 +205,11 @@ private struct SecretRow: View {
             } else {
                 Text("••••••••").foregroundStyle(.secondary)
             }
-            if hidden {
-                Button(model.revealed[part] == nil ? "表示" : "隠す", systemImage: model.revealed[part] == nil ? "eye" : "eye.slash") {
-                    if model.revealed[part] == nil { attempt { try await model.reveal(part) } } else { model.hide(part) }
-                }
+            Button(model.revealed[part] == nil ? "表示" : "隠す", systemImage: model.revealed[part] == nil ? "eye" : "eye.slash") {
+                if model.revealed[part] == nil { attempt { try await model.reveal(part) } } else { model.hide(part) }
             }
             Button("コピー", systemImage: "doc.on.doc") { attempt { try await model.copy(part) } }
         }
-        .task { if !hidden { try? await model.reveal(part) } }
     }
 }
 
@@ -215,16 +223,16 @@ private struct CodeRow: View {
                 let left = Int((model.code?.until.timeIntervalSince(t.date) ?? 0).rounded(.up))
                 HStack {
                     Text(left > 0 ? model.code?.text ?? "" : "······").font(.title3.monospaced())
-                    Text("\(max(0, left))秒").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    if left > 0 { Text("\(left)秒").font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
                 }
-                .task(id: left <= 0) { if left <= 0 { try? await model.refreshCode() } }
             }
+            Button("表示", systemImage: "eye") { attempt { try await model.revealCode() } }
             Button("コピー", systemImage: "doc.on.doc") { attempt { try await model.copyCode() } }
         }
     }
 }
 
-extension Draft: @retroactive Identifiable {
+extension Draft: Identifiable {
     public var id: String { "draft" }
 }
 

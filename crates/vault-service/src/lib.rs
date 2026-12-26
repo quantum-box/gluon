@@ -14,12 +14,13 @@ use vault_crypto::{DeviceSecret, Key, OsEntropy, RecoverySecret, parse_totp, ran
 use vault_format::cbor::{Reader, Writer};
 use vault_format::{Field, Freshness, ItemKind, ItemPayload, Passkey, Site};
 use vault_import::{Import, ImportError, read_1pux};
-use vault_platform::{CheckpointStore, FileRegistry, Registry, place_folder};
+use vault_platform::{CheckpointStore, KeychainRegistry, Registry, place_folder};
 use vault_protocol::{
     Credential, Found, NewRecovery, NewRotation, Report, Saved, Session, Status, Vault, create, examine, rescue, restore, verify_backup,
 };
 use vault_store::{Store, create_folder, hold};
 use vault_types::*;
+use vault_use::site::{is_valid, parse_origin};
 use wire::*;
 use zeroize::Zeroizing;
 
@@ -39,6 +40,8 @@ pub enum Code {
     NotAnExport = 4,
     /// The chosen file is not a backup, or is a damaged one. Says nothing about the vault.
     NotABackup = 5,
+    /// The address could never match a page, or `whole site` is asked for something nobody registered.
+    BadSite = 6,
     UnlockFailed = 10,
     RecoveryNotConfigured = 11,
     CodeMistyped = 12,
@@ -60,6 +63,8 @@ pub enum Code {
     Busy = 28,
     RandomUnavailable = 29,
     Storage = 30,
+    /// The keychain cannot answer now. The vault is neither missing nor damaged: only offer to try again.
+    CheckpointUnavailable = 31,
 }
 
 impl From<VaultError> for Code {
@@ -86,6 +91,7 @@ impl From<VaultError> for Code {
             VaultError::Busy => Self::Busy,
             VaultError::RandomUnavailable => Self::RandomUnavailable,
             VaultError::Storage => Self::Storage,
+            VaultError::CheckpointUnavailable => Self::CheckpointUnavailable,
         }
     }
 }
@@ -94,7 +100,10 @@ impl From<VaultError> for Code {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u32)]
 pub enum Op {
-    /// `[folder]` → `[handle, situation]`: 0 nothing there yet, 1 ready, 2 needs rescue.
+    /// `[folder, access group]` → `[handle, situation]`: 0 nothing there yet, 1 ready, 2 needs rescue.
+    /// The notes that show which state is the latest are kept in that keychain access group. An empty
+    /// group is refused, except in a library built for tests (`file-notes`). If the keychain cannot
+    /// answer there is no handle: open again later.
     Open = 1,
     /// `[]` → `[]`. The next use of the handle fails.
     Close = 2,
@@ -157,14 +166,16 @@ pub enum Op {
     UnlockDevice = 29,
     /// `[]` → `[]`
     ForgetDevice = 30,
+    /// `[address]` → `[origin?]`: what the address means when it is compared with a page. Needs no handle.
+    SiteOrigin = 31,
 }
 
 impl Op {
-    pub const ALL: [Op; 30] = [
+    pub const ALL: [Op; 31] = [
         Op::Open, Op::Close, Op::Create, Op::Unlock, Op::Lock, Op::State, Op::List, Op::Reveal, Op::OneTimeCode, Op::Add, Op::Edit,
         Op::Delete, Op::PrepareRecovery, Op::ConfirmRecovery, Op::PrepareRotation, Op::Rotate, Op::CancelRotation, Op::Backup,
         Op::VerifyBackup, Op::Restore, Op::PreviewImport, Op::CommitImport, Op::CheckPassword, Op::SuggestPassword,
-        Op::ListRescuable, Op::Examine, Op::Rescue, Op::UnlockEnrolling, Op::UnlockDevice, Op::ForgetDevice,
+        Op::ListRescuable, Op::Examine, Op::Rescue, Op::UnlockEnrolling, Op::UnlockDevice, Op::ForgetDevice, Op::SiteOrigin,
     ];
 
     fn from_number(n: u32) -> Option<Self> {
@@ -243,6 +254,17 @@ impl Service {
                 let words = password::passphrase(&OsEntropy)?;
                 return reply(1, 256, |w| _ = w.text(&words));
             }
+            Op::SiteOrigin => {
+                r.tuple(1)?;
+                let origin = parse_origin(r.text(limits::SHORT_FIELD)?, true).map(|o| o.to_string());
+                r.end()?;
+                return reply(1, 512, |w| {
+                    w.array(origin.iter().len());
+                    if let Some(o) = &origin {
+                        w.text(o);
+                    }
+                });
+            }
             Op::Close => {
                 r.nothing()?;
                 let slot = guard(&self.slots).remove(&handle).ok_or(Code::SessionExpired)?;
@@ -255,6 +277,9 @@ impl Service {
         if matches!(op, Op::Unlock | Op::UnlockEnrolling) {
             return unlock(&slot, op == Op::UnlockEnrolling, r);
         }
+        if op == Op::PreviewImport {
+            return preview_import(&slot, r);
+        }
         let mut slot = guard(&slot);
         let done = slot.run(op, r);
         if done.as_ref().is_err_and(|e| *e == Code::Indeterminate) {
@@ -266,16 +291,30 @@ impl Service {
     }
 
     fn open(&self, mut r: Request<'_>) -> Outcome<Reply> {
-        r.tuple(1)?;
-        let root = path(&mut r)?;
+        r.tuple(2)?;
+        let (root, group) = (path(&mut r)?, r.text(limits::SHORT_FIELD)?);
         r.end()?;
-        let registry = Box::new(FileRegistry::new(root.clone()));
+        let registry = if group.is_empty() { without_keychain(&root)? } else { Box::new(KeychainRegistry::new(group)) };
+        self.start(root, registry)
+    }
+
+    fn start(&self, root: PathBuf, registry: Box<dyn Registry>) -> Outcome<Reply> {
         let mut slot = Slot { root, registry, vault: None, session: None, recovery: None, rotation: None, import: None, found: None, refused: false };
         let situation = slot.load()? as u64;
         let handle = self.last.fetch_add(1, Ordering::Relaxed) + 1;
         guard(&self.slots).insert(handle, Arc::new(Mutex::new(slot)));
         reply(2, 16, |w| _ = w.u64(handle).u64(situation))
     }
+}
+
+#[cfg(any(test, feature = "file-notes"))]
+fn without_keychain(root: &Path) -> Outcome<Box<dyn Registry>> {
+    Ok(Box::new(vault_platform::FileRegistry::new(root.into())))
+}
+
+#[cfg(not(any(test, feature = "file-notes")))]
+fn without_keychain(_: &Path) -> Outcome<Box<dyn Registry>> {
+    Err(Code::BadRequest)
 }
 
 /// Holds the vault only before and after the slow password step, so locking never waits for it.
@@ -306,7 +345,45 @@ fn unlock(slot: &Mutex<Slot>, enrolling: bool, mut r: Request<'_>) -> Outcome<Re
     }
 }
 
+/// The file may be on a drive that stopped answering, so it is read without holding the vault: a lock
+/// must never wait for it.
+fn preview_import(slot: &Mutex<Slot>, mut r: Request<'_>) -> Outcome<Reply> {
+    r.tuple(2)?;
+    let (claimed, file) = (r.u64()?, path(&mut r)?);
+    r.end()?;
+    guard(slot).current(claimed)?;
+    let file = std::fs::File::open(file).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => Code::NotFound,
+        _ => Code::Storage,
+    })?;
+    let import = read_1pux(file).map_err(|e| match e {
+        ImportError::NotAnExport => Code::NotAnExport,
+        ImportError::TooLarge => Code::ResourceLimit,
+    })?;
+    keep_import(slot, claimed, import)
+}
+
+/// Only for the session that asked: after a lock, nothing that was read may stay.
+fn keep_import(slot: &Mutex<Slot>, claimed: u64, import: Import) -> Outcome<Reply> {
+    let Import { items, left, archived } = import;
+    let count = items.len() as u64;
+    let mut slot = guard(slot);
+    slot.current(claimed)?;
+    slot.import = Some(items);
+    reply(3, 256, |w| {
+        w.u64(count).u64(archived as u64).array(left.len());
+        for (what, n) in &left {
+            w.array(2).u64(left_number(*what)).u64(*n as u64);
+        }
+    })
+}
+
 impl Slot {
+    /// The session, if the caller means this one.
+    fn current(&self, claimed: u64) -> Outcome<&Session> {
+        self.session.as_ref().filter(|(now, _)| *now == claimed).map(|(_, s)| s).ok_or(Code::SessionExpired)
+    }
+
     /// None stands for the place used before there were several.
     fn database(&self, place: Option<PlaceId>) -> PathBuf {
         place.map_or(self.root.clone(), |p| place_folder(&self.root, p)).join("vault.db")
@@ -410,18 +487,21 @@ impl Slot {
         }
         self.forget();
         self.vault = None; // a rescue reads its file
+        let before = self.registry.current();
         let place = PlaceId(random(&OsEntropy)?);
         let (folder, db) = (place_folder(&self.root, place), self.database(Some(place)));
         create_folder(&folder)?;
         let made = make(&db, &mut self.registry.checkpoint(place));
-        if made.is_err() && !has_content(&db) {
-            let _ = std::fs::remove_dir_all(&folder); // ours alone, and there is no vault in it
+        if made.is_err() {
+            let _ = std::fs::remove_dir_all(&folder); // ours alone, and never named
         }
         made?;
         if let Err(e) = self.registry.set_current(place) {
-            // Unless it was named after all, nobody will ever look for it.
-            if self.registry.current().is_ok_and(|now| now != Some(place)) {
+            // If the name is certainly still the one before, nobody will ever look for the new vault.
+            if before.is_ok() && self.registry.current() == before {
                 let _ = std::fs::remove_dir_all(&folder);
+            } else {
+                self.refused = false; // that was about the vault before it
             }
             return Err(e.into());
         }
@@ -653,27 +733,6 @@ impl Slot {
                 r.end()?;
                 report(&vault.backup(session, &file, secret.credential())?)
             }
-            Op::PreviewImport => {
-                expects(2)?;
-                let file = path(&mut r)?;
-                r.end()?;
-                let file = std::fs::File::open(file).map_err(|e| match e.kind() {
-                    std::io::ErrorKind::NotFound => Code::NotFound,
-                    _ => Code::Storage,
-                })?;
-                let Import { items, left, archived } = read_1pux(file).map_err(|e| match e {
-                    ImportError::NotAnExport => Code::NotAnExport,
-                    ImportError::TooLarge => Code::ResourceLimit,
-                })?;
-                let count = items.len() as u64;
-                self.import = Some(items);
-                reply(3, 256, |w| {
-                    w.u64(count).u64(archived as u64).array(left.len());
-                    for (what, n) in &left {
-                        w.array(2).u64(left_number(*what)).u64(*n as u64);
-                    }
-                })
-            }
             Op::CommitImport => {
                 expects(2)?;
                 let request = RequestId(r.id()?);
@@ -691,6 +750,9 @@ impl Slot {
 
     /// Lets go of a vault that was refused, so that its file can be read. One that works stays closed to this.
     fn release(&mut self) -> Outcome<()> {
+        if self.vault.is_none() {
+            self.load()?; // it may be closed only because the keychain could not answer
+        }
         if self.vault.is_some() && !self.refused {
             return Err(Code::AlreadyExists);
         }

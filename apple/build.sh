@@ -1,8 +1,32 @@
 #!/bin/sh
-# Builds the Rust part and the app. Extra arguments go to xcodebuild: `apple/build.sh test`.
+# Builds the Rust part, the agent and the app, and checks what came out.
+#
+#   apple/build.sh build test                 without an Apple account; the tests run, the app opens nothing
+#   DEVELOPMENT_TEAM=<team ID> apple/build.sh  signed, the only kind that opens a vault
+#
+# Extra arguments go to xcodebuild. The first signed build on a Mac needs -allowProvisioningUpdates,
+# which contacts Apple, so it is never added here.
 set -eu
 cd "$(dirname "$0")"
-MACOSX_DEPLOYMENT_TARGET=15.0 cargo build --release --locked -p vault-ffi --target-dir ../target/app
+data=${DERIVED_DATA:-build}
+export MACOSX_DEPLOYMENT_TARGET=15.0
+cargo build --release --locked -p vault-ffi --target-dir ../target/app
+if [ -n "${DEVELOPMENT_TEAM:-}" ]; then
+    configuration=Release
+    # Seconds since 2026: tells the app that a running agent is from another build.
+    set -- DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY="Apple Development" \
+        AGENT_ENTITLEMENTS=Agent/Agent.entitlements CURRENT_PROJECT_VERSION="$(($(date +%s) - 1767225600))" "${@:-build}"
+else
+    configuration=Debug
+    # A test of a protection that waits for ever must fail, not hang.
+    set -- "${@:-build}" -test-timeouts-enabled YES -default-test-execution-time-allowance 60
+    cargo build --release --locked -p vault-ffi --features file-notes --target-dir ../target/app-tests
+fi
+app=$data/Build/Products/$configuration/Gluon.app
+rm -rf "$app" # Xcode does not copy the agent again when only its signature changed
 xcodegen generate --quiet
 xcodebuild -project Gluon.xcodeproj -scheme Gluon -destination 'platform=macOS,arch=arm64' \
-    -derivedDataPath "${DERIVED_DATA:-build}" -quiet "${@:-build}"
+    -configuration "$configuration" -derivedDataPath "$data" -quiet "${@:-build}"
+./check.sh "$app" "${DEVELOPMENT_TEAM:-}"
+if [ -z "${DEVELOPMENT_TEAM:-}" ]; then ./check-test.sh "$app"; fi
+echo "$app"

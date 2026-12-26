@@ -70,7 +70,7 @@ impl Bed {
     }
     fn open(&mut self) -> u64 {
         let folder = self.folder();
-        let b = self.call(Op::Open, |w| _ = w.array(1).text(&folder)).unwrap();
+        let b = self.call(Op::Open, |w| _ = w.array(2).text(&folder).text("")).unwrap();
         let mut r = Request::new(&b).ok().unwrap();
         r.tuple(2).unwrap();
         self.handle = r.u64().unwrap();
@@ -228,6 +228,83 @@ fn removing_a_passkey_takes_the_right_one() {
     assert_eq!(apply(&[2, 0]), Ok(vec![1, 3]));
     assert_eq!(apply(&[1, 1]), Ok(vec![0, 2, 3]));
     assert_eq!(apply(&[4]), Err(Code::BadRequest));
+}
+
+/// What the owner is shown and what is compared with a page must come from the same reading.
+#[test]
+fn an_address_is_read_in_one_way_and_a_useless_one_is_not_saved() {
+    let bed = Bed::new();
+    let origin = |url: &str| {
+        let b = bed.call(Op::SiteOrigin, |w| _ = w.array(1).text(url)).unwrap();
+        let mut r = Request::new(&b).unwrap();
+        r.tuple(1).unwrap();
+        r.some(|r| r.text(300).map(String::from)).unwrap()
+    };
+    assert_eq!(origin("https://evil.test\\@bank.test/").as_deref(), Some("https://evil.test"));
+    assert_eq!(origin("https:evil.test").as_deref(), Some("https://evil.test"));
+    assert_eq!(origin("https://me@bank.test"), None);
+    let s = bed.unlock();
+    let add = |id: u8, url: &str, whole: u64| {
+        bed.call(Op::Add, |w| {
+            w.array(4).u64(s).bytes(&[id; 16]).u64(1).array(8).array(1).text("t").array(0).array(0).array(0);
+            w.array(1).array(1).array(2).text(url).u64(whole);
+            w.array(0).array(0).array(0);
+        })
+        .err()
+    };
+    for (url, whole) in [("example.com", 0), ("http://example.com", 0), ("https://me@bank.test", 0), ("https://co.uk", 1)] {
+        assert_eq!(add(1, url, whole), Some(Code::BadSite), "{url}");
+    }
+    assert_eq!((add(2, "https://co.uk", 0), add(3, "http://localhost:3000", 0)), (None, None));
+
+    // One that an import brought may stay when something else is changed.
+    let mut p = ItemPayload::new(ItemKind::Login, "imported");
+    p.urls = vec![Site::exact("router.local")];
+    let edit = |p: &mut ItemPayload, urls: &[&str]| {
+        let b = write(|w| {
+            w.array(8).array(0).array(0).array(0).array(0).array(1).array(urls.len());
+            for u in urls {
+                w.array(2).text(u).u64(0);
+            }
+            w.array(0).array(0).array(0);
+        });
+        change(&mut Request::new(&b).unwrap(), p)
+    };
+    assert_eq!(edit(&mut p, &["https://a.test", "router.local"]), Ok(()));
+    assert_eq!(edit(&mut p, &["other.local"]), Err(Code::BadSite));
+}
+
+/// A named pipe that nobody writes to stands for a drive that stopped answering.
+#[test]
+fn locking_never_waits_for_an_import_file() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let pipe = bed.dir.path().join("pipe");
+    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    std::thread::scope(|t| {
+        let reading = t.spawn(|| bed.call(Op::PreviewImport, |w| _ = w.array(2).u64(s).text(pipe.to_str().unwrap())).err());
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let (tell, told) = std::sync::mpsc::channel();
+        let (service, handle) = (bed.service.clone(), bed.handle);
+        std::thread::spawn(move || tell.send(service.call(handle, Op::Lock as u32, &write(|w| _ = w.array(0))).err()));
+        let locked = told.recv_timeout(std::time::Duration::from_secs(5));
+        drop(std::fs::OpenOptions::new().write(true).open(&pipe).unwrap()); // lets the reader go on
+        assert_eq!(locked, Ok(None));
+        assert!(reading.join().unwrap().is_some());
+    });
+}
+
+#[test]
+fn an_import_read_during_a_lock_is_forgotten() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let slot = guard(&bed.service.slots).get(&bed.handle).cloned().unwrap();
+    bed.call(Op::Lock, |w| _ = w.array(0)).unwrap();
+    assert_eq!(keep_import(&slot, s, Import::default()).err(), Some(Code::SessionExpired));
+    assert!(guard(&slot).import.is_none());
+    let s = bed.unlock();
+    keep_import(&slot, s, Import::default()).unwrap();
+    assert!(guard(&slot).import.is_some());
 }
 
 #[test]
@@ -494,7 +571,8 @@ fn damaged_requests_are_refused_and_change_nothing() {
             Op::Examine => _ = w.array(3).bytes(&[]).u64(1).text(PASSWORD),
             Op::Rescue => _ = w.array(4).bytes(&[]).u64(1).text(PASSWORD).text(OTHER),
             Op::UnlockDevice => _ = w.array(1).bytes(&[0; 32]),
-            Op::Open | Op::CheckPassword | Op::UnlockEnrolling => _ = w.array(1).text(file),
+            Op::Open => _ = w.array(2).text(file).text(""),
+            Op::CheckPassword | Op::UnlockEnrolling | Op::SiteOrigin => _ = w.array(1).text(file),
             Op::Unlock => _ = w.array(2).u64(1).text(PASSWORD),
             Op::State | Op::List | Op::CancelRotation => head(w, 1),
             Op::Reveal => { head(w, 4); w.bytes(&item).u64(1).u64(0); }
@@ -541,7 +619,7 @@ fn the_app_uses_the_same_numbers() {
             })
             .collect()
     };
-    for (s, r, n) in [("enum Op:", "pub enum Op {", 30), ("enum Failure:", "pub enum Code {", 26)] {
+    for (s, r, n) in [("enum Op:", "pub enum Op {", 31), ("enum Failure:", "pub enum Code {", 28)] {
         let (s, r) = (numbers(swift, s, "case "), numbers(rust, r, ""));
         assert_eq!(s, r);
         assert_eq!(r.len(), n);
@@ -648,11 +726,13 @@ fn a_forgotten_password_does_not_make_backups_useless() {
 fn a_vault_that_could_not_be_named_leaves_nothing_behind() {
     let mut bed = Bed { dir: tempfile::tempdir().unwrap(), service: Arc::default(), handle: 0 };
     bed.open();
-    let obstacle = PathBuf::from(bed.folder()).join("current.new");
+    let obstacle = PathBuf::from(bed.folder()).join("current.note-kept-in-a-file");
     std::fs::create_dir_all(&obstacle).unwrap();
     let create = |bed: &Bed| bed.call(Op::Create, |w| _ = w.array(2).text(PASSWORD).u64(0)).map(|_| ());
-    assert_eq!(create(&bed), Err(Code::Storage));
+    assert_eq!(create(&bed), Err(Code::CheckpointUnavailable));
     std::fs::remove_dir(&obstacle).unwrap();
     assert_eq!(bed.open(), 0);
     create(&bed).unwrap();
 }
+
+mod keychain;

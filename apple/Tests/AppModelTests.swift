@@ -1,72 +1,31 @@
+import Synchronization
 import XCTest
+@testable import GluonAgentCore
 @testable import GluonCore
-
-private let password = "dummy-master-password-for-tests"
-private let other = "another-dummy-password-entirely"
-
-@MainActor private final class FakeClipboard: Clipboard {
-    var text: String?
-    func put(_ text: String, secret: Bool) { self.text = text }
-    func clearOurs() { text = nil }
-}
-
-@MainActor private final class FakeSurroundings: Surroundings {
-    var leave: @MainActor () -> Void = {}
-    var screenLocked = false
-    var idle = Duration.zero
-    var now = ContinuousClock.now
-    func onLeaving(_ act: @escaping @MainActor () -> Void) { leave = act }
-}
 
 /// Runs something right after one kind of call finished, before its result arrives.
 private struct Interrupting: VaultTransport {
+    let inner: any VaultTransport
     let op: Op
     let act: @Sendable () -> Void
-    func send(_ handle: UInt64, _ op: UInt32, _ request: consuming [UInt8]) throws -> VaultReply {
-        let reply = try LocalTransport().send(handle, op, request)
+    func send(_ op: UInt32, _ request: consuming [UInt8], _ file: FileHandle?) throws -> VaultReply {
+        let reply = try inner.send(op, request, file)
         if op == self.op.rawValue { act() }
         return reply
     }
+    func onEnd(_ act: @escaping @Sendable (UInt64?) -> Void) { inner.onEnd(act) }
 }
 
-/// Everything here uses the real vault on a temporary folder.
-@MainActor final class AppModelTests: XCTestCase {
-    private var root: URL!
-    private let clipboard = FakeClipboard()
-
-    override func setUp() async throws {
-        root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-    }
-    override func tearDown() async throws { try? FileManager.default.removeItem(at: root) }
-
-    private func model(_ transport: any VaultTransport = LocalTransport(), now: @escaping @MainActor () -> Date = { Date() }) -> AppModel {
-        AppModel(folder: root.appending(path: "v", directoryHint: .notDirectory), clipboard: clipboard, transport: transport, now: now)
-    }
-    private func opened() async throws -> AppModel {
-        let m = model()
-        await m.start()
-        XCTAssertEqual(m.phase, .new)
-        try await m.create(password: password)
-        XCTAssertEqual(m.phase, .open)
-        return m
+/// Everything here uses the real vault on a temporary folder, through a real XPC connection.
+@MainActor final class AppModelTests: RigCase {
+    private func model(time: @escaping @Sendable () -> Date = { Date() }) -> AppModel {
+        AppModel(newRig(time: time).transport(), now: time)
     }
     /// Where the vault in use is stored.
     private func place() throws -> URL {
-        let current = try String(contentsOf: root.appending(path: "v/current"), encoding: .utf8)
-        return root.appending(path: "v/vaults/\(current)")
+        let current = try String(contentsOf: root.appending(path: "vault/current"), encoding: .utf8)
+        return root.appending(path: "vault/vaults/\(current)")
     }
-    private func login(_ title: String, secret: String = "dummy-secret") -> Patch {
-        var d = Draft()
-        (d.title, d.username, d.secret) = (title, "me", secret)
-        return d.patch
-    }
-    private func assertThrows(_ expected: Failure, line: UInt = #line, _ work: () async throws -> Void) async {
-        do {
-            try await work()
-            XCTFail("expected \(expected)", line: line)
-        } catch { XCTAssertEqual(error as? Failure, expected, line: line) }
-    }
-
     func testAnItemIsAddedFoundEditedCopiedAndDeleted() async throws {
         let m = try await opened()
         var d = Draft()
@@ -89,10 +48,14 @@ private struct Interrupting: VaultTransport {
         try await m.reveal(.field(0))
         XCTAssertEqual(m.revealed, [.field(0): "1234"])
         try await m.copy(.secret)
-        XCTAssertEqual(clipboard.text, "s3cret")
+        XCTAssertEqual(rig.clipboard.text, "s3cret")
 
-        var edit = Draft(item, notes: try await m.notes(of: item))
+        var edit = Draft(item)
+        XCTAssertTrue(edit.notesAreHidden)
         XCTAssertEqual(edit.patch, Patch(), "opening the editor changes nothing")
+        edit.show(notes: try await m.notes(of: item))
+        XCTAssertEqual(edit.notes, "a note")
+        XCTAssertEqual(edit.patch, Patch())
         edit.removesCode = true
         XCTAssertEqual(edit.patch.oneTimeCode, "")
         XCTAssertNil(edit.patch.secret)
@@ -113,14 +76,17 @@ private struct Interrupting: VaultTransport {
     }
 
     func testOneTimeCodesMatchThePublishedExample() async throws {
-        let m = model(now: { Date(timeIntervalSince1970: 59) })
+        let m = model(time: { Date(timeIntervalSince1970: 59) })
         await m.start()
         try await m.create(password: password)
         var d = Draft()
         (d.title, d.oneTimeCode) = ("t", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ") // RFC 6238
         try await m.add(.login, d.patch, request: UUID())
         try await m.copyCode()
-        XCTAssertEqual(clipboard.text, "287082")
+        XCTAssertEqual(rig.clipboard.text, "287082")
+        XCTAssertNil(m.code, "copying does not show it")
+        try await m.revealCode()
+        XCTAssertEqual(m.code?.text, "287082")
         XCTAssertEqual(m.code?.until, Date(timeIntervalSince1970: 60))
     }
 
@@ -131,7 +97,8 @@ private struct Interrupting: VaultTransport {
         try await m.copy(.secret)
         m.lock()
         XCTAssertEqual(m.phase, .locked)
-        XCTAssertTrue(m.items.isEmpty && m.revealed.isEmpty && m.selection == nil && clipboard.text == nil)
+        XCTAssertTrue(m.items.isEmpty && m.revealed.isEmpty && m.selection == nil)
+        await eventually { self.rig.clipboard.text == nil }
         await assertThrows(.sessionExpired) { try await m.add(.login, login("late"), request: UUID()) }
         await assertThrows(.unlockFailed) { try await m.unlock(.password("wrong")) }
         XCTAssertEqual(m.phase, .locked)
@@ -141,80 +108,73 @@ private struct Interrupting: VaultTransport {
 
     /// Locks when the vault has answered and the window has not heard it yet.
     private final class LockAfter: VaultTransport, @unchecked Sendable {
-        var op: Op?
+        var op: UInt32?
         weak var model: AppModel?
-        private var asked: (UInt64, [UInt8])?
-        func send(_ handle: UInt64, _ op: UInt32, _ request: consuming [UInt8]) throws -> VaultReply {
+        private let inner: any VaultTransport
+        private var asked: [UInt8]?
+        init(_ inner: any VaultTransport) { self.inner = inner }
+        func send(_ op: UInt32, _ request: consuming [UInt8], _ file: FileHandle?) throws -> VaultReply {
             let copy = request
-            let reply = try LocalTransport().send(handle, op, copy)
-            if op == Op.list.rawValue { asked = (handle, copy) }
-            if op == self.op?.rawValue { DispatchQueue.main.sync { MainActor.assumeIsolated { model?.lock() } } }
+            let reply = try inner.send(op, copy, file)
+            if op == Op.list.rawValue { asked = copy }
+            if op == self.op { DispatchQueue.main.sync { MainActor.assumeIsolated { model?.lock() } } }
             return reply
         }
+        func onEnd(_ act: @escaping @Sendable (UInt64?) -> Void) { inner.onEnd(act) }
         /// Asks for the list again, exactly as the window last did.
-        func stillOpen() -> Bool {
-            guard let (handle, request) = asked else { return false }
-            return (try? LocalTransport().send(handle, Op.list.rawValue, request)) != nil
+        func stillOpen() async -> Bool {
+            guard let asked else { return false }
+            return (try? await background { [inner] in try inner.send(Op.list.rawValue, asked, nil) }) != nil
         }
     }
 
     /// Whatever the vault was doing, a lock wins, and the vault itself is closed too.
     func testALockWinsOverEveryLateResult() async throws {
-        let t = LockAfter(), m = model(t)
+        let t = LockAfter(newRig().transport()), m = AppModel(t)
         t.model = m
         await m.start()
         try await m.create(password: password)
         try await m.add(.login, login("Example"), request: UUID())
-        XCTAssertTrue(t.stillOpen())
+        let before = await t.stillOpen()
+        XCTAssertTrue(before)
         for op in [Op.unlock, .list, .state] {
             t.op = nil
             m.lock()
-            t.op = op
+            t.op = op.rawValue
             await assertThrows(.sessionExpired) { try await m.unlock(.password(password)) }
             XCTAssertEqual(m.phase, .locked, "\(op)")
             XCTAssertTrue(m.items.isEmpty)
-            XCTAssertNil(m.unlockedAt)
-            XCTAssertFalse(t.stillOpen(), "\(op)")
+            let after = await t.stillOpen()
+            XCTAssertFalse(after, "\(op)")
         }
         for copying in [false, true] {
             t.op = nil
             try await m.unlock(.password(password))
             m.selection = m.items[0].id
-            t.op = .reveal
+            t.op = copying ? AgentOp.copy.rawValue : Op.reveal.rawValue
             await assertThrows(.sessionExpired) { copying ? try await m.copy(.secret) : try await m.reveal(.secret) }
             XCTAssertTrue(m.revealed.isEmpty)
-            XCTAssertNil(clipboard.text)
+            await eventually { self.rig.clipboard.text == nil }
             XCTAssertEqual(m.phase, .locked)
         }
     }
 
     /// The vault opened, but its list could not be read: the window stays shut, so the vault must too.
     func testAnUnlockThatFailsHalfwayClosesTheVault() async throws {
-        final class NoList: VaultTransport, @unchecked Sendable {
-            var fails = false
-            var asked: (UInt64, [UInt8])?
-            func send(_ handle: UInt64, _ op: UInt32, _ request: consuming [UInt8]) throws -> VaultReply {
-                let copy = request
-                if op == Op.list.rawValue {
-                    asked = (handle, copy)
-                    if fails { throw Failure.integrityFailure }
-                }
-                return try LocalTransport().send(handle, op, copy)
-            }
-        }
-        let t = NoList(), m = model(t)
-        await m.start()
-        try await m.create(password: password)
+        let m = try await opened()
         m.lock()
-        t.fails = true
+        rig.engine.failing.withLock { $0[.list] = .integrityFailure }
         await assertThrows(.integrityFailure) { try await m.unlock(.password(password)) }
-        let (handle, request) = try XCTUnwrap(t.asked)
-        XCTAssertThrowsError(try LocalTransport().send(handle, Op.list.rawValue, request))
+        XCTAssertEqual(m.phase, .locked)
+        rig.engine.failing.withLock { $0 = [:] }
+        // The window's next look finds it locked, not open.
+        await m.start()
+        XCTAssertEqual(m.phase, .locked)
     }
 
     func testALockWhileAVaultIsMadeLeavesItLocked() async throws {
-        let t = LockAfter(), m = model(t)
-        (t.model, t.op) = (m, .create)
+        let t = LockAfter(newRig().transport()), m = AppModel(t)
+        (t.model, t.op) = (m, Op.create.rawValue)
         await m.start()
         await assertThrows(.sessionExpired) { try await m.create(password: password) }
         XCTAssertEqual(m.phase, .locked)
@@ -223,23 +183,55 @@ private struct Interrupting: VaultTransport {
 
     func testEveryReasonToLockLocks() async throws {
         let m = try await opened()
-        let around = FakeSurroundings()
-        let auto = AutoLock(m, around)
-        auto.check()
+        try await m.add(.login, login("Example"), request: UUID())
+        rig.agent.check()
         XCTAssertEqual(m.phase, .open)
+        let rig = rig!
         let reasons: [@MainActor () -> Void] = [
-            { around.leave() },
-            { around.screenLocked = true },
-            { around.idle = AutoLock.idleLimit },
-            { around.now = .now + AutoLock.openLimit },
+            { rig.around.leave() },
+            { rig.around.screenLocked = true },
+            { rig.around.screenLocked = nil },
+            { rig.around.idle = Agent.idleLimit },
+            { rig.around.idle = nil },
+            { rig.clock.advance(.seconds(61)) }, // a sleep nobody told us about
+            { for _ in 0..<(8 * 60) { rig.clock.advance(.seconds(60)); rig.agent.check() } },
         ]
-        for reason in reasons {
-            (around.screenLocked, around.idle, around.now) = (false, .zero, .now)
-            if m.phase == .locked { try await m.unlock(.password(password)) }
+        for (i, reason) in reasons.enumerated() {
+            (rig.around.screenLocked, rig.around.idle) = (false, .zero)
+            if m.phase != .open { try await m.unlock(.password(password)) }
+            m.selection = m.items[0].id
+            try await m.copy(.secret)
             reason()
-            auto.check()
-            XCTAssertEqual(m.phase, .locked)
+            rig.agent.check()
+            XCTAssertNil(rig.clipboard.text, "\(i)")
+            // The window is told, and forgets what it showed.
+            await eventually { m.phase == .locked && m.items.isEmpty }
         }
+    }
+
+    func testNothingOpensWhileTheMacCannotBeWatched() async throws {
+        let m = try await opened()
+        m.lock()
+        rig.around.screenLocked = nil
+        await assertThrows(.cannotWatch) { try await m.unlock(.password(password)) }
+        (rig.around.screenLocked, rig.around.idle) = (false, nil)
+        await assertThrows(.cannotWatch) { try await m.unlock(.password(password)) }
+        rig.around.idle = .zero
+        try await m.unlock(.password(password))
+    }
+
+    /// Quitting the app leaves the agent open, and the next window shows it without a password.
+    func testANewWindowShowsAVaultThatIsStillOpen() async throws {
+        var m: AppModel? = try await opened()
+        try await m?.add(.login, login("Example"), request: UUID())
+        m = nil
+        let next = AppModel(rig.transport())
+        await next.start()
+        XCTAssertEqual(next.phase, .open)
+        XCTAssertEqual(next.items.map(\.title), ["Example"])
+        next.lock()
+        await next.start()
+        XCTAssertEqual(next.phase, .locked)
     }
 
     func testRecoveryBackupRestoreAndRotation() async throws {
@@ -262,7 +254,7 @@ private struct Interrupting: VaultTransport {
         try await m.unlock(.recoveryCode(new))
         XCTAssertEqual(m.items.map(\.title), ["Example"])
 
-        try FileManager.default.removeItem(at: root.appending(path: "v"))
+        try FileManager.default.removeItem(at: root.appending(path: "vault"))
         let fresh = model()
         await fresh.start()
         await assertThrows(.weakPassword) { try await fresh.restore(file, .recoveryCode(code), newPassword: "short") }
@@ -275,7 +267,7 @@ private struct Interrupting: VaultTransport {
     func testALockDuringARotationStillTellsTheResult() async throws {
         final class Box: @unchecked Sendable { weak var model: AppModel? }
         let box = Box()
-        let m = model(Interrupting(op: .rotate) { DispatchQueue.main.sync { MainActor.assumeIsolated { box.model?.lock() } } })
+        let m = AppModel(Interrupting(inner: newRig().transport(), op: .rotate) { DispatchQueue.main.sync { MainActor.assumeIsolated { box.model?.lock() } } })
         box.model = m
         await m.start()
         try await m.create(password: password)
@@ -294,7 +286,7 @@ private struct Interrupting: VaultTransport {
     /// Saved is saved, also when the independent note could not be written.
     func testAFailedNoteIsShownButNotCalledAFailure() async throws {
         let m = try await opened()
-        let note = try place().appending(path: "checkpoint.new").path(percentEncoded: false)
+        let note = try place().appending(path: "checkpoint.note-kept-in-a-file").path(percentEncoded: false)
         try FileManager.default.createDirectory(atPath: note, withIntermediateDirectories: false)
         try await m.add(.login, login("Example"), request: UUID())
         XCTAssertEqual(m.status, .unconfirmed)
@@ -306,9 +298,115 @@ private struct Interrupting: VaultTransport {
         XCTAssertEqual(m.status, .normal)
     }
 
+    /// The banner speaks of now, not of when the vault was opened.
+    func testANewWindowShowsTheStatusOfNow() async throws {
+        let m = try await opened()
+        let note = try place().appending(path: "checkpoint.note-kept-in-a-file").path(percentEncoded: false)
+        try FileManager.default.createDirectory(atPath: note, withIntermediateDirectories: false)
+        try await m.add(.login, login("Example"), request: UUID())
+        let next = AppModel(rig.transport())
+        await next.start()
+        XCTAssertEqual(next.status, .unconfirmed)
+        try FileManager.default.removeItem(atPath: note)
+        try await next.add(.login, login("Second"), request: UUID())
+        XCTAssertEqual(next.status, .normal, "saved and confirmed again")
+    }
+
+    private func onMain(_ op: Op, _ act: @escaping @MainActor @Sendable () -> Void) {
+        rig.engine.after.withLock { $0 = { if $0 == op { DispatchQueue.main.sync { MainActor.assumeIsolated(act) } } } }
+    }
+    private func says(_ m: AppModel, _ words: String, line: UInt = #line) {
+        XCTAssertTrue(m.notice?.contains(words) ?? false, m.notice ?? "nothing", line: line)
+        m.notice = nil
+    }
+
+    /// Whoever hears no answer must still learn which password and which paper count.
+    func testTheEndOfAChangeOfKeysIsAlwaysTold() async throws {
+        let m = try await opened()
+        let rig = rig!
+        var code = try await m.prepareRotation(.password(password))
+        onMain(.rotate) { rig.dropConnections() }
+        await assertThrows(.unreachable) { try await m.rotate(typed: code, newPassword: other) }
+        says(m, "確認できません")
+        rig.engine.after.withLock { $0 = nil }
+        await eventually { if case .unavailable = m.phase { true } else { false } }
+        await m.start()
+        XCTAssertEqual(m.phase, .locked)
+        says(m, "鍵を入れ替えました")
+        // The same for a window that comes later, until the vault has opened.
+        let next = AppModel(rig.transport())
+        await next.start()
+        says(next, "鍵を入れ替えました")
+        try await next.unlock(.password(other))
+        await next.start()
+        XCTAssertNil(next.notice)
+
+        code = try await next.prepareRecovery(.password(other))
+        onMain(.confirmRecovery) { rig.agent.lock() }
+        try await next.confirmRecovery(typed: code)
+        XCTAssertEqual(next.phase, .locked)
+        says(next, "新しい復旧コードを登録しました")
+        rig.engine.after.withLock { $0 = nil }
+        try await next.unlock(.recoveryCode(code))
+
+        code = try await next.prepareRecovery(.password(other))
+        onMain(.confirmRecovery) { rig.dropConnections() }
+        await assertThrows(.unreachable) { try await next.confirmRecovery(typed: code) }
+        says(next, "捨てないでください")
+    }
+
+    /// The keychain did not answer when the new vault was already in use.
+    func testAnUnclearEndOfANewVaultIsLookedUpAndTold() async throws {
+        let m = model()
+        await m.start()
+        rig.engine.lying.withLock { $0 = [.create: .checkpointUnavailable, .restore: .checkpointUnavailable] }
+        await assertThrows(.checkpointUnavailable) { try await m.create(password: password) }
+        XCTAssertEqual(m.phase, .locked)
+        says(m, "確認できません")
+        try await m.unlock(.password(password))
+        let file = root.appending(path: "backup")
+        _ = try await m.backup(to: file, .password(password))
+        m.lock()
+        await m.refreshTouchID()
+        XCTAssertTrue(m.touchID)
+        let looks = rig.engine.count(.open)
+        await assertThrows(.checkpointUnavailable) { try await m.restore(file, .password(password), newPassword: other, settingAside: true) }
+        XCTAssertEqual(rig.engine.count(.open), looks + 1, "the agent opens the folder afresh")
+        XCTAssertFalse(m.touchID)
+        XCTAssertEqual(m.phase, .locked)
+        says(m, "新しい保管庫に替わったか確認できません")
+        try await m.unlock(.password(other))
+    }
+
+    func testABackupHasItsNameOnlyWhenItIsWhole() async throws {
+        let m = try await opened()
+        let folder = root.appending(path: "backups"), file = folder.appending(path: "b.gluonbackup")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        func names() throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: folder.path) }
+        let seen = Mutex<[String]>([])
+        rig.engine.after.withLock {
+            $0 = { op in if op == .backup { seen.withLock { $0 = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] } } }
+        }
+        rig.engine.lying.withLock { $0[.backup] = .storage }
+        await assertThrows(.storage) { _ = try await m.backup(to: file, .password(password)) }
+        XCTAssertTrue(seen.withLock { $0.count == 1 && $0[0].hasPrefix("b.gluonbackup.") && $0[0].hasSuffix(".partial") })
+        XCTAssertEqual(try names(), [])
+        rig.engine.lying.withLock { $0 = [:] }
+        // Somebody else takes the name in the meantime.
+        rig.engine.after.withLock { $0 = { if $0 == .backup { try? Data("theirs".utf8).write(to: file) } } }
+        for _ in 0..<2 { await assertThrows(.alreadyExists) { _ = try await m.backup(to: file, .password(password)) } }
+        XCTAssertEqual(try Data(contentsOf: file), Data("theirs".utf8))
+        XCTAssertEqual(try names(), ["b.gluonbackup"])
+        rig.engine.after.withLock { $0 = nil }
+        try FileManager.default.removeItem(at: file)
+        _ = try await m.backup(to: file, .password(password))
+        XCTAssertEqual(try names(), ["b.gluonbackup"])
+        let report = try await m.verifyBackup(file, .password(password))
+        XCTAssertEqual(report.items, 0)
+    }
+
     func testAMissingNoteIsNotAFirstStart() async throws {
-        let first = try await opened()
-        first.lock()
+        try await opened().lock()
         try FileManager.default.removeItem(at: try place().appending(path: "checkpoint"))
         let m = model()
         await m.start()
@@ -339,22 +437,21 @@ private struct Interrupting: VaultTransport {
     }
 
     func testARescueLeftUnattendedIsForgotten() async throws {
-        let m = try await opened()
-        m.lock()
+        try await opened().lock()
         try FileManager.default.removeItem(at: try place().appending(path: "checkpoint"))
-        let around = FakeSurroundings()
-        let auto = AutoLock(m, around)
+        let m = model()
         await m.start()
         XCTAssertEqual(m.phase, .needsRescue)
         let vault = try await m.rescuable()[0]
         _ = try await m.examine(vault, .password(password))
         let before = m.locks
-        auto.check()
+        rig.agent.check()
         XCTAssertEqual(m.locks, before)
-        around.idle = AutoLock.idleLimit
-        auto.check()
-        XCTAssertNotEqual(m.locks, before, "the view and what was typed in it are replaced")
+        rig.around.idle = Agent.idleLimit
+        rig.agent.check()
+        await eventually { m.locks != before } // the view and what was typed in it are replaced
         await assertThrows(.notFound) { try await m.rescue(vault, .password(password), newPassword: other) }
+        rig.around.idle = .zero
         _ = try await m.examine(vault, .password(password))
         try await m.rescue(vault, .password(password), newPassword: other)
         XCTAssertEqual(m.phase, .open)
@@ -362,9 +459,9 @@ private struct Interrupting: VaultTransport {
     }
 
     func testDamagedFilesLeadToTheWaysOutNotToADeadEnd() async throws {
-        let m = try await opened()
-        m.lock()
-        try Data().write(to: root.appending(path: "v/current"))
+        try await opened().lock()
+        try Data().write(to: root.appending(path: "vault/current"))
+        let m = model()
         async let first: Void = m.start()
         async let second: Void = m.start() // pressed twice
         _ = await (first, second)
@@ -409,5 +506,27 @@ private struct Interrupting: VaultTransport {
         board.setString("theirs", forType: .string)
         c.clearOurs()
         XCTAssertEqual(board.string(forType: .string), "theirs")
+    }
+
+    /// Clipboard histories look again and again, and skip only what is marked when they look.
+    func testTheTextIsNeverThereWithoutItsMark() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let name = board.name, over = Atomic(false), marked = Atomic(0), bare = Atomic(0)
+        let done = expectation(description: "stopped looking")
+        Thread.detachNewThread {
+            let board = NSPasteboard(name: name)
+            while !over.load(ordering: .relaxed) {
+                guard let types = board.types, types.contains(.string) else { continue }
+                if types.contains(.init("org.nspasteboard.ConcealedType")) { marked.add(1, ordering: .relaxed) } else { bare.add(1, ordering: .relaxed) }
+            }
+            done.fulfill()
+        }
+        let c = SystemClipboard(board)
+        for _ in 0..<300 { c.put("dummy", secret: true) }
+        over.store(true, ordering: .relaxed)
+        await fulfillment(of: [done], timeout: 30)
+        XCTAssertEqual(bare.load(ordering: .relaxed), 0)
+        XCTAssertGreaterThan(marked.load(ordering: .relaxed), 0)
     }
 }

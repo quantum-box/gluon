@@ -120,6 +120,9 @@ pub enum VaultError {
     Busy,
     RandomUnavailable,
     Storage,
+    /// The keychain, or whatever holds the checkpoint, cannot answer now. Says nothing about the vault:
+    /// it is neither missing nor damaged, and trying again later may work.
+    CheckpointUnavailable,
 }
 
 impl fmt::Display for VaultError {

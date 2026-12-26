@@ -1,20 +1,22 @@
 import Foundation
 
 /// The strict subset the vault speaks: numbers, bytes, text and arrays, each with one encoding.
-enum Value: Equatable, Sendable {
+package enum Value: Equatable, Sendable {
     case number(UInt64)
     case bytes(Data)
     case text(String)
     case list([Value])
 
-    static func flag(_ on: Bool) -> Value { .number(on ? 1 : 0) }
-    static func maybe(_ v: Value?) -> Value { .list(v.map { [$0] } ?? []) }
+    package static func flag(_ on: Bool) -> Value { .number(on ? 1 : 0) }
+    package static func maybe(_ v: Value?) -> Value { .list(v.map { [$0] } ?? []) }
 }
 
-struct BadMessage: Error {}
+package struct BadMessage: Error {
+    package init() {}
+}
 
 extension Value {
-    func write(to out: inout [UInt8]) {
+    package func write(to out: inout [UInt8]) {
         switch self {
         case .number(let n): Self.head(0, n, &out)
         case .bytes(let b):
@@ -30,7 +32,7 @@ extension Value {
     }
 
     /// So that a buffer of this size never grows, which would leave a copy behind.
-    var room: Int {
+    package var room: Int {
         switch self {
         case .number: 9
         case .bytes(let b): 9 + b.count
@@ -45,13 +47,39 @@ extension Value {
         for i in (0..<width).reversed() { out.append(UInt8(truncatingIfNeeded: n >> (8 * i))) }
     }
 
-    init(reading b: UnsafeRawBufferPointer) throws {
+    package init(reading b: UnsafeRawBufferPointer) throws {
         var at = 0
         self = try Self.read(b, &at, depth: 0)
         guard at == b.count else { throw BadMessage() }
     }
 
     private static func read(_ b: UnsafeRawBufferPointer, _ at: inout Int, depth: Int) throws -> Value {
+        let (major, count) = try start(b, &at, depth: depth)
+        switch major {
+        case 0: return .number(count)
+        case 2, 3:
+            let part = UnsafeRawBufferPointer(rebasing: b[at..<at + Int(count)])
+            at += part.count
+            if major == 2 { return .bytes(Data(part)) }
+            guard let s = String(validating: part, as: UTF8.self) else { throw BadMessage() }
+            return .text(s)
+        default:
+            return .list(try (0..<count).map { _ in try read(b, &at, depth: depth + 1) })
+        }
+    }
+
+    /// Passes over one value without making a copy of it.
+    package static func skip(_ b: UnsafeRawBufferPointer, _ at: inout Int, depth: Int) throws {
+        let (major, count) = try start(b, &at, depth: depth)
+        switch major {
+        case 0: break
+        case 2, 3: at += Int(count)
+        default: for _ in 0..<count { try skip(b, &at, depth: depth + 1) }
+        }
+    }
+
+    /// The kind of the next value, and its number or its size, which is checked against what is left.
+    package static func start(_ b: UnsafeRawBufferPointer, _ at: inout Int, depth: Int) throws -> (major: UInt8, count: UInt64) {
         guard depth < 8, at < b.count else { throw BadMessage() }
         let first = b[at]
         at += 1
@@ -64,65 +92,57 @@ extension Value {
             at += width
             guard n >= [1: 24, 2: 0x100, 4: 0x1_0000, 8: 0x1_0000_0000][width]! else { throw BadMessage() }
         }
-        if first >> 5 == 0 { return .number(n) }
-        // Every element takes at least a byte, so this also bounds the size of a list.
-        guard n <= UInt64(b.count - at) else { throw BadMessage() }
-        let count = Int(n)
         switch first >> 5 {
-        case 2, 3:
-            let part = UnsafeRawBufferPointer(rebasing: b[at..<at + count])
-            at += count
-            if first >> 5 == 2 { return .bytes(Data(part)) }
-            guard let s = String(validating: part, as: UTF8.self) else { throw BadMessage() }
-            return .text(s)
-        case 4:
-            return .list(try (0..<count).map { _ in try read(b, &at, depth: depth + 1) })
+        case 0: break
+        // Every element takes at least a byte, so this also bounds the size of a list.
+        case 2, 3, 4: guard n <= UInt64(b.count - at) else { throw BadMessage() }
         default: throw BadMessage()
         }
+        return (first >> 5, n)
     }
 }
 
 /// Takes the parts of a reply in order.
-struct Parts {
+package struct Parts {
     private var rest: ArraySlice<Value>
 
-    init(_ v: Value, _ count: Int? = nil) throws {
+    package init(_ v: Value, _ count: Int? = nil) throws {
         guard case .list(let l) = v, count == nil || l.count == count else { throw BadMessage() }
         rest = l[...]
     }
-    var isEmpty: Bool { rest.isEmpty }
+    package var isEmpty: Bool { rest.isEmpty }
 
-    mutating func next() throws -> Value {
+    package mutating func next() throws -> Value {
         guard let v = rest.popFirst() else { throw BadMessage() }
         return v
     }
-    mutating func number() throws -> UInt64 {
+    package mutating func number() throws -> UInt64 {
         guard case .number(let n) = try next() else { throw BadMessage() }
         return n
     }
-    mutating func count() throws -> Int {
+    package mutating func count() throws -> Int {
         guard let n = Int(exactly: try number()) else { throw BadMessage() }
         return n
     }
-    mutating func flag() throws -> Bool {
+    package mutating func flag() throws -> Bool {
         switch try number() {
         case 0: false
         case 1: true
         default: throw BadMessage()
         }
     }
-    mutating func bytes() throws -> Data {
+    package mutating func bytes() throws -> Data {
         guard case .bytes(let b) = try next() else { throw BadMessage() }
         return b
     }
-    mutating func text() throws -> String {
+    package mutating func text() throws -> String {
         guard case .text(let s) = try next() else { throw BadMessage() }
         return s
     }
-    mutating func each<T>(_ read: (inout Parts) throws -> T) throws -> [T] {
+    package mutating func each<T>(parts: Int? = nil, _ read: (inout Parts) throws -> T) throws -> [T] {
         guard case .list(let l) = try next() else { throw BadMessage() }
         return try l.map {
-            var p = try Parts($0)
+            var p = try Parts($0, parts)
             let t = try read(&p)
             guard p.isEmpty else { throw BadMessage() }
             return t

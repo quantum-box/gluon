@@ -32,10 +32,13 @@ struct RescueView: View {
         .fixedSize(horizontal: false, vertical: true)
         .frame(width: 480)
         .sheet(item: $sheet) { way in
-            switch way {
-            case .restore: RestoreSheet(model: model, settingAside: true)
-            case .startOver: StartOverSheet(model: model)
+            Group {
+                switch way {
+                case .restore: RestoreSheet(model: model, settingAside: true)
+                case .startOver: StartOverSheet(model: model)
+                }
             }
+            .unrecorded()
         }
         .task {
             guard stopped else { return }

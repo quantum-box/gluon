@@ -167,10 +167,15 @@ pub(crate) fn change(r: &mut Request<'_>, p: &mut ItemPayload) -> Outcome<()> {
         p.totp = if text.is_empty() { None } else { Some(parse_totp(text).ok_or(Code::BadOneTimeCode)?) };
     }
     if let Some(n) = r.some(|r| r.array(limits::URLS))? {
-        p.urls.clear();
+        let old = std::mem::take(&mut p.urls);
         for _ in 0..n {
             r.tuple(2)?;
-            p.urls.push(Site { url: r.text(limits::SHORT_FIELD)?.into(), whole_site: r.flag()? });
+            let site = Site { url: r.text(limits::SHORT_FIELD)?.into(), whole_site: r.flag()? };
+            // An import may have brought addresses that never match. Those may stay, but not be added.
+            if !old.contains(&site) && !is_valid(&site, true) {
+                return Err(Code::BadSite);
+            }
+            p.urls.push(site);
         }
     }
     if let Some(text) = r.some(|r| r.text(limits::ITEM_PLAIN))? {

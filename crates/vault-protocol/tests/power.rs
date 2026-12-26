@@ -523,10 +523,10 @@ const LIES: [Lie; 11] = [
     ("journal", |o| synced(o, &["vault.db-journal"])),
     ("directory", |o| synced(o, &[""])),
     ("directory, by SQLite", |o| synced(o, &[""]) && matches!(o, Op::Sync { full: false, .. })),
-    ("checkpoint", |o| synced(o, &["checkpoint.new"])),
+    ("checkpoint", |o| synced(o, &["checkpoint.note-kept-in-a-file"])),
     ("new vault", |o| matches!(o, Op::Sync { name, .. } if name.ends_with("-staging"))),
     ("backup", |o| matches!(o, Op::Sync { name, .. } if name.ends_with(".vlt-partial"))),
-    ("second checkpoint", |o| synced(o, &["note2.new"])),
+    ("second checkpoint", |o| synced(o, &["note2.note-kept-in-a-file"])),
 ];
 
 fn synced(op: &Op, names: &[&str]) -> bool {
@@ -618,7 +618,7 @@ fn describe(tape: &Tape, bad: &Failures) {
 fn hurry(ops: &mut Vec<Op>) {
     for i in 0..ops.len() {
         if matches!(&ops[i], Op::Mark(m) if m == "ok") {
-            let last = ops[..i].iter().rposition(|o| matches!(o, Op::Create { name, .. } if name == "checkpoint.new"));
+            let last = ops[..i].iter().rposition(|o| matches!(o, Op::Create { name, .. } if name == "checkpoint.note-kept-in-a-file"));
             let begun = ops[..i].iter().rposition(|o| matches!(o, Op::Mark(m) if m == "try"));
             if let Some(at) = last.filter(|at| Some(*at) > begun) {
                 let ok = ops.remove(i);
@@ -775,6 +775,11 @@ fn a_power_cut_at_any_moment_loses_nothing_confirmed() {
 #[test]
 fn a_missing_sync_would_be_noticed() {
     let r = record();
+    // A fault that names no real file would test nothing, for instance after a file was renamed.
+    let ops = parse(&std::fs::read(r.tmp.path().join("tape")).unwrap());
+    for (lie, hits) in &LIES[2..] {
+        assert!(ops.iter().any(|o| matches!(o, Op::Sync { .. }) && hits(o)), "this fault matches nothing that was recorded: {lie}");
+    }
     // Three at a time: each one uses many threads itself.
     for lies in LIES[1..].chunks(3) {
         std::thread::scope(|scope| {

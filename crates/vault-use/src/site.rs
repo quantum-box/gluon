@@ -30,6 +30,18 @@ impl Origin {
     }
 }
 
+/// As the owner reads it, with the port only if it is an unusual one.
+impl std::fmt::Display for Origin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (scheme, usual) = match self.scheme {
+            Scheme::Http => ("http", 80),
+            Scheme::Https => ("https", 443),
+        };
+        write!(f, "{scheme}://{}", self.host)?;
+        if self.port == usual { Ok(()) } else { write!(f, ":{}", self.port) }
+    }
+}
+
 /// None unless it is `https`, or `http` on this very machine where the caller allows that.
 pub fn parse_origin(url: &str, allow_loopback_http: bool) -> Option<Origin> {
     let url = Url::parse(url).ok()?;
@@ -151,6 +163,14 @@ mod tests {
         assert_eq!((o.scheme(), o.host(), o.port()), (Scheme::Https, "example.com", 8443));
         assert_eq!(parse_origin("https://example.com", false).unwrap().port(), 443);
         assert_eq!(parse_origin("http://localhost", true).unwrap().port(), 80);
+        for (url, want) in [
+            ("https://EXAMPLE.com:8443/path", "https://example.com:8443"),
+            ("https://\u{430}pple.com:443", "https://xn--pple-43d.com"),
+            ("HTTP://localhost", "http://localhost"),
+            ("http://localhost:443", "http://localhost:443"),
+        ] {
+            assert_eq!(parse_origin(url, true).unwrap().to_string(), want);
+        }
     }
 
     #[test]

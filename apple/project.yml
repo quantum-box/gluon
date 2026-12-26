@@ -4,12 +4,20 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
+    SWIFT_PACKAGE_NAME: gluon
     ARCHS: arm64
     MARKETING_VERSION: "0.1"
     CURRENT_PROJECT_VERSION: "1"
+    # build.sh changes these three when it is given a team.
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: "-"
+    AGENT_ENTITLEMENTS: ""
+    # Otherwise a debugger could read the vault, and each program refuses one that allows it.
+    CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
     ENABLE_HARDENED_RUNTIME: YES
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    # One file per program, so that check.sh can account for all of them.
+    ENABLE_DEBUG_DYLIB: NO
     SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
     DEVELOPMENT_LANGUAGE: ja
 targets:
@@ -17,6 +25,11 @@ targets:
     type: library.static
     platform: macOS
     sources: [Core]
+  GluonAgentCore:
+    type: library.static
+    platform: macOS
+    sources: [AgentCore]
+    dependencies: [{target: GluonCore}]
     settings:
       base:
         SWIFT_INCLUDE_PATHS: $(SRCROOT)/../crates/vault-ffi/include
@@ -24,31 +37,64 @@ targets:
     type: application
     platform: macOS
     sources: [App]
-    dependencies: [{target: GluonCore}]
+    dependencies:
+      - {target: GluonCore}
+      - {target: GluonAgent, embed: true, link: false, copy: {destination: wrapper, subpath: Contents/Helpers}}
     settings:
-      base: &rust
+      base:
         # Dummy data only: the real name is kept for the build that may hold real secrets.
         PRODUCT_BUNDLE_IDENTIFIER: com.quantum-box.gluon-dev
-        SWIFT_INCLUDE_PATHS: $(SRCROOT)/../crates/vault-ffi/include
-        OTHER_LDFLAGS: $(SRCROOT)/../target/app/release/libvault_ffi.a
+        OTHER_CODE_SIGN_FLAGS: &runtime --options runtime # Xcode leaves it out without an Apple account
     info:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: Gluon Dev
         CFBundleDevelopmentRegion: ja
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.utilities
+    postBuildScripts:
+      - name: LaunchAgent
+        basedOnDependencyAnalysis: false
+        script: |
+          d="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchAgents"; mkdir -p "$d"
+          sed "s/TEAM/${DEVELOPMENT_TEAM:-UNSIGNED}/" "$SRCROOT/agent.plist" > "$d/com.quantum-box.gluon-dev.agent.plist"
+  # The only program with the vault in it.
+  GluonAgent:
+    type: application
+    platform: macOS
+    sources: [Agent]
+    dependencies: [{target: GluonCore}, {target: GluonAgentCore}]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.quantum-box.gluon-dev.agent
+        OTHER_CODE_SIGN_FLAGS: *runtime
+        CODE_SIGN_ENTITLEMENTS: $(AGENT_ENTITLEMENTS)
+        SKIP_INSTALL: YES
+        SWIFT_INCLUDE_PATHS: $(SRCROOT)/../crates/vault-ffi/include
+        OTHER_LDFLAGS: $(SRCROOT)/../target/app/release/libvault_ffi.a -framework Security -framework CoreFoundation
+    info:
+      path: Agent/Info.plist
+      properties:
+        CFBundleDisplayName: Gluon Dev
+        CFBundleDevelopmentRegion: ja
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSUIElement: true
         NSSupportsAutomaticTermination: false
         NSSupportsSuddenTermination: false
   GluonTests:
     type: bundle.unit-test
     platform: macOS
     sources: [Tests]
-    dependencies: [{target: GluonCore}]
+    dependencies: [{target: GluonCore}, {target: GluonAgentCore}]
     settings:
       base:
-        <<: *rust
         PRODUCT_BUNDLE_IDENTIFIER: com.quantum-box.gluon-dev.tests
         GENERATE_INFOPLIST_FILE: YES
+        SWIFT_INCLUDE_PATHS: $(SRCROOT)/../crates/vault-ffi/include
+        # Another library than the agent's: only this one can keep its notes in files.
+        OTHER_LDFLAGS: $(SRCROOT)/../target/app-tests/release/libvault_ffi.a -framework Security -framework CoreFoundation
 schemes:
   Gluon:
     build: {targets: {Gluon: all, GluonTests: [test]}}

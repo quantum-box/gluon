@@ -7,6 +7,9 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+file-notes = ["vault-platform/file-notes"]
+
 [dependencies]
 vault-types.workspace = true
 vault-format.workspace = true
@@ -14,10 +17,12 @@ vault-crypto.workspace = true
 vault-platform.workspace = true
 vault-store.workspace = true
 vault-import.workspace = true
+vault-use.workspace = true
 vault-protocol.workspace = true
 zeroize.workspace = true
 zxcvbn.workspace = true
 
 [dev-dependencies]
+vault-platform = { workspace = true, features = ["file-notes"] }
 tempfile.workspace = true
 rusqlite.workspace = true

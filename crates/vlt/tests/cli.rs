@@ -155,11 +155,11 @@ fn every_outcome_of_replacing_the_keys_is_explained() {
     };
 
     // The checkpoint cannot be written at all: nothing is replaced, and the owner knows what to try.
-    std::fs::create_dir(dir.join("checkpoint.new")).unwrap();
+    std::fs::create_dir(dir.join("checkpoint.note-kept-in-a-file")).unwrap();
     assert!(!with_code(&dir, "rotate", str::to_string, &["another dummy"]).0);
     let o = vlt(&dir, &["list"], &[PASSWORD]);
     assert!(o.status.success() && o.stderr.is_empty(), "the old vault is untouched");
-    std::fs::remove_dir(dir.join("checkpoint.new")).unwrap();
+    std::fs::remove_dir(dir.join("checkpoint.note-kept-in-a-file")).unwrap();
 
     // Swapped but not confirmed, made from the two halves of a finished replacement.
     assert!(with_code(&dir, "rotate", str::to_string, &["another dummy"]).0);
@@ -168,11 +168,11 @@ fn every_outcome_of_replacing_the_keys_is_explained() {
     let o = vlt(&dir, &["list"], &[PASSWORD]);
     assert!(!o.status.success());
     says(&o, "もう一方を試してください");
-    std::fs::create_dir(dir.join("checkpoint.new")).unwrap();
+    std::fs::create_dir(dir.join("checkpoint.note-kept-in-a-file")).unwrap();
     let o = vlt(&dir, &["list"], &["another dummy"]);
     assert!(!o.status.success(), "still unconfirmed, so not a success");
     says(&o, "まだ終わっていません");
-    std::fs::remove_dir(dir.join("checkpoint.new")).unwrap();
+    std::fs::remove_dir(dir.join("checkpoint.note-kept-in-a-file")).unwrap();
     let o = vlt(&dir, &["list"], &["another dummy"]);
     assert!(o.status.success());
     says(&o, "鍵の入れ替えが完了しました");

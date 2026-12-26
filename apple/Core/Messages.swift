@@ -1,7 +1,7 @@
 import Foundation
 
 /// The numbers are defined in vault-service, where a test compares both lists.
-enum Op: UInt32, CaseIterable, Sendable {
+package enum Op: UInt32, CaseIterable, Sendable {
     case open = 1
     case close = 2
     case create = 3
@@ -32,6 +32,7 @@ enum Op: UInt32, CaseIterable, Sendable {
     case unlockEnrolling = 28
     case unlockDevice = 29
     case forgetDevice = 30
+    case siteOrigin = 31
 }
 
 public enum Failure: Int32, Error, CaseIterable, Sendable {
@@ -40,6 +41,7 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
     case badOneTimeCode = 3
     case notAnExport = 4
     case notABackup = 5
+    case badSite = 6
     case unlockFailed = 10
     case recoveryNotConfigured = 11
     case codeMistyped = 12
@@ -61,14 +63,29 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
     case busy = 28
     case randomUnavailable = 29
     case storage = 30
+    case checkpointUnavailable = 31
+
+    // From the agent, or from the way to it. The vault does not know these.
+    case notConfirmed = 101
+    case promptOpen = 102
+    case tooManyCancels = 103
+    case cannotWatch = 104
+    case notAllowed = 105
+    case passwordNeeded = 106
+    case unreachable = 107
+    case impostor = 108
+    case outdated = 109
+    case unsigned = 110
+    case tooManySites = 111
 
     public var message: String {
         switch self {
-        case .badRequest, .requestIdReused: "アプリの内部エラーです。何も変えていません"
+        case .badRequest, .requestIdReused, .notAllowed: "アプリの内部エラーです。何も変えていません"
         case .weakPassword: "パスワードが弱すぎます。12文字以上の、推測されにくいものにしてください"
         case .badOneTimeCode: "ワンタイムコードの設定を読めません"
         case .notAnExport: "1Passwordの書き出しファイル（.1pux）として読めません"
         case .notABackup: "選んだファイルは、Gluonのバックアップではないか、壊れています。保管庫には影響ありません"
+        case .badSite: "使える場所のアドレスは「https://example.com」の形で書いてください。「同じサイト全体」は、登録されたドメインのときだけ選べます"
         case .unlockFailed: "開けません。パスワードか復旧コードが違うか、保管庫が壊れています"
         case .recoveryNotConfigured: "復旧コードは登録されていません"
         case .codeMistyped: "復旧コードの打ち間違いです。何も変えていません"
@@ -89,6 +106,17 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
         case .busy: "ほかの処理が保管庫を使っています。少し待ってからやり直してください"
         case .randomUnavailable: "安全な乱数を作れません。何も変えていません"
         case .storage: "ディスクを読み書きできません"
+        case .checkpointUnavailable: "今は控えを確かめられません。保管庫が壊れたわけではありません。少し待ってから、もう一度試してください"
+        case .notConfirmed: "本人の確認ができなかったので、何もしていません"
+        case .promptOpen: "ほかの確認が出ています。先にそちらを終えてください"
+        case .tooManyCancels: "確認が続けて取り消されました。5分たってから、もう一度試してください"
+        case .cannotWatch: "画面のロックなどをMacから知らせてもらえないため、安全のため開けません"
+        case .passwordNeeded: "今はTouch IDで開けません。マスターパスワードを入れてください"
+        case .unreachable: "Gluonの本体に接続できません"
+        case .impostor: "別のプログラムがGluonを名乗っています。秘密は送っていません"
+        case .outdated: "Gluonの本体が、画面とは違う版です。登録し直してください"
+        case .tooManySites: "使える場所は、一度に3つまで足せます。何回かに分けて保存してください"
+        case .unsigned: "このGluonは署名されていないので、保管庫を開けません"
         }
     }
 }
@@ -117,6 +145,19 @@ public struct Site: Equatable, Sendable {
     public init(url: String, wholeSite: Bool = false) {
         (self.url, self.wholeSite) = (url, wholeSite)
     }
+}
+
+/// Asked of the agent itself. The vault has no such operations.
+package enum AgentOp: UInt32, CaseIterable, Sendable {
+    /// `[]` → `[build]`. Must never change, so that any two builds can tell that they differ.
+    case hello = 1001
+    /// `[again]` → `[situation, Touch ID works, session?, [operation, failure or 0, finished]?]`. `again`
+    /// looks at the disk afresh. The last part is a change of keys whose end a window may not have heard.
+    case look = 1002
+    /// `[session, item, part, index]` → `[]`. Parts as for reveal, and 4 for the one-time code.
+    case copy = 1003
+    /// `[]` → `[session, status]`
+    case unlockByTouch = 1004
 }
 
 /// What the list shows. Secrets are asked for one at a time.
@@ -163,6 +204,14 @@ public struct Found: Equatable, Sendable {
 public enum SecretPart: Hashable, Sendable {
     case secret, notes
     case field(Int)
+
+    var values: [Value] {
+        switch self {
+        case .secret: [.number(1), .number(0)]
+        case .notes: [.number(2), .number(0)]
+        case .field(let i): [.number(3), .number(UInt64(i))]
+        }
+    }
 }
 
 /// What is nil stays as it is, so nothing hidden has to be read to change something else.

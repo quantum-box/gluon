@@ -4,21 +4,22 @@ import SwiftUI
 @main
 struct GluonApp: App {
     @State private var model: AppModel
-    private let autoLock: AutoLock
+    @State private var setup: AgentSetup
 
     init() {
-        let folder = URL.applicationSupportDirectory.appending(path: "com.quantum-box.gluon-dev/vault", directoryHint: .notDirectory)
-        let model = AppModel(folder: folder, clipboard: SystemClipboard())
-        _model = State(initialValue: model)
-        autoLock = AutoLock(model, ThisMac())
+        let agent = XPCTransport()
+        _model = State(initialValue: AppModel(agent))
+        _setup = State(initialValue: AgentSetup(
+            MacRegistration(), signed: AgentSetup.isSigned, placed: Bundle.main.bundlePath.hasPrefix("/Applications/"),
+            greet: { try agent.greet() }))
     }
 
     var body: some Scene {
         Window("Gluon", id: "main") {
-            RootView(model: model)
+            RootView(model: model, setup: setup)
                 .frame(minWidth: 760, minHeight: 480)
-                .task { await model.start() }
-                .task { await autoLock.run() }
+                .unrecorded()
+                .task { await setup.look() }
         }
         .commands {
             CommandGroup(replacing: .newItem) {}
@@ -33,6 +34,7 @@ struct GluonApp: App {
 
 struct RootView: View {
     @Bindable var model: AppModel
+    let setup: AgentSetup
 
     var body: some View {
         VStack(spacing: 0) {
@@ -42,18 +44,24 @@ struct RootView: View {
                 .padding(.vertical, 5)
                 .background(.yellow.opacity(0.35))
             Group {
-                switch model.phase {
-                case .starting: ProgressView()
-                case .new: SetupView(model: model)
-                case .locked: UnlockView(model: model)
-                case .open: VaultView(model: model)
-                case .needsRescue: RescueView(model: model).id(model.locks)
-                case .unavailable(let why):
-                    Stopped(title: "今は保管庫を使えません", detail: why) { await model.start() }
+                if setup.step != .ready { AgentSetupView(setup: setup) } else {
+                    switch model.phase {
+                    case .starting: ProgressView()
+                    case .new: SetupView(model: model)
+                    case .locked: UnlockView(model: model)
+                    case .open: VaultView(model: model)
+                    case .needsRescue: RescueView(model: model).id(model.locks)
+                    case .unavailable(let why):
+                        Stopped(title: "今は保管庫を使えません", detail: why) { again in
+                            if again { await setup.registerAgain() } else { await setup.look() }
+                            if setup.step == .ready { await model.start() }
+                        }
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .task(id: setup.step == .ready) { if setup.step == .ready { await model.start() } }
         .alert("お知らせ", isPresented: Binding { model.notice != nil } set: { if !$0 { model.notice = nil } }) {
             Button("OK") {}
         } message: {
@@ -65,15 +73,30 @@ struct RootView: View {
 private struct Stopped: View {
     let title: String
     let detail: String
-    let retry: () async -> Void
+    let retry: (_ registeringAgain: Bool) async -> Void
+    @State private var working = false
 
     var body: some View {
         ContentUnavailableView {
             Label(title, systemImage: "exclamationmark.shield")
         } description: {
             Text(detail)
+            Text("何度確かめても同じなら、本体を登録し直してください。保管庫の中身は消えません。")
         } actions: {
-            Button("もう一度確かめる") { Task { await retry() } }
+            HStack {
+                Button("もう一度確かめる") { act(false) }
+                Button("本体を登録し直す") { act(true) }
+            }
+            .disabled(working)
+            if working { ProgressView().controlSize(.small) }
+        }
+    }
+
+    private func act(_ registeringAgain: Bool) {
+        working = true
+        Task {
+            await retry(registeringAgain)
+            working = false
         }
     }
 }

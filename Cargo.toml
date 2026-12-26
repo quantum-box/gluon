@@ -19,6 +19,7 @@ vault-platform = { path = "crates/vault-platform" }
 vault-store = { path = "crates/vault-store" }
 vault-service = { path = "crates/vault-service" }
 vault-import = { path = "crates/vault-import" }
+vault-use = { path = "crates/vault-use" }
 vault-protocol = { path = "crates/vault-protocol" }
 argon2 = { version = "=0.5.3", default-features = false, features = ["alloc", "zeroize"] }
 chacha20poly1305 = { version = "=0.10.1", default-features = false, features = ["alloc"] }
@@ -36,6 +37,9 @@ getrandom = "=0.3.4"
 zeroize = { version = "1.8", features = ["derive"] }
 rusqlite = { version = "=0.37.0", features = ["bundled"] }
 rpassword = "7"
+# OSX_10_15 is what makes the data-protection keychain selectable.
+security-framework = { version = "=3.7.0", default-features = false, features = ["OSX_10_15"] }
+core-foundation = "=0.10.1"
 zxcvbn = { version = "=3.1.2", default-features = false }
 tempfile = "3"
 

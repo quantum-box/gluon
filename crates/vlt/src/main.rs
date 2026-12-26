@@ -342,6 +342,7 @@ fn main() -> ExitCode {
             VaultError::AlreadyExists => "同じものがもうあります",
             VaultError::NotFound => "見つかりません",
             VaultError::Indeterminate => UNKNOWN,
+            VaultError::CheckpointUnavailable => "今は控えを読み書きできません。保管庫に問題はありません。少し待ってからやり直してください",
             VaultError::Busy => "ほかの処理が保管庫を使っています",
             e => {
                 eprintln!("失敗しました: {e}");

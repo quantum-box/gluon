@@ -92,7 +92,7 @@ struct SetupView: View {
             }
         }
         .frame(width: 460)
-        .sheet(isPresented: $restoring) { RestoreSheet(model: model) }
+        .sheet(isPresented: $restoring) { RestoreSheet(model: model).unrecorded() }
     }
 }
 
@@ -108,6 +108,11 @@ struct UnlockView: View {
         VStack(spacing: 16) {
             Image(systemName: "lock.fill").font(.system(size: 40)).foregroundStyle(.secondary)
             Text("保管庫はロックされています").font(.title2.bold())
+            if model.touchID {
+                Button("Touch IDで開く", systemImage: "touchid") { attempt { try await model.unlockByTouch() } }
+                    .controlSize(.large)
+                    .disabled(attempt.running)
+            }
             CredentialFields(useCode: $useCode, text: $text).focused($focused).onSubmit(unlock)
             AttemptStatus(attempt: attempt)
             Button("開く", action: unlock)
@@ -117,8 +122,9 @@ struct UnlockView: View {
         }
         .frame(width: 340)
         .onAppear { focused = true }
+        .task(id: attempt.running) { if !attempt.running { await model.refreshTouchID() } }
         .sheet(isPresented: $rescuing) {
-            RescueView(model: model).id(model.locks).padding()
+            RescueView(model: model).id(model.locks).padding().unrecorded()
             Button("戻る") { rescuing = false }.keyboardShortcut(.cancelAction).padding(.bottom)
         }
     }

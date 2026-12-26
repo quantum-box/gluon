@@ -86,6 +86,18 @@ mod tests {
         unsafe { gl_buf_free(GlBuf::EMPTY) };
     }
 
+    /// `[folder, ""]`: no keychain access group.
+    #[test]
+    fn only_a_library_for_tests_can_open_without_the_keychain() {
+        let folder = std::env::temp_dir().join("gluon-nothing-here");
+        let folder = folder.to_str().unwrap().as_bytes();
+        let request = [&[0x82, 0x78, u8::try_from(folder.len()).unwrap()], folder, &[0x60]].concat();
+        let (code, out) = call(0, 1, Some(&request));
+        assert_eq!(code, if cfg!(feature = "file-notes") { 0 } else { Code::BadRequest as i32 });
+        // SAFETY: a live reply or an empty one, freed once.
+        unsafe { gl_buf_free(out) };
+    }
+
     #[test]
     fn a_reply_is_handed_over_whole() {
         let (code, out) = call(0, 24, Some(&[0x80]));

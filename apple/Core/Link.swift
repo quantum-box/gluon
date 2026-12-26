@@ -1,0 +1,69 @@
+import Foundation
+import Security
+
+/// What the app may ask the agent. The numbers and messages are those of `Op` and `AgentOp`.
+@objc package protocol AdminLink {
+    /// Replies with 0 and a message, or with the number of a `Failure` and nothing.
+    func send(_ op: UInt32, _ request: Data, _ file: FileHandle?, _ reply: @escaping @Sendable (Int32, Data) -> Void)
+}
+
+/// What the agent tells the app.
+@objc package protocol WindowLink {
+    func ended(_ session: UInt64)
+}
+
+package let messageMax = 2 * 1024 * 1024
+
+/// The programs that talk to each other. Each one names exactly which other it accepts.
+package enum Program: String, Sendable {
+    case app = "com.quantum-box.gluon-dev"
+    case agent = "com.quantum-box.gluon-dev.agent"
+
+    /// Dummy data only: a build for real secrets must also require a Developer ID certificate.
+    package func requirement(team: String) -> String {
+        """
+        anchor apple generic and certificate leaf[subject.OU] = "\(team)" and identifier "\(rawValue)" \
+        and info[CFBundleVersion] >= "1" and !(entitlement["com.apple.security.get-task-allow"] exists)
+        """
+    }
+}
+
+/// What this running program was signed as. Nobody can set it from outside, unlike a setting or a file.
+package enum Identity {
+    /// Nil for a build without an Apple account. Such a build must not hold or ask for any secret.
+    package static let team: String? = {
+        var code: SecCode?, file: SecStaticCode?, info: CFDictionary?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
+              SecCodeCopyStaticCode(code, [], &file) == errSecSuccess, let file,
+              SecCodeCopySigningInformation(file, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let team = (info as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String, !team.isEmpty,
+              team.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) })
+        else { return nil }
+        return team
+    }()
+
+    package static func holds(keychainGroup: String) -> Bool {
+        guard let task = SecTaskCreateFromSelf(nil) else { return false }
+        return (SecTaskCopyValueForEntitlement(task, "keychain-access-groups" as CFString, nil) as? [String])?.contains(keychainGroup) ?? false
+    }
+
+    package static func service(team: String) -> String { "\(team).\(Program.app.rawValue).admin" }
+
+    package static var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "" }
+}
+
+extension Data {
+    /// Takes the bytes over and wipes them, here and in the new data when it is freed.
+    package init(wiping bytes: consuming [UInt8]) {
+        let n = bytes.count
+        let room = UnsafeMutableRawPointer.allocate(byteCount: Swift.max(n, 1), alignment: 1)
+        bytes.withUnsafeMutableBytes { b in
+            if let from = b.baseAddress { room.copyMemory(from: from, byteCount: n) }
+            memset_s(b.baseAddress, b.count, 0, b.count)
+        }
+        self.init(bytesNoCopy: room, count: n, deallocator: .custom { p, _ in
+            memset_s(p, n, 0, n)
+            p.deallocate()
+        })
+    }
+}

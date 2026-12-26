@@ -16,5 +16,6 @@ vault-store.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+vault-platform = { workspace = true, features = ["file-notes"] }
 tempfile.workspace = true
 rusqlite.workspace = true

@@ -11,6 +11,10 @@ crate-type = ["staticlib", "rlib"]
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 
+[features]
+# Lets `Open` without an access group keep its notes in plain files. Only for the library that tests link.
+file-notes = ["vault-service/file-notes"]
+
 [dependencies]
 vault-service.workspace = true
 zeroize.workspace = true

@@ -11,7 +11,7 @@ workspace = true
 vault-types.workspace = true
 vault-format.workspace = true
 vault-crypto.workspace = true
-vault-platform.workspace = true
+vault-platform = { workspace = true, features = ["file-notes"] }
 vault-protocol.workspace = true
 vault-import.workspace = true
 vault-store.workspace = true
