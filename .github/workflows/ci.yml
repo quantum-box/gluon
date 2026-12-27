@@ -92,6 +92,33 @@ jobs:
           ./gradlew --console=plain testDebugUnitTest assembleDebug lintDebug || { cat app/build/intermediates/lint_intermediate_text_report/debug/*/*.txt; exit 1; }
         working-directory: android
 
+  key:
+    name: Android key
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      # Before Android 16 QPR2, so that the key works in the way that most phones have.
+      IMAGE: system-images;android-35;google_apis;x86_64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start an emulator
+        run: |
+          sudo chmod a+rw /dev/kvm
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          yes | "$tools/sdkmanager" --install emulator platform-tools "$IMAGE" >/dev/null
+          echo no | "$tools/avdmanager" create avd -n phone -k "$IMAGE" -d pixel_6
+          "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          timeout 600 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'
+      - run: JAVA_HOME="$JAVA_HOME_21_X64" android/test-key.sh emulator-5554 "$RUNNER_TEMP/pictures"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: android-screens
+          path: ${{ runner.temp }}/pictures
+          retention-days: 7
+
   formal:
     name: Formal (${{ matrix.tool }})
     runs-on: ubuntu-24.04

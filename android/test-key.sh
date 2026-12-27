@@ -1,26 +1,65 @@
 #!/bin/sh
-# Tests the key that the phone's hardware keeps, on an emulator with a finger set up (Settings → Security).
+# Tests the key that the phone's hardware keeps. For an emulator with nothing of worth in it: sets the PIN 1111
+# and a finger, if there is none, and touches the sensor whenever the test waits for it.
 #
-#   android/test-key.sh [emulator-5554]
-#
-# Touches the emulator's sensor with finger 1 whenever the test is waiting for it.
+#   android/test-key.sh [emulator-5554 [folder for pictures of the screens]]
 set -eu
 cd "$(dirname "$0")"
-on=${1:-emulator-5554}
-adb="${ANDROID_HOME:-$HOME/Library/Android/sdk}/platform-tools/adb"
-./gradlew --quiet assembleDebug assembleDebugAndroidTest
-"$adb" -s "$on" install -r -t app/build/outputs/apk/debug/app-debug.apk
-"$adb" -s "$on" install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+on=${1:-emulator-5554} pictures=${2:-}
+case $on in emulator-*) ;; *) echo "only for an emulator" >&2; exit 2 ;; esac
+app=com.quantumbox.gluon.dev
+adb() { command "${ANDROID_HOME:-$HOME/Library/Android/sdk}/platform-tools/adb" -s "$on" "$@"; }
+touch_sensor() {
+    adb emu finger touch 1 >/dev/null
+    sleep 1
+    adb emu finger remove >/dev/null
+}
+fingers() { adb shell dumpsys fingerprint | grep -oE '"count":[0-9]+' | head -1 | grep -v ':0$'; }
+
+./gradlew --console=plain assembleDebug assembleDebugAndroidTest
+adb install -r -t app/build/outputs/apk/debug/app-debug.apk
+adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+
+if ! fingers; then
+    adb shell locksettings set-pin 1111
+    adb shell am start -a android.settings.FINGERPRINT_ENROLL
+    tries=0
+    until fingers; do
+        tries=$((tries + 1))
+        [ $tries -lt 60 ] || { echo "no finger could be set up" >&2; exit 1; }
+        sleep 1
+        adb shell 'uiautomator dump /sdcard/u.xml >/dev/null 2>&1; cat /sdcard/u.xml' | tr '>' '\n' >"${TMPDIR:-/tmp}/screen.xml"
+        if grep -q 'password="true"' "${TMPDIR:-/tmp}/screen.xml"; then
+            adb shell input text 1111
+            adb shell input keyevent 66
+            continue
+        fi
+        at=$(grep -E 'text="(More|I agree|Agree|Next|Start|Continue|OK)"' "${TMPDIR:-/tmp}/screen.xml" | tail -1 | sed -E 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/')
+        echo "$tries: $(grep -oE 'text="[^"]+"' "${TMPDIR:-/tmp}/screen.xml" | head -3 | tr '\n' ' ') at $at"
+        if [ -n "$at" ]; then
+            set -- $at
+            adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
+        else touch_sensor; fi
+    done
+    adb shell input keyevent HOME
+fi
+
+if [ -n "$pictures" ]; then
+    mkdir -p "$pictures"
+    for screen in start paired question; do
+        adb shell am start -S -W -n $app/.MainActivity --es example $screen
+        sleep 3
+        adb exec-out screencap -p >"$pictures/$screen.png"
+    done
+    adb shell am force-stop $app
+fi
+
 out=$(mktemp)
 trap 'rm -f "$out"' EXIT
-"$adb" -s "$on" shell am instrument -w com.quantumbox.gluon.dev.test/androidx.test.runner.AndroidJUnitRunner >"$out" 2>&1 &
+adb shell am instrument -w $app.test/androidx.test.runner.AndroidJUnitRunner >"$out" 2>&1 &
 running=$!
 while kill -0 $running 2>/dev/null; do
-    if "$adb" -s "$on" shell dumpsys window | grep -q "mCurrentFocus.*BiometricPrompt"; then
-        "$adb" -s "$on" emu finger touch 1 >/dev/null
-        sleep 1
-        "$adb" -s "$on" emu finger remove >/dev/null
-    fi
+    if adb shell dumpsys window | grep -q "mCurrentFocus.*BiometricPrompt"; then touch_sensor; fi
     sleep 1
 done
 cat "$out"
