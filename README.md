@@ -289,7 +289,7 @@ cd relay && npm ci && npm test
 cd android && ./gradlew testDebugUnitTest lintDebug
 ```
 
-Androidの鍵の試験（`android/test-key.sh`）には、指紋を登録したエミュレーターが要ります。
+Androidの鍵の試験は`android/test-key.sh`です。空のエミュレーターを起動しておくと、試験用のPINと指紋を登録して、センサーに触るところまで自動でします。CIでも毎回動かします。
 
 2つ目はChromeの拡張の試験で、XcodeのSwiftと、Playwrightの試験用Chromiumが要ります。CIでは、GitHubのMacに最初から入っている試験用Chromeを使います。
 
