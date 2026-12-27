@@ -48,7 +48,7 @@ fun PhoneScreen(model: PhoneModel, scan: () -> Unit, answer: (Boolean, Question)
     MaterialTheme(if (isSystemInDarkTheme()) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)) {
         Scaffold(
             topBar = { TopAppBar({ Text("Gluon Dev") }, actions = { if (model.isPaired && model.asked == null) TextButton({ leaving = true }) { Text("つながりを消す") } }) },
-            bottomBar = { model.asked?.let { Buttons(!model.working || BuildConfig.DEBUG, { answer(false, it) }, { answer(true, it) }) } },
+            bottomBar = { model.asked?.let { Buttons(!model.working, { answer(false, it) }, { answer(true, it) }) } },
         ) { inner ->
             Column(
                 Modifier.padding(inner).verticalScroll(rememberScrollState()).padding(20.dp).widthIn(max = 560.dp),

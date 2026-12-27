@@ -1,6 +1,7 @@
 package com.quantumbox.gluon.dev
 
 import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import org.json.JSONObject
@@ -29,10 +30,17 @@ class Relay(private val at: URI) : Mailbox {
             }
             return when (c.responseCode) {
                 204 -> null
-                200 -> c.inputStream.use { it.readNBytes(MAX + 1) }.also { if (it.size > MAX) throw IOException("too long") }
+                200 -> c.inputStream.use(::read)
                 else -> throw IOException("refused")
             }
         } finally { c.disconnect() }
+    }
+
+    private fun read(from: InputStream): ByteArray {
+        val all = ByteArray(MAX + 1)
+        var size = 0
+        while (size <= MAX) size += from.read(all, size, all.size - size).also { if (it < 0) return all.copyOf(size) }
+        throw IOException("too long")
     }
 
     private companion object { const val MAX = 16 * 1024 }

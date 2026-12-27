@@ -49,6 +49,7 @@ class PhoneModel(app: Application) : AndroidViewModel(app) {
     private val kept = app.getSharedPreferences("pair", Context.MODE_PRIVATE)
     private var pair by mutableStateOf(kept.getString("code", null)?.let(Pair::read)?.takeIf { StoredKey.exists() })
     private val answered = mutableSetOf<String>()
+    private var example = false
 
     val isPaired get() = pair != null
     var asked by mutableStateOf<Question?>(null); private set
@@ -95,6 +96,7 @@ class PhoneModel(app: Application) : AndroidViewModel(app) {
         canNotify = allowed && BuildConfig.fcmProject.isNotEmpty()
         if (!canNotify) return
         viewModelScope.launch {
+            @Suppress("DEPRECATION") // the new way gives another kind of name, which the relay does not know
             val token = suspendCancellableCoroutine<String?> { c -> FirebaseMessaging.getInstance().token.addOnCompleteListener { c.resume(if (it.isSuccessful) it.result else null) } }
             canNotify = token != null && try {
                 withContext(Dispatchers.IO) { Relay(now.relay).wake(token, now.place(Letter.question)) }
@@ -112,7 +114,7 @@ class PhoneModel(app: Application) : AndroidViewModel(app) {
     }
     private suspend fun look() {
         val now = pair ?: return
-        if (working) return
+        if (working || example) return
         try {
             val new = withContext(Dispatchers.IO) { Approver(now, StoredKey.on(getApplication()), Relay(now.relay)).question() }
             if (working || pair !== now) return
@@ -160,9 +162,9 @@ class PhoneModel(app: Application) : AndroidViewModel(app) {
 
     /** Only for looking at the screens, and only called in a debug build. */
     fun show(example: String) {
+        this.example = true // nothing is asked of a server
         if (example == "start") return
         pair = Pair.read("gluon-phone:1:${"A".repeat(43)}=:https://relay.invalid")
-        working = true // nothing is asked of a server
         if (example == "question") {
             val text = "vltコマンドから、ロック中の保管庫を一度だけ開き、項目「GitHub」の欄「credential」を、ターミナルのプログラムにそのままの文字で出力（呼び出したのは「node」、その親は「claude」。この名前は未確認）"
             val j = org.json.JSONObject().put("id", "AQ==").put("text", text).put("until", System.currentTimeMillis() / 1000.0 + 100).put("lock", "AQ==")

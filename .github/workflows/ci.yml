@@ -89,7 +89,7 @@ jobs:
           node ../relay/start.mjs 8799 &
           export JAVA_HOME="$JAVA_HOME_21_X64" GLUON_RELAY=http://127.0.0.1:8799
           curl -sS --retry 20 --retry-connrefused --retry-delay 1 -o /dev/null "$GLUON_RELAY/"
-          ./gradlew --console=plain testDebugUnitTest lintDebug assembleDebug
+          ./gradlew --console=plain testDebugUnitTest assembleDebug lintDebug || { cat app/build/intermediates/lint_intermediate_text_report/debug/*/*.txt; exit 1; }
         working-directory: android
 
   formal:
