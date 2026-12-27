@@ -195,7 +195,9 @@ fn killing_a_key_replacement_leaves_the_old_vault_or_the_new_one() {
         let mut lines = BufReader::new(child.stderr.take().unwrap()).lines().map(|l| l.unwrap());
         assert!(lines.by_ref().any(|l| l.starts_with("start ")));
         if at.is_some() {
-            assert!(lines.by_ref().any(|l| l == "held"), "the replacement reaches {at:?}");
+            // Finishing the replacement instead must fail here, not wait forever.
+            let next = lines.by_ref().find(|l| l == "held" || l.starts_with("ack "));
+            assert!(next.as_deref() == Some("held"), "the replacement never reached {at:?}");
         } else if i % 2 == 0 {
             // Anywhere in the long part: resealing, writing and rereading.
             std::thread::sleep(Duration::from_millis(i * 40));
