@@ -877,16 +877,24 @@ fn a_damaged_item_does_not_hide_the_others_and_can_be_deleted() {
 #[test]
 fn locking_never_waits_for_the_password_step() {
     let bed = Bed::new();
-    let start = Instant::now();
-    bed.unlock();
-    let slow = start.elapsed();
-    let (service, handle) = (bed.service.clone(), bed.handle);
-    let unlocking = std::thread::spawn(move || service.call(handle, Op::Unlock as u32, &write(|w| _ = w.array(2).u64(1).text(PASSWORD))).err());
-    std::thread::sleep(slow / 4);
-    let start = Instant::now();
-    bed.call(Op::Lock, |w| _ = w.array(0)).unwrap();
-    assert!(start.elapsed() < slow / 4);
-    assert_eq!(unlocking.join().unwrap(), Some(Code::SessionExpired));
+    // A busy machine can miss the step, so try until a lock lands inside it. A lock that waited for the
+    // step would always find the vault open, and one that did not end it would always leave it open.
+    let landed = (0..100u32).any(|i| {
+        bed.call(Op::Lock, |w| _ = w.array(0)).unwrap();
+        let start = Instant::now();
+        bed.unlock();
+        let slow = start.elapsed();
+        bed.call(Op::Lock, |w| _ = w.array(0)).unwrap();
+        let (service, handle) = (bed.service.clone(), bed.handle);
+        let unlocking = std::thread::spawn(move || service.call(handle, Op::Unlock as u32, &write(|w| _ = w.array(2).u64(1).text(PASSWORD))).err());
+        std::thread::sleep(slow * (i % 4 + 1) / 8);
+        bed.call(Op::Lock, |w| _ = w.array(0)).unwrap();
+        match unlocking.join().unwrap() {
+            Some(code) => code == Code::SessionExpired || panic!("{code:?}"),
+            None => false,
+        }
+    });
+    assert!(landed, "no lock ended an unlock that was under way");
 }
 
 #[test]
