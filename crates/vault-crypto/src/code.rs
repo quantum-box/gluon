@@ -3,10 +3,10 @@
 
 use crate::{Key, RecoverySecret};
 use sha2::{Digest, Sha256};
+use vault_types::format::{CODE_PREFIX as PREFIX, label};
 use vault_types::{Result, VaultError};
 use zeroize::Zeroizing;
 
-const PREFIX: &str = "VLT0";
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 /// 32 secret bytes and 4 check bytes.
 const RAW: usize = 36;
@@ -54,7 +54,7 @@ fn decode(chars: &[u8; CHARS]) -> Option<Zeroizing<[u8; RAW]>> {
 
 /// Catches typing mistakes. It is not protection against tampering.
 fn check(secret: &[u8; 32]) -> [u8; 4] {
-    let d = Sha256::new().chain_update(b"vlt-draft-recovery-code").chain_update(secret).finalize();
+    let d = Sha256::new().chain_update(label::RECOVERY_CODE).chain_update(secret).finalize();
     [d[0], d[1], d[2], d[3]]
 }
 

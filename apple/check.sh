@@ -22,13 +22,13 @@ programs=$(cd "$app" && { find . -type f -exec file {} + | sed -n 's/^\.\/\(.*\)
 
 codesign --verify --deep --strict "$app" || fail "the signature is not valid"
 
-# A name can be stripped, so each part of the vault also has a text that it cannot work without. `vlt-draft-`
+# A name can be stripped, so each part of the vault also has a text that it cannot work without. `vlt-v1-`
 # is in the encryption itself: every program that can open a vault has it, however it was built.
 holds() { [ "$(nm "$app/$1" 2>/dev/null | grep -c "$2")" != 0 ] || [ "$(grep -a -c "$3" "$app/$1")" != 0 ]; }
 for p in "$window" "$host" "$cli" "$fill"; do
-    holds "$p" ' _gl_call$' 'gluon-checkpoint\|note-kept-in-a-file\|vlt-draft-' && fail "$p contains the vault"
+    holds "$p" ' _gl_call$' 'gluon-checkpoint\|note-kept-in-a-file\|vlt-v1-' && fail "$p contains the vault"
 done
-for text in gluon-checkpoint vlt-draft-; do # or looking for it above would prove nothing
+for text in gluon-checkpoint vlt-v1-; do # or looking for it above would prove nothing
     grep -a -q "$text" "$app/$agent" || fail "the agent does not contain the vault"
 done
 holds "$agent" 'FileRegistry\|FileCheckpoint' note-kept-in-a-file && fail "the agent can keep its notes in files"

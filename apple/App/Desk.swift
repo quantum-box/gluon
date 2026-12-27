@@ -145,6 +145,7 @@ struct VaultCommands: Commands {
             Divider()
             CareItems(desk: desk)
             Divider()
+            Button("自動バックアップ…") { openSettings(.backups) }
             Button("ブラウザで使う…") { openSettings(.browsers) }
             Button("ターミナルとAIで使う…") { desk?.explainTerminal() }.disabled(desk?.busy ?? true)
             Button("使用の記録…") { openSettings(.activity) }

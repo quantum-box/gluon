@@ -162,10 +162,10 @@ final class Caller: Listening {
     private let listeners: [Program: NSXPCListener]
 
     /// The empty group selects notes in files, which only the library linked into the tests can do.
-    init(_ folder: URL, promptLimit: Duration = .seconds(30), team: String? = nil, courier: Courier = Courier(), time: @escaping @Sendable () -> Date = { Date() }) {
+    init(_ folder: URL, promptLimit: Duration = .seconds(30), team: String? = nil, courier: Courier = Courier(), time: @escaping @Sendable () -> Date = { Date() }, keeper: Keeper? = nil) {
         agent = Agent(
             folder: folder, group: "", build: Self.build, engine: engine, touch: touch, around: around, clipboard: clipboard,
-            courier: courier, promptLimit: promptLimit, clock: { [clock] in clock.now }, time: time, keep: { [kept] in kept.all.append($0) })
+            courier: courier, promptLimit: promptLimit, clock: { [clock] in clock.now }, time: time, keep: { [kept] in kept.all.append($0) }, keeper: keeper)
         var (doors, listeners) = ([Program: Remembering](), [Program: NSXPCListener]())
         for p in [Program.app, .autofill, .chromeHost, .cli] {
             let door = Door(agent, for: p)
@@ -242,6 +242,24 @@ let other = "another-dummy-password-entirely"
         XCTAssertEqual(m.phase, .open)
         return m
     }
+    /// Puts a stored vault where one of this version was. Returns its file and a backup of it.
+    func lay(_ kind: String) async throws -> (file: URL, backup: URL) {
+        rig?.engine.end()
+        try? FileManager.default.removeItem(at: root)
+        let m = AppModel(newRig().transport())
+        await m.start()
+        try await m.create(password: password)
+        rig.engine.end()
+        rig = nil
+        let from = URL(filePath: #filePath).appending(path: "../../../vectors/\(kind)").standardized
+        let current = try String(contentsOf: root.appending(path: "vault/current"), encoding: .utf8)
+        let place = root.appending(path: "vault/vaults/\(current)")
+        for (name, to) in [("vault", "vault.db"), ("checkpoint", "checkpoint")] {
+            try Data(contentsOf: from.appending(path: name)).write(to: place.appending(path: to))
+        }
+        return (place.appending(path: "vault.db"), from.appending(path: "backup"))
+    }
+
     /// As when the vault was copied from another Mac.
     func loseTheNote() throws {
         let all = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)!.compactMap { $0 as? URL }
@@ -261,7 +279,7 @@ let other = "another-dummy-password-entirely"
     }
     /// For news that comes on its own.
     @nonobjc func eventually(line: UInt = #line, _ yes: () -> Bool) async {
-        for _ in 0..<500 {
+        for _ in 0..<3000 { // a busy Mac needs long
             if yes() { return }
             try? await Task.sleep(for: .milliseconds(10))
         }

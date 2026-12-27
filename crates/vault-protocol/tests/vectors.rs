@@ -1,0 +1,195 @@
+//! Files made once by version 1, by a trial version before it, and by a stand-in for the next version.
+//!
+//! If a test here fails, this program can no longer read what people have stored, or writes it differently.
+//! Do not make the files again: undo the change, or make it as docs/adr/0005-lasting-format.md says.
+
+mod formats;
+
+use formats::*;
+use std::cell::Cell;
+use std::fs;
+use vault_crypto::*;
+use vault_format::*;
+use vault_platform::{CheckpointStore, FileCheckpoint};
+use vault_protocol::*;
+use vault_store::Store;
+use vault_types::*;
+
+const BY_PASSWORD: Credential<'static> = Credential::Password(PASSWORD);
+
+fn err<T>(r: Result<T>) -> VaultError {
+    r.err().expect("must be refused")
+}
+
+fn load(c: &Copied) -> Vault<Store, FileCheckpoint> {
+    Vault::load(&c.at("vault"), c.note(), Box::new(OsEntropy)).unwrap()
+}
+
+fn code(c: &Copied) -> String {
+    fs::read_to_string(c.at("recovery-code")).unwrap().trim_end().into()
+}
+
+fn read_all(v: &Vault<Store, FileCheckpoint>, s: &Session) -> Vec<ItemPayload> {
+    let mut all: Vec<_> = v.items(s).unwrap().into_iter().map(|id| v.read(s, id).unwrap().1).collect();
+    all.sort_by_key(|p| p.kind as u64);
+    all
+}
+
+fn is_what_was_stored(found: &[ItemPayload]) {
+    let want = contents();
+    assert_eq!(found.len(), want.len());
+    for (a, b) in found.iter().zip(&want) {
+        assert!(*a.encode().unwrap() == *b.encode().unwrap(), "{}", b.title);
+        assert_eq!(a.schema(), 1);
+    }
+}
+
+/// SHA-256 of what is inside each encrypted item, without the padding.
+const INSIDE: [&str; 4] = [
+    "3a9301affd0e08fcaccefb69b00b53f19aee8aee820cf607d731557ee7113621",
+    "d1e02b03d908bbcd5063c5c9ed79a13922a9d56434001c5ba98ba0ec50ecfffc",
+    "e180f49c36b2d4b55b641f0ff4933fffb671442ae6b2e78410225fb948cc88d2",
+    "d58885e5ff474fa562ac0b0971281ef10c313b4f99166755befa0a38d7b5689f",
+];
+
+#[test]
+fn a_vault_of_version_1_opens_by_both_ways_and_goes_on_being_used() {
+    let c = Copied::of("v1");
+    let secret = Key::from_code(&code(&c)).unwrap();
+    assert_eq!(*secret.to_code(), code(&c));
+    for by in [BY_PASSWORD, Credential::Recovery(&secret)] {
+        let mut v = load(&c);
+        let s = v.unlock(by).unwrap();
+        assert_eq!(v.status(&s), Ok(Status::Normal));
+        assert_eq!(v.sequence(&s), Ok(7));
+        assert_eq!(v.origin(&s).unwrap().unwrap().freshness, Freshness::Unknown);
+        let all = read_all(&v, &s);
+        is_what_was_stored(&all);
+        let inside: Vec<String> = all.iter().map(|p| Digest(intent_digest(&p.encode().unwrap())).0.iter().map(|b| format!("{b:02x}")).collect()).collect();
+        assert_eq!(inside, INSIDE);
+    }
+    assert!(c.is_untouched("v1"), "reading must not change anything");
+    let mut v = load(&c);
+    let s = v.unlock(BY_PASSWORD).unwrap();
+    v.put(&s, RequestId([1; 16]), ItemId([1; 16]), None, &ItemPayload::new(ItemKind::Note, "new")).unwrap();
+    drop(v);
+    let mut v = load(&c);
+    let s = v.unlock(BY_PASSWORD).unwrap();
+    assert_eq!(v.items(&s).unwrap().len(), 5);
+}
+
+#[test]
+fn a_backup_of_version_1_is_verified_and_restored() {
+    let c = Copied::of("v1");
+    let secret = Key::from_code(&code(&c)).unwrap();
+    let known = c.note().load().unwrap();
+    for by in [BY_PASSWORD, Credential::Recovery(&secret)] {
+        let r = verify_backup(&c.at("backup"), by, known.as_ref()).unwrap();
+        assert_eq!((r.items, r.freshness), (4, Freshness::MatchesKnown));
+    }
+    let new = Copied(tempfile::tempdir().unwrap());
+    restore(&c.at("backup"), BY_PASSWORD, None, &new.at("vault"), &mut new.note(), b"another", &OsEntropy).unwrap();
+    let mut v = load(&new);
+    let s = v.unlock(Credential::Password(b"another")).unwrap();
+    assert_eq!(v.items(&s).unwrap().len(), 4);
+}
+
+/// Reading alone would not notice a program that writes something else than it did.
+#[test]
+fn what_version_1_wrote_is_written_the_same_way_today() {
+    let c = Copied::of("v1");
+    let file = fs::read(c.at("backup")).unwrap();
+    let (mut frames, mut left) = (Vec::new(), &file[..]);
+    while let Some((n, rest)) = left.split_first_chunk::<4>() {
+        let (frame, rest) = rest.split_at(u32::from_be_bytes(*n) as usize);
+        frames.push(frame);
+        left = rest;
+    }
+    assert_eq!((frames.len(), left.len()), (3 + 4 * 2, 0));
+    assert!(ArchiveHeader::decode(frames[0]).unwrap().encode() == frames[0]);
+    assert!(Bootstrap::decode(frames[1]).unwrap().encode() == frames[1]);
+    assert!(ManifestEnvelope::decode(frames[2]).unwrap().encode() == frames[2]);
+    for item in frames[3..].chunks(2) {
+        assert!(ItemKeyEnvelope::decode(item[0]).unwrap().encode() == item[0]);
+        assert!(ItemVersionEnvelope::decode(item[1]).unwrap().encode() == item[1]);
+    }
+    let note = c.note().load().unwrap().unwrap();
+    fs::remove_file(c.at("checkpoint")).unwrap();
+    c.note().save(&note).unwrap();
+    assert!(c.is_untouched("v1"));
+}
+
+#[test]
+fn a_trial_vault_is_called_that_and_left_alone() {
+    let c = Copied::of("trial");
+    let open = || Vault::load(&c.at("vault"), c.note(), Box::new(OsEntropy)).map(|_| ());
+    assert_eq!(err(c.note().load()), VaultError::TrialFormat);
+    assert_eq!(err(open()), VaultError::TrialFormat);
+    let password = Credential::Password(b"dummy trial password");
+    assert_eq!(err(examine(&c.at("vault"), password)), VaultError::TrialFormat);
+    assert_eq!(err(verify_backup(&c.at("backup"), password, None)), VaultError::TrialFormat);
+    let new = Copied(tempfile::tempdir().unwrap());
+    assert_eq!(err(restore(&c.at("backup"), password, None, &new.at("vault"), &mut new.note(), b"another", &OsEntropy)), VaultError::TrialFormat);
+    assert!(!new.at("vault").exists());
+    assert!(c.is_untouched("trial"));
+}
+
+/// The files hold an item with a field that this program has no place for (see `later.rs`). Losing it without
+/// a word would be the worst that an old program could do.
+#[test]
+fn what_a_later_version_wrote_is_refused_whole_and_left_alone() {
+    let c = Copied::of("later");
+    let mut v = load(&c);
+    assert_eq!(err(v.unlock(BY_PASSWORD)), VaultError::UnsupportedFormat);
+    // Not taken for a wrong password either, and a wrong one is still told apart.
+    assert_eq!(err(v.unlock(Credential::Password(b"wrong"))), VaultError::UnlockFailed);
+    drop(v);
+    assert_eq!(err(examine(&c.at("vault"), BY_PASSWORD)), VaultError::UnsupportedFormat);
+    let (new, shown) = (Copied(tempfile::tempdir().unwrap()), Found { items: 4, lost: vec![], sequence: 8, head: Digest([0; 32]) });
+    let mut note = new.note();
+    assert_eq!(err(rescue(&c.at("vault"), BY_PASSWORD, shown, &new.at("vault"), &mut note, b"another", &OsEntropy)), VaultError::UnsupportedFormat);
+    assert_eq!(err(verify_backup(&c.at("backup"), BY_PASSWORD, None)), VaultError::UnsupportedFormat);
+    assert_eq!(err(restore(&c.at("backup"), BY_PASSWORD, None, &new.at("vault"), &mut note, b"another", &OsEntropy)), VaultError::UnsupportedFormat);
+    assert!(!new.at("vault").exists());
+    assert!(c.is_untouched("later"));
+}
+
+/// This made `vectors/v1`, once. Refuses to replace anything.
+#[test]
+#[ignore = "only for making the files the first time"]
+fn make() {
+    let to = stored("v1");
+    fs::create_dir(&to).unwrap();
+    let rng = || Box::new(Fixed(Cell::new(1)));
+    let first = Copied(tempfile::tempdir().unwrap());
+    create(&first.at("vault"), &mut first.note(), b"first", &*rng()).unwrap();
+    let mut v = Vault::load(&first.at("vault"), first.note(), rng_from(2)).unwrap();
+    let s = v.unlock(Credential::Password(b"first")).unwrap();
+    v.add_all(&s, RequestId([1; 16]), &contents()).unwrap();
+    v.backup(&s, &first.at("backup"), Credential::Password(b"first")).unwrap();
+
+    // Restored, so that it also remembers where it came from.
+    let c = Copied(tempfile::tempdir().unwrap());
+    restore(&first.at("backup"), Credential::Password(b"first"), None, &c.at("vault"), &mut c.note(), PASSWORD, &*rng_from(3)).unwrap();
+    let mut v = Vault::load(&c.at("vault"), c.note(), rng_from(4)).unwrap();
+    let s = v.unlock(BY_PASSWORD).unwrap();
+    for (n, id) in v.items(&s).unwrap().into_iter().enumerate() {
+        let (base, p) = v.read(&s, id).unwrap();
+        let want = contents().into_iter().find(|w| w.title == p.title).unwrap(); // with its rules again
+        v.put(&s, RequestId([10 + n as u8; 16]), id, Some(base), &want).unwrap();
+    }
+    let gone = v.put(&s, RequestId([20; 16]), ItemId([5; 16]), None, &ItemPayload::new(ItemKind::Note, "gone")).unwrap();
+    v.delete(&s, RequestId([21; 16]), ItemId([5; 16]), gone.revision).unwrap();
+    let (new, code) = v.prepare_recovery(&s, BY_PASSWORD).unwrap();
+    v.confirm_recovery(&s, &new, &Key::from_code(&code).unwrap()).unwrap();
+    v.backup(&s, &to.join("backup"), BY_PASSWORD).unwrap();
+    drop(v);
+    fs::write(to.join("recovery-code"), format!("{}\n", *code)).unwrap();
+    for name in ["vault", "checkpoint"] {
+        fs::copy(c.at(name), to.join(name)).unwrap();
+    }
+}
+
+fn rng_from(n: u64) -> Box<Fixed> {
+    Box::new(Fixed(Cell::new(n)))
+}

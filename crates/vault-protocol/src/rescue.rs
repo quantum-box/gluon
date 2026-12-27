@@ -32,7 +32,8 @@ fn open(refused: &Path, credential: Credential<'_>) -> Result<(Salvage, Snapshot
     for (item, e) in &snapshot.manifest.items {
         match read_item(salvage.store()?, &snapshot.keys.items, id, *item, e) {
             Ok(_) => {}
-            Err(VaultError::IntegrityFailure | VaultError::NotFound | VaultError::ResourceLimit | VaultError::UnsupportedFormat) => lost.push(*item),
+            Err(VaultError::IntegrityFailure | VaultError::NotFound | VaultError::ResourceLimit) => lost.push(*item),
+            // Also what a later version wrote. It is not lost, so it must not be left behind as if it were.
             Err(e) => return Err(e),
         }
     }

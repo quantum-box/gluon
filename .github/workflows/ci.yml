@@ -35,6 +35,8 @@ jobs:
             run: |
               cargo clippy --workspace --all-targets --locked -- -D warnings
               cargo test --workspace --locked -- --exact --skip a_power_cut_at_any_moment_loses_nothing_confirmed --skip a_missing_sync_would_be_noticed
+              # The upgrade to a format that does not exist yet, so that the first real one has a way.
+              cargo test -p vault-protocol --locked --features rehearsal --test later
           - name: Power cuts
             run: cargo test -p vault-protocol --locked --test power -- --exact a_power_cut_at_any_moment_loses_nothing_confirmed --nocapture
           - name: Power cut test finds faults

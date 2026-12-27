@@ -2,7 +2,7 @@ import AuthenticationServices
 import GluonCore
 import SwiftUI
 
-enum SettingsTab { case general, lock, activity, browsers }
+enum SettingsTab { case general, lock, backups, activity, browsers }
 
 struct SettingsView: View {
     let model: AppModel
@@ -15,6 +15,7 @@ struct SettingsView: View {
             SettingsPage { GeneralSettings(model: model, setup: setup) }.tabItem { Label("一般", systemImage: "gearshape") }.tag(SettingsTab.general)
             // Nothing is shown that does not work now.
             if model.rules != nil, setup.step == .ready { SettingsPage { LockSettings(model: model) }.tabItem { Label("ロック", systemImage: "lock") }.tag(SettingsTab.lock) }
+            SettingsPage(height: 460) { BackupSettings(model: model, ready: setup.step == .ready) }.tabItem { Label("バックアップ", systemImage: "externaldrive") }.tag(SettingsTab.backups)
             // The menu leads here at any time, so it says why there is nothing.
             SettingsPage(height: 480) { ActivitySettings(model: model, ready: setup.step == .ready) }.tabItem { Label("使用の記録", systemImage: "clock.arrow.circlepath") }.tag(SettingsTab.activity)
             SettingsPage(height: 600) { BrowserSettings(chrome: chrome, placed: setup.step != .misplaced) }.tabItem { Label("ブラウザ", systemImage: "globe") }.tag(SettingsTab.browsers)
@@ -81,6 +82,80 @@ struct LockSettings: View {
                 if model.canUseTouch { Toggle("Touch IDで開く", isOn: rule(\.touch, rules, model, asking)) }
             } footer: { if asking.outcome != .none { OutcomeLine(outcome: asking.outcome) { asking.stop() } } }
             Section { Text("スリープ、画面のロック、開いて8時間でも必ずロックします。Macの再起動の後は、いつもマスターパスワードが要ります。").help() }
+        }
+    }
+}
+
+struct BackupSettings: View {
+    let model: AppModel
+    var ready = true
+    @State private var asking: Asking
+    @State private var chooser = Chooser()
+
+    init(model: AppModel, ready: Bool = true) {
+        (self.model, self.ready) = (model, ready)
+        _asking = State(initialValue: model.newAsking())
+    }
+
+    var body: some View {
+        Group {
+            if ready, let b = model.backups {
+                Section {
+                    LabeledContent("最後のバックアップ") { Text(last(b)).foregroundStyle(Color.soft) }
+                    if let p = b.problem {
+                        LabeledContent {
+                            Button("もう一度試す") { use(b.isUsual ? nil : URL(filePath: b.folder), "もう一度試します") }.disabled(asking.waiting)
+                        } label: { Label(p, systemImage: "exclamationmark.triangle").foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true) }
+                    }
+                    folder(b)
+                } footer: { if asking.outcome != .none { OutcomeLine(outcome: asking.outcome) { asking.stop() } } }
+                Section { explanation }
+            } else { Section { Text(ready ? "まだ分かりません。" : "Gluonの常駐が動いていないので、作れません。").foregroundStyle(Color.soft) } }
+        }
+        .task { await model.refreshBackups() }
+        .onDisappear { chooser.close() }
+    }
+
+    private func folder(_ b: Backups) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("保存先")
+            Stored(b.folder.visible).foregroundStyle(Color.soft)
+            HStack {
+                Button("変える…") { choose() }.disabled(asking.waiting || chooser.isOpen)
+                if !b.isUsual { Button("いつもの場所に戻す") { use(nil) }.disabled(asking.waiting) }
+                Button("Finderで表示") { NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: b.folder)]) }.disabled(b.last == nil)
+            }
+            Text(b.isUsual ? "このMacの中なので、Macが壊れると一緒になくなります。外付けディスクのフォルダに変えるか、「バックアップを作る…」で別のディスクにも置いてください。" : "変える前の場所にあるバックアップは、そのまま残っています。").help()
+        }
+    }
+
+    private var explanation: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("保管庫を開いている間に、変わったところがあれば自動で作ります。多くても1時間に1回です。1日に1つ、新しい方から\(Backups.days)日分を残します。作るたびに、読み返して確かめます。").help()
+            Text("暗号化したままです。開くには、そのときのマスターパスワードか復旧コードが要ります。消した項目も、前のバックアップには残っています。").help()
+            Text("パスワードと鍵を入れ替えたとき: 新しいパスワードで開いて、新しいバックアップを確かめるまで、前のものを残します。その後、昔のパスワードで開ける自動バックアップを消します。自分で作ったものと、ほかの場所へ写したものは消しません。").help()
+        }
+    }
+
+    private func last(_ b: Backups) -> String {
+        guard let day = b.last else { return "まだありません。項目があれば、開いている間に作ります" }
+        let time = day.formatted(.verbatim("\(hour: .defaultDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)", timeZone: .current, calendar: .init(identifier: .gregorian)))
+        return "\(StoppedPage.day(day)) \(time)　\(b.items)件"
+    }
+
+    private func choose() {
+        Task {
+            let panel = NSOpenPanel()
+            (panel.canChooseFiles, panel.canChooseDirectories, panel.canCreateDirectories, panel.prompt) = (false, true, true, "ここに保存する")
+            if let f = await chooser.ask(panel) { use(f) }
+        }
+    }
+    private func use(_ f: URL?, _ done: String = "次のバックアップから、ここに保存します") {
+        Task {
+            await asking(refused: "変えていません") {
+                try await model.setBackupFolder(f)
+                return done
+            }
         }
     }
 }

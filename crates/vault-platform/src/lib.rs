@@ -12,6 +12,7 @@ pub use keychain::{Keychain, KeychainRegistry, SystemKeychain};
 
 use std::path::{Path, PathBuf};
 use vault_format::cbor::{Reader, Writer};
+use vault_types::format::{FORMAT_VERSION, check_version};
 use vault_types::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -24,7 +25,7 @@ pub struct Checkpoint {
     pub next: Option<Successor>,
 }
 
-/// The largest encoded note.
+/// The largest encoded note, also of every later version.
 const MAX: usize = 256;
 
 impl Checkpoint {
@@ -41,9 +42,11 @@ impl Checkpoint {
 
     fn decode(bytes: &[u8]) -> Result<Self> {
         let mut r = Reader::new(bytes, MAX)?;
-        r.map(6)?;
-        if r.f(0)?.u64()? != FORMAT_VERSION {
-            return Err(VaultError::UnsupportedFormat);
+        // The version first, as in every envelope.
+        let fields = r.map_len(usize::MAX)?;
+        check_version(r.f(0)?.u64()?)?;
+        if fields != 6 {
+            return Err(VaultError::IntegrityFailure);
         }
         let owner = OwnerId(r.f(1)?.fixed()?);
         let vault = VaultId(r.f(2)?.fixed()?);

@@ -4,6 +4,7 @@
 //! An optional value is an array of none or one. No reply names a key, and no error carries text.
 
 mod http;
+mod kept;
 mod password;
 mod signing;
 mod wire;
@@ -75,6 +76,9 @@ pub enum Code {
     Storage = 30,
     /// The keychain cannot answer now. The vault is neither missing nor damaged: only offer to try again.
     CheckpointUnavailable = 31,
+    /// Made by a trial version, from before the format was fixed. It only ever held dummies, and nothing is
+    /// lost by leaving it.
+    TrialFormat = 32,
 }
 
 impl From<VaultError> for Code {
@@ -84,6 +88,7 @@ impl From<VaultError> for Code {
             VaultError::RecoveryNotConfigured => Self::RecoveryNotConfigured,
             VaultError::CodeMistyped => Self::CodeMistyped,
             VaultError::UnsupportedFormat => Self::UnsupportedFormat,
+            VaultError::TrialFormat => Self::TrialFormat,
             VaultError::IntegrityFailure => Self::IntegrityFailure,
             VaultError::RevisionConflict => Self::RevisionConflict,
             VaultError::RollbackRejected => Self::RollbackRejected,
@@ -110,7 +115,8 @@ impl From<VaultError> for Code {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u32)]
 pub enum Op {
-    /// `[folder, access group]` → `[handle, situation]`: 0 nothing there yet, 1 ready, 2 needs rescue.
+    /// `[folder, access group]` → `[handle, situation]`: 0 nothing there yet, 1 ready, 2 needs rescue,
+    /// 3 made by a trial version, 4 made by a later version.
     /// The notes that show which state is the latest are kept in that keychain access group. An empty
     /// group is refused, except in a library built for tests (`file-notes`). If the keychain cannot
     /// answer there is no handle: open again later.
@@ -237,16 +243,24 @@ pub enum Op {
     /// `[session, op://Gluon/item/field]` → `[item, revision, part, index]`, only if exactly one item and one
     /// field have these names. Parts as for `Reveal`, and 4 the one-time code, 5 the user name.
     Locate = 47,
+    /// `[session, folder, time, days, old keys may go, [folder...]]` → `[made, items]`: a backup without the
+    /// owner, in a file named after the time, `20270131-235959`. Made is 0 if the latest one there already
+    /// holds all this. Either way the file has been read back, and only then do others go: all but the latest
+    /// of a day, and of days before the last so many. With `old keys may go` also those from before a
+    /// replacement of the keys, in the folders of before as well. Only files that this made here for this
+    /// vault are ever deleted. The folder must exist. Nothing else waits for this, and a lock ends it.
+    KeepBackup = 48,
 }
 
 impl Op {
-    pub const ALL: [Op; 47] = [
+    pub const ALL: [Op; 48] = [
         Op::Open, Op::Close, Op::Create, Op::Unlock, Op::Lock, Op::State, Op::List, Op::Reveal, Op::OneTimeCode, Op::Add, Op::Edit,
         Op::Delete, Op::PrepareRecovery, Op::ConfirmRecovery, Op::PrepareRotation, Op::Rotate, Op::CancelRotation, Op::Backup,
         Op::VerifyBackup, Op::Restore, Op::PreviewImport, Op::CommitImport, Op::CheckPassword, Op::SuggestPassword,
         Op::ListRescuable, Op::Examine, Op::Rescue, Op::UnlockEnrolling, Op::UnlockDevice, Op::ForgetDevice, Op::SiteOrigin,
         Op::PageOrigin, Op::Match, Op::Fill, Op::PasskeyCheck, Op::PasskeyMatch, Op::PasskeySign, Op::PasskeyPlan, Op::PasskeyCreate,
         Op::SshAnswer, Op::SetRule, Op::RemoveRule, Op::MakeSshKey, Op::RuleCheck, Op::HttpPrepare, Op::HttpCheck, Op::Locate,
+        Op::KeepBackup,
     ];
 
     fn from_number(n: u32) -> Option<Self> {
@@ -286,7 +300,7 @@ enum Replacing {
 /// The file is there but cannot be used, now or later. Unlike a busy or failing disk, trying again
 /// does not help, so the owner must get to the ways out.
 fn unusable(e: Code) -> bool {
-    matches!(e, Code::IntegrityFailure | Code::UnsupportedFormat | Code::ResourceLimit)
+    matches!(e, Code::IntegrityFailure | Code::UnsupportedFormat | Code::TrialFormat | Code::ResourceLimit)
 }
 
 /// What is on disk.
@@ -295,6 +309,9 @@ enum Situation {
     NothingYet = 0,
     Ready = 1,
     NeedsRescue = 2,
+    Trial = 3,
+    /// Nothing is wrong with it. This program is too old for it.
+    Newer = 4,
 }
 
 /// Every open vault. Handles are never reused, so a stale one cannot reach another vault.
@@ -389,6 +406,9 @@ impl Service {
         }
         if op == Op::HttpCheck {
             return http::check(&slot, r);
+        }
+        if op == Op::KeepBackup {
+            return kept::keep(&slot, r);
         }
         let mut slot = guard(&slot);
         let done = slot.run(op, r);
@@ -502,6 +522,7 @@ impl Slot {
     fn load(&mut self) -> Outcome<Situation> {
         self.vault = None;
         match self.try_load() {
+            Err(Code::UnsupportedFormat) => Ok(Situation::Newer),
             Err(e) if unusable(e) => Ok(Situation::NeedsRescue),
             other => other,
         }
@@ -512,8 +533,15 @@ impl Slot {
             return Ok(if self.rescuable()?.is_empty() { Situation::NothingYet } else { Situation::NeedsRescue });
         };
         let (db, note) = (self.database(Some(place)), self.registry.checkpoint(place));
-        if !has_content(&db) || note.load()?.is_none() {
+        if !has_content(&db) {
             return Ok(Situation::NeedsRescue);
+        }
+        match note.load() {
+            Ok(Some(_)) => {}
+            Ok(None) => return Ok(Situation::NeedsRescue),
+            // Only if both say so. A file alone could claim it, to have a vault given up that is in use.
+            Err(VaultError::TrialFormat) if Store::open(&db).err() == Some(VaultError::TrialFormat) => return Ok(Situation::Trial),
+            Err(e) => return Err(e.into()),
         }
         self.vault = Some(Vault::load(&db, note, Box::new(OsEntropy))?);
         Ok(Situation::Ready)
@@ -521,8 +549,13 @@ impl Slot {
 
     /// The vault, opened again if something had to let go of it.
     fn ready(&mut self) -> Outcome<&mut Vault<Store, Checkpoints>> {
-        if self.vault.is_none() && self.load()? == Situation::NeedsRescue {
-            return Err(Code::AnchorMissing);
+        if self.vault.is_none() {
+            match self.load()? {
+                Situation::NeedsRescue => return Err(Code::AnchorMissing),
+                Situation::Trial => return Err(Code::TrialFormat),
+                Situation::Newer => return Err(Code::UnsupportedFormat),
+                Situation::NothingYet | Situation::Ready => {}
+            }
         }
         self.vault.as_mut().ok_or(Code::NotFound)
     }
@@ -589,7 +622,7 @@ impl Slot {
         let refused = self.refused;
         let allowed = match self.load()? {
             Situation::NothingYet => true,
-            Situation::NeedsRescue => replacing != Replacing::Nothing,
+            Situation::NeedsRescue | Situation::Trial | Situation::Newer => replacing != Replacing::Nothing,
             Situation::Ready => replacing == Replacing::Locked || replacing == Replacing::Refused && refused,
         };
         if !allowed {
@@ -1030,10 +1063,10 @@ fn has_content(db: &Path) -> bool {
     std::fs::symlink_metadata(db).is_ok_and(|m| m.len() > 0)
 }
 
-/// The file that was chosen is at fault, not the vault.
+/// The file that was chosen is at fault, not the vault. One from another version is not a damaged one.
 fn about_backup(e: VaultError) -> Code {
     match e {
-        VaultError::IntegrityFailure | VaultError::UnsupportedFormat => Code::NotABackup,
+        VaultError::IntegrityFailure => Code::NotABackup,
         other => other.into(),
     }
 }

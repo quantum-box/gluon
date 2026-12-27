@@ -89,9 +89,41 @@ fn bootstrap_roundtrips_and_rejects_bad_catalogues() {
 fn unknown_suite_and_kdf_are_unsupported() {
     let good = bootstrap(&[(3, PASSWORD)]).encode();
     let mut suite = good.clone();
-    assert_eq!(&suite[1..5], [0, 0, 1, 2]); // format 0, suite 2
-    suite[4] = 1;
+    assert_eq!(&suite[1..5], [0, 1, 1, 1]); // format 1, suite 1
+    suite[4] = 2;
     assert!(matches!(Bootstrap::decode(&suite), Err(VaultError::UnsupportedFormat)));
+}
+
+#[test]
+fn a_new_kind_of_lock_is_unsupported_and_not_damage() {
+    let with = |purpose: u64, kdf: u64, fields: u64| {
+        let mut w = start_envelope(ObjectKind::Bootstrap, 4);
+        w.f(3).bytes(&[1; 16]).f(4).bytes(&[2; 16]).f(5).u64(1).f(6).array(1);
+        w.map(fields).f(0).bytes(&[3; 16]).f(1).u64(purpose).f(2).u64(kdf);
+        Bootstrap::decode(&w.finish_public()).err()
+    };
+    let known = Purpose::PasswordRootSlot as u64;
+    assert_eq!(with(known, 2, 9), Some(VaultError::UnsupportedFormat));
+    assert_eq!(with(99, 1, 9), Some(VaultError::UnsupportedFormat));
+    assert_eq!(with(known, 1, 9), Some(VaultError::IntegrityFailure));
+}
+
+/// Whatever else a later version changes, it is recognised as later and not taken for damage.
+#[test]
+fn another_version_is_told_apart_from_damage() {
+    let head = |version: u64, fields: u64| {
+        let mut w = Writer::default();
+        w.map(fields).f(0).u64(version).f(1).text("anything");
+        w.finish_public()
+    };
+    for fields in [2, 7, 30] {
+        for (version, why) in [(0, VaultError::TrialFormat), (1, VaultError::IntegrityFailure), (2, VaultError::UnsupportedFormat), (u64::MAX, VaultError::UnsupportedFormat)] {
+            let b = head(version, fields);
+            assert_eq!(Bootstrap::decode(&b).err(), Some(why));
+            assert_eq!(ArchiveHeader::decode(&b).err(), Some(why));
+            assert_eq!(ManifestEnvelope::decode(&b).err(), Some(why));
+        }
+    }
 }
 
 #[test]
@@ -131,16 +163,16 @@ fn http(auth: Auth) -> Http {
 #[test]
 fn items_have_one_encoding() {
     let good = full_item().encode().unwrap();
-    assert!(*ItemPayload::decode(&good).unwrap().encode().unwrap() == *good);
+    assert!(*ItemPayload::decode(format::SCHEMA, &good).unwrap().encode().unwrap() == *good);
     for i in 0..good.len() * 8 {
         let mut b = good.to_vec();
         b[i / 8] ^= 1 << (i % 8);
-        if let Ok(x) = ItemPayload::decode(&b) {
+        if let Ok(x) = ItemPayload::decode(format::SCHEMA, &b) {
             assert!(*x.encode().unwrap() == b);
         }
     }
     for n in 0..good.len() {
-        assert!(ItemPayload::decode(&good[..n]).is_err());
+        assert!(ItemPayload::decode(format::SCHEMA, &good[..n]).is_err());
     }
 }
 
@@ -204,7 +236,7 @@ fn the_largest_lists_fit_their_reserved_buffer() {
     };
     p.rules = vec![Rule { id: RuleId([4; 16]), name: "規".repeat(limits::RULE_NAME), per_hour: limits::RULE_PER_HOUR, allows: Allows::Http(widest) }; limits::RULES];
     let b = p.encode().unwrap();
-    assert!(ItemPayload::decode(&b).is_ok());
+    assert!(ItemPayload::decode(format::SCHEMA, &b).is_ok());
     let mut q = full_item();
     p.fields.append(&mut q.fields);
     assert!(p.encode().is_err());
@@ -220,7 +252,7 @@ fn a_stored_rule_without_a_sensible_limit_is_refused() {
     let at = b.len() - 5;
     assert_eq!(b[at..], [23, 3, 0xa1, 0, 1]);
     b[at] = 0;
-    assert!(matches!(ItemPayload::decode(&b), Err(VaultError::IntegrityFailure)));
+    assert!(matches!(ItemPayload::decode(format::SCHEMA, &b), Err(VaultError::IntegrityFailure)));
 }
 
 #[test]
@@ -229,10 +261,10 @@ fn an_unknown_kind_of_rule_is_refused() {
     assert_eq!(good[good.len() - 3..], [0xa1, 0, 1]);
     let mut b = good.to_vec();
     *b.last_mut().unwrap() = 3;
-    assert!(matches!(ItemPayload::decode(&b), Err(VaultError::UnsupportedFormat)));
+    assert!(matches!(ItemPayload::decode(format::SCHEMA, &b), Err(VaultError::UnsupportedFormat)));
     let mut b = good.to_vec();
     let at = b.len() - 3;
     b[at] = 0xa2;
     b.extend([1, 1]);
-    assert!(matches!(ItemPayload::decode(&b), Err(VaultError::UnsupportedFormat)));
+    assert!(matches!(ItemPayload::decode(format::SCHEMA, &b), Err(VaultError::UnsupportedFormat)));
 }

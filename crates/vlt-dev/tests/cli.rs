@@ -72,7 +72,7 @@ fn with_code(dir: &Path, command: &str, retype: impl Fn(&str) -> String, rest: &
     let mut stdin = child.stdin.take().unwrap();
     writeln!(stdin, "{PASSWORD}").unwrap();
     let mut out = BufReader::new(child.stdout.take().unwrap()).lines().map(|l| l.unwrap());
-    let code = out.by_ref().find(|l| l.starts_with("VLT0-")).unwrap();
+    let code = out.by_ref().find(|l| l.starts_with("VLT1-")).unwrap();
     writeln!(stdin, "{}", retype(&code)).unwrap();
     for line in rest {
         writeln!(stdin, "{line}").unwrap();

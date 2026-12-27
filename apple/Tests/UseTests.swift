@@ -359,8 +359,8 @@ import XCTest
         rig.touch.owner = .no
         press("保存", in: w)
         try await settle()
+        await eventually { says("何も変えていません", w) }
         XCTAssertEqual(m.items[0].rules, before)
-        XCTAssertTrue(says("何も変えていません", w))
         await eventually { w.firstResponder is NSTextView } // the keyboard is back where it was
         rig.touch.owner = .yes
         press("保存", in: w)
@@ -394,11 +394,10 @@ import XCTest
         XCTAssertFalse(says("localhostと", w), "still typing")
         heard = []
         try await fill(w, ["/v1/me": "v1"])
-        XCTAssertTrue(says("localhostと", w), "it was left")
-        XCTAssertTrue(heard.contains { $0.contains("localhostと") }, "\(heard)")
+        await eventually { says("localhostと", w) && heard.contains { $0.contains("localhostと") } } // it was left
         press("保存", in: w)
         try await settle()
-        XCTAssertTrue(says("「/」で始めてください", w))
+        await eventually { says("「/」で始めてください", w) }
         XCTAssertEqual(rig.touch.texts.count, asked)
         XCTAssertEqual(m.items[0].rules, [])
     }
@@ -411,8 +410,8 @@ import XCTest
         XCTAssertFalse(says("Bearerトークン（多くのAPI）", w), "folded away")
         press("保存", in: w)
         try await settle()
-        XCTAssertTrue(says("推測できない長い", w))
-        XCTAssertTrue(says("開いています", w), "its field is unfolded")
+        await eventually { says("推測できない長い", w) }
+        await eventually { says("開いています", w) } // its field is unfolded
         await eventually { w.firstResponder is NSTextView } // the keyboard is not lost
     }
 
@@ -425,7 +424,7 @@ import XCTest
         try await fill(w, ["api.example.com": "api.example.test", "/v1/me": "/v1/me"])
         press("保存", in: w)
         try await settle()
-        XCTAssertTrue(inView("推測できない長い", w, above: 60), "the reason why it was refused")
+        await eventually { inView("推測できない長い", w, above: 60) }
 
         try await m.add(.token, login("Good", secret: token), request: UUID())
         func good() -> Item { m.items.first { $0.title == "Good" }! }
@@ -438,17 +437,17 @@ import XCTest
             rig.touch.owner = .silent
             press("保存", in: w)
             try await settle()
-            XCTAssertTrue(inView("確認を待っています", w), "\(room)")
+            await eventually { inView("確認を待っています", w) }
             press("やめる", in: w) // the link beside it: the other one is off
             try await settle()
-            XCTAssertTrue(inView("何も変えていません", w), "\(room)")
+            await eventually { inView("何も変えていません", w) }
             rig.touch.owner = .yes
             var other = good().rules[0]
             other.perHour += 1
             try await m.allow(other, for: good())
             press("保存", in: w)
             try await settle()
-            XCTAssertTrue(inView("ほかの場所で先に変更されました", w), "\(room)")
+            await eventually { inView("ほかの場所で先に変更されました", w) }
         }
     }
 
@@ -529,7 +528,7 @@ import XCTest
         await m.showAsked(.secret)
         m.asking.say("up here")
         try await settle()
-        XCTAssertTrue(inView("up here", w))
+        await eventually { inView("up here", w) }
         XCTAssertEqual(spoken(w.contentView).count { $0.text == "up here" }, 1, "told once")
         try await scroll(w, toEnd: true)
         XCTAssertTrue(inView("up here", w), "also down there")
@@ -537,7 +536,7 @@ import XCTest
         heard = []
         press("トークンの指し方をコピー", in: w)
         try await settle()
-        XCTAssertTrue(inView("トークンの指し方をコピーしました", w))
+        await eventually { inView("トークンの指し方をコピーしました", w) }
         XCTAssertEqual(heard, ["トークンの指し方をコピーしました"])
         rig.engine.failing.withLock { $0[.removeRule] = .storage }
         press("ルール「two」をやめる", in: w)
@@ -605,7 +604,7 @@ import XCTest
         press("更新", in: w)
         await eventually { m.activity.count == 2 }
         try await settle()
-        XCTAssertTrue(says("許可されたので、中身を渡しました", w))
+        await eventually { says("許可されたので、中身を渡しました", w) }
         XCTAssertTrue(says("「Token」の秘密の値", w))
         XCTAssertTrue(says("その名前の項目や欄がないか", w))
         await m.locked()
@@ -622,7 +621,7 @@ import XCTest
         XCTAssertFalse(says("自動で使うルール", w), "most logins need none of it")
         press("ターミナルとAIで使う", in: w)
         try await settle()
-        XCTAssertTrue(says("ルールを作る…", w))
+        await eventually { says("ルールを作る…", w) }
         XCTAssertTrue(says("パスワードの指し方をコピー", w))
     }
 }

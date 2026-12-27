@@ -17,16 +17,19 @@ pub(crate) struct Seeder<'a, T: Stage> {
     identity: VaultIdentity,
     rng: &'a dyn Entropy,
     items: BTreeMap<ItemId, Entry>,
+    /// The highest that any of them needs.
+    schema: u64,
 }
 
 impl<'a, T: Stage> Seeder<'a, T> {
     pub fn new(stage: T, root: &Key<RootSeed>, identity: VaultIdentity, rng: &'a dyn Entropy) -> Self {
-        Self { stage, keys: root_keys(root, &identity), identity, rng, items: BTreeMap::new() }
+        Self { stage, keys: root_keys(root, &identity), identity, rng, items: BTreeMap::new(), schema: format::SCHEMA }
     }
 
     pub fn add(&mut self, item: ItemId, payload: &ItemPayload) -> Result<()> {
         let (key, wrapped) = new_item_key(self.rng, &self.keys.items, self.identity, item)?;
-        let (entry, version) = seal_version(self.rng, &key, &payload.encode()?)?;
+        let (entry, version) = seal_version(self.rng, &key, payload.schema(), &payload.encode()?)?;
+        self.schema = self.schema.max(payload.schema());
         self.stage.add(&wrapped)?;
         self.stage.add(&version)?;
         if self.items.insert(item, entry).is_some() {
@@ -45,6 +48,7 @@ impl<'a, T: Stage> Seeder<'a, T> {
             commit: CommitId(random(self.rng)?),
             sequence: 0,
             previous: None,
+            schema: self.schema,
         };
         let object = seal_manifest(self.rng, &self.keys.manifest, first, &manifest)?;
         self.stage.add(&object)?;

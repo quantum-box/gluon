@@ -124,6 +124,8 @@ public final class Job {
         }
     }
     /// A replacement that stopped halfway is done again from the start.
+    /// Where a backup probably is.
+    public var backupFolder: URL? { model.backups.map { URL(filePath: $0.folder) } }
     public var repeats: Bool { kind == .rotation && model.status == .interrupted }
 
     /// Whether the filled button may be pressed.
@@ -155,7 +157,7 @@ public final class Job {
         case .code: await go(.typeCode)
         case .typeCode:
             if let at = Self.wrongGroup(in: typed, of: code) {
-                let where_ = at == 0 ? "最初の「VLT0」" : "\(at)番"
+                let where_ = at == 0 ? "最初の「VLT1」" : "\(at)番"
                 return fail(Trouble("紙と違います", "\(where_)を確かめてください。まだ何も変わっていません。"))
             }
             typedCode = typed
@@ -315,10 +317,10 @@ public final class Job {
         s.folding(options: [.caseInsensitive, .widthInsensitive], locale: nil).filter { $0.isASCII && $0.isLetter }
     }
 
-    /// The groups after the first one, "VLT0".
+    /// The groups after the first one, "VLT1".
     public nonisolated static func groups(of code: String) -> [String] { code.split(separator: "-").dropFirst().map(String.init) }
 
-    /// The first group that differs, 0 for "VLT0", or nil. Read as the vault reads it: hyphens, spaces and
+    /// The first group that differs, 0 for "VLT1", or nil. Read as the vault reads it: hyphens, spaces and
     /// small letters do not count, and nor do letters that look like digits.
     static func wrongGroup(in typed: String, of code: String) -> Int? {
         func plain(_ s: String) -> [Character] {

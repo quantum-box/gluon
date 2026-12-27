@@ -53,7 +53,7 @@ struct RootView: View {
 
     @ViewBuilder private var vault: some View {
         switch model.phase {
-        case .open: VaultView(model: model, adding: $adding)
+        case .open: VaultView(model: model, adding: $adding, openSettings: openSettings)
         case .locked where model.refused == nil: LockView(model: model)
         case .locked, .needsRescue: noticed { StoppedPage(model: model) }
         case .unavailable: unreachable(model.trouble ?? .badRequest)

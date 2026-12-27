@@ -1,0 +1,96 @@
+//! The stored files in `vectors/`, and what is in them. Every secret is a dummy.
+
+use std::cell::Cell;
+use std::path::{Path, PathBuf};
+use vault_crypto::Entropy;
+use vault_format::*;
+use vault_platform::FileCheckpoint;
+use vault_types::*;
+
+pub const PASSWORD: &[u8] = b"dummy vector password";
+
+pub fn stored(kind: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors").join(kind)
+}
+
+/// A copy to work on, so that nothing can change the stored files.
+pub struct Copied(pub tempfile::TempDir);
+
+impl Copied {
+    pub fn of(kind: &str) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        for f in std::fs::read_dir(stored(kind)).unwrap() {
+            let f = f.unwrap();
+            std::fs::copy(f.path(), dir.path().join(f.file_name())).unwrap();
+        }
+        Self(dir)
+    }
+    pub fn at(&self, name: &str) -> PathBuf {
+        self.0.path().join(name)
+    }
+    pub fn note(&self) -> FileCheckpoint {
+        FileCheckpoint::new(self.at("checkpoint"))
+    }
+    /// Whether every stored file is still in the copy, byte for byte.
+    pub fn is_untouched(&self, kind: &str) -> bool {
+        std::fs::read_dir(stored(kind)).unwrap().all(|f| {
+            let f = f.unwrap();
+            std::fs::read(f.path()).unwrap() == std::fs::read(self.at(f.file_name().to_str().unwrap())).unwrap()
+        })
+    }
+}
+
+/// The same "random" bytes every time. Only for making the stored files.
+pub struct Fixed(pub Cell<u64>);
+
+impl Entropy for Fixed {
+    fn fill(&self, out: &mut [u8]) -> Result<()> {
+        for part in out.chunks_mut(8) {
+            let n = self.0.get().wrapping_add(0x9e37_79b9_7f4a_7c15);
+            self.0.set(n);
+            let mut x = n;
+            x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            part.copy_from_slice(&(x ^ (x >> 31)).to_le_bytes()[..part.len()]);
+        }
+        Ok(())
+    }
+}
+
+/// Everything that version 1 can store.
+pub fn contents() -> Vec<ItemPayload> {
+    let mut login = ItemPayload::new(ItemKind::Login, "Example ログイン");
+    login.username = "hanako@example.test".into();
+    login.secret = "dummy-秘密-1".into();
+    login.totp = Some(Totp { seed: (0..20).collect(), hash: TotpHash::Sha256, digits: 8, period: 60 });
+    login.urls = vec![Site::exact("https://example.test/login?a=1"), Site { url: "https://b.example.test:8443".into(), whole_site: true }];
+    login.notes = "line 1\nline 2\n".into();
+    login.fields = vec![
+        Field { name: "PIN".into(), value: "0000".into(), hidden: true },
+        Field { name: "店".into(), value: "dummy".into(), hidden: false },
+    ];
+    login.passkeys = vec![Passkey {
+        rp_id: "example.test".into(),
+        credential_id: vec![7; 32],
+        user_handle: vec![8; 16],
+        user_name: "hanako".into(),
+        private_key: [9; 32],
+    }];
+    let mut note = ItemPayload::new(ItemKind::Note, "メモ");
+    note.notes = "x".repeat(5000); // more than the smallest padded size
+    note.totp = Some(Totp { seed: vec![1], hash: TotpHash::Sha1, digits: 6, period: 30 });
+    let mut token = ItemPayload::new(ItemKind::ApiToken, "Example API");
+    token.secret = "dummy-token-1".into();
+    token.totp = Some(Totp { seed: vec![2; 64], hash: TotpHash::Sha512, digits: 7, period: 30 });
+    let http = |n: u8, auth, path: &str| Rule {
+        id: RuleId([n; 16]),
+        name: format!("rule {n}"),
+        per_hour: 1000,
+        allows: Allows::Http(Http { host: "api.example.test".into(), port: 443, methods: 63, path: path.into(), auth, max_body: 1 << 20 }),
+    };
+    token.rules = vec![http(1, Auth::Bearer, "/v1/*"), http(2, Auth::Basic, "/v1/me"), http(3, Auth::Header("X-Api-Key".into()), "/")];
+    let mut key = ItemPayload::new(ItemKind::SshKey, "Git");
+    key.secret = "dummy private key".into();
+    key.rules = vec![Rule { id: RuleId([4; 16]), name: "Git".into(), per_hour: 120, allows: Allows::SignGit }];
+    vec![login, note, token, key]
+}

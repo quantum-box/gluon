@@ -53,6 +53,7 @@ import XCTest
     }
     func enter(_ w: NSWindow, repeated: Bool = false) async throws { try await key("\r", 36, w, repeated: repeated) }
     func type(_ s: String, _ w: NSWindow, line: UInt = #line) async throws {
+        await eventually(line: line) { w.firstResponder is NSTextView }
         let editor = try XCTUnwrap(w.firstResponder as? NSTextView, "no field has the keyboard", line: line)
         editor.insertText(s, replacementRange: .init(location: NSNotFound, length: 0))
         try await Task.sleep(for: .milliseconds(200))
@@ -127,7 +128,7 @@ import XCTest
                 press("入力を隠す", in: w)
                 try await settle()
             }
-            try await type("VLT0-AAAAA", w)
+            try await type("VLT1-AAAAA", w)
             try await enter(w, repeated: true)
             XCTAssertEqual(submitted, 0, "held down, hidden \(hidden)")
             try await enter(w)

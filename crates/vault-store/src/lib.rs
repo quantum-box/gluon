@@ -6,10 +6,9 @@ use std::io::{ErrorKind, Read};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+use vault_types::format::STORE_SCHEMA;
 use vault_types::*;
 
-/// 2: every file was written with secure_delete, so none holds leftovers of deleted envelopes.
-const SQL_SCHEMA: i64 = 2;
 const VAULT: &str = "CREATE TABLE vault (id INTEGER PRIMARY KEY CHECK (id = 1), bootstrap BLOB NOT NULL, head BLOB NOT NULL) STRICT";
 const OBJECTS: &str = "CREATE TABLE objects (digest BLOB PRIMARY KEY, envelope BLOB NOT NULL) STRICT, WITHOUT ROWID";
 
@@ -124,10 +123,13 @@ fn place_by_claim(staged: &Path, path: &Path) -> Result<()> {
     })
 }
 
+/// Ends the name of a file that is not finished.
+pub const PARTIAL: &str = ".vlt-partial";
+
 /// A temporary file next to `target`, held by one process at a time. The name is fixed, so an
 /// abandoned one is found and replaced by the next attempt instead of staying behind unnoticed.
 pub fn partial(target: &Path) -> Result<(File, PathBuf)> {
-    let path = beside(target, ".vlt-partial");
+    let path = beside(target, PARTIAL);
     let own = |f: &File| -> Result<()> {
         f.try_lock().map_err(|_| VaultError::Busy)?;
         // Whoever held it before may have finished and moved on to another file.
@@ -196,7 +198,7 @@ impl Staging {
         OpenOptions::new().write(true).create_new(true).mode(0o600).open(&staged).map_err(io)?;
         let mut new = Self { db: None, staged, _lock: lock };
         let store = Store::connect(&new.staged, None)?;
-        store.db.execute_batch(&format!("BEGIN;{VAULT};{OBJECTS};PRAGMA user_version={SQL_SCHEMA};")).map_err(storage)?;
+        store.db.execute_batch(&format!("BEGIN;{VAULT};{OBJECTS};PRAGMA user_version={STORE_SCHEMA};")).map_err(storage)?;
         new.db = Some(store);
         Ok(new)
     }
@@ -296,8 +298,11 @@ impl Store {
     /// The file is untrusted: accept exactly our two tables and nothing else.
     fn check_schema(&self) -> Result<()> {
         let version: i64 = self.db.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(storage)?;
-        if version != SQL_SCHEMA {
-            return Err(VaultError::UnsupportedFormat);
+        match version {
+            STORE_SCHEMA => {}
+            1 | 2 => return Err(VaultError::TrialFormat),
+            _ if version > STORE_SCHEMA => return Err(VaultError::UnsupportedFormat),
+            _ => return Err(VaultError::IntegrityFailure),
         }
         let mut q = self.db.prepare("SELECT sql FROM sqlite_schema ORDER BY name LIMIT 3").map_err(storage)?;
         let found: Vec<Option<String>> =
@@ -360,7 +365,7 @@ fn copy(from: &Path, to: &Path) -> Result<()> {
         other => other.map_err(io)?,
     };
     if !meta.is_file() {
-        return Err(VaultError::UnsupportedFormat);
+        return Err(VaultError::IntegrityFailure);
     }
     let mut out = OpenOptions::new().write(true).create_new(true).mode(0o600).open(to).map_err(io)?;
     let mut file = File::open(from).map_err(io)?.take(limits::BACKUP + 1);

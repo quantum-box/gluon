@@ -35,12 +35,48 @@ struct StoppedPage: View {
         case .rollbackRejected: "前に見たときより古い状態に戻っています。古いコピーに置き換わったか、差し替えられた可能性があります。"
         case .anchorMissing: "最新かどうかを確かめる控えがありません。新しいMacに移したときにも起きます。"
         case .integrityFailure: "保管庫の中身が書き換えられているか、壊れています。"
-        case .unsupportedFormat: "このGluonでは開けない形式です。"
         default: "ファイルか控えに、前と違うところがあります。"
         }
     }
 
     var body: some View {
+        switch model.refused {
+        case .trialFormat: trial
+        case .unsupportedFormat: newer
+        default: stopped
+        }
+    }
+
+    /// From before the format was fixed, so there is nothing in it to be saved.
+    private var trial: some View {
+        TroublePage(symbol: "testtube.2", title: "試作版の保管庫です", facts: [
+            ("起きたこと", "この保管庫は、保存の形が決まる前の試作版で作ったものです。ダミー専用だったので、今のGluonでは開けません。壊れたのではありません。"),
+            ("今の状態", "Gluonは何も書き換えていません。"),
+            ("次にすること", "空の保管庫で新しく始めます。古いファイルは消さずに残します。新しい保管庫は、これから先の版でも開けます。"),
+        ]) {
+            HStack(spacing: 10) {
+                MainButton("新しく始める…", key: "↩") { model.begin(.startOver) }.keyboardShortcut(.defaultAction)
+                SideButton("もう一度確かめる") { Task { await model.start() } }
+            }.padding(.top, 20)
+        }
+    }
+
+    /// Nothing is wrong with it. Whatever this program did now could lose what it does not know.
+    private var newer: some View {
+        TroublePage(symbol: "arrow.up.circle", title: "新しい版のGluonが要ります", facts: [
+            ("起きたこと", "この保管庫には、新しい版のGluonで作った内容が入っています。壊れたのではありません。"),
+            ("今の状態", "Gluonは何も書き換えていません。"),
+            ("次にすること", "Gluonを新しい版に替えてから、もう一度開きます。"),
+        ]) {
+            MainButton("もう一度確かめる", key: "↩") { Task { await model.start() } }.keyboardShortcut(.defaultAction).padding(.top, 20)
+            OtherWays {
+                Way("バックアップから復元…", restoreCost) { model.begin(.restore) }
+                StartOverWay(model: model)
+            }
+        }
+    }
+
+    private var stopped: some View {
         Group {
             if let vaults, vaults.isEmpty { missing } else {
                 TroublePage(symbol: "hand.raised", title: "保管庫を開く前に止めました", facts: [

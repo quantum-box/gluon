@@ -5,6 +5,7 @@
 //! The manifest dictates exactly which frames follow, so none can be added, removed or moved.
 
 use crate::create::{Snapshot, build};
+use crate::{Session, Vault};
 use crate::sealing::*;
 use std::fs::File;
 use std::io::{BufReader, BufWriter, ErrorKind, Read, Write};
@@ -40,7 +41,7 @@ impl FrameReader {
         })?;
         let meta = file.metadata().map_err(|_| VaultError::Storage)?;
         if !meta.is_file() {
-            return Err(VaultError::UnsupportedFormat);
+            return Err(VaultError::IntegrityFailure);
         }
         if meta.len() > limits::BACKUP {
             return Err(VaultError::ResourceLimit);
@@ -136,17 +137,25 @@ impl FrameWriter {
         }
         self.file.write_all(&n.to_be_bytes()).and_then(|()| self.file.write_all(b)).map_err(|_| VaultError::Storage)
     }
+
+    fn finish(self) -> Result<()> {
+        self.file.into_inner().map_err(|_| VaultError::Storage)?.sync_all().map_err(|_| VaultError::Storage)
+    }
 }
 
-/// Writes to a temporary name, rereads the file from nothing but `credential`, and only then names it.
-pub(crate) fn write(store: &impl Storage, s: SnapshotRef<'_>, path: &Path, credential: Credential<'_>) -> Result<Report> {
+fn new_file(path: &Path) -> Result<(FrameWriter, Partial)> {
     if path.try_exists().map_err(|_| VaultError::Storage)? {
         return Err(VaultError::AlreadyExists);
     }
     path.file_name().ok_or(VaultError::Storage)?;
     let (file, name) = partial(path)?;
-    let mut partial = Partial { path: name, _held: file.try_clone().map_err(|_| VaultError::Storage)?, placed: false };
-    let mut w = FrameWriter { file: BufWriter::new(file), total: 0 };
+    let partial = Partial { path: name, _held: file.try_clone().map_err(|_| VaultError::Storage)?, placed: false };
+    Ok((FrameWriter { file: BufWriter::new(file), total: 0 }, partial))
+}
+
+/// Writes to a temporary name, rereads the file from nothing but `credential`, and only then names it.
+pub(crate) fn write(store: &impl Storage, s: SnapshotRef<'_>, path: &Path, credential: Credential<'_>) -> Result<Report> {
+    let (mut w, mut partial) = new_file(path)?;
     let id = s.context.identity;
     w.frame(&ArchiveHeader { identity: id, head: s.head, items: s.manifest.items.len() as u64 }.encode())?;
     w.frame(&store.bootstrap()?)?;
@@ -155,7 +164,7 @@ pub(crate) fn write(store: &impl Storage, s: SnapshotRef<'_>, path: &Path, crede
         w.frame(&store.object(&e.item_key_digest, ITEM_KEY_MAX)?)?;
         w.frame(&store.object(&e.version_digest, limits::ITEM_ENVELOPE)?)?;
     }
-    w.file.into_inner().map_err(|_| VaultError::Storage)?.sync_all().map_err(|_| VaultError::Storage)?;
+    w.finish()?;
 
     let known = Checkpoint { identity: id, head: s.head, established: true, next: None };
     let report = read_all(&partial.path, credential, Some(&known), |_| Ok(()))?;
@@ -172,6 +181,91 @@ pub(crate) struct SnapshotRef<'a> {
     pub context: &'a ManifestContext,
     pub manifest: &'a Manifest,
     pub head: Digest,
+}
+
+/// Lets a backup use the open vault for one short step at a time. Between two steps the vault can be locked,
+/// which ends the backup, and nobody waits for the disk that the backup is on.
+pub type Reach<'a, S, C> = dyn FnMut(&mut dyn FnMut(&Vault<S, C>, &Session) -> Result<()>) -> Result<()> + 'a;
+
+impl<S: Storage, C: CheckpointStore> Vault<S, C> {
+    /// `RevisionConflict` if something was saved since. The files of then may be gone.
+    fn still(&self, s: &Session, head: Digest) -> Result<&Snapshot> {
+        let now = &self.check(s)?.snapshot;
+        if now.head == head { Ok(now) } else { Err(VaultError::RevisionConflict) }
+    }
+}
+
+/// Writes a backup of the open vault without asking for its password, and proves it with the keys of this
+/// session. The file holds the same locked root key that this session began with, so whatever opened the
+/// vault also opens the file. Returns how many items are in it.
+pub fn write_aside<S: Storage, C: CheckpointStore>(path: &Path, reach: &mut Reach<'_, S, C>) -> Result<usize> {
+    let (mut w, mut partial) = new_file(path)?;
+    let (mut head, mut start, mut entries) = (None, vec![], vec![]);
+    reach(&mut |v, s| {
+        let now = &v.check(s)?.snapshot;
+        let header = ArchiveHeader { identity: now.context.identity, head: now.head, items: now.manifest.items.len() as u64 };
+        start = vec![header.encode(), v.store.bootstrap()?, v.store.object(&now.head, MANIFEST_MAX)?];
+        entries = now.manifest.items.values().copied().collect();
+        head = Some(now.head);
+        Ok(())
+    })?;
+    let head = head.ok_or(VaultError::SessionExpired)?;
+    for frame in &start {
+        w.frame(frame)?;
+    }
+    for e in &entries {
+        let mut frames = vec![];
+        reach(&mut |v, s| {
+            v.still(s, head)?;
+            frames = vec![v.store.object(&e.item_key_digest, ITEM_KEY_MAX)?, v.store.object(&e.version_digest, limits::ITEM_ENVELOPE)?];
+            Ok(())
+        })?;
+        for frame in &frames {
+            w.frame(frame)?;
+        }
+    }
+    w.finish()?;
+    let items = verify_aside(&partial.path, reach)?;
+    place(&partial.path, path)?;
+    partial.placed = true;
+    Ok(items)
+}
+
+/// Reads a whole file and proves that it is the open vault as it is now. `RevisionConflict` if it is not.
+pub fn verify_aside<S: Storage, C: CheckpointStore>(path: &Path, reach: &mut Reach<'_, S, C>) -> Result<usize> {
+    let mut r = FrameReader::open(path)?;
+    let header = ArchiveHeader::decode(&r.frame(ArchiveHeader::MAX)?)?;
+    let (bootstrap, manifest) = (r.frame(limits::BOOTSTRAP)?, r.frame(MANIFEST_MAX)?);
+    let mut entries = vec![];
+    reach(&mut |v, s| {
+        let now = v.still(s, header.head)?;
+        let (id, all) = (now.context.identity, &now.manifest);
+        open_manifest(&now.keys.manifest, &id, &header.head, &manifest)?;
+        if header.identity != id || header.items != all.items.len() as u64 || digest(ObjectKind::Bootstrap, &bootstrap) != all.bootstrap {
+            return Err(VaultError::IntegrityFailure);
+        }
+        entries = all.items.iter().map(|(id, e)| (*id, *e)).collect();
+        Ok(())
+    })?;
+    for (item, e) in &entries {
+        let (key, version) = (r.frame(ITEM_KEY_MAX)?, r.frame(limits::ITEM_ENVELOPE)?);
+        reach(&mut |v, s| {
+            let now = v.still(s, header.head)?;
+            let key = open_item_key(&now.keys.items, now.context.identity, *item, e, &key)?;
+            open_version(&key, e, &version).map(|_| ())
+        })?;
+    }
+    r.end()?;
+    Ok(entries.len())
+}
+
+/// What a backup says about itself without being opened. Good enough to tell files apart, and no proof.
+pub fn backup_header(path: &Path) -> Result<ArchiveHeader> {
+    // Looked at first: opening a pipe would never end.
+    if !std::fs::symlink_metadata(path).map_err(|_| VaultError::Storage)?.is_file() {
+        return Err(VaultError::IntegrityFailure);
+    }
+    ArchiveHeader::decode(&FrameReader::open(path)?.frame(ArchiveHeader::MAX)?)
 }
 
 /// Proves that a backup opens and every item in it can be read. Changes nothing.
