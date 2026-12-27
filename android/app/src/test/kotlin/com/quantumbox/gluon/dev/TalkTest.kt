@@ -1,0 +1,66 @@
+package com.quantumbox.gluon.dev
+
+import java.io.File
+import java.math.BigInteger
+import java.net.URI
+import java.security.GeneralSecurityException
+import java.security.KeyFactory
+import java.security.spec.ECPrivateKeySpec
+import java.util.Base64
+import javax.crypto.KeyAgreement
+import org.json.JSONObject
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assume.assumeNotNull
+import org.junit.Test
+
+class TalkTest {
+    private val v = JSONObject(File("../../phone-vectors.json").readText())
+    private fun data(name: String) = Base64.getDecoder().decode(v.getString(name))
+    private val pair = Pair.read(v.getString("code"))!!
+
+    @Test fun `it speaks as the Mac does`() {
+        assertEquals(listOf("hello", "question", "answer").map(v::getString), Letter.entries.map(pair::place))
+        val bytes = pair.open(data("letter"), Letter.question)
+        val q = Question.read(bytes)!!
+        assertEquals(v.getString("text"), q.text)
+        assertEquals(1_800_000_000.5, q.until, 0.0)
+        val key = KeyFactory.getInstance("EC").generatePrivate(ECPrivateKeySpec(BigInteger(1, data("phone")), P256.curve))
+        val shared = KeyAgreement.getInstance("ECDH").run { init(key); doPhase(P256.read(q.lock), true); generateSecret() }
+        assertArrayEquals(data("yes"), Yes.make(shared, bytes, data("more"), data("nonce")))
+        assertArrayEquals(q.lock, P256.write(P256.read(q.lock)))
+    }
+
+    @Test fun `letters are of one size and of one kind`() {
+        val a = pair.seal(ByteArray(3) { 'x'.code.toByte() }, Letter.answer)
+        assertEquals(a.size, pair.seal(ByteArray(900), Letter.answer).size)
+        assertEquals("xxx", String(pair.open(a, Letter.answer)).trimEnd())
+        assertThrows(GeneralSecurityException::class.java) { pair.open(a, Letter.question) }
+    }
+
+    @Test fun `only a right code is read`() {
+        val c = v.getString("code")
+        assertNotNull(Pair.read(c))
+        for (bad in listOf("", "x", "gluon-phone:1:YQ==:https://relay.example", c.replace("https", "http"), "$c/path", "$c?a", c.replace("https://", "https://a@"), c.replace(":1:", ":2:"))) assertNull(bad, Pair.read(bad))
+    }
+
+    @Test fun `a point off the curve is refused`() {
+        val good = Question.read(pair.open(data("letter"), Letter.question))!!.lock
+        assertThrows(GeneralSecurityException::class.java) { P256.read(good.copyOf().also { it[64] = (it[64] + 1).toByte() }) }
+        assertThrows(GeneralSecurityException::class.java) { P256.read(good.copyOf(33)) }
+    }
+
+    /** Only with GLUON_RELAY, the address of `node relay/start.mjs`. */
+    @Test fun `a real server carries a letter`() {
+        val at = System.getenv("GLUON_RELAY")
+        assumeNotNull(at)
+        val (relay, place) = Relay(URI(at)) to "00000000000000000000000000000001"
+        relay.put(byteArrayOf(1, 2), place)
+        assertArrayEquals(byteArrayOf(1, 2), relay.take(place))
+        relay.wake("x".repeat(40), place)
+        relay.wakeNoMore(place)
+    }
+}

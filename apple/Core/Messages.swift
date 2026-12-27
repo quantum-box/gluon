@@ -104,6 +104,8 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
     case notGiven = 116
     case noAnswer = 117
     case answerWithheld = 118
+    case noPhone = 119
+    case phoneUnreachable = 120
 
     public var message: String {
         switch self {
@@ -153,6 +155,8 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
         case .notGiven: "渡せません。名前が違う、ルールに合わない、回数を超えた、ロック中、許可されなかった、のどれかです。どれなのかは、ここには出しません"
         case .noAnswer: "サーバーの答えを受け取れませんでした。相手には届いているかもしれません"
         case .answerWithheld: "送りましたが、答えは渡せません。秘密が含まれているか、中を確かめられない形です"
+        case .noPhone: "このGluonは、スマホとつなぐ機能なしで作られています"
+        case .phoneUnreachable: "中継サーバーにつながりません。通信を確かめて、もう一度試してください"
         case .unsigned: "このGluonは署名されていないので、保管庫を開けません"
         }
     }
@@ -208,6 +212,14 @@ package enum AgentOp: UInt32, CaseIterable, Sendable {
     case rules = 1012
     /// `[idle minutes, Touch ID, menu bar]` → `[]`. Asks the owner before anything gets looser.
     case setRules = 1013
+    /// `[]` → `[possible, [name]?, opens a locked vault]`. The phone that may answer for `vlt read`.
+    case phone = 1014
+    /// `[]` → `[code]`, to be read by the phone's camera.
+    case startPairing = 1015
+    /// `[]` → `[]`. Waits for the phone, and then asks the owner.
+    case finishPairing = 1016
+    /// `[]` → `[]`. Also ends a pairing that is not finished. Asks nothing: stopping must be easy.
+    case removePhone = 1017
 }
 
 /// Asked by the programs that fill in pages, which can ask nothing else but `hello`. `wanted` is a `Wanted`.
@@ -240,7 +252,8 @@ package enum FillOp: UInt32, CaseIterable, Sendable {
 /// Asked by `vlt`, which can ask nothing else but `hello`. There is no way to ask what there is. Everything
 /// that ends without an answer ends in `notGiven`, whatever the reason.
 package enum CliOp: UInt32, CaseIterable, Sendable {
-    /// `[op://Gluon/item/field]` → `[text]`, after the owner said yes to exactly this. Never opens the vault.
+    /// `[op://Gluon/item/field]` → `[text]`, after the owner said yes to exactly this. Only the
+    /// owner's phone can open a locked vault for it, for this one answer.
     case read = 3001
     /// `[rule name, method, path and query, [[name, value]...], body]` → `[status, [[name, value]...], body]`,
     /// if a rule allows it. Asks nobody. `noAnswer` and `answerWithheld`: it may have been sent.

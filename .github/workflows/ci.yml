@@ -67,11 +67,30 @@ jobs:
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
       # Signed for this machine only; no Apple account is involved.
       - run: apple/build.sh build test
+      - run: apple/phone.sh
       # A test browser that is already on GitHub's Mac. The tests never use an ordinary Chrome.
       - name: Chrome extension and host
         env:
           CHROMIUM: /Applications/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing
         run: node --test chrome/test/*.test.mjs
+
+  phone:
+    name: Relay and Android app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: npm ci && npm test
+        working-directory: relay
+      # The same letters as the Mac, and a real relay between them.
+      - run: |
+          node ../relay/start.mjs 8799 &
+          export JAVA_HOME="$JAVA_HOME_21_X64" GLUON_RELAY=http://127.0.0.1:8799
+          curl -sS --retry 20 --retry-connrefused --retry-delay 1 -o /dev/null "$GLUON_RELAY/"
+          ./gradlew --console=plain testDebugUnitTest lintDebug assembleDebug
+        working-directory: android
 
   formal:
     name: Formal (${{ matrix.tool }})

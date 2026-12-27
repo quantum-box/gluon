@@ -29,5 +29,14 @@ public struct Rules: Equatable, Sendable {
     package var stored: [String: Any] { ["idleMinutes": idleMinutes, "touch": touch, "menuBar": menuBar] }
 }
 
+/// The phone that may say yes to `vlt read`.
+public struct PhoneState: Equatable, Sendable {
+    /// This build has the way to a phone.
+    public let possible: Bool
+    public let name: String?
+    /// Also while the vault is locked. Only after it was opened with the password once.
+    public let opens: Bool
+}
+
 /// Given to the app when it is started for its settings. Opens a window and nothing else.
 public let settingsArgument = "--settings"

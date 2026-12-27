@@ -1,6 +1,6 @@
 name: Gluon
 options:
-  deploymentTarget: {macOS: "15.0"}
+  deploymentTarget: {macOS: "15.0", iOS: "18.0"}
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -14,6 +14,9 @@ settings:
     AGENT_ENTITLEMENTS: ""
     FILL_ENTITLEMENTS: ""
     APP_ENTITLEMENTS: ""
+    PHONE_ENTITLEMENTS: ""
+    # The server between the Mac and the phone. Without it there is no way to a phone.
+    RELAY: ""
     # Otherwise a debugger could read the vault, and each program refuses one that allows it.
     CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
     ENABLE_HARDENED_RUNTIME: YES
@@ -31,10 +34,38 @@ targets:
     type: library.static
     platform: macOS
     sources: [AgentCore]
-    dependencies: [{target: GluonCore}]
+    dependencies: [{target: GluonCore}, {target: GluonPhoneLink}]
     settings:
       base:
         SWIFT_INCLUDE_PATHS: $(SRCROOT)/../crates/vault-ffi/include
+  # What the agent and the phone say to each other. The same files on both sides.
+  GluonPhoneLink:
+    type: library.static
+    platform: auto
+    supportedDestinations: [macOS, iOS]
+    sources: [PhoneLink]
+  # On the owner's iPhone. Holds no vault, only a key for saying yes.
+  GluonPhone:
+    type: application
+    platform: iOS
+    sources: [Phone]
+    dependencies: [{target: GluonPhoneLink}]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.quantum-box.gluon-dev.phone
+        CODE_SIGN_ENTITLEMENTS: $(PHONE_ENTITLEMENTS)
+        TARGETED_DEVICE_FAMILY: "1"
+    info:
+      path: Phone/Info.plist
+      properties:
+        CFBundleDisplayName: Gluon Dev
+        CFBundleDevelopmentRegion: ja
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        NSCameraUsageDescription: Macに出たQRコードを読み取ります
+        NSFaceIDUsageDescription: Macからの確認に、本人が答えたことを確かめます
   Gluon:
     type: application
     platform: macOS
@@ -73,7 +104,7 @@ targets:
     type: application
     platform: macOS
     sources: [Agent]
-    dependencies: [{target: GluonCore}, {target: GluonAgentCore}]
+    dependencies: [{target: GluonCore}, {target: GluonAgentCore}, {target: GluonPhoneLink}]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.quantum-box.gluon-dev.agent
@@ -90,6 +121,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSUIElement: true
+        GluonRelay: $(RELAY)
         NSSupportsAutomaticTermination: false
         NSSupportsSuddenTermination: false
   # What Safari and other apps show when Gluon is to fill in something. Asks the agent for everything.
@@ -160,7 +192,7 @@ targets:
     platform: macOS
     # Programs cannot be linked into a test, so their files are.
     sources: [Tests, {path: AutoFill, includes: ["*.swift"]}, {path: ChromeHost, excludes: [main.swift]}, {path: CLI, excludes: [main.swift]}, {path: App, excludes: [GluonApp.swift, Info.plist]}]
-    dependencies: [{target: GluonCore}, {target: GluonAgentCore}]
+    dependencies: [{target: GluonCore}, {target: GluonAgentCore}, {target: GluonPhoneLink}]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.quantum-box.gluon-dev.tests
@@ -173,3 +205,5 @@ schemes:
   Gluon:
     build: {targets: {Gluon: all, GluonTests: [test]}}
     test: {targets: [GluonTests]}
+  GluonPhone:
+    build: {targets: {GluonPhone: all}}

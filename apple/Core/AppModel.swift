@@ -39,6 +39,8 @@ public final class AppModel {
     /// What the owner chose about locking. Nil until the agent has told.
     public private(set) var rules: Rules?
     private var hasTouch = false
+    /// Nil until the agent has told.
+    public private(set) var phone: PhoneState?
     /// Touch ID is there and wanted, but the password has to come first.
     public var touchLater: Bool { !touchID && hasTouch && rules?.touch == true }
     /// The settings were asked for in the menu bar. Whoever opens them puts it back.
@@ -522,6 +524,25 @@ public final class AppModel {
         defer { Task { await refreshRules() } }
         try await background { try client.setRules(new) }
         rules = new
+    }
+    public func refreshPhone() async {
+        let client = client
+        if let p = try? await background({ try client.phone() }) { phone = p }
+    }
+    public func startPairing() async throws -> String {
+        let client = client
+        return try await background { try client.startPairing() }
+    }
+    /// Returns once the phone has answered and the owner has said yes on this Mac.
+    public func finishPairing() async throws {
+        let client = client
+        try await background { try client.finishPairing() }
+        await refreshPhone()
+    }
+    public func removePhone() async throws {
+        let client = client
+        try await background { try client.removePhone() }
+        await refreshPhone()
     }
     /// Whether the setting has a meaning on this Mac.
     public var canUseTouch: Bool { hasTouch }
