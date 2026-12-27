@@ -9,6 +9,10 @@ package protocol Listening: AnyObject, Sendable {
     @MainActor func ended(_ session: UInt64)
     /// By another client. Whoever shows it as locked would be wrong now, and could not lock it.
     @MainActor func opened()
+    @MainActor func showSettings()
+}
+extension Listening {
+    package func showSettings() {}
 }
 
 /// Holds the only open vault, and decides on every request whether it may pass.
@@ -39,9 +43,20 @@ package protocol Listening: AnyObject, Sendable {
     private var clients: [UUID: any Listening] = [:]
     private var handle: UInt64?
     private var situation = Situation.nothingYet
-    private var open: Open?
+    private var open: Open? { didSet { if (open == nil) != (oldValue == nil) { changed() } } }
     /// A rescue is one step from being done, so leaving the Mac now matters as much as when open.
     private var examined = false
+    /// The window whose owner is copying something onto paper, which a lock would make worthless.
+    private var paper: UUID?
+    package private(set) var rules: Rules {
+        didSet {
+            keep(rules)
+            changed()
+        }
+    }
+    private let keep: @MainActor (Rules) -> Void
+    /// After opening, locking and a change of the rules.
+    package var changed: @MainActor () -> Void = {}
     private var enrolment: Enrolment?
     /// Counts locks. Whatever began before one is over.
     private var locks = 0
@@ -59,8 +74,10 @@ package protocol Listening: AnyObject, Sendable {
     /// `folder` and `group` are ours to choose. No request can name either.
     package init(
         folder: URL, group: String, build: String, engine: any VaultEngine, touch: any Touch, around: any Surroundings, clipboard: any Clipboard,
-        promptLimit: Duration = .seconds(30), clock: @escaping @Sendable () -> ContinuousClock.Instant = { .now }, time: @escaping @Sendable () -> Date = { Date() }
+        promptLimit: Duration = .seconds(30), clock: @escaping @Sendable () -> ContinuousClock.Instant = { .now }, time: @escaping @Sendable () -> Date = { Date() },
+        rules: Rules = Rules(), keep: @escaping @MainActor (Rules) -> Void = { _ in }
     ) {
+        (self.rules, self.keep) = (rules, keep)
         (self.folder, self.group, self.build, self.engine, self.touch) = (folder, group, build, engine, touch)
         (self.around, self.clipboard, self.clock, self.time) = (around, clipboard, clock, time)
         (lastPresence, lastCheck) = (clock(), clock())
@@ -73,8 +90,13 @@ package protocol Listening: AnyObject, Sendable {
     /// Quitting the app does not lock, but nobody is left to get an answer.
     package func left(_ id: UUID) {
         clients[id] = nil
+        if paper == id { paper = nil }
         gate.withdraw(for: id)
     }
+
+    /// For the menu bar.
+    package var isOpen: Bool { open != nil }
+    package func showSettings() { for c in clients.values where c.program == .app { c.showSettings() } }
 
     // MARK: Locking
 
@@ -83,7 +105,7 @@ package protocol Listening: AnyObject, Sendable {
         locks += 1
         gate.withdraw()
         let told = open?.session ?? (examined ? 0 : nil)
-        (open, examined, importing.items) = (nil, false, 0)
+        (open, examined, paper, importing.items) = (nil, false, nil, 0)
         if let told { for c in clients.values where c.program == .app { c.ended(told) } }
         clipboard.clearOurs()
         guard let handle else { return }
@@ -102,7 +124,8 @@ package protocol Listening: AnyObject, Sendable {
         let slept = now - lastCheck > Self.checkEvery * 12
         lastCheck = now
         guard open != nil || examined else { return }
-        let idle = around.idle.map { $0 >= Self.idleLimit } ?? true
+        let limit = paper == nil ? min(.seconds(rules.idleMinutes * 60), Self.idleLimit) : Self.idleLimit
+        let idle = around.idle.map { $0 >= limit } ?? true
         let tooLong = open != nil && now - lastPresence >= Self.openLimit
         if around.screenLocked ?? true || idle || tooLong || slept { lock() }
     }
@@ -160,6 +183,23 @@ package protocol Listening: AnyObject, Sendable {
             case .unlockByTouch:
                 try m.expect(0)
                 return try await openByTouch(client, PromptText.unlock, afresh: true).orThrow().reply
+            case .withdraw:
+                try m.expect(0)
+                gate.withdraw(for: client)
+                return Self.reply()
+            case .paper:
+                try m.expect(1)
+                let on = try m.number(0) == 1
+                if on, open != nil || examined, clients[client] != nil { paper = client }
+                if !on, paper == client { paper = nil }
+                return Self.reply()
+            case .rules:
+                try m.expect(0)
+                return Self.reply(.number(UInt64(rules.idleMinutes)), .flag(rules.touch), .flag(rules.menuBar), .flag(touch.fingers?.isEmpty == false))
+            case .setRules:
+                try m.expect(3)
+                let new = try Rules(minutes: try m.number(0), touch: try m.number(1) == 1, menuBar: try m.number(2) == 1)
+                return try await set(new, client)
             }
         }
         // No default: a new operation must be judged before it can pass.
@@ -189,9 +229,13 @@ package protocol Listening: AnyObject, Sendable {
         case .listRescuable:
             return try await vault(op, m)
         case .verifyBackup:
-            return try await vault { [exchange] direct in
+            let before = locks
+            let report = try await vault { [exchange] direct in
                 try exchange.with(copyOf: file) { try direct.call(op, try m.with([0: $0])) }
             }
+            // While locked this is the first step of a restore, and the window keeps what opens the file.
+            if open == nil, before == locks { examined = true }
+            return report
         case .examine:
             let before = locks
             let found = try await vault(op, m)
@@ -220,8 +264,10 @@ package protocol Listening: AnyObject, Sendable {
             return try await approved(op.rawValue, m, item: 1, client, { try PromptText.reveal($0, part, index) }) { try $0.call(op, m) }
         case .oneTimeCode:
             try m.expect(3)
-            let now = try m.with([2: .number(unixTime)]) // ours, so that nobody collects codes for later
-            return try await approved(op.rawValue, m, item: 1, client, { try PromptText.reveal($0, 4, 0) }) { try $0.call(op, now) }
+            // Ours, so that nobody collects codes for later, and of the moment of the yes, or it could be over.
+            return try await approved(op.rawValue, m, item: 1, client, { try PromptText.reveal($0, 4, 0) }) { [time] in
+                try $0.call(op, try m.with([2: .number(Self.unixTime(time()))]))
+            }
         case .edit:
             try m.expect(5)
             let patch = try m.list(4)
@@ -239,7 +285,18 @@ package protocol Listening: AnyObject, Sendable {
         }
     }
 
-    private var unixTime: UInt64 { Self.unixTime(time()) }
+    /// Asks before the vault stays open longer or opens more easily than the owner had chosen.
+    private func set(_ new: Rules, _ client: UUID) async throws -> Data {
+        let (old, before) = (rules, locks)
+        if old.isLooser(in: new) {
+            _ = try await present(client, PromptText.rules(old, new))
+            guard clients[client] != nil, rules == old, before == locks else { throw Failure.notConfirmed }
+        }
+        rules = new
+        if !new.touch { endEnrolment() }
+        return Self.reply()
+    }
+
     private nonisolated static func unixTime(_ now: Date) -> UInt64 { UInt64(max(0, now.timeIntervalSince1970)) }
 
     private static func reply(_ values: Value...) -> Data {
@@ -300,7 +357,7 @@ package protocol Listening: AnyObject, Sendable {
             var secret = try r.data(2)
             defer { secret.resetBytes(in: 0..<secret.count) }
             // Without Touch ID the password goes on working, so this is no failure.
-            if before == locks { enrolment = try? Enrolment(secret, touch, now: clock()) }
+            if before == locks, rules.touch { enrolment = try? Enrolment(secret, touch, now: clock()) }
             return Self.reply(.number(try r.number(0)), .number(try r.number(1)))
         case 2:
             let (reply, _) = try await enter(client) { try $0.call(.unlock, m) }
@@ -597,13 +654,13 @@ package protocol Listening: AnyObject, Sendable {
     }
 
     private func copy(_ m: Message, _ client: UUID) async throws -> Data {
-        let (part, index, now) = (try m.number(2), try m.number(3), unixTime)
-        let reply = try await approved(AgentOp.copy.rawValue, m, item: 1, client, { try PromptText.copy($0, part, index) }) { direct in
-            part == 4 ? try direct.call(.oneTimeCode, try m.with([2: .number(now)], only: 0..<3)) : try direct.call(.reveal, m)
+        let (part, index) = (try m.number(2), try m.number(3))
+        let reply = try await approved(AgentOp.copy.rawValue, m, item: 1, client, { try PromptText.copy($0, part, index) }) { [time] direct in
+            part == 4 ? try direct.call(.oneTimeCode, try m.with([2: .number(Self.unixTime(time()))], only: 0..<3)) : try direct.call(.reveal, m)
         }
         guard clients[client] != nil, case .text(let text) = try Message(reply).value(0) else { throw Failure.sessionExpired }
         clipboard.put(text, secret: true)
-        return Self.reply()
+        return part == 4 ? Self.reply(.number(try Message(reply).number(1))) : Self.reply()
     }
 }
 

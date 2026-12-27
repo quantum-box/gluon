@@ -1,245 +1,279 @@
-import AppKit
 import GluonCore
 import SwiftUI
 
+/// The open vault: the list, and one item.
 struct VaultView: View {
+    @Environment(\.zoom) private var zoom
     @Bindable var model: AppModel
-    @State private var sheet: Sheet?
+    /// Asked for on the last page of the first run.
+    @Binding var adding: Bool
+    @State private var desk: Desk
+    /// "The keys were replaced" has been read.
+    @State private var read = false
+    /// Of the list, at the normal text size.
+    @State private var width: CGFloat = 260
 
-    enum Sheet: Identifiable, Hashable {
-        case add, recovery, rotation, backup, verify, importing
-        var id: Self { self }
+    init(model: AppModel, adding: Binding<Bool>) {
+        self.model = model
+        _adding = adding
+        _desk = State(initialValue: Desk(model))
     }
 
     var body: some View {
-        NavigationSplitView {
-            List(model.shown, selection: $model.selection) { item in
-                HStack(spacing: 10) {
-                    Image(systemName: item.damaged ? "exclamationmark.triangle" : item.kind.symbol).foregroundStyle(.secondary).frame(width: 18)
-                    VStack(alignment: .leading) {
-                        Text(item.damaged ? "読めない項目" : item.title).lineLimit(1)
-                        if !item.username.isEmpty { Text(item.username).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-                    }
+        let wide: CGFloat = zoom > 1 ? 1.15 : 1
+        // No sidebar of the system's: that one reaches up behind the notice, and can be hidden.
+        HStack(spacing: 0) {
+            ItemList(model: model, desk: desk).frame(width: width * wide)
+            Rectangle().fill(Color.rule).frame(width: 1)
+                .overlay {
+                    Color.clear.frame(width: 9).contentShape(.rect).pointerStyle(.columnResize)
+                        .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("window")).onChanged { width = min(max($0.location.x / wide, 240), 300) })
                 }
-                .padding(.vertical, 2)
-            }
-            .overlay {
-                if model.items.isEmpty {
-                    ContentUnavailableView("まだ何もありません", systemImage: "tray", description: Text("右上の＋で追加できます"))
-                } else if model.shown.isEmpty {
-                    ContentUnavailableView.search(text: model.search)
-                }
-            }
-            .safeAreaInset(edge: .bottom) {
-                Text("ウインドウを閉じても、Gluonを終了しても、ロックはかかりません。ロックは⌘Lです。")
-                    .font(.caption).foregroundStyle(.secondary).padding(8)
-            }
-            .navigationSplitViewColumnWidth(min: 220, ideal: 260)
-            .searchable(text: $model.search, placement: .sidebar, prompt: "検索")
-        } detail: {
+                .zIndex(1).accessibilityHidden(true)
             VStack(spacing: 0) {
-                StatusBanner(model: model) { sheet = .rotation }
-                if let item = model.selected {
-                    if item.damaged { DamagedView(model: model, item: item) } else { ItemView(model: model, item: item).id(item.revision) }
-                } else {
-                    ContentUnavailableView("項目を選んでください", systemImage: "key")
-                }
+                banners
+                page.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
-            .toolbar {
-                Button("追加", systemImage: "plus") { sheet = .add }.keyboardShortcut("n")
-                Menu("保管庫", systemImage: "gearshape") {
-                    Button("1Passwordから取り込む…") { sheet = .importing }
-                    Divider()
-                    Button("バックアップを作る…") { sheet = .backup }
-                    Button("バックアップを確かめる…") { sheet = .verify }
-                    Divider()
-                    Button("復旧コードを作る…") { sheet = .recovery }
-                    Button("パスワードと鍵を入れ替える…") { sheet = .rotation }
-                }
-                Button("ロック", systemImage: "lock") { model.lock() }
-            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.page, ignoresSafeAreaEdges: [])
         }
-        .sheet(item: $sheet) { s in
-            Group {
-                switch s {
-                case .add: EditorSheet(model: model, item: nil, draft: Draft())
-                case .recovery: RecoverySheet(model: model)
-                case .rotation: RotationSheet(model: model)
-                case .backup: BackupSheet(model: model)
-                case .verify: VerifySheet(model: model)
-                case .importing: ImportSheet(model: model)
-                }
+        .coordinateSpace(.named("window"))
+        .navigationTitle("Gluon")
+        .toolbar { tools }
+        .focusedSceneValue(\.desk, desk)
+        .sheet(item: $desk.sheet) { sheet($0).guarded() }
+        .task { if adding { adding = false; desk.add() } }
+    }
+
+    @ToolbarContentBuilder private var tools: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button("項目を追加", systemImage: "plus") { desk.add() }.disabled(!desk.canSave).help(model.readOnly ?? "項目を追加（⌘N）")
+            Button("編集", systemImage: "pencil") { desk.edit() }.labelStyle(.titleAndIcon)
+                .disabled(!desk.canSave || desk.item == nil).help(model.readOnly ?? "編集（⌘E）")
+            Menu("そのほかの操作", systemImage: "ellipsis") {
+                Button("この項目を削除…", role: .destructive) { desk.delete() }.disabled(!desk.canSave || model.selected == nil)
+                Divider()
+                CareItems(desk: desk)
             }
-            .unrecorded()
+            .menuIndicator(.hidden).help("そのほかの操作")
+        }
+        if #available(macOS 26, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
+        ToolbarItem(placement: .primaryAction) {
+            Button("ロック", systemImage: "lock") { model.lock() }.labelStyle(.titleAndIcon).help("今すぐロック（⌘L）")
+        }
+    }
+
+    /// The most serious first.
+    @ViewBuilder private var banners: some View {
+        StatusBanner(model: model, desk: desk, read: $read)
+        NoticeBanner(model: model)
+        if model.openedByCode {
+            Banner(symbol: "info.circle", text: "復旧コードで開きました。パスワードを忘れたなら、新しいものに替えてください。", warns: false) { Button("入れ替える…") { desk.begin(.rotation) }.disabled(desk.busy) }
+        }
+    }
+
+    @ViewBuilder private var page: some View {
+        if let item = model.selected {
+            if item.damaged { DamagedPage(model: model, desk: desk) } else { ItemPage(model: model, desk: desk, item: item).id(item.id) }
+        } else if model.items.isEmpty {
+            Nothing("tray", "まだ何もありません", "項目を1つ入れると、ここに出ます") {
+                MainButton("最初の項目を追加", "plus", key: "⌘N") { desk.add() }.disabled(!desk.canSave)
+                TextButton("1Passwordから取り込む…") { desk.begin(.importing) }
+            }
+        } else if model.shown.isEmpty {
+            Nothing("magnifyingglass", "「\(model.search.visible.short(20))」は見つかりません", "名前、ユーザー名、サイト、種類から探しました") {
+                MainButton("検索を消す", key: "esc") { model.search = "" }
+                TextButton("「\(model.search.visible.short(12))」を追加…") { desk.add(model.search) }.disabled(!desk.canSave)
+            }
+        } else {
+            Nothing("key", "探したい名前を入力してください", "↑↓で選び、↩でコピーします")
+        }
+    }
+
+    @ViewBuilder private func sheet(_ s: Desk.Sheet) -> some View {
+        switch s {
+        case .add(let name): EditorSheet(model: model, name: name)
+        case .edit(let item): EditorSheet(model: model, item: item)
+        case .delete(let item):
+            AskPage(title: item.damaged ? "読めない項目を削除しますか？" : "「\(item.shortName)」を削除しますか？", text: item.lostByDeleting, danger: "削除", safe: "やめる") { Task { await model.deleteAsked(item) } }
+        case .openPlain(let link):
+            AskPage(title: "このサイトは暗号化されていません。開きますか？", text: link.absoluteString, danger: "開く", dangerous: false, safe: "やめる") { NSWorkspace.shared.open(link) }
+        case .restore:
+            AskPage(title: "ロックしてから復元します", text: "復元が終わるまで、今の保管庫は変わりません。", danger: "続ける", dangerous: false, safe: "やめる") { model.lockToRestore() }
+        case .backup: BackupSheet(model: model)
+        case .verify: VerifySheet(model: model)
         }
     }
 }
 
 private struct StatusBanner: View {
     let model: AppModel
-    let rotate: () -> Void
-    @State private var attempt = Attempt()
+    let desk: Desk
+    @Binding var read: Bool
+    @State private var asking: Asking
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            switch model.status {
-            case .normal: EmptyView()
-            case .unconfirmed: Text("控えを更新できませんでした。読めますが、保存はできません。一度ロックして開き直してください。")
-            case .interrupted:
-                Text("鍵の入れ替えが途中で止まっています。今は昔の鍵のままで、保存はできません。")
-                HStack {
-                    Button("やり直す…", action: rotate)
-                    Button("取り消す") { attempt { try await model.cancelRotation() } }
-                }
-            case .replaced: Text("途中だった鍵の入れ替えを終えました。")
-            }
-            if let origin = model.origin, origin != .matchesKnown {
-                Text("この保管庫は、前の保管庫かバックアップから移したものです。\(origin.message)。前の復旧コードは使えません。")
-            }
-            AttemptStatus(attempt: attempt)
-        }
-        .font(.callout)
-        .padding(model.status == .normal && (model.origin ?? .matchesKnown) == .matchesKnown ? 0 : 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.orange.opacity(0.15))
+    init(model: AppModel, desk: Desk, read: Binding<Bool>) {
+        (self.model, self.desk) = (model, desk)
+        _read = read
+        _asking = State(initialValue: model.newAsking())
     }
-}
-
-private struct DamagedView: View {
-    let model: AppModel
-    let item: Item
-    @State private var deleting = false
-    @State private var attempt = Attempt()
 
     var body: some View {
-        ContentUnavailableView {
-            Label("この項目は読めません", systemImage: "exclamationmark.triangle")
-        } description: {
-            Text("書き換えられているか、壊れています。ほかの項目は使えます。前に作ったバックアップがあれば、そこに残っているかもしれません。この項目がある間は、新しいバックアップと鍵の入れ替えはできません。")
-        } actions: {
-            Button("削除…", role: .destructive) { deleting = true }
-            AttemptStatus(attempt: attempt)
-        }
-        .confirmationDialog("読めない項目を削除しますか？", isPresented: $deleting) {
-            Button("削除", role: .destructive) { attempt { try await model.delete(item) } }
-        } message: {
-            Text("元に戻せません。")
-        }
-    }
-}
-
-struct ItemView: View {
-    let model: AppModel
-    let item: Item
-    @State private var editing: Draft?
-    @State private var deleting = false
-    @State private var attempt = Attempt()
-
-    var body: some View {
-        Form {
-            Section {
-                LabeledContent("種類", value: item.kind.name)
-                if !item.username.isEmpty {
-                    LabeledContent("ユーザー名") {
-                        Text(item.username).textSelection(.enabled)
-                        Button("コピー", systemImage: "doc.on.doc") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(item.username, forType: .string)
+        switch model.status {
+        case .normal: EmptyView()
+        case .interrupted:
+            Banner(symbol: "exclamationmark.triangle", text: model.readOnly ?? "") {
+                Button("やり直す…") { desk.begin(.rotation) }
+                Button("取り消す") {
+                    Task {
+                        await asking(refused: "取り消しました。何も変えていません") {
+                            try await model.cancelRotation()
+                            model.notice = "取り消しました。今までのパスワードと紙を使います。途中で書いた新しい紙は捨ててください"
+                            return nil
                         }
                     }
                 }
-                if item.hasSecret { SecretRow(model: model, attempt: attempt, title: item.kind == .login ? "パスワード" : "秘密の値", part: .secret) }
-                if item.hasCode { CodeRow(model: model, attempt: attempt) }
             }
-            if !item.sites.isEmpty {
-                Section("使える場所") {
-                    ForEach(Array(item.sites.enumerated()), id: \.offset) { _, s in
-                        LabeledContent(s.url, value: s.wholeSite ? "同じサイト全体" : "このアドレスだけ")
-                    }
-                }
-            }
-            if !item.fields.isEmpty {
-                Section("追加の欄") {
-                    ForEach(Array(item.fields.enumerated()), id: \.offset) { i, f in
-                        SecretRow(model: model, attempt: attempt, title: f.name, part: .field(i))
-                    }
-                }
-            }
-            if !item.passkeys.isEmpty {
-                Section("パスキー") {
-                    ForEach(Array(item.passkeys.enumerated()), id: \.offset) { _, k in LabeledContent(k.site, value: k.user) }
-                }
-            }
-            if item.hasNotes {
-                Section("メモ") { SecretRow(model: model, attempt: attempt, title: "メモ", part: .notes) }
-            }
-            AttemptStatus(attempt: attempt)
-        }
-        .formStyle(.grouped)
-        .labelStyle(.iconOnly)
-        .navigationTitle(item.title)
-        .toolbar {
-            Button("編集") { editing = Draft(item) }
-            Button("削除", systemImage: "trash", role: .destructive) { deleting = true }
-        }
-        .sheet(item: $editing) { EditorSheet(model: model, item: item, draft: $0).unrecorded() }
-        .confirmationDialog("「\(item.title)」を削除しますか？", isPresented: $deleting) {
-            Button("削除", role: .destructive) { attempt { try await model.delete(item) } }
-        } message: {
-            Text("元に戻せません。")
+            .disabled(desk.busy || asking.waiting)
+            if asking.outcome != .none { OutcomeLine(outcome: asking.outcome) { asking.stop() }.padding(.horizontal, 24).frame(maxWidth: .infinity, alignment: .leading) }
+        case .unconfirmed:
+            Banner(symbol: "exclamationmark.triangle", text: model.readOnly ?? "") { Button("ロックして開き直す") { model.lock() } }
+        case .replaced:
+            if !read { Banner(symbol: "checkmark", text: "途中だった鍵の入れ替えを終えました。これからは、新しいパスワードと新しい紙を使います。", warns: false) { Button("閉じる") { read = true } } }
         }
     }
 }
 
-/// Every value is asked for one at a time, because the agent checks who is there each time.
-private struct SecretRow: View {
-    let model: AppModel
-    let attempt: Attempt
-    let title: String
-    let part: SecretPart
+// MARK: The list
+
+/// Not a `List`: that one draws the selected row grey while the search field has the keyboard, which it nearly
+/// always has here.
+private struct ItemList: View {
+    @Environment(\.zoom) private var zoom
+    @Bindable var model: AppModel
+    @Bindable var desk: Desk
+    @FocusState private var focused: Bool
+    @State private var explaining = false
 
     var body: some View {
-        LabeledContent(title) {
-            if let text = model.revealed[part] {
-                Text(text).font(.body.monospaced()).textSelection(.enabled)
+        let shown = model.shown
+        VStack(spacing: 0) {
+            search.padding(.horizontal, 12).padding(.top, 10)
+            Text(model.search.isEmpty ? "\(model.items.count)件" : "\(model.items.count)件のうち\(shown.count)件").monospacedDigit()
+                .styled(.callout).foregroundStyle(Color.soft).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).frame(height: 30 * zoom)
+            ScrollViewReader { reader in
+                ScrollView {
+                    LazyVStack(spacing: 1) {
+                        ForEach(shown) { item in
+                            ItemRow(item: item, on: item.id == model.selection)
+                                .onTapGesture { (model.selection, focused) = (item.id, true) }
+                                .accessibilityAction { model.selection = item.id }
+                        }
+                    }
+                    .padding(.horizontal, 8).padding(.bottom, 8)
+                }
+                .onChange(of: model.selection) { if let id = model.selection { reader.scrollTo(id) } }
+            }
+            .focusable(!shown.isEmpty).focused($focused).focusEffectDisabled()
+            .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) {
+                model.move(by: $0.key == .upArrow ? -1 : 1)
+                return .handled
+            }
+            .onKeyPress(.return, phases: .down) { _ in
+                desk.doMain()
+                return .handled
+            }
+            .onKeyPress(.escape, phases: .down) { _ in
+                cancel()
+                return .handled
+            }
+            .overlay { if focused { RoundedRectangle(cornerRadius: 7).strokeBorder(Color.mark, lineWidth: 2).padding(.horizontal, 4).padding(.bottom, 4).allowsHitTesting(false).accessibilityHidden(true) } }
+            .accessibilityElement(children: .contain).accessibilityLabel("項目")
+            if let origin = model.origin, origin != .matchesKnown { footer }
+        }
+        .background(Color.page, ignoresSafeAreaEdges: [])
+        .task(id: model.search) { await tellWhatWasFound() }
+    }
+
+    /// The keyboard stays in the search field, so nothing else would tell VoiceOver which item Return copies.
+    private func moved(_ step: Int) {
+        model.move(by: step)
+        if let item = model.selected { announce(item.spoken) }
+    }
+    private func tellWhatWasFound() async {
+        guard !model.search.isEmpty else { return }
+        try? await Task.sleep(for: .milliseconds(700))
+        guard !Task.isCancelled else { return }
+        announce(model.selected.map { "\(model.shown.count)件。\($0.spoken)" } ?? "見つかりません")
+    }
+    private func cancel() { if model.asking.waiting { model.asking.stop() } else { model.search = "" } }
+
+    private var search: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Color.soft).accessibilityHidden(true)
+            SearchField(
+                text: $model.search, size: 13 * zoom, calls: desk.searches, focused: { desk.typing = $0 },
+                move: moved, submit: { desk.doMain() }, cancel: cancel)
+            if model.search.isEmpty {
+                if !desk.typing { Text("⌘F").styled(.callout).foregroundStyle(Color.soft).accessibilityHidden(true) }
             } else {
-                Text("••••••••").foregroundStyle(.secondary)
+                Button { model.search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Color.soft) }.buttonStyle(.plain).accessibilityLabel("検索を消す")
             }
-            Button(model.revealed[part] == nil ? "表示" : "隠す", systemImage: model.revealed[part] == nil ? "eye" : "eye.slash") {
-                if model.revealed[part] == nil { attempt { try await model.reveal(part) } } else { model.hide(part) }
+        }
+        .padding(.horizontal, 8).frame(height: 28 * zoom).background(.primary.opacity(0.06), in: .rect(cornerRadius: 7))
+        .overlay { if desk.typing { RoundedRectangle(cornerRadius: 7).strokeBorder(Color.mark, lineWidth: 2) } }
+    }
+
+    private var footer: some View {
+        VStack(spacing: 0) {
+            Rule()
+            Button { explaining = true } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "questionmark.circle")
+                    Text("最新かどうか不明")
+                    Spacer()
+                }
+                .styled(.callout).foregroundStyle(Color.soft).padding(.horizontal, 14).frame(height: 32 * zoom).contentShape(.rect)
             }
-            Button("コピー", systemImage: "doc.on.doc") { attempt { try await model.copy(part) } }
+            .buttonStyle(.plain)
+            .popover(isPresented: $explaining, arrowEdge: .top) {
+                Text("この保管庫は、前の保管庫かバックアップから移したものです。これが最新かどうかは分かりません。前の復旧コードは使えません。")
+                    .styled(.callout).lineSpacing(3).frame(width: 260 * zoom).fixedSize(horizontal: false, vertical: true).padding(16).guarded()
+            }
         }
     }
 }
 
-private struct CodeRow: View {
-    let model: AppModel
-    let attempt: Attempt
+private struct ItemRow: View {
+    @Environment(\.zoom) private var zoom
+    let item: Item
+    let on: Bool
 
     var body: some View {
-        LabeledContent("ワンタイムコード") {
-            TimelineView(.periodic(from: .now, by: 1)) { t in
-                let left = Int((model.code?.until.timeIntervalSince(t.date) ?? 0).rounded(.up))
-                HStack {
-                    Text(left > 0 ? model.code?.text ?? "" : "······").font(.title3.monospaced())
-                    if left > 0 { Text("\(left)秒").font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
+        let quiet = on ? Color.white : item.damaged ? .warn : .soft
+        HStack(spacing: 10) {
+            Image(systemName: item.symbol).font(.system(size: 14 * zoom)).foregroundStyle(quiet).frame(width: 20 * zoom)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: item.name).lineLimit(1)
+                HStack(spacing: 5) {
+                    Text(verbatim: item.damaged ? "壊れています" : item.username.isBlank ? item.kind.name : item.username.visible).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 0)
+                    if item.hasCode { Image(systemName: "clock").help("ワンタイムコードあり") }
+                    if !item.passkeys.isEmpty, !item.onlyPasskey { Image(systemName: "person.badge.key").help("パスキーあり") }
                 }
+                .styled(.small).foregroundStyle(quiet)
             }
-            Button("表示", systemImage: "eye") { attempt { try await model.revealCode() } }
-            Button("コピー", systemImage: "doc.on.doc") { attempt { try await model.copyCode() } }
         }
+        .foregroundStyle(on ? Color.white : .primary).padding(.horizontal, 8).frame(height: 44 * zoom)
+        .background(on ? Color.fill : .clear, in: .rect(cornerRadius: 8)).contentShape(.rect)
+        .accessibilityElement(children: .ignore).accessibilityLabel(item.spoken).accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
     }
 }
 
-extension Draft: Identifiable {
-    public var id: String { "draft" }
-}
-
-extension Kind {
+extension Item {
     var symbol: String {
-        switch self {
-        case .login: "person.badge.key"
+        if damaged { return "exclamationmark.triangle" }
+        return switch kind {
+        case .login: onlyPasskey ? "person.badge.key" : "key"
         case .note: "note.text"
         case .token: "chevron.left.forwardslash.chevron.right"
         case .sshKey: "terminal"

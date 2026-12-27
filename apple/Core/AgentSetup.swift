@@ -29,19 +29,51 @@ public final class AgentSetup {
         case refusedByMac(String)
     }
 
-    public private(set) var step = Step.looking
+    public private(set) var step = Step.looking {
+        didSet { if step == .ready { worked = true } }
+    }
+    /// It has answered on this Mac before. If it needs a permission now, somebody took that away.
+    public private(set) var worked: Bool
+    /// Trying again without saying so yet.
+    public private(set) var trying = false
     private let registration: any Registration
     private let signed: Bool
     private let placed: Bool
     private let greet: @Sendable () throws -> Void
     private var running = false
 
-    public init(_ registration: any Registration, signed: Bool, placed: Bool, greet: @escaping @Sendable () throws -> Void) {
-        (self.registration, self.signed, self.placed, self.greet) = (registration, signed, placed, greet)
+    public init(_ registration: any Registration, signed: Bool, placed: Bool, worked: Bool = false, greet: @escaping @Sendable () throws -> Void) {
+        (self.registration, self.signed, self.placed, self.worked, self.greet) = (registration, signed, placed, worked, greet)
     }
 
     /// Changes nothing, except that an agent left from another build is replaced by ours.
     public func look() async { await once { await self.connect(replacing: true) } }
+
+    /// An agent that has just been started, or starts again, needs a moment before it answers.
+    public func reach(for limit: Duration = .seconds(5), every pause: Duration = .milliseconds(500)) async {
+        guard !trying else { return }
+        trying = true
+        defer { trying = false }
+        let end = ContinuousClock.now + limit
+        while !Task.isCancelled {
+            await look()
+            guard step == .trouble(.unreachable), .now + pause < end else { return }
+            try? await Task.sleep(for: pause)
+        }
+    }
+
+    /// Goes on by itself when the owner has allowed it in the settings of the Mac.
+    public func waitForApproval(every pause: Duration = .seconds(1)) async {
+        while step == .approval, !Task.isCancelled {
+            try? await Task.sleep(for: pause)
+            await look()
+        }
+    }
+
+    /// The owner's button: registers if nobody did, and shows where to allow it.
+    public func allow() async {
+        if step == .explain { await register() } else { registration.openSettings() }
+    }
 
     public static var isSigned: Bool { Identity.team != nil }
 

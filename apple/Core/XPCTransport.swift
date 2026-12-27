@@ -174,6 +174,7 @@ private final class Ears: NSObject, WindowLink {
     init(_ act: @escaping @Sendable (AgentNews) -> Void) { self.act = act }
     func ended(_ session: UInt64) { act(.ended(session)) }
     func opened() { act(.opened) }
+    func showSettings() { act(.settings) }
 }
 
 private final class Answer: Sendable {

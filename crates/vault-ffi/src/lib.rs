@@ -105,6 +105,8 @@ mod tests {
         // SAFETY: a live reply, read before it is freed exactly once.
         let text = unsafe { std::slice::from_raw_parts(out.ptr, out.len) }.to_vec();
         unsafe { gl_buf_free(out) };
-        assert!(text[0] == 0x81 && text.iter().filter(|b| **b == b'-').count() >= 5);
+        // Six short texts, each after its length, and nothing behind them.
+        let end = (0..6).fold(1, |at, _| at + 1 + usize::from(text[at] - 0x60));
+        assert!(text[0] == 0x86 && end == text.len());
     }
 }

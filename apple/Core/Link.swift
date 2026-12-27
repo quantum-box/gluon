@@ -13,6 +13,8 @@ import Security
     func ended(_ session: UInt64)
     /// By another program, for example to fill in a page.
     func opened()
+    /// The owner chose them in the menu bar.
+    func showSettings()
 }
 
 package let messageMax = 2 * 1024 * 1024

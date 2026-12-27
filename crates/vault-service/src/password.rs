@@ -18,11 +18,12 @@ pub fn check(password: &str) -> (u8, bool) {
     (score, score >= 3 && password.chars().count() >= SHORTEST)
 }
 
-/// Six random words: 77 bits, and easier to keep in mind than what people make up.
-pub fn passphrase(rng: &dyn Entropy) -> Result<Zeroizing<String>> {
+/// Six random words, to be joined by "-": 77 bits, and easier to keep in mind than what people make up.
+/// Given one by one, because a few of them have a "-" of their own.
+pub fn passphrase(rng: &dyn Entropy) -> Result<[Zeroizing<String>; 6]> {
     let words: Vec<&str> = WORDS.lines().collect();
-    let mut out = Zeroizing::new(String::with_capacity(96));
-    for i in 0..6 {
+    let mut out: [Zeroizing<String>; 6] = Default::default();
+    for word in &mut out {
         // Values past the last full round would favour the first words.
         let n = loop {
             let n = u32::from_le_bytes(random(rng)?);
@@ -30,10 +31,7 @@ pub fn passphrase(rng: &dyn Entropy) -> Result<Zeroizing<String>> {
                 break n % COUNT;
             }
         };
-        if i > 0 {
-            out.push('-');
-        }
-        out.push_str(words[n as usize]);
+        **word = words[n as usize].into();
     }
     Ok(out)
 }
@@ -58,7 +56,8 @@ mod tests {
         list.sort_unstable();
         list.dedup();
         assert_eq!(list.len(), COUNT as usize);
-        let (a, b) = (passphrase(&OsEntropy).unwrap(), passphrase(&OsEntropy).unwrap());
-        assert!(*a != *b && check(&a) == (4, true));
+        let joined = || passphrase(&OsEntropy).unwrap().each_ref().map(|w| w.as_str()).join("-");
+        let (a, b) = (joined(), joined());
+        assert!(a != b && check(&a) == (4, true));
     }
 }

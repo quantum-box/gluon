@@ -147,7 +147,7 @@ import XCTest
             ("edit user", Op.edit.rawValue, edit { $0.username = "you" }, "\(on)を変更（ユーザー名を「you」に）"),
             ("edit passkeys", Op.edit.rawValue, edit { $0.removedPasskeys = [0] }, "\(on)を変更（パスキー）"),
             ("edit sites", Op.edit.rawValue, edit { $0.sites = [Site(url: "https://日本.com", wholeSite: true)] },
-             "\(on)を変更（使える場所に追加: xn--wgv71a.com（サイト全体）、使える場所から削除: example.test）"),
+             "\(on)を変更（サイトに追加: xn--wgv71a.com（サイト全体）、サイトから削除: example.test）"),
             ("cancel rotation", Op.cancelRotation.rawValue, [s], "Gluonの画面から、途中で止まった鍵の入れ替えを取り消し"),
         ]
     }
@@ -446,7 +446,7 @@ import XCTest
         await assertThrows(.badSite) { try await edit(["https://me@bank.test"]) }
         XCTAssertEqual(rig.touch.texts, [])
         try await edit(["https://evil.test\\@bank.test/"])
-        XCTAssertEqual(rig.touch.texts.last, "Gluonの画面から、example.testの「Example」（ユーザー名「me」）を変更（使える場所に追加: evil.test、使える場所から削除: example.test）")
+        XCTAssertEqual(rig.touch.texts.last, "Gluonの画面から、example.testの「Example」（ユーザー名「me」）を変更（サイトに追加: evil.test、サイトから削除: example.test）")
     }
 
     /// The file is read back, whatever the disk said when it was written.
@@ -731,7 +731,7 @@ final class PromptTextTests: XCTestCase {
         let (old, new) = ((1...5).map { "https://old\($0).test" }, (1...3).map { "https://\($0).test" })
         XCTAssertEqual(
             try edit(new, from: ["router.local"] + old),
-            "Gluonの画面から、old1.test（ほか4件）の「T」を変更（使える場所に追加: 1.test、2.test、3.test、使える場所から削除: 読めないアドレス、old1.test、old2.test（ほか3件））")
+            "Gluonの画面から、old1.test（ほか4件）の「T」を変更（サイトに追加: 1.test、2.test、3.test、サイトから削除: 読めないアドレス、old1.test、old2.test（ほか3件））")
         XCTAssertThrowsError(try edit(new + ["https://evil.test"], from: [])) { XCTAssertEqual($0 as? Failure, .tooManySites) }
         XCTAssertEqual(PromptText.commitImport(12), "Gluonの画面から、1Passwordの12件を取り込み")
         XCTAssertEqual(PromptText.restore, "Gluonの画面から、今の保管庫の使用をやめて、バックアップから復元")

@@ -178,6 +178,7 @@ private struct Interrupting: VaultTransport {
         await m.start()
         await assertThrows(.sessionExpired) { try await m.create(password: password) }
         XCTAssertEqual(m.phase, .locked)
+        XCTAssertNil(m.job)
         try await m.unlock(.password(password))
     }
 
@@ -485,7 +486,7 @@ private struct Interrupting: VaultTransport {
     func testSuggestedPasswordsAreAccepted() async throws {
         let m = model()
         await m.start()
-        let words = try await m.suggestPassword()
+        let words = try await m.suggestWords().joined(separator: "-")
         let (good, bad) = (try await m.isStrong(words), try await m.isStrong("password1234"))
         XCTAssertTrue(good && !bad)
         XCTAssertNotEqual(randomPassword(), randomPassword())

@@ -25,7 +25,8 @@ let awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowin
 
 let agent = Agent(
     folder: .applicationSupportDirectory.appending(path: Program.agent.rawValue, directoryHint: .isDirectory),
-    group: group, build: Identity.build, engine: RustVault(), touch: ThisMacTouch(), around: ThisMac(), clipboard: SystemClipboard())
+    group: group, build: Identity.build, engine: RustVault(), touch: ThisMacTouch(), around: ThisMac(), clipboard: SystemClipboard(),
+    rules: Rules(stored: UserDefaults.standard.dictionary(forKey: "rules") ?? [:]), keep: { UserDefaults.standard.set($0.stored, forKey: "rules") })
 
 // How launchd ends us, also when a new version takes over.
 signal(SIGTERM, SIG_IGN)
@@ -41,4 +42,6 @@ let listeners = doors.compactMap { $0.listener(team: team) }
 for l in listeners { l.activate() }
 Task { await agent.watch() }
 NSApplication.shared.setActivationPolicy(.accessory)
+let menuBar = MenuBar(agent, OurWindow())
+menuBar.follow()
 NSApplication.shared.run()

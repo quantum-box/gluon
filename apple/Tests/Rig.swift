@@ -143,6 +143,9 @@ final class Caller: Listening {
     @MainActor func opened() {}
 }
 
+/// The rules that the agent wrote down.
+@MainActor final class Written { var all: [Rules] = [] }
+
 /// The agent as it is shipped, behind a real XPC connection. Only what surrounds it is ours.
 @MainActor final class Rig {
     static let build = "test"
@@ -151,6 +154,7 @@ final class Caller: Listening {
     let around = FakeSurroundings()
     let clipboard = FakeClipboard()
     let clock = FakeClock()
+    let kept = Written()
     let agent: Agent
     private let doors: [Program: Remembering]
     private let listeners: [Program: NSXPCListener]
@@ -159,7 +163,7 @@ final class Caller: Listening {
     init(_ folder: URL, promptLimit: Duration = .seconds(30), team: String? = nil, time: @escaping @Sendable () -> Date = { Date() }) {
         agent = Agent(
             folder: folder, group: "", build: Self.build, engine: engine, touch: touch, around: around, clipboard: clipboard,
-            promptLimit: promptLimit, clock: { [clock] in clock.now }, time: time)
+            promptLimit: promptLimit, clock: { [clock] in clock.now }, time: time, keep: { [kept] in kept.all.append($0) })
         var (doors, listeners) = ([Program: Remembering](), [Program: NSXPCListener]())
         for p in [Program.app, .autofill, .chromeHost] {
             let door = Door(agent, for: p)
@@ -198,6 +202,14 @@ final class Caller: Listening {
     }
 }
 
+/// Most tests have only a name.
+extension AppModel {
+    func verifyBackup(_ file: URL, _ c: Credential) async throws -> Report { try await verifyBackup(.chosen(file), c) }
+    func restore(_ file: URL, _ c: Credential, newPassword: String, settingAside: Bool = false) async throws {
+        try await restore(.chosen(file), c, newPassword: newPassword, settingAside: settingAside)
+    }
+}
+
 let password = "dummy-master-password-for-tests"
 let other = "another-dummy-password-entirely"
 
@@ -221,11 +233,17 @@ let other = "another-dummy-password-entirely"
     }
     func opened(promptLimit: Duration = .seconds(30)) async throws -> AppModel {
         let m = AppModel(newRig(promptLimit: promptLimit).transport())
+        m.readingTime = .zero // nobody reads here
         await m.start()
         XCTAssertEqual(m.phase, .new)
         try await m.create(password: password)
         XCTAssertEqual(m.phase, .open)
         return m
+    }
+    /// As when the vault was copied from another Mac.
+    func loseTheNote() throws {
+        let all = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)!.compactMap { $0 as? URL }
+        for f in all where f.lastPathComponent == "checkpoint" { try FileManager.default.removeItem(at: f) }
     }
     func login(_ title: String, secret: String = "dummy-secret", site: String? = nil) -> Patch {
         var d = Draft()

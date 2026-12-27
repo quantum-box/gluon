@@ -1,3 +1,4 @@
+import AppKit
 import GluonCore
 import SwiftUI
 
@@ -5,129 +6,78 @@ import SwiftUI
 struct GluonApp: App {
     @State private var model: AppModel
     @State private var setup: AgentSetup
+    @State private var chrome = ChromePage(ChromeSetup(app: Bundle.main.bundleURL))
+    @Environment(\.openSettings) private var openSettings
+
+    @State private var tab = SettingsTab.general
+    private static let worked = "agentWorked"
 
     init() {
         let agent = XPCTransport()
-        _model = State(initialValue: AppModel(agent))
+        let model = AppModel(agent)
+        model.wantsSettings = CommandLine.arguments.contains(settingsArgument)
+        _model = State(initialValue: model)
         _setup = State(initialValue: AgentSetup(
             MacRegistration(), signed: AgentSetup.isSigned, placed: Bundle.main.bundlePath.hasPrefix("/Applications/"),
+            worked: UserDefaults.standard.bool(forKey: Self.worked),
             greet: { try agent.greet() }))
     }
 
     var body: some Scene {
         Window("Gluon", id: "main") {
-            RootView(model: model, setup: setup)
-                .frame(minWidth: 760, minHeight: 480)
-                .unrecorded()
-                .task { await setup.look() }
-        }
-        .commands {
-            CommandGroup(replacing: .newItem) {}
-            CommandMenu("保管庫") {
-                Button("今すぐロック") { model.lock() }
-                    .keyboardShortcut("l")
-                    // In every phase: locking twice does no harm, but a vault that nobody can lock would.
-                    .disabled(setup.step != .ready)
-            }
-        }
-    }
-}
-
-struct RootView: View {
-    @Bindable var model: AppModel
-    let setup: AgentSetup
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Text("ダミー専用。本物のパスワードは入れないでください")
-                .font(.callout.weight(.medium))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 5)
-                .background(.yellow.opacity(0.35))
-            Group {
-                if setup.step != .ready { AgentSetupView(setup: setup) } else {
-                    switch model.phase {
-                    case .starting: ProgressView()
-                    case .new: SetupView(model: model)
-                    case .locked: UnlockView(model: model)
-                    case .open: VaultView(model: model)
-                    case .needsRescue: RescueView(model: model).id(model.locks)
-                    case .unavailable(let why):
-                        Stopped(title: "今は保管庫を使えません", detail: why) { again in
-                            if again { await setup.registerAgain() } else { await setup.look() }
-                            if setup.step == .ready { await model.start() }
-                        }
-                    }
+            Opening(tab: $tab) { RootView(model: model, setup: setup, openSettings: $0) }
+                .guarded {
+                    model.windowClosed()
+                    if model.phase == .open { tellThatItStaysOpen(model) }
                 }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .sized(window: true)
+                .task { await setup.reach() }
+                .onChange(of: setup.worked) { UserDefaults.standard.set(setup.worked, forKey: Self.worked) }
         }
-        .task(id: setup.step == .ready) { if setup.step == .ready { await model.start() } }
-        .alert("お知らせ", isPresented: Binding { model.notice != nil } set: { if !$0 { model.notice = nil } }) {
-            Button("OK") {}
-        } message: {
-            Text(model.notice ?? "")
-        }
+        .defaultSize(width: 960, height: 620)
+        .windowResizability(.contentMinSize)
+        .restorationBehavior(.disabled) // nothing of a vault is kept by macOS for the next start
+        .commands { VaultCommands(model: model, setup: setup) { tab = $0; openSettings() } }
+
+        Settings { SettingsView(model: model, setup: setup, chrome: chrome, tab: $tab).guarded().sized() }
     }
 }
 
-private struct Stopped: View {
-    let title: String
-    let detail: String
-    let retry: (_ registeringAgain: Bool) async -> Void
-    @State private var working = false
-
+/// Only a view can open the settings.
+private struct Opening<Content: View>: View {
+    @Environment(\.openSettings) private var open
+    @Binding var tab: SettingsTab
+    let content: (@escaping (SettingsTab) -> Void) -> Content
+    init(tab: Binding<SettingsTab>, content: @escaping (@escaping (SettingsTab) -> Void) -> Content) { (_tab, self.content) = (tab, content) }
     var body: some View {
-        ContentUnavailableView {
-            Label(title, systemImage: "exclamationmark.shield")
-        } description: {
-            Text(detail)
-            Text("何度確かめても同じなら、本体を登録し直してください。保管庫の中身は消えません。")
-        } actions: {
-            HStack {
-                Button("もう一度確かめる") { act(false) }
-                Button("本体を登録し直す") { act(true) }
-            }
-            .disabled(working)
-            if working { ProgressView().controlSize(.small) }
-        }
-    }
-
-    private func act(_ registeringAgain: Bool) {
-        working = true
-        Task {
-            await retry(registeringAgain)
-            working = false
+        content {
+            tab = $0
+            open()
         }
     }
 }
 
-/// Runs one action at a time and keeps its error next to the button that caused it.
-@MainActor @Observable
-final class Attempt {
-    var error: String?
-    private(set) var running = false
-
-    func callAsFunction(_ work: @escaping @MainActor () async throws -> Void) {
-        guard !running else { return }
-        (running, error) = (true, nil)
-        Task {
-            do { try await work() } catch { self.error = AppModel.describe(error) }
-            running = false
-        }
-    }
+private extension View {
+    func sized(window: Bool = false) -> some View { modifier(Sized(window: window)) }
+}
+private struct Sized: ViewModifier {
+    @AppStorage("textSize") private var size = TextSize.normal
+    let window: Bool
+    @ViewBuilder func body(content: Content) -> some View { if window { content.roomFor(size) } else { content.environment(\.zoom, size.zoom) } }
 }
 
-struct AttemptStatus: View {
-    let attempt: Attempt
-
-    var body: some View {
-        if let error = attempt.error {
-            Label(error, systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(.red)
-                .fixedSize(horizontal: false, vertical: true)
-        } else if attempt.running {
-            ProgressView().controlSize(.small)
-        }
+/// Only once: whoever closes the window may think that this also locks.
+@MainActor private func tellThatItStaysOpen(_ model: AppModel) {
+    let key = "toldThatClosingDoesNotLock"
+    guard !UserDefaults.standard.bool(forKey: key) else { return }
+    // The window is still closing.
+    DispatchQueue.main.async {
+        guard model.phase == .open else { return }
+        UserDefaults.standard.set(true, forKey: key)
+        let alert = NSAlert()
+        alert.messageText = "画面を閉じても、保管庫は開いたままです。ロックするには ⌘L"
+        alert.addButton(withTitle: "分かりました")
+        alert.addButton(withTitle: "ロックする")
+        if alert.runModal() == .alertSecondButtonReturn { model.lock() }
     }
 }
