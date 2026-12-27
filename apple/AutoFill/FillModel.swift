@@ -1,0 +1,172 @@
+import Foundation
+import GluonCore
+import Observation
+
+/// What the sheet shows. It decides nothing: the agent says what fits the page, asks the owner, and
+/// hands out one value.
+@MainActor @Observable
+final class FillModel {
+    enum Step: Equatable {
+        case looking
+        /// Whether anything fits is not known before the vault is open.
+        case locked
+        case choices([FillClient.Choice])
+        /// The agent's question is on the screen.
+        case asking
+        case stopped(Stop)
+    }
+
+    enum Filled: Equatable, Sendable {
+        case password(user: String, password: String)
+        case code(String)
+    }
+
+    private(set) var step = Step.looking
+    private(set) var wanted = Wanted.password
+    /// Why the owner has to choose or open again.
+    private(set) var note: String?
+
+    private let connect: @MainActor () -> FillClient
+    private var client: FillClient?
+    private var page: FillClient.Page?
+    private var done: (@MainActor (Filled) -> Void)?
+    /// Counts what was asked. An answer to anything but the last one belongs to the past and is dropped.
+    private var turn = 0
+    /// Whether the agent has answered since the last look.
+    private var met = false
+
+    /// Every sheet gets a connection of its own.
+    init(_ connect: @escaping @MainActor () -> FillClient) { self.connect = connect }
+
+    /// `page` is nil if macOS did not say where this is for. Calls `done` once at most.
+    func start(_ wanted: Wanted, _ page: FillClient.Page?, done: @escaping @MainActor (Filled) -> Void) {
+        leave()
+        (self.wanted, self.page, self.done, client) = (wanted, page, done, connect())
+        look()
+    }
+
+    /// Whoever closes the sheet also ends the question, and nothing is kept.
+    func leave() {
+        turn += 1
+        client?.cancel()
+        (client, page, done, note, step) = (nil, nil, nil, nil, .looking)
+    }
+
+    func look() { look(because: nil) }
+
+    private func look(because why: String?) {
+        guard let client else { return }
+        guard let page else { return stop(.noPage) }
+        (step, note, met) = (.looking, nil, false)
+        let wanted = wanted
+        ask { try client.find(wanted, page) } then: { [self] r in
+            met = true
+            switch r.ready {
+            case .yes where !r.choices.isEmpty: (step, note) = (.choices(r.choices), why)
+            case .yes, .nothing: stop(.nothing(wanted))
+            case .locked: (step, note) = (.locked, why)
+            case .openGluon: stop(.failure(.openGluon))
+            }
+        } or: { [self] in stop(Stop($0, wanted, met: met)) }
+    }
+
+    /// Without a choice, only for a locked vault: the agent opens it first.
+    func fill(_ choice: FillClient.Choice? = nil) {
+        guard let client, let page else { return }
+        switch (step, choice) {
+        case (.locked, nil): break
+        case (.choices(let shown), let c?) where shown.contains(c): break
+        default: return // a second click
+        }
+        (step, note) = (.asking, nil)
+        let wanted = wanted
+        ask {
+            switch wanted {
+            case .password:
+                let r = try client.password(page, item: choice?.item)
+                return Filled.password(user: r.username, password: r.password)
+            case .code: return .code(try client.code(page, item: choice?.item).code)
+            }
+        } then: { [self] filled in
+            let done = done
+            leave()
+            done?(filled)
+        } or: { [self] e in
+            switch e {
+            // The list is out of date, or there was none yet. Looking asks the owner nothing.
+            case .chooseOne, .sessionExpired: look(because: e.message)
+            case .revisionConflict: look(because: "項目が変わりました。もう一度選んでください")
+            default: stop(Stop(e, wanted, met: met))
+            }
+        }
+    }
+
+    private func stop(_ why: Stop) { (step, note) = (.stopped(why), nil) }
+
+    private func ask<T: Sendable>(
+        _ work: @escaping @Sendable () throws -> T, then: @escaping @MainActor (T) -> Void, or: @escaping @MainActor (Failure) -> Void
+    ) {
+        turn += 1
+        let mine = turn
+        Task {
+            let result: Result<T, any Error>
+            do { result = .success(try await background(work)) } catch { result = .failure(error) }
+            guard mine == turn else { return }
+            switch result {
+            case .success(let r): then(r)
+            case .failure(let e): or(e as? Failure ?? .badRequest)
+            }
+        }
+    }
+}
+
+/// Why nothing can be filled in now.
+enum Stop: Equatable {
+    /// Nobody answers. Mostly because Gluon was never set up on this Mac.
+    case noAgent
+    /// It had answered before.
+    case lost
+    case nothing(Wanted)
+    case noPage
+    case refused
+    case failure(Failure)
+
+    init(_ f: Failure, _ wanted: Wanted, met: Bool) {
+        self = switch f {
+        case .unreachable: met ? .lost : .noAgent
+        case .notFound: .nothing(wanted)
+        case .notConfirmed: .refused
+        default: .failure(f)
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .noAgent: "Gluonの本体が動いていません。Gluonを開いて準備を済ませてから、もう一度試してください"
+        case .lost: "Gluonの本体との接続が切れました。何も入力していません"
+        case .nothing(let wanted): "このページに合う\(wanted.name)は、Gluonにありません。Gluonで項目の「使える場所」にこのページを足すと、ここに出ます"
+        case .noPage: "どのページに入力するのかが分からないため、入力できません"
+        case .refused: "本人の確認ができなかったので、何も入力していません"
+        // Its own message speaks of Gluon's window, which also puts it right.
+        case .failure(.outdated): "Gluonの更新が終わっていません。Gluonを開いてから、もう一度試してください"
+        case .failure(let f): f.message
+        }
+    }
+
+    /// An impostor is never tried again, and the others would only end the same way.
+    var canRetry: Bool {
+        switch self {
+        case .noPage, .failure(.impostor), .failure(.unsigned), .failure(.badPage), .failure(.badRequest), .failure(.notAllowed): false
+        default: true
+        }
+    }
+}
+
+extension Wanted {
+    var name: String {
+        switch self {
+        case .password: "パスワード"
+        case .code: "ワンタイムコード"
+        }
+    }
+}

@@ -1,0 +1,862 @@
+//! The vault as numbered operations on bytes, for callers outside Rust.
+//!
+//! Messages are arrays with a fixed length, in the same strict encoding as the vault itself.
+//! An optional value is an array of none or one. No reply names a key, and no error carries text.
+
+mod password;
+mod wire;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use vault_crypto::{DeviceSecret, Key, OsEntropy, RecoverySecret, parse_totp, random, totp_code};
+use vault_format::cbor::{Reader, Writer};
+use vault_format::{Field, Freshness, ItemKind, ItemPayload, Passkey, Site};
+use vault_import::{Import, ImportError, read_1pux};
+use vault_platform::{CheckpointStore, KeychainRegistry, Registry, place_folder};
+use vault_protocol::{
+    Credential, Found, NewRecovery, NewRotation, Report, Saved, Session, Status, Vault, create, examine, rescue, restore, verify_backup,
+};
+use vault_store::{Store, create_folder, hold};
+use vault_types::*;
+use vault_use::site::{Origin, fitting, from_safari_domain, is_valid, parse_origin};
+use wire::*;
+use zeroize::Zeroizing;
+
+pub type Reply = Zeroizing<Vec<u8>>;
+type Outcome<T> = Result<T, Code>;
+
+/// The largest message either way. An item can be up to 1 MiB.
+pub const MESSAGE_MAX: usize = 2 * 1024 * 1024;
+
+/// Part of the interface: numbers are never reused.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(i32)]
+pub enum Code {
+    BadRequest = 1,
+    WeakPassword = 2,
+    BadOneTimeCode = 3,
+    NotAnExport = 4,
+    /// The chosen file is not a backup, or is a damaged one. Says nothing about the vault.
+    NotABackup = 5,
+    /// The address could never match a page, or `whole site` is asked for something nobody registered.
+    BadSite = 6,
+    UnlockFailed = 10,
+    RecoveryNotConfigured = 11,
+    CodeMistyped = 12,
+    UnsupportedFormat = 13,
+    IntegrityFailure = 14,
+    RevisionConflict = 15,
+    RollbackRejected = 16,
+    AnchorMissing = 17,
+    AnchorPending = 18,
+    RotationInterrupted = 19,
+    PasswordReused = 20,
+    NotCommitted = 21,
+    Indeterminate = 22,
+    ResourceLimit = 23,
+    SessionExpired = 24,
+    RequestIdReused = 25,
+    NotFound = 26,
+    AlreadyExists = 27,
+    Busy = 28,
+    RandomUnavailable = 29,
+    Storage = 30,
+    /// The keychain cannot answer now. The vault is neither missing nor damaged: only offer to try again.
+    CheckpointUnavailable = 31,
+}
+
+impl From<VaultError> for Code {
+    fn from(e: VaultError) -> Self {
+        match e {
+            VaultError::UnlockFailed => Self::UnlockFailed,
+            VaultError::RecoveryNotConfigured => Self::RecoveryNotConfigured,
+            VaultError::CodeMistyped => Self::CodeMistyped,
+            VaultError::UnsupportedFormat => Self::UnsupportedFormat,
+            VaultError::IntegrityFailure => Self::IntegrityFailure,
+            VaultError::RevisionConflict => Self::RevisionConflict,
+            VaultError::RollbackRejected => Self::RollbackRejected,
+            VaultError::AnchorMissing => Self::AnchorMissing,
+            VaultError::AnchorPending => Self::AnchorPending,
+            VaultError::RotationInterrupted => Self::RotationInterrupted,
+            VaultError::PasswordReused => Self::PasswordReused,
+            VaultError::NotCommitted => Self::NotCommitted,
+            VaultError::Indeterminate => Self::Indeterminate,
+            VaultError::ResourceLimit => Self::ResourceLimit,
+            VaultError::SessionExpired => Self::SessionExpired,
+            VaultError::RequestIdReused => Self::RequestIdReused,
+            VaultError::NotFound => Self::NotFound,
+            VaultError::AlreadyExists => Self::AlreadyExists,
+            VaultError::Busy => Self::Busy,
+            VaultError::RandomUnavailable => Self::RandomUnavailable,
+            VaultError::Storage => Self::Storage,
+            VaultError::CheckpointUnavailable => Self::CheckpointUnavailable,
+        }
+    }
+}
+
+/// Part of the interface: numbers are never reused.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u32)]
+pub enum Op {
+    /// `[folder, access group]` → `[handle, situation]`: 0 nothing there yet, 1 ready, 2 needs rescue.
+    /// The notes that show which state is the latest are kept in that keychain access group. An empty
+    /// group is refused, except in a library built for tests (`file-notes`). If the keychain cannot
+    /// answer there is no handle: open again later.
+    Open = 1,
+    /// `[]` → `[]`. The next use of the handle fails.
+    Close = 2,
+    /// `[password, start over]` → `[]`, leaving it locked. Starting over sets a locked vault aside.
+    Create = 3,
+    /// `[route, secret]` → `[session, status]`. Route 1 is the password, 2 the recovery code.
+    Unlock = 4,
+    /// `[]` → `[]`
+    Lock = 5,
+    /// `[session]` → `[status, sequence, items, origin?]`
+    State = 6,
+    /// `[session]` → summaries without any secret value.
+    List = 7,
+    /// `[session, item, part, index]` → `[text]`. Parts: 1 secret, 2 notes, 3 extra field.
+    Reveal = 8,
+    /// `[session, item, unix time]` → `[code, seconds left]`
+    OneTimeCode = 9,
+    /// `[session, request, kind, patch]` → `[item, revision, confirmed]`
+    Add = 10,
+    /// `[session, request, item, base, patch]` → `[item, revision, confirmed]`. Unlike the others this
+    /// is not repeatable: after an unclear result, list again and look.
+    Edit = 11,
+    /// `[session, request, item, base]` → `[confirmed]`
+    Delete = 12,
+    /// `[session, route, secret]` → `[code]`
+    PrepareRecovery = 13,
+    /// `[session, code as typed]` → `[confirmed]`
+    ConfirmRecovery = 14,
+    /// `[session, route, secret]` → `[code]`
+    PrepareRotation = 15,
+    /// `[session, code as typed, new password]` → `[confirmed]`, leaving it locked.
+    Rotate = 16,
+    /// `[session]` → `[]`
+    CancelRotation = 17,
+    /// `[session, file, route, secret]` → `[items, freshness]`
+    Backup = 18,
+    /// `[file, route, secret]` → `[items, freshness]`
+    VerifyBackup = 19,
+    /// `[file, route, secret, new password, set aside]` → `[items, freshness]`, leaving it locked.
+    /// Replaces a vault that was refused, or with `set aside` any that is locked. It stays on disk.
+    Restore = 20,
+    /// `[session, file]` → `[items, archived, [[reason, count]...]]`
+    PreviewImport = 21,
+    /// `[session, request]` → `[confirmed]`
+    CommitImport = 22,
+    /// `[password]` → `[score, accepted]`. Needs no handle.
+    CheckPassword = 23,
+    /// `[]` → `[words]`. Needs no handle.
+    SuggestPassword = 24,
+    /// `[]` → `[[place, last change, in use]...]`: vaults on this disk that `Rescue` could start from.
+    ListRescuable = 25,
+    /// `[place, route, secret]` → `[readable items, unreadable items, sequence]`. Changes nothing.
+    Examine = 26,
+    /// `[place, route, secret, new password]` → `[]`, leaving it locked. Moves the readable items of what
+    /// was just examined.
+    Rescue = 27,
+    /// `[password]` → `[session, status, device secret]`
+    UnlockEnrolling = 28,
+    /// `[device secret]` → `[session, status]`
+    UnlockDevice = 29,
+    /// `[]` → `[]`
+    ForgetDevice = 30,
+    /// `[address]` → `[origin?]`: what the address means when it is compared with a page. Needs no handle.
+    SiteOrigin = 31,
+    /// `[named, page]` → `[origin?, scheme known]`: the page as the owner is shown it. Named 1 is an address,
+    /// 2 a host alone, which Safari may give and which does not say whether the page is `https`. Needs no
+    /// handle.
+    PageOrigin = 32,
+    /// `[session, wanted, named, page]` → `[[item, revision, title, username, saved origin]...]`: the logins
+    /// that may be used there. Wanted 1 is user name and password, 2 the one-time code.
+    Match = 33,
+    /// `[session, wanted, named, page, item, base, unix time]` → `[username, password]` or `[code, seconds
+    /// left]`. Compares the item with the page itself, whatever was listed before.
+    Fill = 34,
+}
+
+impl Op {
+    pub const ALL: [Op; 34] = [
+        Op::Open, Op::Close, Op::Create, Op::Unlock, Op::Lock, Op::State, Op::List, Op::Reveal, Op::OneTimeCode, Op::Add, Op::Edit,
+        Op::Delete, Op::PrepareRecovery, Op::ConfirmRecovery, Op::PrepareRotation, Op::Rotate, Op::CancelRotation, Op::Backup,
+        Op::VerifyBackup, Op::Restore, Op::PreviewImport, Op::CommitImport, Op::CheckPassword, Op::SuggestPassword,
+        Op::ListRescuable, Op::Examine, Op::Rescue, Op::UnlockEnrolling, Op::UnlockDevice, Op::ForgetDevice, Op::SiteOrigin,
+        Op::PageOrigin, Op::Match, Op::Fill,
+    ];
+
+    fn from_number(n: u32) -> Option<Self> {
+        Self::ALL.into_iter().find(|o| *o as u32 == n)
+    }
+}
+
+type Checkpoints = Box<dyn CheckpointStore + Send>;
+
+struct Slot {
+    root: PathBuf,
+    registry: Box<dyn Registry>,
+    vault: Option<Vault<Store, Checkpoints>>,
+    /// The caller only ever sees the number.
+    session: Option<(u64, Session)>,
+    recovery: Option<NewRecovery>,
+    rotation: Option<NewRotation>,
+    import: Option<Vec<ItemPayload>>,
+    /// What the owner was shown before a rescue, and where.
+    found: Option<(Option<PlaceId>, Found)>,
+    /// The vault in use was not accepted, and no unlock has succeeded since. A wrong password in
+    /// between changes nothing.
+    refused: bool,
+}
+
+/// Which vault in use may be replaced. None is ever deleted.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Replacing {
+    Nothing,
+    Refused,
+    /// The owner said so. Without this, a forgotten password would make every backup useless.
+    Locked,
+}
+
+/// The file is there but cannot be used, now or later. Unlike a busy or failing disk, trying again
+/// does not help, so the owner must get to the ways out.
+fn unusable(e: Code) -> bool {
+    matches!(e, Code::IntegrityFailure | Code::UnsupportedFormat | Code::ResourceLimit)
+}
+
+/// What is on disk.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Situation {
+    NothingYet = 0,
+    Ready = 1,
+    NeedsRescue = 2,
+}
+
+/// Every open vault. Handles are never reused, so a stale one cannot reach another vault.
+#[derive(Default)]
+pub struct Service {
+    last: AtomicU64,
+    slots: Mutex<HashMap<u64, Arc<Mutex<Slot>>>>,
+}
+
+/// A panic elsewhere must not make locking impossible.
+fn guard<T: ?Sized>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Service {
+    pub fn call(&self, handle: u64, op: u32, request: &[u8]) -> Outcome<Reply> {
+        let op = Op::from_number(op).ok_or(Code::BadRequest)?;
+        let mut r = Request::new(request)?;
+        match op {
+            Op::Open => return self.open(r),
+            Op::CheckPassword => {
+                r.tuple(1)?;
+                let password = r.text(MESSAGE_MAX)?;
+                r.end()?;
+                let (score, accepted) = password::check(password);
+                return reply(2, 32, |w| _ = w.u64(score.into()).u64(accepted.into()));
+            }
+            Op::SuggestPassword => {
+                r.nothing()?;
+                let words = password::passphrase(&OsEntropy)?;
+                return reply(1, 256, |w| _ = w.text(&words));
+            }
+            Op::SiteOrigin => {
+                r.tuple(1)?;
+                let origin = parse_origin(r.text(limits::SHORT_FIELD)?, true).map(|o| o.to_string());
+                r.end()?;
+                return reply(1, 512, |w| {
+                    w.array(origin.iter().len());
+                    if let Some(o) = &origin {
+                        w.text(o);
+                    }
+                });
+            }
+            Op::PageOrigin => {
+                r.tuple(2)?;
+                let (origin, known) = r.page()?;
+                r.end()?;
+                return reply(2, 512, |w| {
+                    w.array(origin.iter().len());
+                    if let Some(o) = &origin {
+                        w.text(&o.to_string());
+                    }
+                    w.u64(known.into());
+                });
+            }
+            Op::Close => {
+                r.nothing()?;
+                let slot = guard(&self.slots).remove(&handle).ok_or(Code::SessionExpired)?;
+                guard(&slot).lock();
+                return reply(0, 8, |_| ());
+            }
+            _ => {}
+        }
+        let slot = guard(&self.slots).get(&handle).cloned().ok_or(Code::SessionExpired)?;
+        if matches!(op, Op::Unlock | Op::UnlockEnrolling) {
+            return unlock(&slot, op == Op::UnlockEnrolling, r);
+        }
+        if op == Op::PreviewImport {
+            return preview_import(&slot, r);
+        }
+        let mut slot = guard(&slot);
+        let done = slot.run(op, r);
+        if done.as_ref().is_err_and(|e| *e == Code::Indeterminate) {
+            // Its view of the file may no longer hold. The next unlock opens the file afresh.
+            slot.lock();
+            slot.vault = None;
+        }
+        done
+    }
+
+    fn open(&self, mut r: Request<'_>) -> Outcome<Reply> {
+        r.tuple(2)?;
+        let (root, group) = (path(&mut r)?, r.text(limits::SHORT_FIELD)?);
+        r.end()?;
+        let registry = if group.is_empty() { without_keychain(&root)? } else { Box::new(KeychainRegistry::new(group)) };
+        self.start(root, registry)
+    }
+
+    fn start(&self, root: PathBuf, registry: Box<dyn Registry>) -> Outcome<Reply> {
+        let mut slot = Slot { root, registry, vault: None, session: None, recovery: None, rotation: None, import: None, found: None, refused: false };
+        let situation = slot.load()? as u64;
+        let handle = self.last.fetch_add(1, Ordering::Relaxed) + 1;
+        guard(&self.slots).insert(handle, Arc::new(Mutex::new(slot)));
+        reply(2, 16, |w| _ = w.u64(handle).u64(situation))
+    }
+}
+
+#[cfg(any(test, feature = "file-notes"))]
+fn without_keychain(root: &Path) -> Outcome<Box<dyn Registry>> {
+    Ok(Box::new(vault_platform::FileRegistry::new(root.into())))
+}
+
+#[cfg(not(any(test, feature = "file-notes")))]
+fn without_keychain(_: &Path) -> Outcome<Box<dyn Registry>> {
+    Err(Code::BadRequest)
+}
+
+/// Holds the vault only before and after the slow password step, so locking never waits for it.
+fn unlock(slot: &Mutex<Slot>, enrolling: bool, mut r: Request<'_>) -> Outcome<Reply> {
+    let secret = if enrolling {
+        r.tuple(1)?;
+        Secret::Password(r.text(limits::PASSWORD)?.as_bytes())
+    } else {
+        r.tuple(2)?;
+        Secret::read(&mut r)?
+    };
+    r.end()?;
+    let attempt = {
+        let mut slot = guard(slot);
+        slot.forget();
+        let begun = slot.ready()?.begin_unlock();
+        slot.judge(begun)?
+    };
+    let mut result = attempt.run(secret.credential())?;
+    let device = if enrolling { Some(result.enroll_device(&OsEntropy)?) } else { None };
+    let mut slot = guard(slot);
+    let finished = slot.vault.as_mut().ok_or(Code::SessionExpired)?.finish_unlock(result);
+    let session = slot.judge(finished)?;
+    let (n, status) = slot.begin(session)?;
+    match device {
+        None => reply(2, 16, |w| _ = w.u64(n).u64(status)),
+        Some(d) => reply(3, 64, |w| _ = w.u64(n).u64(status).bytes(&*d.expose())),
+    }
+}
+
+/// The file may be on a drive that stopped answering, so it is read without holding the vault: a lock
+/// must never wait for it.
+fn preview_import(slot: &Mutex<Slot>, mut r: Request<'_>) -> Outcome<Reply> {
+    r.tuple(2)?;
+    let (claimed, file) = (r.u64()?, path(&mut r)?);
+    r.end()?;
+    guard(slot).current(claimed)?;
+    let file = std::fs::File::open(file).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => Code::NotFound,
+        _ => Code::Storage,
+    })?;
+    let import = read_1pux(file).map_err(|e| match e {
+        ImportError::NotAnExport => Code::NotAnExport,
+        ImportError::TooLarge => Code::ResourceLimit,
+    })?;
+    keep_import(slot, claimed, import)
+}
+
+/// Only for the session that asked: after a lock, nothing that was read may stay.
+fn keep_import(slot: &Mutex<Slot>, claimed: u64, import: Import) -> Outcome<Reply> {
+    let Import { items, left, archived } = import;
+    let count = items.len() as u64;
+    let mut slot = guard(slot);
+    slot.current(claimed)?;
+    slot.import = Some(items);
+    reply(3, 256, |w| {
+        w.u64(count).u64(archived as u64).array(left.len());
+        for (what, n) in &left {
+            w.array(2).u64(left_number(*what)).u64(*n as u64);
+        }
+    })
+}
+
+impl Slot {
+    /// The session, if the caller means this one.
+    fn current(&self, claimed: u64) -> Outcome<&Session> {
+        self.session.as_ref().filter(|(now, _)| *now == claimed).map(|(_, s)| s).ok_or(Code::SessionExpired)
+    }
+
+    /// None stands for the place used before there were several.
+    fn database(&self, place: Option<PlaceId>) -> PathBuf {
+        place.map_or(self.root.clone(), |p| place_folder(&self.root, p)).join("vault.db")
+    }
+
+    fn load(&mut self) -> Outcome<Situation> {
+        self.vault = None;
+        match self.try_load() {
+            Err(e) if unusable(e) => Ok(Situation::NeedsRescue),
+            other => other,
+        }
+    }
+
+    fn try_load(&mut self) -> Outcome<Situation> {
+        let Some(place) = self.registry.current()? else {
+            return Ok(if self.rescuable()?.is_empty() { Situation::NothingYet } else { Situation::NeedsRescue });
+        };
+        let (db, note) = (self.database(Some(place)), self.registry.checkpoint(place));
+        if !has_content(&db) || note.load()?.is_none() {
+            return Ok(Situation::NeedsRescue);
+        }
+        self.vault = Some(Vault::load(&db, note, Box::new(OsEntropy))?);
+        Ok(Situation::Ready)
+    }
+
+    /// The vault, opened again if something had to let go of it.
+    fn ready(&mut self) -> Outcome<&mut Vault<Store, Checkpoints>> {
+        if self.vault.is_none() && self.load()? == Situation::NeedsRescue {
+            return Err(Code::AnchorMissing);
+        }
+        self.vault.as_mut().ok_or(Code::NotFound)
+    }
+
+    /// Remembers whether the vault itself was refused, as opposed to the password.
+    fn judge<T>(&mut self, result: Result<T>) -> Outcome<T> {
+        let result = result.map_err(Code::from);
+        self.refused |= result.as_ref().is_err_and(|e| unusable(*e) || matches!(e, Code::RollbackRejected | Code::AnchorMissing));
+        result
+    }
+
+    fn begin(&mut self, session: Session) -> Outcome<(u64, u64)> {
+        let status = self.vault.as_ref().ok_or(Code::NotFound)?.status(&session)?;
+        let n = u64::from_le_bytes(random(&OsEntropy)?);
+        self.session = Some((n, session));
+        self.refused = false;
+        Ok((n, status_number(status)))
+    }
+
+    /// The vault in use, or none if its name cannot be read.
+    fn named(&self) -> Outcome<Option<PlaceId>> {
+        match self.registry.current().map_err(Code::from) {
+            Err(e) if unusable(e) => Ok(None),
+            other => other,
+        }
+    }
+
+    /// Every stored vault, the one in use first, then the latest.
+    fn rescuable(&self) -> Outcome<Vec<(Option<PlaceId>, u64, bool)>> {
+        let current = self.named()?;
+        let mut all = Vec::new();
+        let mut look = |place: Option<PlaceId>| {
+            let db = self.database(place);
+            if has_content(&db) {
+                let changed = std::fs::metadata(&db).and_then(|m| m.modified()).ok();
+                let seconds = changed.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+                all.push((place, seconds, place.is_some() && place == current));
+            }
+        };
+        look(None);
+        let names = match std::fs::read_dir(self.root.join("vaults")) {
+            Ok(names) => names,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(all),
+            Err(_) => return Err(Code::Storage),
+        };
+        for name in names {
+            let name = name.map_err(|_| Code::Storage)?.file_name();
+            if let Some(place) = name.to_str().and_then(PlaceId::from_name) {
+                look(Some(place));
+            }
+        }
+        all.sort_by_key(|(place, changed, current)| (!current, std::cmp::Reverse(*changed), *place));
+        Ok(all)
+    }
+
+    /// Builds a vault in a place of its own and only then puts it in use. Whatever was in use stays on
+    /// disk.
+    fn build(&mut self, replacing: Replacing, make: impl FnOnce(&Path, &mut Checkpoints) -> Outcome<()>) -> Outcome<()> {
+        if self.session.is_some() {
+            return Err(Code::AlreadyExists);
+        }
+        create_folder(&self.root)?;
+        let _only_one = hold(&self.root.join("vaults"))?;
+        let refused = self.refused;
+        let allowed = match self.load()? {
+            Situation::NothingYet => true,
+            Situation::NeedsRescue => replacing != Replacing::Nothing,
+            Situation::Ready => replacing == Replacing::Locked || replacing == Replacing::Refused && refused,
+        };
+        if !allowed {
+            return Err(Code::AlreadyExists);
+        }
+        self.forget();
+        self.vault = None; // a rescue reads its file
+        let before = self.registry.current();
+        let place = PlaceId(random(&OsEntropy)?);
+        let (folder, db) = (place_folder(&self.root, place), self.database(Some(place)));
+        create_folder(&folder)?;
+        let made = make(&db, &mut self.registry.checkpoint(place));
+        if made.is_err() {
+            let _ = std::fs::remove_dir_all(&folder); // ours alone, and never named
+        }
+        made?;
+        if let Err(e) = self.registry.set_current(place) {
+            // If the name is certainly still the one before, nobody will ever look for the new vault.
+            if before.is_ok() && self.registry.current() == before {
+                let _ = std::fs::remove_dir_all(&folder);
+            } else {
+                self.refused = false; // that was about the vault before it
+            }
+            return Err(e.into());
+        }
+        (self.refused, self.found) = (false, None);
+        self.load()?;
+        Ok(())
+    }
+
+    fn forget(&mut self) {
+        (self.session, self.recovery, self.rotation, self.import) = (None, None, None, None);
+    }
+
+    fn lock(&mut self) {
+        self.forget();
+        self.found = None;
+        if self.vault.as_mut().is_some_and(|v| v.lock().is_err()) {
+            self.vault = None; // out of lock numbers: gone is locked too
+        }
+    }
+
+    fn run(&mut self, op: Op, mut r: Request<'_>) -> Outcome<Reply> {
+        match op {
+            Op::Lock => {
+                r.nothing()?;
+                self.lock();
+                return reply(0, 8, |_| ());
+            }
+            Op::Create => {
+                r.tuple(2)?;
+                let password = strong(r.text(limits::PASSWORD)?)?;
+                let replacing = if r.flag()? { Replacing::Locked } else { Replacing::Nothing };
+                r.end()?;
+                self.build(replacing, |db, note| Ok(create(db, note, password, &OsEntropy)?))?;
+                return reply(0, 8, |_| ());
+            }
+            Op::Restore => {
+                r.tuple(5)?;
+                let (file, secret) = (path(&mut r)?, Secret::read(&mut r)?);
+                let password = strong(r.text(limits::PASSWORD)?)?;
+                let replacing = if r.flag()? { Replacing::Locked } else { Replacing::Refused };
+                r.end()?;
+                let mut done = None;
+                self.build(replacing, |db, note| {
+                    done = Some(restore(&file, secret.credential(), None, db, note, password, &OsEntropy).map_err(about_backup)?);
+                    Ok(())
+                })?;
+                return report(&done.ok_or(Code::Storage)?);
+            }
+            Op::VerifyBackup => {
+                r.tuple(3)?;
+                let (file, secret) = (path(&mut r)?, Secret::read(&mut r)?);
+                r.end()?;
+                let note = self.named()?.map(|place| self.registry.checkpoint(place).load().map_err(Code::from));
+                let known = match note {
+                    Some(Err(e)) if !unusable(e) => return Err(e),
+                    Some(Ok(known)) => known,
+                    _ => None,
+                };
+                return report(&verify_backup(&file, secret.credential(), known.as_ref()).map_err(about_backup)?);
+            }
+            Op::ListRescuable => {
+                r.nothing()?;
+                let all = self.rescuable()?;
+                return reply(all.len(), all.len() * 32, |w| {
+                    for (place, changed, current) in &all {
+                        w.array(3).bytes(place.as_ref().map_or(&[], |p| &p.0)).u64(*changed).u64((*current).into());
+                    }
+                });
+            }
+            Op::Examine => {
+                r.tuple(3)?;
+                let (place, secret) = (r.place()?, Secret::read(&mut r)?);
+                r.end()?;
+                self.found = None;
+                self.release()?;
+                let found = examine(&self.database(place), secret.credential())?;
+                let (items, lost, sequence) = (found.items as u64, found.lost.len() as u64, found.sequence);
+                self.found = Some((place, found));
+                return reply(3, 32, |w| _ = w.u64(items).u64(lost).u64(sequence));
+            }
+            Op::Rescue => {
+                r.tuple(4)?;
+                let (place, secret) = (r.place()?, Secret::read(&mut r)?);
+                let password = strong(r.text(limits::PASSWORD)?)?;
+                r.end()?;
+                let shown = self.found.clone().filter(|(p, _)| *p == place).ok_or(Code::NotFound)?.1;
+                let refused = self.database(place);
+                self.build(Replacing::Refused, |db, note| Ok(rescue(&refused, secret.credential(), shown, db, note, password, &OsEntropy)?))?;
+                return reply(0, 8, |_| ());
+            }
+            Op::UnlockDevice => {
+                r.tuple(1)?;
+                let secret = r.device_secret()?;
+                r.end()?;
+                self.forget();
+                let opened = self.ready()?.unlock_device(&secret);
+                let session = self.judge(opened)?;
+                let (n, status) = self.begin(session)?;
+                return reply(2, 16, |w| _ = w.u64(n).u64(status));
+            }
+            Op::ForgetDevice => {
+                r.nothing()?;
+                if let Some(v) = &mut self.vault {
+                    v.forget_device();
+                }
+                return reply(0, 8, |_| ());
+            }
+            _ => {}
+        }
+        // Everything else belongs to one unlock.
+        let count = r.array(8)?;
+        let claimed = r.u64()?;
+        let expects = |n: usize| if count == n { Ok(()) } else { Err(Code::BadRequest) };
+        let (now, session) = self.session.as_ref().ok_or(Code::SessionExpired)?;
+        if *now != claimed {
+            return Err(Code::SessionExpired);
+        }
+        let vault = self.vault.as_mut().ok_or(Code::NotFound)?;
+        match op {
+            Op::State => {
+                expects(1)?;
+                r.end()?;
+                let (status, sequence) = (vault.status(session)?, vault.sequence(session)?);
+                let (items, origin) = (vault.items(session)?.len(), vault.origin(session)?);
+                reply(4, 32, |w| {
+                    w.u64(status_number(status)).u64(sequence).u64(items as u64).array(origin.iter().len());
+                    if let Some(o) = origin {
+                        w.u64(freshness_number(o.freshness));
+                    }
+                })
+            }
+            Op::List => {
+                expects(1)?;
+                r.end()?;
+                list(vault, session)
+            }
+            Op::Reveal => {
+                expects(4)?;
+                let (item, part, index) = (ItemId(r.id()?), r.u64()?, r.index()?);
+                r.end()?;
+                let (_, p) = vault.read(session, item)?;
+                let text = match part {
+                    1 => &p.secret,
+                    2 => &p.notes,
+                    3 => &p.fields.get(index).ok_or(Code::NotFound)?.value,
+                    _ => return Err(Code::BadRequest),
+                };
+                reply(1, text.len(), |w| _ = w.text(text))
+            }
+            Op::OneTimeCode => {
+                expects(3)?;
+                let (item, now) = (ItemId(r.id()?), r.u64()?);
+                r.end()?;
+                let (_, p) = vault.read(session, item)?;
+                let (code, left) = p.totp.as_ref().and_then(|t| totp_code(t, now)).ok_or(Code::NotFound)?;
+                reply(2, 32, |w| _ = w.text(&code).u64(left))
+            }
+            Op::Match => {
+                expects(4)?;
+                let (wanted, (page, _)) = (r.wanted()?, r.page()?);
+                r.end()?;
+                usable(vault, session, wanted, &page.ok_or(Code::BadSite)?)
+            }
+            Op::Fill => {
+                expects(7)?;
+                let (wanted, (page, _)) = (r.wanted()?, r.page()?);
+                let (item, base, now) = (ItemId(r.id()?), RevisionId(r.id()?), r.u64()?);
+                r.end()?;
+                let page = page.ok_or(Code::BadSite)?;
+                let (current, p) = vault.read(session, item)?;
+                if current != base {
+                    return Err(Code::RevisionConflict);
+                }
+                // Here and not only in the list, so that no caller can bring an item to another page.
+                if !wanted.is_in(&p) || fitting(&p.urls, &page, true).is_none() {
+                    return Err(Code::NotFound);
+                }
+                match wanted {
+                    Wanted::Password => reply(2, p.username.len() + p.secret.len(), |w| _ = w.text(&p.username).text(&p.secret)),
+                    Wanted::Code => {
+                        let (code, left) = p.totp.as_ref().and_then(|t| totp_code(t, now)).ok_or(Code::NotFound)?;
+                        reply(2, 32, |w| _ = w.text(&code).u64(left))
+                    }
+                }
+            }
+            Op::Add => {
+                expects(4)?;
+                let request = RequestId(r.id()?);
+                let mut p = ItemPayload::new(kind(r.u64()?)?, "");
+                change(&mut r, &mut p)?;
+                r.end()?;
+                // From the request, so a retry names the same item and is recognised as one.
+                let item = ItemId(request.0);
+                saved(item, vault.put(session, request, item, None, &p)?)
+            }
+            Op::Edit => {
+                expects(5)?;
+                let (request, item, base) = (RequestId(r.id()?), ItemId(r.id()?), RevisionId(r.id()?));
+                let (current, mut p) = vault.read(session, item)?;
+                if current != base {
+                    return Err(Code::RevisionConflict);
+                }
+                change(&mut r, &mut p)?;
+                r.end()?;
+                saved(item, vault.put(session, request, item, Some(base), &p)?)
+            }
+            Op::Delete => {
+                expects(4)?;
+                let (request, item, base) = (RequestId(r.id()?), ItemId(r.id()?), RevisionId(r.id()?));
+                r.end()?;
+                confirmed(vault.delete(session, request, item, base)?.anchored)
+            }
+            Op::PrepareRecovery => {
+                expects(3)?;
+                let secret = Secret::read(&mut r)?;
+                r.end()?;
+                let (new, code) = vault.prepare_recovery(session, secret.credential())?;
+                self.recovery = Some(new);
+                reply(1, 128, |w| _ = w.text(&code))
+            }
+            Op::ConfirmRecovery => {
+                expects(2)?;
+                let typed = Key::from_code(r.text(limits::PASSWORD)?)?;
+                r.end()?;
+                let new = self.recovery.as_ref().ok_or(Code::SessionExpired)?;
+                let done = vault.confirm_recovery(session, new, &typed)?;
+                self.recovery = None;
+                confirmed(done)
+            }
+            Op::PrepareRotation => {
+                expects(3)?;
+                let secret = Secret::read(&mut r)?;
+                r.end()?;
+                let (new, code) = vault.prepare_rotation(session, secret.credential())?;
+                self.rotation = Some(new);
+                reply(1, 128, |w| _ = w.text(&code))
+            }
+            Op::Rotate => {
+                expects(3)?;
+                let typed = Key::from_code(r.text(limits::PASSWORD)?)?;
+                let password = strong(r.text(limits::PASSWORD)?)?;
+                r.end()?;
+                let new = self.rotation.take().ok_or(Code::SessionExpired)?;
+                let done = vault.rotate(session, new, &typed, password);
+                self.lock();
+                confirmed(done?)
+            }
+            Op::CancelRotation => {
+                expects(1)?;
+                r.end()?;
+                vault.cancel_rotation(session)?;
+                reply(0, 8, |_| ())
+            }
+            Op::Backup => {
+                expects(4)?;
+                let (file, secret) = (path(&mut r)?, Secret::read(&mut r)?);
+                r.end()?;
+                report(&vault.backup(session, &file, secret.credential())?)
+            }
+            Op::CommitImport => {
+                expects(2)?;
+                let request = RequestId(r.id()?);
+                r.end()?;
+                let items = self.import.as_ref().ok_or(Code::NotFound)?;
+                let done = vault.add_all(session, request, items)?;
+                if done {
+                    self.import = None; // until then a retry must find it, to be recognised as one
+                }
+                confirmed(done)
+            }
+            _ => Err(Code::BadRequest),
+        }
+    }
+
+    /// Lets go of a vault that was refused, so that its file can be read. One that works stays closed to this.
+    fn release(&mut self) -> Outcome<()> {
+        if self.vault.is_none() {
+            self.load()?; // it may be closed only because the keychain could not answer
+        }
+        if self.vault.is_some() && !self.refused {
+            return Err(Code::AlreadyExists);
+        }
+        self.forget();
+        self.vault = None;
+        Ok(())
+    }
+}
+
+fn has_content(db: &Path) -> bool {
+    std::fs::symlink_metadata(db).is_ok_and(|m| m.len() > 0)
+}
+
+/// The file that was chosen is at fault, not the vault.
+fn about_backup(e: VaultError) -> Code {
+    match e {
+        VaultError::IntegrityFailure | VaultError::UnsupportedFormat => Code::NotABackup,
+        other => other.into(),
+    }
+}
+
+fn strong(password: &str) -> Outcome<&[u8]> {
+    if password::check(password).1 { Ok(password.as_bytes()) } else { Err(Code::WeakPassword) }
+}
+
+fn path(r: &mut Request<'_>) -> Outcome<PathBuf> {
+    let p = Path::new(r.text(limits::SHORT_FIELD)?);
+    if p.is_absolute() { Ok(p.into()) } else { Err(Code::BadRequest) }
+}
+
+enum Secret<'a> {
+    Password(&'a [u8]),
+    Code(Key<RecoverySecret>),
+}
+
+impl<'a> Secret<'a> {
+    fn read(r: &mut Request<'a>) -> Outcome<Self> {
+        let route = r.u64()?;
+        let text = r.text(limits::PASSWORD)?;
+        match route {
+            1 => Ok(Self::Password(text.as_bytes())),
+            2 => Ok(Self::Code(Key::from_code(text)?)),
+            _ => Err(Code::BadRequest),
+        }
+    }
+
+    fn credential(&self) -> Credential<'_> {
+        match self {
+            Self::Password(p) => Credential::Password(p),
+            Self::Code(c) => Credential::Recovery(c),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

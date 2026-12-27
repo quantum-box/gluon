@@ -1,0 +1,192 @@
+import Foundation
+import Synchronization
+
+/// The way to the agent. Every connection first says hello, so nothing secret leaves before the other
+/// end has proved who it is and that it is the same build.
+public final class XPCTransport: VaultTransport {
+    /// Connections may be used from any thread.
+    private struct Line: @unchecked Sendable {
+        let c: NSXPCConnection
+    }
+    private let connection = Mutex<Line?>(nil)
+    private let news = Mutex<(@Sendable (AgentNews) -> Void)?>(nil)
+    private let build: String
+    private let patience: Double
+    private let make: @Sendable () throws -> NSXPCConnection
+
+    /// `make` must set the requirement for the other end. `patience` is for an agent that is there but stuck.
+    package init(build: String, patience: Double = 30, _ make: @escaping @Sendable () throws -> NSXPCConnection) {
+        (self.build, self.patience, self.make) = (build, patience, make)
+    }
+
+    /// To the agent of this app. Without a team there is no way to recognise it, so there is no connection.
+    public convenience init() { self.init(as: .app) }
+    /// `program` must be what this one was signed as: the agent lets nobody else in at that service.
+    package convenience init(as program: Program) {
+        self.init(build: Identity.build) { try Self.connection(as: program, team: Identity.team) }
+    }
+
+    /// Only tests give another `make`, so what they check is what is shipped.
+    package static func connection(
+        as program: Program, team: String?, _ make: (String) -> NSXPCConnection = { NSXPCConnection(machServiceName: $0) }
+    ) throws -> NSXPCConnection {
+        guard let team else { throw Failure.unsigned }
+        guard let service = program.service(team: team) else { throw Failure.notAllowed }
+        let c = make(service)
+        c.setCodeSigningRequirement(Program.agent.requirement(team: team))
+        return c
+    }
+
+    public func onNews(_ act: @escaping @Sendable (AgentNews) -> Void) { news.withLock { $0 = act } }
+
+    /// Finds out whether the right agent answers.
+    public func greet() throws { _ = try ready() }
+
+    public func send(_ op: UInt32, _ request: consuming [UInt8], _ file: FileHandle?) throws -> VaultReply {
+        let data = Data(wiping: request)
+        // Every window starts with a look. Its other requests may take as long as they need.
+        let limit: Double? = switch op {
+        case AgentOp.look.rawValue, FillOp.find.rawValue: patience
+        case FillOp.fill.rawValue: patience * 4 // up to three questions of half a minute
+        default: nil
+        }
+        return VaultReply(value: try ask(try ready(), op, data, file, limit: limit))
+    }
+
+    /// Whoever waits for an answer gets `unreachable`, and the agent takes its question back.
+    package func close() { connection.withLock { $0 }?.c.invalidate() }
+
+    private func ready() throws -> NSXPCConnection {
+        if let line = connection.withLock({ $0 }) { return line.c }
+        let c = try make()
+        c.remoteObjectInterface = NSXPCInterface(with: AgentLink.self)
+        c.exportedInterface = NSXPCInterface(with: WindowLink.self)
+        c.exportedObject = Ears { [weak self] in self?.tell($0) }
+        // Another program may answer next time, so an interrupted connection is not used again.
+        c.interruptionHandler = { [weak self, weak c] in
+            c?.invalidate()
+            self?.lost(c)
+        }
+        c.invalidationHandler = { [weak self, weak c] in self?.lost(c) }
+        c.activate()
+        do {
+            var hello = try Parts(try ask(c, AgentOp.hello.rawValue, Data([0x80]), nil, limit: 10), 1)
+            guard try hello.text() == build else { throw Failure.outdated }
+        } catch {
+            c.invalidate()
+            throw error is BadMessage ? Failure.outdated : error
+        }
+        let line = Line(c: c)
+        let used = connection.withLock { current in
+            if current == nil { current = line }
+            return current ?? line
+        }
+        if used.c !== c { c.invalidate() } // another call was faster
+        return used.c
+    }
+
+    private func lost(_ c: NSXPCConnection?) {
+        guard let c else { return }
+        let id = ObjectIdentifier(c)
+        let was = connection.withLock { current in
+            guard let now = current, ObjectIdentifier(now.c) == id else { return false }
+            current = nil
+            return true
+        }
+        if was { tell(.lost) }
+    }
+
+    private func tell(_ n: AgentNews) { news.withLock { $0 }?(n) }
+
+    private func ask(_ c: NSXPCConnection, _ op: UInt32, _ request: Data, _ file: FileHandle?, limit: Double? = nil) throws -> Value {
+        let answer = Answer()
+        let link = c.remoteObjectProxyWithErrorHandler { [weak self, weak c] e in
+            c?.invalidate() // also if it broke before it was kept
+            self?.lost(c)
+            answer.give(.failure((e as NSError).code == NSXPCConnectionCodeSigningRequirementFailure ? .impostor : .unreachable))
+        }
+        guard let link = link as? any AgentLink else { throw Failure.unreachable }
+        link.send(op, request, file) { code, reply in
+            answer.give(code == 0 ? .success(reply) : .failure(Failure(rawValue: code) ?? .badRequest))
+        }
+        return try answer.wait(limit).withUnsafeBytes { try Value(reading: $0) }
+    }
+
+    deinit { close() }
+}
+
+/// All that a program filling in pages can do. Calls block, for as long as the owner is asked, and must
+/// not run on the main thread.
+package struct FillClient: Sendable {
+    /// As the browser named the page. It is read by the vault alone.
+    package enum Page: Sendable {
+        case address(String)
+        /// Says nothing of `https`, so the owner is told that it is not known.
+        case host(String)
+
+        var values: [Value] {
+            switch self {
+            case .address(let s): [.number(1), .text(s)]
+            case .host(let s): [.number(2), .text(s)]
+            }
+        }
+    }
+    /// For the owner to choose from, already without characters that could mislead.
+    package struct Choice: Equatable, Sendable {
+        package let item: Data
+        package let title: String
+        package let username: String
+    }
+
+    private let transport: XPCTransport
+
+    package init(_ transport: XPCTransport) { self.transport = transport }
+    package init(as program: Program) { self.init(XPCTransport(as: program)) }
+
+    package func find(_ wanted: Wanted, _ page: Page) throws -> (ready: Ready, choices: [Choice]) {
+        var p = try ask(.find, [.number(wanted.rawValue)] + page.values)
+        guard let ready = Ready(rawValue: try p.number()) else { throw BadMessage() }
+        return (ready, try p.each(parts: 3) { Choice(item: try $0.bytes(), title: try $0.text(), username: try $0.text()) })
+    }
+    package func password(_ page: Page, item: Data? = nil) throws -> (username: String, password: String) {
+        var p = try fill(.password, page, item)
+        return (try p.text(), try p.text())
+    }
+    package func code(_ page: Page, item: Data? = nil) throws -> (code: String, secondsLeft: Int) {
+        var p = try fill(.code, page, item)
+        return (try p.text(), try p.count())
+    }
+    /// From any thread. Ends a call that is waiting, and the question on the screen.
+    package func cancel() { transport.close() }
+
+    private func fill(_ wanted: Wanted, _ page: Page, _ item: Data?) throws -> Parts {
+        try ask(.fill, [.number(wanted.rawValue)] + page.values + [.maybe(item.map(Value.bytes))])
+    }
+    private func ask(_ op: FillOp, _ values: [Value]) throws -> Parts {
+        var bytes = [UInt8]()
+        Value.list(values).write(to: &bytes)
+        return try Parts(try transport.send(op.rawValue, bytes, nil).value, 2)
+    }
+}
+
+private final class Ears: NSObject, WindowLink {
+    private let act: @Sendable (AgentNews) -> Void
+    init(_ act: @escaping @Sendable (AgentNews) -> Void) { self.act = act }
+    func ended(_ session: UInt64) { act(.ended(session)) }
+    func opened() { act(.opened) }
+}
+
+private final class Answer: Sendable {
+    private let result = Mutex<Result<Data, Failure>?>(nil)
+    private let done = DispatchSemaphore(value: 0)
+
+    func give(_ r: Result<Data, Failure>) {
+        result.withLock { if $0 == nil { $0 = r } }
+        done.signal()
+    }
+    func wait(_ limit: Double?) throws -> Data {
+        _ = done.wait(timeout: limit.map { .now() + $0 } ?? .distantFuture)
+        guard let r = result.withLock({ $0 }) else { throw Failure.unreachable }
+        return try r.get()
+    }
+}

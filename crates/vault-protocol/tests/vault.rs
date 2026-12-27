@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use vault_crypto::{Entropy, Key, OsEntropy, RecoverySecret, random};
-use vault_format::{Freshness, ItemKind, ItemPayload};
+use vault_format::{Field, Freshness, ItemKind, ItemPayload, Passkey, Site, Totp, TotpHash};
 use vault_platform::{Checkpoint, CheckpointStore, FileCheckpoint};
 use vault_protocol::{Credential, Status, Route, Session, create, restore, verify_backup};
 use vault_store::Store;
@@ -74,8 +74,10 @@ fn everything_survives_lock_and_reopen() {
         let (mut v, s) = bed.unlocked().unwrap();
         let mut p = login("dummy-秘密");
         p.username = "dummy-user".into();
-        p.totp_seed = vec![0, 1, 255];
-        p.urls = vec!["https://example.test/login".into()];
+        p.totp = Some(Totp { seed: vec![0, 1, 255], hash: TotpHash::Sha256, digits: 8, period: 30 });
+        p.fields.push(Field { name: "PIN".into(), value: "dummy-pin".into(), hidden: true });
+        p.passkeys.push(passkey());
+        p.urls = vec![Site::exact("https://example.test/login"), Site { url: "https://b.test".into(), whole_site: true }];
         p.notes = "line 1\nline 2".into();
         v.put(&s, RequestId(id()), item, None, &p).unwrap();
         v.lock().unwrap();
@@ -84,8 +86,99 @@ fn everything_survives_lock_and_reopen() {
     let (v, s) = bed.unlocked().unwrap();
     let (_, p) = v.read(&s, item).unwrap();
     assert!(p.kind == ItemKind::Login && p.title == "dummy title" && p.username == "dummy-user");
-    assert!(p.secret == "dummy-秘密" && p.totp_seed == [0, 1, 255] && p.notes == "line 1\nline 2");
-    assert!(p.urls == ["https://example.test/login"]);
+    assert!(p.secret == "dummy-秘密" && p.notes == "line 1\nline 2");
+    assert!(p.urls[0] == Site::exact("https://example.test/login") && p.urls[1].whole_site && p.urls.len() == 2);
+    let t = p.totp.as_ref().unwrap();
+    assert!(t.seed == [0, 1, 255] && (t.hash, t.digits, t.period) == (TotpHash::Sha256, 8, 30));
+    assert!(p.fields.len() == 1 && p.fields[0].name == "PIN" && p.fields[0].value == "dummy-pin" && p.fields[0].hidden);
+    let (k, want) = (&p.passkeys[0], passkey());
+    assert!(p.passkeys.len() == 1 && k.rp_id == want.rp_id && k.credential_id == want.credential_id);
+    assert!(k.user_handle == want.user_handle && k.user_name == want.user_name && k.private_key == want.private_key);
+}
+
+fn passkey() -> Passkey {
+    Passkey {
+        rp_id: "example.test".into(),
+        credential_id: vec![7; 32],
+        user_handle: vec![8; 16],
+        user_name: "dummy-user".into(),
+        private_key: [9; 32],
+    }
+}
+
+#[test]
+fn a_deleted_item_is_gone_and_leaves_nothing_behind() {
+    let bed = Bed::new();
+    let (keep, gone) = (bed.add("keep"), bed.add("gone"));
+    let objects = |bed: &Bed| {
+        let mut all: Vec<Vec<u8>> = Vec::new();
+        bed.sql(|c| {
+            let mut q = c.prepare("SELECT envelope FROM objects").unwrap();
+            all = q.query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+        });
+        all
+    };
+    let before = objects(&bed);
+    let request = RequestId(id());
+    let (mut v, s) = bed.unlocked().unwrap();
+    let (base, _) = v.read(&s, gone).unwrap();
+    assert_eq!(err(v.delete(&s, request, gone, RevisionId(id()))), VaultError::RevisionConflict);
+    assert_eq!(err(v.delete(&s, request, ItemId(id()), base)), VaultError::NotFound);
+    let done = v.delete(&s, request, gone, base).unwrap();
+    assert!(done.anchored);
+    assert_eq!(v.delete(&s, request, gone, base).unwrap(), done, "a retry is recognised");
+    assert_eq!(err(v.put(&s, request, gone, None, &login("x"))), VaultError::RequestIdReused);
+    assert_eq!(err(v.put(&s, RequestId(id()), gone, Some(base), &login("x"))), VaultError::RevisionConflict);
+    assert_eq!(err(v.read(&s, gone)), VaultError::NotFound);
+    drop(v);
+    let (v, s) = bed.unlocked().unwrap();
+    assert_eq!(v.items(&s).unwrap(), [keep]);
+    assert!(v.read(&s, keep).unwrap().1.secret == "keep");
+    drop(v);
+    // Both envelopes of the deleted item are gone from the file itself. Old lists hold no secrets.
+    let after = objects(&bed);
+    let file = fs::read(&bed.db).unwrap();
+    let removed: Vec<_> = before.iter().filter(|o| !after.contains(o)).collect();
+    assert_eq!(removed.len(), 2);
+    for o in removed {
+        let part = &o[o.len() - 40..];
+        assert!(!file.windows(part.len()).any(|w| w == part));
+    }
+}
+
+#[test]
+fn many_items_are_added_together_or_not_at_all() {
+    let bed = Bed::new();
+    bed.add("before");
+    let (mut v, s) = bed.unlocked().unwrap();
+    let request = RequestId(id());
+    let mut many: Vec<_> = (0..300).map(|n| login(&n.to_string())).collect();
+    many[299].title = "x".repeat(limits::SHORT_FIELD + 1);
+    assert_eq!(err(v.add_all(&s, request, &many)), VaultError::ResourceLimit);
+    assert_eq!(v.items(&s).unwrap().len(), 1);
+    many[299].title.truncate(5);
+    assert!(v.add_all(&s, request, &many).unwrap());
+    assert!(v.add_all(&s, request, &many).unwrap(), "a retry adds nothing");
+    assert_eq!(err(v.add_all(&s, request, &many[1..])), VaultError::RequestIdReused);
+    assert!(v.add_all(&s, RequestId(id()), &[]).unwrap());
+    drop(v);
+    let (v, s) = bed.unlocked().unwrap();
+    let mut got: Vec<_> = v.items(&s).unwrap().iter().filter_map(|i| v.read(&s, *i).unwrap().1.secret.parse::<u32>().ok()).collect();
+    got.sort_unstable();
+    assert!(got.into_iter().eq(0..300));
+}
+
+#[test]
+fn putting_a_deleted_item_back_is_noticed() {
+    let bed = Bed::new();
+    let item = bed.add("dummy");
+    let old = fs::read(&bed.db).unwrap();
+    let (mut v, s) = bed.unlocked().unwrap();
+    let (base, _) = v.read(&s, item).unwrap();
+    v.delete(&s, RequestId(id()), item, base).unwrap();
+    drop(v);
+    fs::write(&bed.db, old).unwrap();
+    assert_eq!(err(bed.unlocked()), VaultError::RollbackRejected);
 }
 
 #[test]
@@ -140,12 +233,12 @@ fn unreferenced_objects_are_removed() {
     let (mut v, s) = bed.unlocked().unwrap();
     let item = ItemId(id());
     let mut base = None;
-    for i in 0..5 {
+    for i in 0..9 {
         base = Some(v.put(&s, RequestId(id()), item, base, &login(&i.to_string())).unwrap().revision);
     }
     drop(v);
-    // item key, current version, current list, and the previous list as proof of succession
-    bed.sql(|c| assert_eq!(c.query_row("SELECT count(*) FROM objects", [], |r| r.get::<_, i64>(0)).unwrap(), 4));
+    // item key, current version, current list, and four earlier lists as proof of succession
+    bed.sql(|c| assert_eq!(c.query_row("SELECT count(*) FROM objects", [], |r| r.get::<_, i64>(0)).unwrap(), 7));
     bed.unlocked().unwrap();
 }
 
@@ -218,6 +311,29 @@ fn an_older_copy_of_the_database_is_refused() {
     bed.add("new");
     fs::write(&bed.db, old).unwrap();
     assert_eq!(err(bed.unlocked()), VaultError::RollbackRejected);
+}
+
+#[test]
+fn vanished_checkpoint_saves_are_survived_up_to_the_limit() {
+    let bed = Bed::new();
+    let item = bed.add("0");
+    for lost in 1..=5 {
+        let note = fs::read(&bed.note).unwrap();
+        for n in 1..=lost {
+            // Every write is a restart, so the history has to be found again each time.
+            let (mut v, s) = bed.unlocked().unwrap();
+            let (base, _) = v.read(&s, item).unwrap();
+            assert!(v.put(&s, RequestId(id()), item, Some(base), &login(&n.to_string())).unwrap().anchored);
+        }
+        fs::write(&bed.note, note).unwrap();
+        if lost > 4 {
+            assert_eq!(err(bed.unlocked()), VaultError::RollbackRejected);
+            continue;
+        }
+        let (v, s) = bed.unlocked().unwrap();
+        assert_eq!(v.status(&s).unwrap(), Status::Normal);
+        assert!(v.read(&s, item).unwrap().1.secret == lost.to_string());
+    }
 }
 
 #[test]

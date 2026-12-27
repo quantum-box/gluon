@@ -2,6 +2,9 @@
 //! Keys carry their usage as a type and are never printable, cloneable or serialisable.
 
 mod code;
+mod totp;
+
+pub use totp::{parse_totp, totp_code};
 
 use argon2::{Algorithm, Argon2, Block, Params, Version};
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305, aead::{Aead, Payload}};
@@ -47,6 +50,8 @@ usages!(
     PasswordWrap = "password-wrap",
     RecoverySecret,
     RecoveryWrap = "recovery-wrap",
+    DeviceSecret,
+    DeviceWrap = "device-wrap",
     RootSeed,
     ItemWrap = "item-wrap",
     ManifestWrap = "manifest-wrap",
@@ -128,6 +133,23 @@ impl<U: Usage> Key<U> {
         }
         key.0.copy_from_slice(&plain);
         Ok(key)
+    }
+}
+
+/// The only key whose bytes leave and return: the Secure Enclave guards it between unlocks.
+impl Key<DeviceSecret> {
+    /// For handing a secret to the part of the system that guards it.
+    pub fn expose(&self) -> Zeroizing<[u8; 32]> {
+        Zeroizing::new(*self.0)
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        let mut k = Self::zero();
+        if bytes.len() != k.0.len() {
+            return Err(VaultError::ResourceLimit);
+        }
+        k.0.copy_from_slice(bytes);
+        Ok(k)
     }
 }
 

@@ -20,8 +20,8 @@ reduc forall k: key, n: nonce, a: bitstring, m: bitstring; dec(k, a, enc(k, n, a
 reduc forall k: key, n: nonce, a: bitstring, m: bitstring; force(k, enc(k, n, a, m)) = m.
 reduc forall k: key, n: nonce, a: bitstring, m: bitstring; visible(enc(k, n, a, m)) = (n, a).
 
-const pRootPw, pRootRec, pItemKey, pCek, pItem, pManKey, pMan, none: bitstring [data].
-const uPw, uRec, uItems, uManifest: bitstring [data].
+const pRootPw, pRootRec, pItemKey, pCek, pItem, pManKey, pMan, pDevItems, pDevManifest, none: bitstring [data].
+const uPw, uRec, uDev, uItems, uManifest: bitstring [data].
 
 letfun ad(x: bitstring) = @AAD@.
 
@@ -56,19 +56,19 @@ let Save(vid: bitstring, root: key, hboot: bitstring) =
                    enc(mk, n5, ad((pMan, cm)), (hboot, entry))) in
      out(c, (ev, em)) ).
 
-(* Everything after the root key, on whatever the attacker supplies. *)
-let Load(boot: bitstring, vid: bitstring, root: key) =
+(* Everything after the two working keys, on whatever the attacker supplies. *)
+let Load(boot: bitstring, vid: bitstring, items: key, manifest: key) =
   in(c, (em: bitstring, ei: bitstring, ev: bitstring));
   let (cm: bitstring, em1: bitstring, em2: bitstring) = em in
   let (=vid, commit: bitstring) = cm in
-  let b(mk) = dec(hkdf(root, (uManifest, vid)), ad((pManKey, cm)), em1) in
+  let b(mk) = dec(manifest, ad((pManKey, cm)), em1) in
   let (=h(boot), (item: bitstring, ikid: bitstring, hi: bitstring, rev: bitstring, ckid: bitstring, hv: bitstring)) =
     dec(mk, ad((pMan, cm)), em2) in
   let ci = (vid, item, ikid) in
   let cv = (ci, rev, ckid) in
   @CHECK@
   let (cix: bitstring, ei1: bitstring) = ei in
-  let b(ik) = dec(hkdf(root, (uItems, vid)), ad((pItemKey, ci)), ei1) in
+  let b(ik) = dec(items, ad((pItemKey, ci)), ei1) in
   let (cvx: bitstring, ev1: bitstring, ev2: bitstring) = ev in
   let b(ck) = dec(ik, ad((pCek, cv)), ev1) in
   let x = dec(ck, ad((pItem, cv)), ev2) in
@@ -79,13 +79,28 @@ let ByPassword =
   in(c, boot: bitstring);
   let (vid: bitstring, (sp: bitstring, salt: bitstring, ep: bitstring), slot2: bitstring) = boot in
   let b(root) = dec(hkdf(argon2(pw, salt), (uPw, vid, sp)), ad((pRootPw, vid, sp, salt)), ep) in
-  Load(boot, vid, root).
+  Load(boot, vid, hkdf(root, (uItems, vid)), hkdf(root, (uManifest, vid))).
 
 let ByCode(rec: key) =
   in(c, boot: bitstring);
   let (vid: bitstring, slot1: bitstring, (sr: bitstring, er: bitstring)) = boot in
   let b(root) = dec(hkdf(rec, (uRec, vid, sr)), ad((pRootRec, vid, sr)), er) in
-  Load(boot, vid, root).
+  Load(boot, vid, hkdf(root, (uItems, vid)), hkdf(root, (uManifest, vid))).
+
+(* Touch ID: the working keys sealed under a device secret. The program keeps the box in its own
+   memory; here the attacker sees it and may replace it, which is worse. *)
+let ByDevice(vid: bitstring, d: key) =
+  in(c, (boot: bitstring, e1: bitstring, e2: bitstring));
+  let (=vid, slot1: bitstring, slot2: bitstring) = boot in
+  let b(items) = dec(hkdf(d, (uDev, vid)), ad((pDevItems, vid)), e1) in
+  let b(manifest) = dec(hkdf(d, (uDev, vid)), ad((pDevManifest, vid)), e2) in
+  Load(boot, vid, items, manifest).
+
+let Enrol(vid: bitstring, root: key) =
+  new d: key; new n1: nonce; new n2: nonce;
+  out(c, enc(hkdf(d, (uDev, vid)), n1, ad((pDevItems, vid)), b(hkdf(root, (uItems, vid)))));
+  out(c, enc(hkdf(d, (uDev, vid)), n2, ad((pDevManifest, vid)), b(hkdf(root, (uManifest, vid)))));
+  ( !ByDevice(vid, d) @LEAKD@ ).
 
 let Owner =
   new vid: bitstring; new root: key; new rec: key;
@@ -94,6 +109,6 @@ let Owner =
   let er = enc(hkdf(rec, (uRec, vid, sr)), n2, ad((pRootRec, vid, sr)), b(root)) in
   let boot = (vid, (sp, salt, ep), (sr, er)) in
   out(c, boot);
-  ( !Save(vid, root, h(boot)) | !ByCode(rec) @LEAK@ ).
+  ( !Save(vid, root, h(boot)) | !ByCode(rec) | !Enrol(vid, root) @LEAK@ ).
 
 process !Owner | !ByPassword

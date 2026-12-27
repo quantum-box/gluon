@@ -155,11 +155,11 @@ fn every_outcome_of_replacing_the_keys_is_explained() {
     };
 
     // The checkpoint cannot be written at all: nothing is replaced, and the owner knows what to try.
-    std::fs::create_dir(dir.join("checkpoint.new")).unwrap();
+    std::fs::create_dir(dir.join("checkpoint.note-kept-in-a-file")).unwrap();
     assert!(!with_code(&dir, "rotate", str::to_string, &["another dummy"]).0);
     let o = vlt(&dir, &["list"], &[PASSWORD]);
     assert!(o.status.success() && o.stderr.is_empty(), "the old vault is untouched");
-    std::fs::remove_dir(dir.join("checkpoint.new")).unwrap();
+    std::fs::remove_dir(dir.join("checkpoint.note-kept-in-a-file")).unwrap();
 
     // Swapped but not confirmed, made from the two halves of a finished replacement.
     assert!(with_code(&dir, "rotate", str::to_string, &["another dummy"]).0);
@@ -168,11 +168,11 @@ fn every_outcome_of_replacing_the_keys_is_explained() {
     let o = vlt(&dir, &["list"], &[PASSWORD]);
     assert!(!o.status.success());
     says(&o, "もう一方を試してください");
-    std::fs::create_dir(dir.join("checkpoint.new")).unwrap();
+    std::fs::create_dir(dir.join("checkpoint.note-kept-in-a-file")).unwrap();
     let o = vlt(&dir, &["list"], &["another dummy"]);
     assert!(!o.status.success(), "still unconfirmed, so not a success");
     says(&o, "まだ終わっていません");
-    std::fs::remove_dir(dir.join("checkpoint.new")).unwrap();
+    std::fs::remove_dir(dir.join("checkpoint.note-kept-in-a-file")).unwrap();
     let o = vlt(&dir, &["list"], &["another dummy"]);
     assert!(o.status.success());
     says(&o, "鍵の入れ替えが完了しました");
@@ -197,4 +197,40 @@ fn announce(old: &[u8], new: &[u8]) -> Vec<u8> {
     let renumber = |field: &[u8]| [&[field[0] - 1], &field[1..]].concat();
     let (owner, vault, head) = (renumber(owner), renumber(vault), renumber(&head[..35]));
     [&old[..old.len() - 1], &[0x81, 0xA3], &owner, &vault, &head].concat()
+}
+
+#[test]
+fn a_secret_can_be_changed_and_removed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("v");
+    assert!(vlt(&dir, &["init"], &[PASSWORD]).status.success());
+    assert!(vlt(&dir, &["add", TITLE, USER], &[PASSWORD, "first"]).status.success());
+    assert!(vlt(&dir, &["edit", TITLE], &[PASSWORD, SECRET]).status.success());
+    assert_eq!(vlt(&dir, &["show", TITLE], &[PASSWORD]).stdout, format!("{SECRET}\n").as_bytes());
+    assert!(vlt(&dir, &["remove", TITLE], &[PASSWORD]).status.success());
+    assert!(vlt(&dir, &["list"], &[PASSWORD]).stdout.is_empty());
+    for command in ["show", "edit", "remove"] {
+        assert!(!vlt(&dir, &[command, TITLE], &[PASSWORD, "x"]).status.success());
+    }
+}
+
+#[test]
+fn a_1password_export_is_brought_in() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (dir, file) = (tmp.path().join("v"), tmp.path().join("export.1pux"));
+    let mut z = zip::ZipWriter::new(std::fs::File::create(&file).unwrap());
+    z.start_file("export.data", zip::write::SimpleFileOptions::default()).unwrap();
+    write!(z, r#"{{"accounts":[{{"vaults":[{{"items":[{{"categoryUuid":"001","overview":{{"title":"{TITLE}"}},
+        "details":{{"loginFields":[{{"value":"{SECRET}","designation":"password"}}],"passwordHistory":[{{"value":"{USER}"}}]}}}}]}}]}}]}}"#).unwrap();
+    z.finish().unwrap();
+    assert!(vlt(&dir, &["init"], &[PASSWORD]).status.success());
+    let o = vlt(&dir, &["import", file.to_str().unwrap()], &[PASSWORD]);
+    assert!(o.status.success());
+    let said = String::from_utf8(o.stdout).unwrap();
+    assert!(said.contains("1件を取り込みました") && said.contains("古いパスワードの履歴: 1件"));
+    assert_clean("import output", &[said.into_bytes(), o.stderr].concat());
+    assert_eq!(vlt(&dir, &["show", TITLE], &[PASSWORD]).stdout, format!("{SECRET}\n").as_bytes());
+    assert!(file.exists(), "the owner deletes it, not us");
+    std::fs::write(&file, "broken").unwrap();
+    assert!(!vlt(&dir, &["import", file.to_str().unwrap()], &[PASSWORD]).status.success());
 }

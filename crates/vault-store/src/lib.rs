@@ -2,7 +2,7 @@
 
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, config::DbConfig, params};
 use std::fs::{self, File, OpenOptions};
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -77,7 +77,7 @@ fn beside(path: &Path, suffix: &str) -> PathBuf {
 
 /// SQLite's own lock belongs to a file that may be replaced. This one belongs to the name,
 /// so nobody can still be waiting on a file that is no longer the vault. Never deleted.
-fn lock(path: &Path) -> Result<File> {
+pub fn hold(path: &Path) -> Result<File> {
     let f = OpenOptions::new().write(true).create(true).truncate(false).mode(0o600).open(beside(path, "-lock")).map_err(io)?;
     let start = Instant::now();
     loop {
@@ -90,6 +90,11 @@ fn lock(path: &Path) -> Result<File> {
             Err(fs::TryLockError::Error(_)) => return Err(VaultError::Storage),
         }
     }
+}
+
+/// For the one row every vault has.
+fn the_row(e: rusqlite::Error) -> VaultError {
+    if e == rusqlite::Error::QueryReturnedNoRows { VaultError::IntegrityFailure } else { storage(e) }
 }
 
 fn io(_: std::io::Error) -> VaultError {
@@ -123,19 +128,19 @@ fn place_by_claim(staged: &Path, path: &Path) -> Result<()> {
 /// abandoned one is found and replaced by the next attempt instead of staying behind unnoticed.
 pub fn partial(target: &Path) -> Result<(File, PathBuf)> {
     let path = beside(target, ".vlt-partial");
-    let hold = |f: &File| -> Result<()> {
+    let own = |f: &File| -> Result<()> {
         f.try_lock().map_err(|_| VaultError::Busy)?;
         // Whoever held it before may have finished and moved on to another file.
         let m = f.metadata().map_err(io)?;
         if inode(&path).is_ok_and(|i| i == (m.dev(), m.ino())) { Ok(()) } else { Err(VaultError::Busy) }
     };
     if let Ok(old) = File::open(&path) {
-        hold(&old)?;
+        own(&old)?;
         // Not truncated: it may still share its contents with a finished backup.
         fs::remove_file(&path).map_err(io)?;
     }
     let new = OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(&path).map_err(io)?;
-    hold(&new)?;
+    own(&new)?;
     Ok((new, path))
 }
 
@@ -180,7 +185,7 @@ pub struct Staging {
 impl Staging {
     /// For a vault that does not exist yet.
     pub fn begin(path: &Path) -> Result<Self> {
-        let lock = lock(path)?;
+        let lock = hold(path)?;
         Self::build(path, Some(lock))
     }
 
@@ -236,7 +241,7 @@ impl Store {
         if !path.try_exists().map_err(|_| VaultError::Storage)? {
             return Err(VaultError::NotFound);
         }
-        let lock = lock(path)?;
+        let lock = hold(path)?;
         Self::attach(path, Some(lock))
     }
 
@@ -306,6 +311,65 @@ impl Store {
 
 }
 
+/// A private copy of a database that was refused. The original is only read: opening it could
+/// already change it, because SQLite first undoes a write that was cut short.
+pub struct Salvage {
+    db: Option<Store>,
+    copy: PathBuf,
+    /// Nobody may open the original meanwhile.
+    _lock: File,
+}
+
+impl Salvage {
+    /// `scratch` is where the copy goes: a name of its own, in a folder private to the user.
+    pub fn of(path: &Path, scratch: &Path) -> Result<Self> {
+        if !path.try_exists().map_err(io)? {
+            return Err(VaultError::NotFound);
+        }
+        let mut new = Self { db: None, copy: scratch.into(), _lock: hold(path)? };
+        new.clear();
+        copy(path, scratch)?;
+        match copy(&beside(path, "-journal"), &beside(scratch, "-journal")) {
+            Ok(()) | Err(VaultError::NotFound) => {}
+            Err(e) => return Err(e),
+        }
+        new.db = Some(Store::attach(scratch, None)?);
+        Ok(new)
+    }
+
+    pub fn store(&self) -> Result<&Store> {
+        self.db.as_ref().ok_or(VaultError::Storage)
+    }
+
+    fn clear(&mut self) {
+        self.db = None;
+        let _ = fs::remove_file(&self.copy);
+        let _ = fs::remove_file(beside(&self.copy, "-journal"));
+    }
+}
+
+impl Drop for Salvage {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
+fn copy(from: &Path, to: &Path) -> Result<()> {
+    let meta = match fs::symlink_metadata(from) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Err(VaultError::NotFound),
+        other => other.map_err(io)?,
+    };
+    if !meta.is_file() {
+        return Err(VaultError::UnsupportedFormat);
+    }
+    let mut out = OpenOptions::new().write(true).create_new(true).mode(0o600).open(to).map_err(io)?;
+    let mut file = File::open(from).map_err(io)?.take(limits::BACKUP + 1);
+    if std::io::copy(&mut file, &mut out).map_err(io)? > limits::BACKUP {
+        return Err(VaultError::ResourceLimit);
+    }
+    Ok(())
+}
+
 impl Storage for Store {
     fn bootstrap(&self) -> Result<Vec<u8>> {
         let (n, b) = self
@@ -315,12 +379,12 @@ impl Storage for Store {
                 [limits::BOOTSTRAP as i64],
                 |r| Ok((r.get::<_, i64>(0)?, r.get(1)?)),
             )
-            .map_err(storage)?;
+            .map_err(the_row)?;
         if n > limits::BOOTSTRAP as i64 { Err(VaultError::ResourceLimit) } else { Ok(b) }
     }
 
     fn head(&self) -> Result<Digest> {
-        let b: Vec<u8> = self.db.query_row("SELECT head FROM vault WHERE id = 1", [], |r| r.get(0)).map_err(storage)?;
+        let b: Vec<u8> = self.db.query_row("SELECT head FROM vault WHERE id = 1", [], |r| r.get(0)).map_err(the_row)?;
         b.try_into().map(Digest).map_err(|_| VaultError::IntegrityFailure)
     }
 

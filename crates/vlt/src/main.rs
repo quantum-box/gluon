@@ -4,6 +4,7 @@ use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use vault_crypto::{Key, OsEntropy, RecoverySecret, random};
+use vault_import::{Import, ImportError, Left, read_1pux};
 use vault_format::{Freshness, ItemKind, ItemPayload};
 use vault_platform::{CheckpointStore, FileCheckpoint};
 use vault_protocol::{Credential, Report, Session, Status, Vault, create, restore, verify_backup};
@@ -17,6 +18,9 @@ const USAGE: &str = "\
   vlt --dir <フォルダ> add <名前> [ユーザー名]  秘密を1件保存する
   vlt --dir <フォルダ> list                    名前の一覧
   vlt --dir <フォルダ> show <名前>             秘密を表示する
+  vlt --dir <フォルダ> edit <名前>             秘密を新しいものに変える
+  vlt --dir <フォルダ> remove <名前>           1件消す。前に作ったバックアップには残る
+  vlt --dir <フォルダ> import <ファイル>       1Passwordの書き出し（.1pux）を取り込む
   vlt --dir <フォルダ> recovery                復旧コード（合鍵）を作る。前のコードは使えなくなる
   vlt --dir <フォルダ> rotate                  鍵を全部替える（パスワードや復旧コードが漏れたとき）
   vlt --dir <フォルダ> rotate-cancel           途中で止まった入れ替えを取りやめる
@@ -57,6 +61,8 @@ enum Failure {
     OtherPassword,
     Usage,
     Input,
+    SeveralMatches,
+    Import(ImportError),
     Vault(VaultError),
 }
 impl From<VaultError> for Failure {
@@ -102,6 +108,19 @@ fn new_password(stdin: bool) -> Result<Zeroizing<String>, Failure> {
     Ok(password)
 }
 
+fn describe_left(what: Left) -> &'static str {
+    match what {
+        Left::File => "取り込めなかったファイル・添付",
+        Left::OldPassword => "取り込めなかった古いパスワードの履歴",
+        Left::CodeAsField => "読めなかったワンタイムコードの設定（追加の欄に残しました）",
+        Left::ExtraCode => "2つ目以降のワンタイムコード（追加の欄に残しました）",
+        Left::UnknownField => "取り込めなかった種類の欄",
+        Left::Tag => "取り込めなかったタグ・お気に入り",
+        Left::ItemTooLarge => "大きすぎて取り込めなかった項目",
+        Left::UnreadableItem => "読めなかった項目",
+    }
+}
+
 fn describe(r: &Report) {
     println!("{}件すべてを開けました", r.items);
     println!(
@@ -127,12 +146,12 @@ fn ask(stdin: bool, prompt: &str) -> Result<Zeroizing<String>, Failure> {
     rpassword::prompt_password(prompt).map(Zeroizing::new).map_err(|_| Failure::Input)
 }
 
-fn find(v: &Vault<Store, FileCheckpoint>, s: &Session, title: &str) -> Result<Vec<ItemPayload>, Failure> {
+fn find(v: &Vault<Store, FileCheckpoint>, s: &Session, title: &str) -> Result<Vec<(ItemId, RevisionId, ItemPayload)>, Failure> {
     let mut found = Vec::new();
     for id in v.items(s)? {
-        let (_, p) = v.read(s, id)?;
+        let (revision, p) = v.read(s, id)?;
         if p.title == title {
-            found.push(p);
+            found.push((id, revision, p));
         }
     }
     Ok(found)
@@ -170,10 +189,15 @@ fn run() -> Result<(), Failure> {
         describe(&verify_backup(file.as_ref(), secret.credential(), Some(&known))?);
         return Ok(());
     }
-    if !matches!(args[..], ["add", _] | ["add", _, _] | ["list" | "recovery" | "rotate" | "rotate-cancel"] | ["show" | "backup", _]) {
+    if !matches!(args[..], ["add", _] | ["add", _, _] | ["list" | "recovery" | "rotate" | "rotate-cancel"] | ["show" | "edit" | "remove" | "import" | "backup", _]) {
         return Err(Failure::Usage);
     }
 
+    // Read before the vault is opened, so a broken file never meets the keys.
+    let import = match args[..] {
+        ["import", file] => Some(read_1pux(std::fs::File::open(file).map_err(|_| Failure::Input)?).map_err(Failure::Import)?),
+        _ => None,
+    };
     let mut v = Vault::load(&db, FileCheckpoint::new(checkpoint), Box::new(OsEntropy))?;
     let secret = Secret::ask(stdin, recovery, "マスターパスワード: ")?;
     let s = v.unlock(secret.credential()).map_err(|e| {
@@ -198,9 +222,33 @@ fn run() -> Result<(), Failure> {
             let saved = v.put(&s, RequestId(random(&OsEntropy)?), ItemId(random(&OsEntropy)?), None, &p)?;
             println!("{}", if saved.anchored { "保存しました" } else { "保存しましたが、控えの更新が残っています" });
         }
+        ["import", _] => {
+            let Import { items, left, archived } = import.ok_or(Failure::Input)?;
+            v.add_all(&s, RequestId(random(&OsEntropy)?), &items)?;
+            println!("{}件を取り込みました（うちアーカイブ済み {archived}件）", items.len());
+            for (what, n) in left {
+                println!("- {}: {n}件", describe_left(what));
+            }
+            println!("書き出したファイルは暗号化されていません。中身を確かめたら、ご自分で消してください");
+        }
+        ["edit" | "remove", title] => {
+            let mut found = find(&v, &s, title)?;
+            let (id, base, mut p) = found.pop().ok_or(VaultError::NotFound)?;
+            if !found.is_empty() {
+                return Err(Failure::SeveralMatches); // changing the wrong one could not be undone
+            }
+            let request = RequestId(random(&OsEntropy)?);
+            let (saved, done) = if args[0] == "edit" {
+                p.secret = std::mem::take(&mut *ask(stdin, "新しい秘密（ダミー）: ")?);
+                (v.put(&s, request, id, Some(base), &p)?, "変えました")
+            } else {
+                (v.delete(&s, request, id, base)?, "消しました")
+            };
+            println!("{done}{}", if saved.anchored { "" } else { "が、控えの更新が残っています" });
+        }
         ["show", title] => match &find(&v, &s, title)?[..] {
             [] => return Err(VaultError::NotFound.into()),
-            [p, ..] => {
+            [(_, _, p), ..] => {
                 let mut out = std::io::stdout().lock();
                 out.write_all(p.secret.as_bytes()).and_then(|()| out.write_all(b"\n")).map_err(|_| Failure::Input)?;
             }
@@ -279,6 +327,9 @@ fn main() -> ExitCode {
         }
         Err(Failure::Usage) => USAGE,
         Err(Failure::Input) => "入力を読めないか、2回の入力が一致しません",
+        Err(Failure::Import(ImportError::NotAnExport)) => "1Passwordの書き出しファイル（.1pux）として読めません。何も変えていません",
+        Err(Failure::Import(ImportError::TooLarge)) => "ファイルが大きすぎます。何も変えていません",
+        Err(Failure::SeveralMatches) => "同じ名前のものが2件以上あります。何も変えていません",
         Err(Failure::Vault(e)) => match e {
             VaultError::UnlockFailed => "開けません。パスワードが違うか、保管庫が壊れています",
             VaultError::CodeMistyped => "復旧コードの打ち間違いです。何も変えていません",
@@ -291,6 +342,7 @@ fn main() -> ExitCode {
             VaultError::AlreadyExists => "同じものがもうあります",
             VaultError::NotFound => "見つかりません",
             VaultError::Indeterminate => UNKNOWN,
+            VaultError::CheckpointUnavailable => "今は控えを読み書きできません。保管庫に問題はありません。少し待ってからやり直してください",
             VaultError::Busy => "ほかの処理が保管庫を使っています",
             e => {
                 eprintln!("失敗しました: {e}");

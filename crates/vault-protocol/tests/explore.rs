@@ -35,6 +35,8 @@ enum Fault {
     LostAnswer,
 }
 const FAULTS: [Fault; 5] = [Fault::None, Fault::CrashBefore, Fault::CrashAfter, Fault::NoCheckpoint, Fault::LostAnswer];
+/// Deletion shares its commit with saving, so two outcomes are enough to mix it into every order.
+const DELETIONS: [Fault; 2] = [Fault::None, Fault::CrashAfter];
 
 struct Mem(Rc<RefCell<Disk>>, Fault);
 
@@ -124,7 +126,8 @@ impl CheckpointStore for Note {
 #[derive(Clone)]
 struct State {
     parent: Option<Digest>,
-    value: u32,
+    /// None while the item is deleted.
+    value: Option<u32>,
     code: Arc<String>,
 }
 
@@ -132,6 +135,8 @@ struct State {
 struct World {
     disk: Disk,
     note: Checkpoint,
+    /// The checkpoint before that, which returns if a power cut undoes the last save.
+    older: Checkpoint,
     item: ItemId,
     /// Every database that ever existed. The attacker keeps copies of all of them.
     past: Vec<Disk>,
@@ -140,15 +145,9 @@ struct World {
 }
 
 impl World {
+    /// Whether `known` is `head` or one of its last four ancestors.
     fn follows(&self, head: Digest, known: Digest) -> bool {
-        let mut at = Some(head);
-        while let Some(d) = at {
-            if d == known {
-                return true;
-            }
-            at = self.record[&d].parent;
-        }
-        false
+        std::iter::successors(Some(head), |d| self.record[d].parent).take(5).any(|d| d == known)
     }
 
     /// Runs `act` in a fresh process and records any new database state it left behind.
@@ -169,7 +168,7 @@ impl World {
                     assert!(note.get() == self.note, "a refused database must not move the checkpoint");
                     return;
                 }
-                Ok(s) => assert!(v.read(&s, self.item).unwrap().1.secret == was.value.to_string()),
+                Ok(s) => assert!(v.read(&s, self.item).ok().map(|(_, p)| p.secret.clone()) == was.value.map(|n| n.to_string())),
             }
         }
         assert!(note.get().head == before);
@@ -178,7 +177,9 @@ impl World {
         let new = act(&mut v, &s, &was);
         drop(v);
         self.disk = disk.borrow().clone();
-        self.note = note.get();
+        if note.get() != self.note {
+            (self.older, self.note) = (self.note, note.get());
+        }
         if self.disk.head != before {
             self.record.insert(self.disk.head, State { parent: Some(before), ..new });
             self.past.push(self.disk.clone());
@@ -192,9 +193,9 @@ impl World {
         self.run(fault, |v, s, was| {
             let mut p = ItemPayload::new(ItemKind::Note, "dummy");
             p.secret = value.to_string();
-            let (base, _) = v.read(s, item).unwrap();
+            let base = v.read(s, item).ok().map(|(base, _)| base);
             let request = RequestId(random(&OsEntropy).unwrap());
-            let r = v.put(s, request, item, Some(base), &p);
+            let r = v.put(s, request, item, base, &p);
             match fault {
                 Fault::None => assert!(r.unwrap().anchored),
                 Fault::CrashBefore => assert_eq!(r, Err(VaultError::NotCommitted)),
@@ -205,13 +206,32 @@ impl World {
                 Fault::CrashAfter | Fault::NoCheckpoint => {
                     assert!(!r.unwrap().anchored);
                     // The same request is recognised; a different one has to wait.
-                    assert!(v.put(s, request, item, Some(base), &p).is_ok());
+                    assert!(v.put(s, request, item, base, &p).is_ok());
                     let other = RequestId(random(&OsEntropy).unwrap());
                     let (now, _) = v.read(s, item).unwrap();
                     assert_eq!(v.put(s, other, item, Some(now), &p), Err(VaultError::AnchorPending));
                 }
             }
-            State { value, ..was.clone() }
+            State { value: Some(value), ..was.clone() }
+        });
+    }
+
+    /// Does nothing if the item is already gone.
+    fn delete(&mut self, fault: Fault) {
+        let item = self.item;
+        self.run(fault, |v, s, was| {
+            let Ok((base, _)) = v.read(s, item) else { return was.clone() };
+            let request = RequestId(random(&OsEntropy).unwrap());
+            let r = v.delete(s, request, item, base);
+            match fault {
+                Fault::CrashBefore => assert_eq!(r, Err(VaultError::NotCommitted)),
+                Fault::LostAnswer => assert_eq!(r, Err(VaultError::Indeterminate)),
+                _ => {
+                    assert_eq!(r.unwrap().anchored, fault == Fault::None);
+                    assert_eq!(v.delete(s, request, item, base), r, "a retry is recognised");
+                }
+            }
+            State { value: None, ..was.clone() }
         });
     }
 
@@ -239,6 +259,16 @@ impl World {
         for fault in [Fault::None, Fault::CrashAfter] {
             let mut w = self.clone();
             w.change_code(fault);
+            w.explore(left - 1, seen);
+        }
+        if self.older != self.note {
+            let mut w = self.clone();
+            w.note = w.older;
+            w.explore(left - 1, seen);
+        }
+        for fault in DELETIONS {
+            let mut w = self.clone();
+            w.delete(fault);
             w.explore(left - 1, seen);
         }
         for old in self.past.iter().filter(|d| d.head != self.disk.head) {
@@ -279,15 +309,15 @@ fn start() -> World {
         .map(|r| r.unwrap())
         .collect();
     let disk = Disk { bootstrap, head: Digest(head.try_into().unwrap()), objects };
-    let first = State { parent: None, value: 0, code: Arc::new(code.to_string()) };
-    World { record: [(disk.head, first)].into(), past: vec![disk.clone()], disk, note: note.get(), item, next: 1 }
+    let first = State { parent: None, value: Some(0), code: Arc::new(code.to_string()) };
+    World { record: [(disk.head, first)].into(), past: vec![disk.clone()], disk, note: note.get(), older: note.get(), item, next: 1 }
 }
 
 #[test]
 fn every_order_of_crashes_and_replacements_is_safe() {
-    // One worker per first event. Nothing can be put back yet, so there are only these seven.
+    // One worker per first event. Nothing can be put back yet, so there are only these nine.
     let begin = start();
-    let workers: Vec<_> = (0..FAULTS.len() + 2)
+    let workers: Vec<_> = (0..FAULTS.len() + 2 + DELETIONS.len())
         .map(|first| {
             let begin = begin.clone();
             std::thread::spawn(move || {
@@ -295,6 +325,7 @@ fn every_order_of_crashes_and_replacements_is_safe() {
                 match first {
                     5 => w.change_code(Fault::None),
                     6 => w.change_code(Fault::CrashAfter),
+                    f @ 7.. => w.delete(DELETIONS[f - 7]),
                     f => w.write(FAULTS[f]),
                 }
                 w.explore(DEPTH - 1, &mut seen);

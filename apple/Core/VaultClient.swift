@@ -1,0 +1,276 @@
+import Foundation
+
+/// Carries one message to the vault, and a file the owner chose if the message is about one.
+public protocol VaultTransport: Sendable {
+    func send(_ op: UInt32, _ request: consuming [UInt8], _ file: FileHandle?) throws -> VaultReply
+    func onNews(_ act: @escaping @Sendable (AgentNews) -> Void)
+}
+
+public enum AgentNews: Sendable {
+    /// The session, or 0 if there was none yet.
+    case ended(UInt64)
+    /// By another program.
+    case opened
+    /// The way to the vault is gone.
+    case lost
+}
+
+public struct VaultReply: Sendable {
+    package let value: Value
+    package init(value: Value) { self.value = value }
+}
+
+/// Calls may take most of a second, or as long as a prompt is shown, and must not run on the main thread.
+public struct VaultClient: Sendable {
+    let transport: any VaultTransport
+
+    /// Valid until the next lock.
+    public struct Session: Equatable, Sendable {
+        package let number: UInt64
+        package init(number: UInt64) { self.number = number }
+    }
+
+    public struct Look: Sendable {
+        public let situation: Situation
+        public let touchID: Bool
+        /// Set if the agent still has the vault open, as after quitting the app.
+        public let open: Session?
+        /// A change of keys that ended while perhaps nobody listened.
+        package let change: (op: Op, result: Result<Bool, any Error>)?
+    }
+
+    package init(_ transport: any VaultTransport) { self.transport = transport }
+
+    public func look(again: Bool) throws -> Look {
+        var p = try Parts(try call(AgentOp.look.rawValue, [.flag(again)]), 4)
+        guard let situation = Situation(rawValue: try p.number()) else { throw BadMessage() }
+        let touchID = try p.flag()
+        var open = try Parts(try p.next())
+        let session = open.isEmpty ? nil : Session(number: try open.number())
+        let change = try p.each(parts: 3) { c in
+            guard let op = Op(rawValue: UInt32(clamping: try c.number())) else { throw BadMessage() }
+            let (code, finished) = (Int32(clamping: try c.number()), try c.flag())
+            return (op: op, result: code == 0 ? .success(finished) : .failure(Failure(rawValue: code) ?? .badRequest) as Result<Bool, any Error>)
+        }
+        return Look(situation: situation, touchID: touchID, open: session, change: change.first)
+    }
+
+    private func call(_ op: UInt32, _ arguments: [Value], _ file: FileHandle? = nil) throws -> Value {
+        let request = Value.list(arguments)
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(request.room)
+        request.write(to: &bytes)
+        return try transport.send(op, bytes, file).value
+    }
+    private func call(_ op: Op, _ arguments: [Value] = [], _ parts: Int? = 0, _ file: FileHandle? = nil) throws -> Parts {
+        try Parts(try call(op.rawValue, arguments, file), parts)
+    }
+    private func call(_ op: Op, _ s: Session, _ arguments: [Value] = [], _ parts: Int? = 0, _ file: FileHandle? = nil) throws -> Parts {
+        try call(op, [.number(s.number)] + arguments, parts, file)
+    }
+
+    public func lock() throws { _ = try call(.lock) }
+    /// `startingOver` sets a locked vault aside. It stays on disk.
+    public func create(password: String, startingOver: Bool = false) throws {
+        _ = try call(.create, [.text(password), .flag(startingOver)])
+    }
+
+    public func unlock(_ c: Credential) throws -> Session {
+        var p = try call(.unlock, c.values, 2)
+        return Session(number: try p.number())
+    }
+    public func unlockByTouch() throws -> Session {
+        var p = try Parts(try call(AgentOp.unlockByTouch.rawValue, []), 2)
+        return Session(number: try p.number())
+    }
+
+    /// The origin is set if this vault came from a backup.
+    public func state(_ s: Session) throws -> (status: Status, origin: Freshness?) {
+        var p = try call(.state, s, [], 4)
+        guard let status = Status(rawValue: try p.number()) else { throw BadMessage() }
+        for _ in 0..<2 { _ = try p.number() }
+        var o = try Parts(try p.next())
+        return (status, o.isEmpty ? nil : try Self.freshness(&o))
+    }
+
+    public func items(_ s: Session) throws -> [Item] {
+        var all = [Item]()
+        var p = try call(.list, s, [], nil)
+        while !p.isEmpty {
+            var i = try Parts(try p.next(), 11)
+            let (id, revision) = (try i.bytes(), try i.bytes())
+            let number = try i.number()
+            guard let kind = number == 0 ? .note : Kind(rawValue: number) else { throw BadMessage() }
+            all.append(Item(
+                id: id, revision: revision, kind: kind, title: try i.text(), username: try i.text(),
+                sites: try i.each { Site(url: try $0.text(), wholeSite: try $0.flag()) },
+                hasSecret: try i.flag(), hasNotes: try i.flag(), hasCode: try i.flag(),
+                fields: try i.each { Item.Field(name: try $0.text(), hidden: try $0.flag()) },
+                passkeys: try i.each { Item.Passkey(site: try $0.text(), user: try $0.text()) }, damaged: number == 0))
+        }
+        return all
+    }
+
+    public func reveal(_ s: Session, _ item: Data, _ part: SecretPart) throws -> String {
+        var p = try call(.reveal, s, [.bytes(item)] + part.values, 1)
+        return try p.text()
+    }
+
+    /// The agent uses its own clock, so nobody can collect codes for later.
+    public func oneTimeCode(_ s: Session, _ item: Data) throws -> (code: String, secondsLeft: Int) {
+        var p = try call(.oneTimeCode, s, [.bytes(item), .number(0)], 2)
+        return (try p.text(), try p.count())
+    }
+
+    /// The agent puts it on the clipboard. It does not come here.
+    public func copy(_ s: Session, _ item: Data, _ part: SecretPart) throws { try copy(s, item, part.values) }
+    public func copyCode(_ s: Session, _ item: Data) throws { try copy(s, item, [.number(4), .number(0)]) }
+    private func copy(_ s: Session, _ item: Data, _ part: [Value]) throws {
+        _ = try Parts(try call(AgentOp.copy.rawValue, [.number(s.number), .bytes(item)] + part), 0)
+    }
+
+    /// Repeating it with the same request saves only once.
+    ///
+    /// Whether the independent note could be updated shows in `state`, as after every change.
+    public func add(_ s: Session, request: UUID, _ kind: Kind, _ patch: Patch) throws -> Data {
+        var p = try call(.add, s, [.bytes(request.data), .number(kind.rawValue), patch.value], 3)
+        return try p.bytes()
+    }
+
+    public func edit(_ s: Session, _ item: Item, _ patch: Patch) throws {
+        _ = try call(.edit, s, [.bytes(UUID().data), .bytes(item.id), .bytes(item.revision), patch.value], 3)
+    }
+
+    public func delete(_ s: Session, _ item: Item) throws {
+        _ = try call(.delete, s, [.bytes(UUID().data), .bytes(item.id), .bytes(item.revision)], 1)
+    }
+
+    /// The code counts only once it has been typed back.
+    public func prepareRecovery(_ s: Session, _ c: Credential) throws -> String {
+        var p = try call(.prepareRecovery, s, c.values, 1)
+        return try p.text()
+    }
+    public func confirmRecovery(_ s: Session, typed: String) throws -> Bool {
+        var p = try call(.confirmRecovery, s, [.text(typed)], 1)
+        return try p.flag()
+    }
+
+    public func prepareRotation(_ s: Session, _ c: Credential) throws -> String {
+        var p = try call(.prepareRotation, s, c.values, 1)
+        return try p.text()
+    }
+    /// Leaves the vault locked. Returns whether the replacement is completely finished.
+    public func rotate(_ s: Session, typed: String, newPassword: String) throws -> Bool {
+        var p = try call(.rotate, s, [.text(typed), .text(newPassword)], 1)
+        return try p.flag()
+    }
+    public func cancelRotation(_ s: Session) throws { _ = try call(.cancelRotation, s) }
+
+    public func backup(_ s: Session, to file: URL, _ c: Credential) throws -> Report {
+        guard !FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) else { throw Failure.alreadyExists }
+        // Under the owner's name there must never be anything but a whole backup.
+        let partial = file.appendingPathExtension("\(UUID().uuidString.prefix(8)).partial")
+        let new = try FileHandle.new(at: partial)
+        do {
+            let report = try report(call(.backup, s, [.text("")] + c.values, 2, new))
+            try place(partial, at: file)
+            return report
+        } catch {
+            unlink(partial.path(percentEncoded: false))
+            throw error
+        }
+    }
+    public func verifyBackup(_ file: URL, _ c: Credential) throws -> Report {
+        try report(call(.verifyBackup, [.text("")] + c.values, 2, .chosen(file)))
+    }
+    /// `settingAside` replaces a locked vault that was not refused. It stays on disk.
+    public func restore(_ file: URL, _ c: Credential, newPassword: String, settingAside: Bool = false) throws -> Report {
+        try report(call(.restore, [.text("")] + c.values + [.text(newPassword), .flag(settingAside)], 2, .chosen(file)))
+    }
+
+    /// Vaults to rescue from: the one in use first, then the latest.
+    public func rescuable() throws -> [Rescuable] {
+        var all = [Rescuable]()
+        var p = try call(.listRescuable, [], nil)
+        while !p.isEmpty {
+            var r = try Parts(try p.next(), 3)
+            all.append(Rescuable(place: try r.bytes(), changed: Date(timeIntervalSince1970: Double(try r.number())), inUse: try r.flag()))
+        }
+        return all
+    }
+    public func examine(_ r: Rescuable, _ c: Credential) throws -> Found {
+        var p = try call(.examine, [.bytes(r.place)] + c.values, 3)
+        return Found(items: try p.count(), lost: try p.count(), changes: try p.count())
+    }
+    /// Works only for what `examine` has just shown. Leaves the new vault locked.
+    public func rescue(_ r: Rescuable, _ c: Credential, newPassword: String) throws {
+        _ = try call(.rescue, [.bytes(r.place)] + c.values + [.text(newPassword)])
+    }
+
+    public func previewImport(_ s: Session, _ file: URL) throws -> ImportPreview {
+        var p = try call(.previewImport, s, [.text("")], 3, .chosen(file))
+        let (items, archived) = (try p.count(), try p.count())
+        let left = try p.each { "\(ImportPreview.describe(try $0.number())): \(try $0.number())件" }
+        return ImportPreview(items: items, archived: archived, left: left)
+    }
+    public func commitImport(_ s: Session, request: UUID) throws {
+        _ = try call(.commitImport, s, [.bytes(request.data)], 1)
+    }
+
+    public func isStrong(_ password: String) throws -> Bool {
+        var p = try call(.checkPassword, [.text(password)], 2)
+        _ = try p.number()
+        return try p.flag()
+    }
+    public func suggestPassword() throws -> String {
+        var p = try call(.suggestPassword, [], 1)
+        return try p.text()
+    }
+
+    private func report(_ parts: Parts) throws -> Report {
+        var p = parts
+        return Report(items: try p.count(), freshness: try Self.freshness(&p))
+    }
+    private static func freshness(_ p: inout Parts) throws -> Freshness {
+        guard let f = Freshness(rawValue: try p.number()) else { throw BadMessage() }
+        return f
+    }
+}
+
+/// The app opens what the owner chose and hands over the open file. The agent never gets a path, needs
+/// no permission of its own for that folder, and cannot be sent to a file the owner did not choose.
+private extension FileHandle {
+    static func chosen(_ file: URL) throws -> FileHandle {
+        try open(file, O_RDONLY)
+    }
+    /// Never over an existing file.
+    static func new(at file: URL) throws -> FileHandle {
+        try open(file, O_RDWR | O_CREAT | O_EXCL)
+    }
+    private static func open(_ file: URL, _ flags: Int32) throws -> FileHandle {
+        let fd = Foundation.open(file.path(percentEncoded: false), flags | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw errno == ENOENT ? Failure.notFound : errno == EEXIST ? .alreadyExists : .storage }
+        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    }
+}
+
+/// Gives a finished file its name, and never replaces another file.
+private func place(_ made: URL, at file: URL) throws {
+    let (from, to) = (made.path(percentEncoded: false), file.path(percentEncoded: false))
+    if renamex_np(from, to, UInt32(RENAME_EXCL)) != 0 {
+        guard errno == ENOTSUP else { throw errno == EEXIST ? Failure.alreadyExists : .storage }
+        // Some external drives cannot do that: take the name first, then replace our own empty file.
+        _ = try FileHandle.new(at: file)
+        guard rename(from, to) == 0 else {
+            unlink(to)
+            throw Failure.storage
+        }
+    }
+    let folder = open(file.deletingLastPathComponent().path(percentEncoded: false), O_RDONLY | O_CLOEXEC)
+    fsync(folder) // not every drive can; the file itself is already safe
+    close(folder)
+}
+
+private extension UUID {
+    var data: Data { withUnsafeBytes(of: uuid) { Data($0) } }
+}

@@ -2,7 +2,8 @@
 
 use vault_types::{Result, VaultError};
 
-/// Writes stop while the checkpoint is behind, so a longer gap is never legitimate.
+/// Writes stop while the checkpoint is known to be behind, but a save the system reported as done
+/// can still vanish in a power cut. This many vanished saves are survived, not more.
 pub const MAX_CATCH_UP: usize = 4;
 
 /// Accepts `head` only if parent links lead from it back to `known`.

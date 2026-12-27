@@ -1,0 +1,69 @@
+# Throwaway: checks what macOS allows before the real agent is built. Holds no vault and no real secret.
+name: AgentSpike
+options:
+  deploymentTarget: {macOS: "15.0"}
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    ARCHS: arm64
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_HARDENED_RUNTIME: YES
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+targets:
+  GluonSpike:
+    type: application
+    platform: macOS
+    sources: [App, Shared]
+    dependencies:
+      - {target: GluonSpikeAgent, embed: true, copy: {destination: wrapper, subpath: Contents/Helpers}}
+      - {target: GluonSpikeFill}
+    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: com.quantum-box.gluon-dev}}
+    info:
+      path: App/Info.plist
+      properties: {CFBundleDisplayName: Gluon Check, SpikeTeam: $(DEVELOPMENT_TEAM)}
+    entitlements:
+      path: App/App.entitlements
+      properties:
+        com.apple.developer.authentication-services.autofill-credential-provider: true
+    postBuildScripts:
+      - name: LaunchAgent
+        basedOnDependencyAnalysis: false
+        script: |
+          d="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchAgents"; mkdir -p "$d"
+          sed "s/TEAM/${DEVELOPMENT_TEAM:-UNSIGNED}/g" "$SRCROOT/agent.plist" > "$d/com.quantum-box.gluon-dev.agent.plist"
+  GluonSpikeAgent:
+    type: application
+    platform: macOS
+    sources: [Agent, Shared]
+    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: com.quantum-box.gluon-dev.agent, SKIP_INSTALL: YES}}
+    info:
+      path: Agent/Info.plist
+      properties: {CFBundleDisplayName: Gluon Check, LSUIElement: true, SpikeTeam: $(DEVELOPMENT_TEAM)}
+    entitlements:
+      path: Agent/Agent.entitlements
+      properties:
+        com.apple.security.application-groups: [$(DEVELOPMENT_TEAM).com.quantum-box.gluon-dev]
+        keychain-access-groups: [$(DEVELOPMENT_TEAM).com.quantum-box.gluon-dev.agent]
+  GluonSpikeFill:
+    type: app-extension
+    platform: macOS
+    sources: [Extension, Shared]
+    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: com.quantum-box.gluon-dev.autofill}}
+    info:
+      path: Extension/Info.plist
+      properties:
+        CFBundleDisplayName: Gluon Check
+        SpikeTeam: $(DEVELOPMENT_TEAM)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.authentication-services-credential-provider-ui
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ProviderViewController
+          NSExtensionAttributes:
+            ASCredentialProviderExtensionCapabilities: {ProvidesPasswords: true}
+    entitlements:
+      path: Extension/Extension.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.developer.authentication-services.autofill-credential-provider: true
+        com.apple.security.application-groups: [$(DEVELOPMENT_TEAM).com.quantum-box.gluon-dev]

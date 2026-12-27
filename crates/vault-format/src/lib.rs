@@ -9,7 +9,7 @@ mod proofs;
 
 use cbor::{Reader, Writer};
 pub use padding::{pad, unpad};
-pub use payload::{Entry, Freshness, ItemKind, ItemPayload, Manifest, Origin, Receipt};
+pub use payload::{Entry, Field, Freshness, ItemKind, ItemPayload, Manifest, Origin, Passkey, Receipt, Site, Totp, TotpHash};
 use sha2::{Digest as _, Sha256};
 use vault_types::*;
 
@@ -154,6 +154,13 @@ impl ManifestContext {
 }
 
 /// Input to key derivation. Separate label, so it can never equal an AEAD context.
+/// The context of keys kept in memory between unlocks. `purpose` tells the two apart.
+pub fn device_aad(purpose: Purpose, identity: &VaultIdentity, root_epoch: u64) -> Vec<u8> {
+    let mut w = context(purpose, 1, identity);
+    w.f(6).u64(root_epoch);
+    w.finish_public()
+}
+
 pub fn derive_info(usage: &str, identity: &VaultIdentity, root_epoch: u64, slot: Option<SlotId>) -> Vec<u8> {
     let mut w = Writer::with_capacity(128);
     w.map(8).f(0).text("vlt-draft-derive").f(1).u64(FORMAT_VERSION).f(2).u64(SUITE_ID).f(3).text(usage);

@@ -7,6 +7,14 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Notes in plain files, which protect against accidents only. For tests and `vlt`; never for the app.
+file-notes = []
+
 [dependencies]
 vault-types.workspace = true
 vault-format.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework.workspace = true
+core-foundation.workspace = true

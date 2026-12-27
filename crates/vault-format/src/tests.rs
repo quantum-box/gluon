@@ -104,3 +104,72 @@ fn slot_purposes_have_different_contexts() {
     let b = bootstrap(&[(3, PASSWORD), (3, SlotKind::Recovery)]);
     assert!(b.slots[0].context.aad() != b.slots[1].context.aad());
 }
+
+fn full_item() -> ItemPayload {
+    let mut p = ItemPayload::new(ItemKind::Login, "t");
+    p.totp = Some(Totp::new(vec![1, 2, 3]));
+    p.urls.push(Site::exact("https://example.test"));
+    p.fields.push(Field { name: "f".into(), value: "v".into(), hidden: true });
+    p.passkeys.push(Passkey {
+        rp_id: "example.test".into(),
+        credential_id: vec![1; 16],
+        user_handle: vec![2; 8],
+        user_name: "u".into(),
+        private_key: [3; 32],
+    });
+    p
+}
+
+#[test]
+fn items_have_one_encoding() {
+    let good = full_item().encode().unwrap();
+    assert!(*ItemPayload::decode(&good).unwrap().encode().unwrap() == *good);
+    for i in 0..good.len() * 8 {
+        let mut b = good.to_vec();
+        b[i / 8] ^= 1 << (i % 8);
+        if let Ok(x) = ItemPayload::decode(&b) {
+            assert!(*x.encode().unwrap() == b);
+        }
+    }
+    for n in 0..good.len() {
+        assert!(ItemPayload::decode(&good[..n]).is_err());
+    }
+}
+
+#[test]
+fn unusable_codes_and_passkeys_are_never_stored() {
+    let changes: [fn(&mut ItemPayload); 9] = [
+        |p| p.totp = Some(Totp::new(vec![])),
+        |p| p.totp.as_mut().unwrap().digits = 5,
+        |p| p.totp.as_mut().unwrap().digits = 9,
+        |p| p.totp.as_mut().unwrap().period = 0,
+        |p| p.passkeys[0].rp_id.clear(),
+        |p| p.passkeys[0].credential_id.truncate(15),
+        |p| p.passkeys[0].user_handle.clear(),
+        |p| p.passkeys[0].user_handle = vec![0; 65],
+        |p| p.fields[0].name = "x".repeat(limits::SHORT_FIELD + 1),
+    ];
+    for change in changes {
+        let mut p = full_item();
+        change(&mut p);
+        assert!(matches!(p.encode(), Err(VaultError::ResourceLimit)));
+    }
+}
+
+#[test]
+fn the_largest_lists_fit_their_reserved_buffer() {
+    let mut p = full_item();
+    for _ in 1..limits::PASSKEYS {
+        let mut q = full_item();
+        p.passkeys.append(&mut q.passkeys);
+    }
+    for _ in 1..limits::FIELDS {
+        let mut q = full_item();
+        p.fields.append(&mut q.fields);
+    }
+    let b = p.encode().unwrap();
+    assert!(ItemPayload::decode(&b).is_ok());
+    let mut q = full_item();
+    p.fields.append(&mut q.fields);
+    assert!(p.encode().is_err());
+}

@@ -1,0 +1,44 @@
+import AppKit
+import GluonAgentCore
+import GluonCore
+import OSLog
+
+// The agent: the only program that opens the vault. macOS starts it, and it has no window of its own.
+
+let log = Logger(subsystem: Program.agent.rawValue, category: "start")
+
+/// Success, so that macOS does not start it again and again for the same reason.
+func refuse(_ why: String) -> Never {
+    log.error("\(why, privacy: .public)")
+    exit(0)
+}
+
+guard let team = Identity.team else { refuse("Not signed by a team, so nobody could be told apart. Not serving.") }
+let group = "\(team).\(Program.agent.rawValue)"
+// With the wrong group macOS says "not found", which would look like a missing vault.
+guard Identity.holds(keychainGroup: group) else { refuse("Signed without the keychain group. Not serving.") }
+
+// Being stopped for tidiness would cost the owner the master password, and naps would delay the lock.
+ProcessInfo.processInfo.disableAutomaticTermination("holds the vault")
+ProcessInfo.processInfo.disableSuddenTermination()
+let awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "watches when to lock")
+
+let agent = Agent(
+    folder: .applicationSupportDirectory.appending(path: Program.agent.rawValue, directoryHint: .isDirectory),
+    group: group, build: Identity.build, engine: RustVault(), touch: ThisMacTouch(), around: ThisMac(), clipboard: SystemClipboard())
+
+// How launchd ends us, also when a new version takes over.
+signal(SIGTERM, SIG_IGN)
+let stop = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+stop.setEventHandler {
+    MainActor.assumeIsolated { agent.lock(waiting: true) }
+    exit(0)
+}
+stop.activate()
+
+let doors = [Program.app, .autofill, .chromeHost].map { Door(agent, for: $0) }
+let listeners = doors.compactMap { $0.listener(team: team) }
+for l in listeners { l.activate() }
+Task { await agent.watch() }
+NSApplication.shared.setActivationPolicy(.accessory)
+NSApplication.shared.run()
