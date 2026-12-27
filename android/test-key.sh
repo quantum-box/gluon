@@ -20,30 +20,6 @@ fingers() { adb shell dumpsys fingerprint | grep -oE '"count":[0-9]+' | head -1 
 adb install -r -t app/build/outputs/apk/debug/app-debug.apk
 adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 
-if ! fingers; then
-    adb shell locksettings set-pin 1111
-    adb shell am start -a android.settings.FINGERPRINT_ENROLL
-    tries=0
-    until fingers; do
-        tries=$((tries + 1))
-        [ $tries -lt 60 ] || { echo "no finger could be set up" >&2; exit 1; }
-        sleep 1
-        adb shell 'uiautomator dump /sdcard/u.xml >/dev/null 2>&1; cat /sdcard/u.xml' | tr '>' '\n' >"${TMPDIR:-/tmp}/screen.xml"
-        if grep -q 'password="true"' "${TMPDIR:-/tmp}/screen.xml"; then
-            adb shell input text 1111
-            adb shell input keyevent 66
-            continue
-        fi
-        at=$(grep -E 'text="(More|I agree|Agree|Next|Start|Continue|OK)"' "${TMPDIR:-/tmp}/screen.xml" | tail -1 | sed -E 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/')
-        echo "$tries: $(grep -oE 'text="[^"]+"' "${TMPDIR:-/tmp}/screen.xml" | head -3 | tr '\n' ' ') at $at"
-        if [ -n "$at" ]; then
-            set -- $at
-            adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
-        else touch_sensor; fi
-    done
-    adb shell input keyevent HOME
-fi
-
 if [ -n "$pictures" ]; then
     mkdir -p "$pictures"
     for screen in start paired question; do
@@ -52,6 +28,36 @@ if [ -n "$pictures" ]; then
         adb exec-out screencap -p >"$pictures/$screen.png"
     done
     adb shell am force-stop $app
+fi
+
+if ! fingers; then
+    adb shell locksettings set-pin 1111
+    adb shell am start -a android.settings.FINGERPRINT_ENROLL
+    tries=0
+    until fingers; do
+        tries=$((tries + 1))
+        [ $tries -lt 40 ] || {
+            [ -z "$pictures" ] || adb exec-out screencap -p >"$pictures/stuck.png"
+            echo "no finger could be set up" >&2
+            exit 1
+        }
+        sleep 1
+        adb shell 'uiautomator dump /sdcard/u.xml >/dev/null 2>&1; cat /sdcard/u.xml' | tr '>' '\n' >"${TMPDIR:-/tmp}/screen.xml"
+        if grep -q 'password="true"' "${TMPDIR:-/tmp}/screen.xml"; then
+            adb shell input text 1111
+            adb shell input keyevent 66
+            continue
+        fi
+        at=$(grep -iE 'text="(More|I agree|Agree|Next|Start|Continue|OK)"' "${TMPDIR:-/tmp}/screen.xml" | tail -1 | sed -E 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/')
+        echo "$tries: $(grep -oE 'text="[^"]+"' "${TMPDIR:-/tmp}/screen.xml" | tail -4 | tr '\n' ' ') at $at"
+        if [ -n "$at" ]; then
+            set -- $at
+            adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
+        elif grep -q 'text="How it works"' "${TMPDIR:-/tmp}/screen.xml"; then
+            adb shell input swipe 500 1800 500 400 200 # the button comes at the end of the text
+        else touch_sensor; fi
+    done
+    adb shell input keyevent HOME
 fi
 
 out=$(mktemp)
