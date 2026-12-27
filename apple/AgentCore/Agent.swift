@@ -6,9 +6,16 @@ package protocol Listening: AnyObject, Sendable {
     var id: UUID { get }
     /// What its connection was accepted as. Decides what it may ask.
     var program: Program { get }
+    var caller: CallerChain { get }
     @MainActor func ended(_ session: UInt64)
     /// By another client. Whoever shows it as locked would be wrong now, and could not lock it.
     @MainActor func opened()
+    /// Another client saved something in the open vault.
+    @MainActor func changed()
+    @MainActor func showSettings()
+}
+extension Listening {
+    package func showSettings() {}
 }
 
 /// Holds the only open vault, and decides on every request whether it may pass.
@@ -33,21 +40,37 @@ package protocol Listening: AnyObject, Sendable {
     private let build: String
     private let exchange: Exchange
     private let gate: Gate
-    /// One request at a time, so nothing changes between a check and what it allowed. Only locking goes past it.
+    /// One request at a time, so nothing changes between a check and what it allowed. Only locking goes past it,
+    /// and the search of an answer, which looks at nothing in the vault.
     private let queue = DispatchQueue(label: "vault", qos: .userInitiated)
 
     private var clients: [UUID: any Listening] = [:]
     private var handle: UInt64?
     private var situation = Situation.nothingYet
-    private var open: Open?
+    private var open: Open? { didSet { if (open == nil) != (oldValue == nil) { changed() } } }
     /// A rescue is one step from being done, so leaving the Mac now matters as much as when open.
     private var examined = false
+    /// The window whose owner is copying something onto paper, which a lock would make worthless.
+    private var paper: UUID?
+    package private(set) var rules: Rules {
+        didSet {
+            keep(rules)
+            changed()
+        }
+    }
+    private let keep: @MainActor (Rules) -> Void
+    /// After opening, locking and a change of the rules.
+    package var changed: @MainActor () -> Void = {}
     private var enrolment: Enrolment?
     /// Counts locks. Whatever began before one is over.
     private var locks = 0
     private var closing: Task<Void, Never>?
     /// Ends when the last request to open the vault has been dealt with.
     private var entering: Task<Void, Never>?
+    /// Ends when a change of keys is over and `news` tells how, if it has to.
+    private var changing: Task<Void, Never>?
+    /// Looking at the disk afresh. Meanwhile there is no `handle`, and whoever needs one waits.
+    private var reopening: Task<Void, any Error>?
     private var lastPresence: ContinuousClock.Instant
     private var lastCheck: ContinuousClock.Instant
     /// How a change of keys ended, if a window may not have heard it. Kept until the vault opens, because
@@ -55,15 +78,28 @@ package protocol Listening: AnyObject, Sendable {
     private var news: (op: Op, result: Result<Bool, Failure>)?
     /// The import that was looked at last. A later one ends the approval of the one before it.
     private var importing = (number: 0, items: 0)
+    /// What programs outside asked for, the latest last. Never written down.
+    private var uses: [Use] = []
+    private static let usesKept = 200
+    private let started: ContinuousClock.Instant
+    private let courier: Courier
+    /// Requests to servers that are on their way, each with the client that asked.
+    private var sending: [UUID: (client: UUID, task: Task<Courier.Trip, Never>?)] = [:]
+    static let sendingMax = 8
+    /// Messages to the SSH agent that wait for the vault. Each may take long, and anybody can send them.
+    private var signing = 0
+    static let signingMax = 8
 
     /// `folder` and `group` are ours to choose. No request can name either.
     package init(
         folder: URL, group: String, build: String, engine: any VaultEngine, touch: any Touch, around: any Surroundings, clipboard: any Clipboard,
-        promptLimit: Duration = .seconds(30), clock: @escaping @Sendable () -> ContinuousClock.Instant = { .now }, time: @escaping @Sendable () -> Date = { Date() }
+        courier: Courier = Courier(), promptLimit: Duration = .seconds(30), clock: @escaping @Sendable () -> ContinuousClock.Instant = { .now }, time: @escaping @Sendable () -> Date = { Date() },
+        rules: Rules = Rules(), keep: @escaping @MainActor (Rules) -> Void = { _ in }
     ) {
+        (self.rules, self.keep) = (rules, keep)
         (self.folder, self.group, self.build, self.engine, self.touch) = (folder, group, build, engine, touch)
-        (self.around, self.clipboard, self.clock, self.time) = (around, clipboard, clock, time)
-        (lastPresence, lastCheck) = (clock(), clock())
+        (self.around, self.clipboard, self.courier, self.clock, self.time) = (around, clipboard, courier, clock, time)
+        (lastPresence, lastCheck, started) = (clock(), clock(), clock())
         exchange = Exchange(in: folder)
         gate = Gate(touch, limit: promptLimit, clock: clock)
         around.onLeaving { [weak self] in self?.lock(waiting: true) }
@@ -73,8 +109,14 @@ package protocol Listening: AnyObject, Sendable {
     /// Quitting the app does not lock, but nobody is left to get an answer.
     package func left(_ id: UUID) {
         clients[id] = nil
+        if paper == id { paper = nil }
         gate.withdraw(for: id)
+        for s in sending.values where s.client == id { s.task?.cancel() }
     }
+
+    /// For the menu bar.
+    package var isOpen: Bool { open != nil }
+    package func showSettings() { for c in clients.values where c.program == .app { c.showSettings() } }
 
     // MARK: Locking
 
@@ -82,8 +124,9 @@ package protocol Listening: AnyObject, Sendable {
     package func lock(waiting: Bool = false) {
         locks += 1
         gate.withdraw()
+        for s in sending.values { s.task?.cancel() }
         let told = open?.session ?? (examined ? 0 : nil)
-        (open, examined, importing.items) = (nil, false, 0)
+        (open, examined, paper, importing.items) = (nil, false, nil, 0)
         if let told { for c in clients.values where c.program == .app { c.ended(told) } }
         clipboard.clearOurs()
         guard let handle else { return }
@@ -102,7 +145,8 @@ package protocol Listening: AnyObject, Sendable {
         let slept = now - lastCheck > Self.checkEvery * 12
         lastCheck = now
         guard open != nil || examined else { return }
-        let idle = around.idle.map { $0 >= Self.idleLimit } ?? true
+        let limit = paper == nil ? min(.seconds(rules.idleMinutes * 60), Self.idleLimit) : Self.idleLimit
+        let idle = around.idle.map { $0 >= limit } ?? true
         let tooLong = open != nil && now - lastPresence >= Self.openLimit
         if around.screenLocked ?? true || idle || tooLong || slept { lock() }
     }
@@ -136,9 +180,21 @@ package protocol Listening: AnyObject, Sendable {
         case .autofill, .chromeHost:
             guard let op = FillOp(rawValue: number) else { throw Failure.notAllowed }
             guard file == nil else { throw Failure.badRequest }
-            do { return try await fill(op, try Filling(m, op, from: client.program), client) } catch let f as Failure {
+            do { return try await fill(op, m, client) } catch let f as Failure {
                 // What is wrong with the vault is for Gluon's own window to say.
                 throw Self.toldToBrowsers.contains(f) ? f : .openGluon
+            }
+        case .cli:
+            guard let op = CliOp(rawValue: number) else { throw Failure.notAllowed }
+            guard file == nil else { throw Failure.badRequest }
+            do {
+                return switch op {
+                case .read: try await read(m, client)
+                case .http: try await http(m, client)
+                }
+            } catch let f as Failure where [.noAnswer, .answerWithheld].contains(f) { throw f } catch {
+                // Also for a message that makes no sense: nothing here may tell what exists.
+                throw Failure.notGiven
             }
         case .agent:
             throw Failure.notAllowed
@@ -160,12 +216,36 @@ package protocol Listening: AnyObject, Sendable {
             case .unlockByTouch:
                 try m.expect(0)
                 return try await openByTouch(client, PromptText.unlock, afresh: true).orThrow().reply
+            case .activity:
+                try m.expect(1)
+                guard let open, try m.number(0) == open.session else { throw Failure.sessionExpired }
+                var out = [UInt8]()
+                Value.list(uses.reversed().map(\.value)).write(to: &out)
+                return Data(wiping: out)
+            case .withdraw:
+                try m.expect(0)
+                gate.withdraw(for: client)
+                return Self.reply()
+            case .paper:
+                try m.expect(1)
+                let on = try m.number(0) == 1
+                if on, open != nil || examined, clients[client] != nil { paper = client }
+                if !on, paper == client { paper = nil }
+                return Self.reply()
+            case .rules:
+                try m.expect(0)
+                return Self.reply(.number(UInt64(rules.idleMinutes)), .flag(rules.touch), .flag(rules.menuBar), .flag(touch.fingers?.isEmpty == false))
+            case .setRules:
+                try m.expect(3)
+                let new = try Rules(minutes: try m.number(0), touch: try m.number(1) == 1, menuBar: try m.number(2) == 1)
+                return try await set(new, client)
             }
         }
         // No default: a new operation must be judged before it can pass.
         guard let op = Op(rawValue: number) else { throw Failure.notAllowed }
         switch op {
-        case .open, .close, .unlockEnrolling, .unlockDevice, .forgetDevice, .siteOrigin, .pageOrigin, .match, .fill:
+        case .open, .close, .unlockEnrolling, .unlockDevice, .forgetDevice, .siteOrigin, .pageOrigin, .match, .fill,
+             .passkeyCheck, .passkeyMatch, .passkeySign, .passkeyPlan, .passkeyCreate, .sshAnswer, .ruleCheck, .httpPrepare, .httpCheck, .locate:
             throw Failure.notAllowed
         case .checkPassword, .suggestPassword:
             return try await vault(op, m)
@@ -189,16 +269,21 @@ package protocol Listening: AnyObject, Sendable {
         case .listRescuable:
             return try await vault(op, m)
         case .verifyBackup:
-            return try await vault { [exchange] direct in
+            let before = locks
+            let report = try await vault { [exchange] direct in
                 try exchange.with(copyOf: file) { try direct.call(op, try m.with([0: $0])) }
             }
+            // While locked this is the first step of a restore, and the window keeps what opens the file.
+            if open == nil, before == locks { examined = true }
+            return report
         case .examine:
             let before = locks
             let found = try await vault(op, m)
             guard before == locks else { throw Failure.sessionExpired }
             examined = true
             return found
-        case .state, .list, .add, .prepareRecovery, .prepareRotation:
+        // Taking a rule away asks nothing: stopping must be easy.
+        case .state, .list, .add, .makeSshKey, .removeRule, .prepareRecovery, .prepareRotation:
             return try await opened(m) { try $0.call(op, m) }
         case .confirmRecovery, .rotate:
             return try await changeKeys(op, m, client)
@@ -220,8 +305,10 @@ package protocol Listening: AnyObject, Sendable {
             return try await approved(op.rawValue, m, item: 1, client, { try PromptText.reveal($0, part, index) }) { try $0.call(op, m) }
         case .oneTimeCode:
             try m.expect(3)
-            let now = try m.with([2: .number(unixTime)]) // ours, so that nobody collects codes for later
-            return try await approved(op.rawValue, m, item: 1, client, { try PromptText.reveal($0, 4, 0) }) { try $0.call(op, now) }
+            // Ours, so that nobody collects codes for later, and of the moment of the yes, or it could be over.
+            return try await approved(op.rawValue, m, item: 1, client, { try PromptText.reveal($0, 4, 0) }) { [time] in
+                try $0.call(op, try m.with([2: .number(Self.unixTime(time()))]))
+            }
         case .edit:
             try m.expect(5)
             let patch = try m.list(4)
@@ -231,6 +318,12 @@ package protocol Listening: AnyObject, Sendable {
         case .delete:
             try m.expect(4)
             return try await approved(op.rawValue, m, item: 2, base: 3, client, PromptText.delete) { try $0.call(op, m) }
+        case .setRule:
+            try m.expect(5)
+            var parts = try Parts(try m.value(4), 4)
+            let rule = try Rule(&parts)
+            _ = try await vault(.ruleCheck, try m.with(only: 4..<5))
+            return try await approved(op.rawValue, m, item: 2, base: 3, client, { try PromptText.allow($0, rule) }) { try $0.call(op, m) }
         case .cancelRotation:
             return try await approved(op.rawValue, m, client, PromptText.cancelRotation) { try $0.call(op, m) }
         case .commitImport:
@@ -239,10 +332,21 @@ package protocol Listening: AnyObject, Sendable {
         }
     }
 
-    private var unixTime: UInt64 { Self.unixTime(time()) }
+    /// Asks before the vault stays open longer or opens more easily than the owner had chosen.
+    private func set(_ new: Rules, _ client: UUID) async throws -> Data {
+        let (old, before) = (rules, locks)
+        if old.isLooser(in: new) {
+            _ = try await present(client, PromptText.rules(old, new))
+            guard clients[client] != nil, rules == old, before == locks else { throw Failure.notConfirmed }
+        }
+        rules = new
+        if !new.touch { endEnrolment() }
+        return Self.reply()
+    }
+
     private nonisolated static func unixTime(_ now: Date) -> UInt64 { UInt64(max(0, now.timeIntervalSince1970)) }
 
-    private static func reply(_ values: Value...) -> Data {
+    private nonisolated static func reply(_ values: Value...) -> Data {
         var out = [UInt8]()
         Value.list(values).write(to: &out)
         return Data(wiping: out)
@@ -260,10 +364,16 @@ package protocol Listening: AnyObject, Sendable {
     private var touchReady: Bool { enrolment?.state(touch, now: clock()) == .good && canWatch }
 
     private func look(again: Bool) async throws -> Data {
+        await changing?.value // or the vault would look open, and nothing would tell which password counts
         await closing?.value
+        // Looking afresh would close the vault under whoever is just opening it.
+        while let last = entering {
+            await last.value
+            if entering == last { entering = nil }
+        }
         let works = touchWorks
         // Opening afresh would also end Touch ID, so a vault that can use it is left alone.
-        if open == nil && (handle == nil || again && enrolment == nil) { try await openFolder() } else {
+        if open == nil && (handle == nil || again && enrolment == nil) { try await reopen() } else {
             try await onQueue {} // if the vault is stuck, the window must find out here, where it does not wait for ever
         }
         let change = news.map { op, result -> Value in
@@ -274,6 +384,14 @@ package protocol Listening: AnyObject, Sendable {
             return .list([.number(UInt64(op.rawValue)), .number(UInt64(code)), .flag(finished)])
         }
         return Self.reply(.number(situation.rawValue), .flag(works), .maybe(open.map { .number($0.session) }), .maybe(change))
+    }
+
+    private func reopen() async throws {
+        if let reopening { return try await reopening.value } // asked for twice at once
+        let mine = Task { try await openFolder() }
+        reopening = mine
+        defer { reopening = nil }
+        try await mine.value
     }
 
     private func openFolder() async throws {
@@ -287,7 +405,6 @@ package protocol Listening: AnyObject, Sendable {
             guard let s = Situation(rawValue: try r.number(1)) else { throw BadMessage() }
             return (try r.number(0), s)
         }
-        if let other = handle { queue.async { _ = try? engine.call(other, .close, .of()) } } // asked for twice at once
         (handle, situation) = (new, found)
     }
 
@@ -300,7 +417,7 @@ package protocol Listening: AnyObject, Sendable {
             var secret = try r.data(2)
             defer { secret.resetBytes(in: 0..<secret.count) }
             // Without Touch ID the password goes on working, so this is no failure.
-            if before == locks { enrolment = try? Enrolment(secret, touch, now: clock()) }
+            if before == locks, rules.touch { enrolment = try? Enrolment(secret, touch, now: clock()) }
             return Self.reply(.number(try r.number(0)), .number(try r.number(1)))
         case 2:
             let (reply, _) = try await enter(client) { try $0.call(.unlock, m) }
@@ -391,38 +508,48 @@ package protocol Listening: AnyObject, Sendable {
 
     private static let toldToBrowsers: [Failure] = [
         .badRequest, .notAllowed, .badPage, .notFound, .chooseOne, .revisionConflict, .sessionExpired, .notConfirmed, .promptOpen, .tooManyCancels,
+        .alreadyExists, .passkeyNotPossible,
     ]
 
-    private func fill(_ op: FillOp, _ f: Filling, _ client: any Listening) async throws -> Data {
-        let page = try f.origin()
+    private func fill(_ op: FillOp, _ m: Message, _ client: any Listening) async throws -> Data {
         switch op {
-        case .find:
-            guard let open else { return Self.reply(.number((touchReady ? Ready.locked : .openGluon).rawValue), .list([])) }
-            let found = try await candidates(f, open.session)
-            // Chrome's extension runs beside every page, so it learns only that there is something. The
-            // other one shows the names in macOS's own window, which the owner opened and no page can read.
-            let shown = client.program == .autofill ? found.map {
-                Value.list([.bytes($0.id), .text(PromptText.clean($0.title)), .text(PromptText.clean($0.username))])
-            } : []
-            return Self.reply(.number((found.isEmpty ? Ready.nothing : .yes).rawValue), .list(shown))
-        case .fill:
-            return try await fill(f, page, client)
+        case .find, .fill:
+            break
+        case .findPasskeys, .signIn, .createPasskey:
+            guard client.program == .autofill else { throw Failure.notAllowed }
+            return try await passkey(op, m, client.id)
         }
+        let f = try Filling(m, op, from: client.program), page = try f.origin()
+        if op == .fill { return try await fill(f, page, client) }
+        guard let open else { return notOpen }
+        let found = try await candidates(f, open.session)
+        // Chrome's extension runs beside every page, so it learns only that there is something. The
+        // other one shows the names in macOS's own window, which the owner opened and no page can read.
+        let shown = client.program == .autofill ? found.map {
+            Value.list([.bytes($0.id), .text(PromptText.clean($0.title)), .text(PromptText.clean($0.username))])
+        } : []
+        return Self.reply(.number((found.isEmpty ? Ready.nothing : .yes).rawValue), .list(shown))
+    }
+    private var notOpen: Data { Self.reply(.number((touchReady ? Ready.locked : .openGluon).rawValue), .list([])) }
+
+    /// The session, opened by Touch ID if it has to be, and until when that yes counts.
+    private func session(for client: UUID, _ text: String) async throws -> (UInt64, until: ContinuousClock.Instant?) {
+        var opened: (reply: Data, until: ContinuousClock.Instant)?
+        if open == nil {
+            do { opened = try await openByTouch(client, text, afresh: false) } catch Failure.passwordNeeded { throw Failure.openGluon }
+        }
+        guard let session = try opened.map({ try Message($0.reply).number(0) }) ?? open?.session else { throw Failure.sessionExpired }
+        return (session, opened?.until)
     }
 
     private func fill(_ f: Filling, _ page: Page, _ client: any Listening) async throws -> Data {
-        var opened: (reply: Data, until: ContinuousClock.Instant)?
-        if open == nil {
-            do { opened = try await openByTouch(client.id, PromptText.unlock(for: f, page, from: client.program), afresh: false) }
-            catch Failure.passwordNeeded { throw Failure.openGluon }
-        }
-        guard let session = try opened.map({ try Message($0.reply).number(0) }) ?? open?.session else { throw Failure.sessionExpired }
+        let (session, until) = try await session(for: client.id, PromptText.unlock(for: f, page, from: client.program))
         let found = try await candidates(f, session)
         let one = try await pick(found, f, page, client, session)
         // The vault compares the item, its revision and the page once more in the call that releases it.
         let release: @Sendable (Direct) throws -> Data = { [time] in try $0.call(.fill, f.request(session, one, at: Self.unixTime(time()))) }
         // The owner has just said yes to this page, and there was nothing else to know but the item's name.
-        if let until = opened?.until, found.count == 1, page.addressKnown, one.saved == page.origin {
+        if let until, found.count == 1, page.addressKnown, one.saved == page.origin {
             guard clients[client.id] != nil else { throw Failure.sessionExpired }
             return try await self.opened(.of(.number(session))) { [clock] direct in
                 guard clock() < until else { throw Failure.notConfirmed }
@@ -454,6 +581,193 @@ package protocol Listening: AnyObject, Sendable {
         } catch {
             if open?.session != session { throw Failure.sessionExpired }
             throw error as? Failure ?? .notConfirmed
+        }
+    }
+
+    // MARK: Passkeys
+
+    private func passkey(_ op: FillOp, _ m: Message, _ client: UUID) async throws -> Data {
+        switch op {
+        case .findPasskeys:
+            let l = try PasskeyLogin(m, op)
+            try l.check()
+            guard let open else { return notOpen }
+            let found = try await passkeys(l, open.session)
+            return Self.reply(.number((found.isEmpty ? Ready.nothing : .yes).rawValue), .list(found.map {
+                .list([.bytes($0.id), .bytes($0.credential), .text(PromptText.clean($0.title)), .text(PromptText.clean($0.user))])
+            }))
+        case .signIn:
+            let l = try PasskeyLogin(m, op)
+            try l.check()
+            let (session, _) = try await session(for: client, PromptText.unlock(for: l, from: .autofill))
+            let found = try await passkeys(l, session)
+            let fitting = l.chosen.map { c in found.filter { $0.id == c.item && $0.credential == c.credential } } ?? found
+            guard let one = fitting.first else { throw Failure.notFound }
+            guard fitting.count == 1 else { throw Failure.chooseOne }
+            let item = Message.of(.number(session), .bytes(one.id), .bytes(one.revision))
+            // Always asked, also right after opening: signing in is all that a site wants, and that question
+            // did not say as whom. The vault compares site, item, revision and passkey once more.
+            let r = try Message(try await approved(op.rawValue, item, item: 1, base: 2, client, { _ in PromptText.signIn(one, l, from: .autofill) }) {
+                try $0.call(.passkeySign, l.sign(session, one))
+            })
+            return Self.reply(try r.value(0), .bytes(one.credential), try r.value(1), try r.value(2))
+        case .createPasskey:
+            let n = try PasskeyRegistration(m)
+            try n.check()
+            let (session, _) = try await session(for: client, PromptText.unlock(for: n, from: .autofill))
+            // One time for both: a passkey must not grow too old while the owner reads the question.
+            let now = seconds
+            let plan = try PasskeyPlan.read(try await opened(.of(.number(session))) { try $0.call(.passkeyPlan, n.plan(session, now)) })
+            let text = PromptText.create(n, plan, from: .autofill)
+            let work: @Sendable (Direct) throws -> Data = {
+                // Told to the site only after a yes. Without one it looks like every other no.
+                if case .excluded = plan { throw Failure.alreadyExists }
+                return try $0.call(.passkeyCreate, n.create(session, now, plan))
+            }
+            // Also if the answer is withheld in the end: the window must show what was saved.
+            defer { if plan == .new { for c in clients.values where c.program == .app { c.changed() } } }
+            guard let c = plan.item else { return try await approved(op.rawValue, .of(.number(session)), client, text, work) }
+            return try await approved(op.rawValue, .of(.number(session), .bytes(c.id), .bytes(c.revision)), item: 1, base: 2, client, { _ in text }, work)
+        case .find, .fill:
+            throw Failure.badRequest // answered elsewhere
+        }
+    }
+
+    private func passkeys(_ l: PasskeyLogin, _ session: UInt64) async throws -> [PasskeyFound] {
+        try PasskeyFound.read(try await opened(.of(.number(session))) { try $0.call(.passkeyMatch, l.match(session)) })
+    }
+
+    // MARK: Signing for git
+
+    /// Answers one message to the SSH agent, both without their length. The vault decides by the rules in it.
+    /// Nobody is asked, a locked vault is refused at once, and no use counts as the owner being there. `wanted`
+    /// says whether anybody still waits for the answer, when it is this message's turn.
+    package func ssh(_ message: Data, from caller: CallerChain, wanted: @escaping @Sendable () -> Bool = { true }) async -> Data {
+        let refused = Data([5])
+        guard let open else {
+            note(.locked, caller)
+            return refused
+        }
+        signing += 1
+        defer { signing -= 1 }
+        do {
+            guard signing <= Self.signingMax else { throw Failure.busy }
+            let request = Message.of(.number(open.session), .number(seconds), .bytes(message))
+            let reply = try await opened(request) {
+                guard wanted() else { throw Failure.notConfirmed }
+                return try $0.call(.sshAnswer, request)
+            }
+            var r = try Parts(try reply.withUnsafeBytes { try Value(reading: $0) }, 3)
+            let (answer, result, by) = (try r.bytes(), try r.number(), try By(r.texts()))
+            if let result = Use.Result(rawValue: result) { note(result, caller, by) } // not for the list of keys
+            return answer
+        } catch {
+            note(error as? Failure == .sessionExpired ? .locked : .failed, caller)
+            return refused
+        }
+    }
+
+    /// Only ever goes forward, whatever happens to the Mac's clock. Uses of rules are counted by it.
+    private var seconds: UInt64 { UInt64(max(0, (clock() - started).components.seconds)) }
+
+    /// What was used: a rule of an item, or one of its fields.
+    private struct By {
+        var rule: String?, about: String?
+        init(about: String? = nil) { self.about = about }
+        /// From the vault: the rule's name and the item's title, or nothing.
+        init(_ names: [String]) { (rule, about) = (names.first, names.count > 1 ? PromptText.item(names[1]) : nil) }
+    }
+    private func note(_ result: Use.Result, _ caller: CallerChain, _ by: By = By()) {
+        // What is refused could be repeated without end, to push out what was not.
+        if uses.count >= Self.usesKept { uses.remove(at: uses.firstIndex { $0.result.refused } ?? 0) }
+        uses.append(Use(time: time(), process: Int(caller.process), programs: caller.programs, rule: by.rule, about: by.about, result: result))
+    }
+
+    // MARK: Programs in the terminal
+
+    /// One field as text, always after a question of its own. The owner can read why there was none. The
+    /// caller cannot, but does see how long it took.
+    private func read(_ m: Message, _ client: any Listening) async throws -> Data {
+        let caller = client.caller
+        var by = By()
+        do {
+            try m.expect(1)
+            guard let session = open?.session else { throw Failure.sessionExpired }
+            let request = Message.of(.number(session), try m.value(0))
+            let found = try Message(try await opened(request) { try $0.call(.locate, request) })
+            let (id, part, index) = (try found.data(0), try found.number(2), try found.number(3))
+            let item = Message.of(.number(session), .bytes(id), try found.value(1))
+            let reply = try await approved(CliOp.read.rawValue, item, item: 1, base: 2, client.id, {
+                by.about = try PromptText.field($0, part, index)
+                return try PromptText.read($0, part, index, for: caller)
+            }) { [time] direct in
+                switch part {
+                case 4: try direct.call(.oneTimeCode, .of(.number(session), .bytes(id), .number(Self.unixTime(time())))) // of the moment of the yes
+                case 5: Self.reply(.text(try direct.item(session, id).username))
+                default: try direct.call(.reveal, .of(.number(session), .bytes(id), .number(part), .number(index)))
+                }
+            }
+            guard clients[client.id] != nil else { throw Failure.notConfirmed }
+            let text = try Message(reply).value(0)
+            note(.read, caller, by)
+            return Self.reply(text)
+        } catch {
+            let why: Use.Result = switch error as? Failure {
+            case .sessionExpired: .locked
+            case .notFound: .noSuchField
+            case .notConfirmed, .promptOpen, .tooManyCancels: .notConfirmed
+            default: .failed
+            }
+            note(why, caller, by)
+            throw error
+        }
+    }
+
+    /// Sends a request with the secret in it, if a rule allows it. The vault alone decides, and what it hands
+    /// out is sent as it is. Nobody is asked, as for git.
+    private func http(_ m: Message, _ client: any Listening) async throws -> Data {
+        let (caller, id) = (client.caller, UUID())
+        // Before the vault counts it. Each answer may take up some memory.
+        guard sending.count < Self.sendingMax else { throw Failure.busy }
+        sending[id] = (client.id, nil)
+        defer { sending[id] = nil }
+        let parcel: Courier.Parcel, by: By, session: UInt64, request: Message
+        do {
+            guard let open else { throw Failure.sessionExpired }
+            session = open.session
+            try m.expect(5)
+            let body = try m.data(4)
+            request = try Message(list: [.number(session), .number(seconds)] + (0..<4).map(m.value) + [.number(UInt64(body.count))])
+            var r = try Parts(try await opened(request) { try $0.call(.httpPrepare, request) }.withUnsafeBytes { try Value(reading: $0) }, 3)
+            let result = try r.number()
+            by = try By(r.texts())
+            var allowed = try Parts(try r.next())
+            guard result == 1 else {
+                note(Use.Result(rawValue: result) ?? .failed, caller, by)
+                throw Failure.notGiven
+            }
+            parcel = try Courier.Parcel(try allowed.next(), method: try m.text(1), body: body)
+        } catch Failure.notGiven { throw Failure.notGiven } catch {
+            note(error as? Failure == .sessionExpired ? .locked : .failed, caller)
+            throw error
+        }
+        do {
+            // From here on a lock, or the caller's end, stops it.
+            guard clients[client.id] != nil else { throw CancellationError() }
+            let task = Task { [courier] in await courier.send(parcel) }
+            sending[id]?.task = task
+            let trip = await task.value
+            // macOS may send a GET more than once. The rule's limit is meant for what the server gets.
+            for _ in 1..<max(1, trip.sent) { _ = try? await opened(request) { [request] in try $0.call(.httpPrepare, request) } }
+            let answer = try trip.result.get()
+            let check = try Message(list: [.number(session), .list(parcel.secrets.map(Value.text)), .list(answer.texts.map(Value.bytes))])
+            guard try Message(try await opened(check, aside: true) { try $0.call(.httpCheck, check) }).number(0) == 0 else { throw Failure.answerWithheld }
+            note(.sent, caller, by)
+            return Self.reply(.number(UInt64(answer.status)), .list(answer.headers.map { .list([.text($0.name), .text($0.value)]) }), .bytes(answer.body))
+        } catch {
+            let withheld = error as? Failure == .answerWithheld
+            note(withheld ? .withheld : .noAnswer, caller, by)
+            throw withheld ? Failure.answerWithheld : .noAnswer
         }
     }
 
@@ -492,6 +806,12 @@ package protocol Listening: AnyObject, Sendable {
     /// Goes on during a lock, so its result is told whatever happened meanwhile.
     private func changeKeys(_ op: Op, _ m: Message, _ client: UUID) async throws -> Data {
         guard let open, try m.number(0) == open.session else { throw Failure.sessionExpired }
+        let (over, finish) = AsyncStream<Never>.makeStream(), before = changing
+        changing = Task {
+            await before?.value
+            for await _ in over {}
+        }
+        defer { finish.finish() }
         let result: Result<Data, any Error>
         do {
             result = .success(try await vault(op, m))
@@ -514,18 +834,20 @@ package protocol Listening: AnyObject, Sendable {
         try await withCheckedThrowingContinuation { c in queue.async { c.resume(with: Result(catching: work)) } }
     }
 
-    private func vault(_ work: @escaping @Sendable (Direct) throws -> Data) async throws -> Data {
+    private func vault(aside: Bool = false, _ work: @escaping @Sendable (Direct) throws -> Data) async throws -> Data {
+        _ = await reopening?.result
         guard let handle else { throw Failure.busy }
         let direct = Direct(engine: engine, handle: handle)
+        if aside { return try await background { try work(direct) } }
         return try await onQueue { try work(direct) }
     }
     private func vault(_ op: Op, _ m: Message) async throws -> Data { try await vault { try $0.call(op, m) } }
 
-    /// For what belongs to one unlock, which every such request names first.
-    private func opened(_ m: Message, _ work: @escaping @Sendable (Direct) throws -> Data) async throws -> Data {
+    /// For what belongs to one unlock, which every such request names first. `aside` holds up nothing else.
+    private func opened(_ m: Message, aside: Bool = false, _ work: @escaping @Sendable (Direct) throws -> Data) async throws -> Data {
         guard let open, try m.number(0) == open.session else { throw Failure.sessionExpired }
         do {
-            let reply = try await vault(work)
+            let reply = try await vault(aside: aside, work)
             guard self.open?.session == open.session else { throw Failure.sessionExpired }
             return reply
         } catch Failure.sessionExpired {
@@ -597,13 +919,13 @@ package protocol Listening: AnyObject, Sendable {
     }
 
     private func copy(_ m: Message, _ client: UUID) async throws -> Data {
-        let (part, index, now) = (try m.number(2), try m.number(3), unixTime)
-        let reply = try await approved(AgentOp.copy.rawValue, m, item: 1, client, { try PromptText.copy($0, part, index) }) { direct in
-            part == 4 ? try direct.call(.oneTimeCode, try m.with([2: .number(now)], only: 0..<3)) : try direct.call(.reveal, m)
+        let (part, index) = (try m.number(2), try m.number(3))
+        let reply = try await approved(AgentOp.copy.rawValue, m, item: 1, client, { try PromptText.copy($0, part, index) }) { [time] direct in
+            part == 4 ? try direct.call(.oneTimeCode, try m.with([2: .number(Self.unixTime(time()))], only: 0..<3)) : try direct.call(.reveal, m)
         }
         guard clients[client] != nil, case .text(let text) = try Message(reply).value(0) else { throw Failure.sessionExpired }
         clipboard.put(text, secret: true)
-        return Self.reply()
+        return part == 4 ? Self.reply(.number(try Message(reply).number(1))) : Self.reply()
     }
 }
 

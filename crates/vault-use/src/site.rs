@@ -108,7 +108,12 @@ pub fn rp_id_matches(stored: &str, asked: &str) -> bool {
     normal_rp_id(asked).is_some_and(|asked| asked == stored)
 }
 
-pub(crate) fn normal_rp_id(rp_id: &str) -> Option<String> {
+/// Whether this is a site's name in the only form that may be stored and signed for.
+pub fn is_rp_id(rp_id: &str) -> bool {
+    normal_rp_id(rp_id).as_deref() == Some(rp_id)
+}
+
+fn normal_rp_id(rp_id: &str) -> Option<String> {
     let host = Host::parse(rp_id).ok()?;
     matches!(host, Host::Domain(_)).then(|| normal_host(&host))?
 }

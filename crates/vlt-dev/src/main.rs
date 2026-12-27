@@ -1,4 +1,5 @@
-//! Command line for the prototype. Dummy secrets only.
+//! `vlt-dev`: opens vault files directly, for development and tests. Dummy secrets only. The command that
+//! asks the running Gluon is `vlt`, in apple/CLI, and has no vault code.
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
@@ -13,20 +14,21 @@ use vault_types::*;
 use zeroize::Zeroizing;
 
 const USAGE: &str = "\
-使い方（試作版。ダミーの秘密だけを入れてください）:
-  vlt --dir <フォルダ> init                    保管庫を作る
-  vlt --dir <フォルダ> add <名前> [ユーザー名]  秘密を1件保存する
-  vlt --dir <フォルダ> list                    名前の一覧
-  vlt --dir <フォルダ> show <名前>             秘密を表示する
-  vlt --dir <フォルダ> edit <名前>             秘密を新しいものに変える
-  vlt --dir <フォルダ> remove <名前>           1件消す。前に作ったバックアップには残る
-  vlt --dir <フォルダ> import <ファイル>       1Passwordの書き出し（.1pux）を取り込む
-  vlt --dir <フォルダ> recovery                復旧コード（合鍵）を作る。前のコードは使えなくなる
-  vlt --dir <フォルダ> rotate                  鍵を全部替える（パスワードや復旧コードが漏れたとき）
-  vlt --dir <フォルダ> rotate-cancel           途中で止まった入れ替えを取りやめる
-  vlt --dir <フォルダ> backup <ファイル>       バックアップを作り、全件開けることを確かめる
-  vlt --dir <フォルダ> verify <ファイル>       バックアップを今の保管庫と見比べる
-  vlt --dir <新しいフォルダ> restore <ファイル>  バックアップから新しい保管庫を作る
+開発用の道具です。Gluonの保管庫には使えません。Gluonに頼むコマンドはvltです。
+使い方（ダミーの秘密だけを入れてください）:
+  vlt-dev --dir <フォルダ> init                    保管庫を作る
+  vlt-dev --dir <フォルダ> add <名前> [ユーザー名]  秘密を1件保存する
+  vlt-dev --dir <フォルダ> list                    名前の一覧
+  vlt-dev --dir <フォルダ> show <名前>             秘密を表示する
+  vlt-dev --dir <フォルダ> edit <名前>             秘密を新しいものに変える
+  vlt-dev --dir <フォルダ> remove <名前>           1件消す。前に作ったバックアップには残る
+  vlt-dev --dir <フォルダ> import <ファイル>       1Passwordの書き出し（.1pux）を取り込む
+  vlt-dev --dir <フォルダ> recovery                復旧コード（合鍵）を作る。前のコードは使えなくなる
+  vlt-dev --dir <フォルダ> rotate                  鍵を全部替える（パスワードや復旧コードが漏れたとき）
+  vlt-dev --dir <フォルダ> rotate-cancel           途中で止まった入れ替えを取りやめる
+  vlt-dev --dir <フォルダ> backup <ファイル>       バックアップを作り、全件開けることを確かめる
+  vlt-dev --dir <フォルダ> verify <ファイル>       バックアップを今の保管庫と見比べる
+  vlt-dev --dir <新しいフォルダ> restore <ファイル>  バックアップから新しい保管庫を作る
 
 --recovery を付けると、パスワードの代わりに復旧コードで開けます。
 パスワードと秘密は画面で聞きます。--stdin を付けると標準入力から1行ずつ読みます。";

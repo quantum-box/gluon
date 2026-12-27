@@ -1,5 +1,5 @@
 [package]
-name = "vlt"
+name = "vlt-dev"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

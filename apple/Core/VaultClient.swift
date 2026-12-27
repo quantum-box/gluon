@@ -11,6 +11,10 @@ public enum AgentNews: Sendable {
     case ended(UInt64)
     /// By another program.
     case opened
+    /// Another program saved something in the open vault.
+    case changed
+    /// The owner chose the settings in the menu bar.
+    case settings
     /// The way to the vault is gone.
     case lost
 }
@@ -97,7 +101,7 @@ public struct VaultClient: Sendable {
         var all = [Item]()
         var p = try call(.list, s, [], nil)
         while !p.isEmpty {
-            var i = try Parts(try p.next(), 11)
+            var i = try Parts(try p.next(), 13)
             let (id, revision) = (try i.bytes(), try i.bytes())
             let number = try i.number()
             guard let kind = number == 0 ? .note : Kind(rawValue: number) else { throw BadMessage() }
@@ -106,7 +110,8 @@ public struct VaultClient: Sendable {
                 sites: try i.each { Site(url: try $0.text(), wholeSite: try $0.flag()) },
                 hasSecret: try i.flag(), hasNotes: try i.flag(), hasCode: try i.flag(),
                 fields: try i.each { Item.Field(name: try $0.text(), hidden: try $0.flag()) },
-                passkeys: try i.each { Item.Passkey(site: try $0.text(), user: try $0.text()) }, damaged: number == 0))
+                passkeys: try i.each { Item.Passkey(site: try $0.text(), user: try $0.text()) },
+                rules: try i.each { try Rule(&$0) }, publicKey: try i.texts().first, damaged: number == 0))
         }
         return all
     }
@@ -124,10 +129,24 @@ public struct VaultClient: Sendable {
 
     /// The agent puts it on the clipboard. It does not come here.
     public func copy(_ s: Session, _ item: Data, _ part: SecretPart) throws { try copy(s, item, part.values) }
-    public func copyCode(_ s: Session, _ item: Data) throws { try copy(s, item, [.number(4), .number(0)]) }
+    /// Returns for how many seconds it is still good.
+    public func copyCode(_ s: Session, _ item: Data) throws -> Int {
+        var p = try Parts(try call(AgentOp.copy.rawValue, [.number(s.number), .bytes(item), .number(4), .number(0)]), 1)
+        return try p.count()
+    }
     private func copy(_ s: Session, _ item: Data, _ part: [Value]) throws {
         _ = try Parts(try call(AgentOp.copy.rawValue, [.number(s.number), .bytes(item)] + part), 0)
     }
+    /// Takes back the question that the agent asks for this window, if there is one.
+    public func withdraw() throws { _ = try Parts(try call(AgentOp.withdraw.rawValue, []), 0) }
+    /// Tells whether the owner is copying something onto paper here.
+    public func paper(_ on: Bool) throws { _ = try Parts(try call(AgentOp.paper.rawValue, [.flag(on)]), 0) }
+
+    public func rules() throws -> (rules: Rules, hasTouch: Bool) {
+        var p = try Parts(try call(AgentOp.rules.rawValue, []), 4)
+        return (try Rules(minutes: try p.number(), touch: try p.flag(), menuBar: try p.flag()), try p.flag())
+    }
+    public func setRules(_ r: Rules) throws { _ = try Parts(try call(AgentOp.setRules.rawValue, r.values), 0) }
 
     /// Repeating it with the same request saves only once.
     ///
@@ -143,6 +162,31 @@ public struct VaultClient: Sendable {
 
     public func delete(_ s: Session, _ item: Item) throws {
         _ = try call(.delete, s, [.bytes(UUID().data), .bytes(item.id), .bytes(item.revision)], 1)
+    }
+
+    /// Made inside the vault. The private half never has to be anywhere else.
+    public func makeSSHKey(_ s: Session, title: String) throws -> Data {
+        var p = try call(.makeSshKey, s, [.bytes(UUID().data), .text(title)], 3)
+        return try p.bytes()
+    }
+
+    /// A new rule, or a change of the one with the same id. Asks the owner either way.
+    public func allow(_ s: Session, _ item: Item, _ rule: Rule) throws {
+        _ = try call(.setRule, s, [.bytes(UUID().data), .bytes(item.id), .bytes(item.revision), rule.value], 3)
+    }
+    /// Asks nothing: stopping must be easy.
+    public func remove(_ s: Session, _ item: Item, _ rule: Rule) throws {
+        _ = try call(.removeRule, s, [.bytes(UUID().data), .bytes(item.id), .bytes(item.revision), .bytes(rule.id)], 3)
+    }
+    /// The latest first.
+    public func activity(_ s: Session) throws -> [Use] {
+        var all = [Use]()
+        var p = try Parts(try call(AgentOp.activity.rawValue, [.number(s.number)]))
+        while !p.isEmpty {
+            var u = try Parts(try p.next(), 6)
+            all.append(try Use(&u))
+        }
+        return all
     }
 
     /// The code counts only once it has been typed back.
@@ -180,12 +224,13 @@ public struct VaultClient: Sendable {
             throw error
         }
     }
-    public func verifyBackup(_ file: URL, _ c: Credential) throws -> Report {
-        try report(call(.verifyBackup, [.text("")] + c.values, 2, .chosen(file)))
+    /// Open files, so that what was checked is what is restored, whatever has its name by then.
+    public func verifyBackup(_ file: FileHandle, _ c: Credential) throws -> Report {
+        try report(call(.verifyBackup, [.text("")] + c.values, 2, file))
     }
     /// `settingAside` replaces a locked vault that was not refused. It stays on disk.
-    public func restore(_ file: URL, _ c: Credential, newPassword: String, settingAside: Bool = false) throws -> Report {
-        try report(call(.restore, [.text("")] + c.values + [.text(newPassword), .flag(settingAside)], 2, .chosen(file)))
+    public func restore(_ file: FileHandle, _ c: Credential, newPassword: String, settingAside: Bool = false) throws -> Report {
+        try report(call(.restore, [.text("")] + c.values + [.text(newPassword), .flag(settingAside)], 2, file))
     }
 
     /// Vaults to rescue from: the one in use first, then the latest.
@@ -210,7 +255,7 @@ public struct VaultClient: Sendable {
     public func previewImport(_ s: Session, _ file: URL) throws -> ImportPreview {
         var p = try call(.previewImport, s, [.text("")], 3, .chosen(file))
         let (items, archived) = (try p.count(), try p.count())
-        let left = try p.each { "\(ImportPreview.describe(try $0.number())): \(try $0.number())件" }
+        let left = try p.each { ImportPreview.Left(reason: try $0.number(), count: try $0.count()) }
         return ImportPreview(items: items, archived: archived, left: left)
     }
     public func commitImport(_ s: Session, request: UUID) throws {
@@ -222,9 +267,10 @@ public struct VaultClient: Sendable {
         _ = try p.number()
         return try p.flag()
     }
-    public func suggestPassword() throws -> String {
-        var p = try call(.suggestPassword, [], 1)
-        return try p.text()
+    /// To be joined by "-". One by one, because some words have a "-" of their own.
+    public func suggestWords() throws -> [String] {
+        var p = try call(.suggestPassword, [], 6)
+        return try (0..<6).map { _ in try p.text() }
     }
 
     private func report(_ parts: Parts) throws -> Report {
@@ -239,12 +285,12 @@ public struct VaultClient: Sendable {
 
 /// The app opens what the owner chose and hands over the open file. The agent never gets a path, needs
 /// no permission of its own for that folder, and cannot be sent to a file the owner did not choose.
-private extension FileHandle {
+extension FileHandle {
     static func chosen(_ file: URL) throws -> FileHandle {
         try open(file, O_RDONLY)
     }
     /// Never over an existing file.
-    static func new(at file: URL) throws -> FileHandle {
+    fileprivate static func new(at file: URL) throws -> FileHandle {
         try open(file, O_RDWR | O_CREAT | O_EXCL)
     }
     private static func open(_ file: URL, _ flags: Int32) throws -> FileHandle {

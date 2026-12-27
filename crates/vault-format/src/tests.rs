@@ -117,7 +117,15 @@ fn full_item() -> ItemPayload {
         user_name: "u".into(),
         private_key: [3; 32],
     });
+    p.rules.push(Rule { id: RuleId([4; 16]), name: "規則".into(), per_hour: 120, allows: Allows::SignGit });
+    for auth in [Auth::Bearer, Auth::Basic, Auth::Header("X-Key".into())] {
+        p.rules.insert(0, Rule { id: RuleId([5; 16]), name: "h".into(), per_hour: 1, allows: Allows::Http(http(auth)) });
+    }
     p
+}
+
+fn http(auth: Auth) -> Http {
+    Http { host: "a.test".into(), port: 443, methods: 63, path: "/*".into(), auth, max_body: limits::HTTP_BODY }
 }
 
 #[test]
@@ -137,8 +145,12 @@ fn items_have_one_encoding() {
 }
 
 #[test]
-fn unusable_codes_and_passkeys_are_never_stored() {
-    let changes: [fn(&mut ItemPayload); 9] = [
+fn unusable_codes_passkeys_and_rules_are_never_stored() {
+    fn first(p: &mut ItemPayload) -> &mut Http {
+        let Allows::Http(h) = &mut p.rules[0].allows else { panic!() };
+        h
+    }
+    let changes: [fn(&mut ItemPayload); 26] = [
         |p| p.totp = Some(Totp::new(vec![])),
         |p| p.totp.as_mut().unwrap().digits = 5,
         |p| p.totp.as_mut().unwrap().digits = 9,
@@ -148,6 +160,23 @@ fn unusable_codes_and_passkeys_are_never_stored() {
         |p| p.passkeys[0].user_handle.clear(),
         |p| p.passkeys[0].user_handle = vec![0; 65],
         |p| p.fields[0].name = "x".repeat(limits::SHORT_FIELD + 1),
+        |p| p.rules[0].name = " ".into(),
+        |p| p.rules[0].name = "a\nb".into(),
+        |p| p.rules[0].name = "規".repeat(limits::RULE_NAME + 1),
+        |p| p.rules[0].per_hour = 0,
+        |p| p.rules[0].per_hour = limits::RULE_PER_HOUR + 1,
+        |p| p.rules = vec![p.rules[0].clone(); limits::RULES + 1],
+        |p| first(p).host.clear(),
+        |p| first(p).host = "a".repeat(limits::HTTP_HOST + 1),
+        |p| first(p).port = 0,
+        |p| first(p).methods = 0,
+        |p| first(p).methods = 64,
+        |p| first(p).path.clear(),
+        |p| first(p).path = "/".repeat(limits::HTTP_PATH + 1),
+        |p| first(p).max_body = limits::HTTP_BODY + 1,
+        |p| first(p).auth = Auth::Header(String::new()),
+        |p| first(p).auth = Auth::Header("a".repeat(limits::HTTP_HEADER_NAME + 1)),
+        |p| first(p).methods = u64::MAX,
     ];
     for change in changes {
         let mut p = full_item();
@@ -167,9 +196,43 @@ fn the_largest_lists_fit_their_reserved_buffer() {
         let mut q = full_item();
         p.fields.append(&mut q.fields);
     }
+    let widest = Http {
+        host: "h".repeat(limits::HTTP_HOST),
+        port: u16::MAX,
+        path: "p".repeat(limits::HTTP_PATH),
+        ..http(Auth::Header("n".repeat(limits::HTTP_HEADER_NAME)))
+    };
+    p.rules = vec![Rule { id: RuleId([4; 16]), name: "規".repeat(limits::RULE_NAME), per_hour: limits::RULE_PER_HOUR, allows: Allows::Http(widest) }; limits::RULES];
     let b = p.encode().unwrap();
     assert!(ItemPayload::decode(&b).is_ok());
     let mut q = full_item();
     p.fields.append(&mut q.fields);
     assert!(p.encode().is_err());
+}
+
+/// A kind of rule from a later version must not be taken for one that is known here.
+#[test]
+fn a_stored_rule_without_a_sensible_limit_is_refused() {
+    let mut p = ItemPayload::new(ItemKind::SshKey, "x");
+    p.rules.push(Rule { id: RuleId([7; 16]), name: "r".into(), per_hour: 23, allows: Allows::SignGit });
+    let mut b = p.encode().unwrap().to_vec();
+    // The number, then the last field.
+    let at = b.len() - 5;
+    assert_eq!(b[at..], [23, 3, 0xa1, 0, 1]);
+    b[at] = 0;
+    assert!(matches!(ItemPayload::decode(&b), Err(VaultError::IntegrityFailure)));
+}
+
+#[test]
+fn an_unknown_kind_of_rule_is_refused() {
+    let good = full_item().encode().unwrap();
+    assert_eq!(good[good.len() - 3..], [0xa1, 0, 1]);
+    let mut b = good.to_vec();
+    *b.last_mut().unwrap() = 3;
+    assert!(matches!(ItemPayload::decode(&b), Err(VaultError::UnsupportedFormat)));
+    let mut b = good.to_vec();
+    let at = b.len() - 3;
+    b[at] = 0xa2;
+    b.extend([1, 1]);
+    assert!(matches!(ItemPayload::decode(&b), Err(VaultError::UnsupportedFormat)));
 }

@@ -1,6 +1,9 @@
 //! Reading requests and writing replies.
 
 use super::*;
+use vault_format::{Auth, Http, Rule};
+use vault_use::http::Wanted as WantedRequest;
+use vault_use::reference::{self, Part};
 use vault_import::Left;
 use zeroize::Zeroize;
 
@@ -69,6 +72,77 @@ impl<'a> Request<'a> {
             _ => Err(Code::BadRequest),
         }
     }
+    /// The name a site registered its passkeys under. Only its one normal form: never made to fit.
+    pub fn site(&mut self) -> Outcome<&'a str> {
+        let site = self.text(limits::SHORT_FIELD)?;
+        if is_rp_id(site) { Ok(site) } else { Err(Code::BadSite) }
+    }
+    /// As the site lists them. They need not be ours.
+    pub fn credentials(&mut self) -> Outcome<Vec<Vec<u8>>> {
+        (0..self.array(CREDENTIALS)?).map(|_| self.credential().map(Vec::from)).collect()
+    }
+    pub fn credential(&mut self) -> Outcome<&'a [u8]> {
+        self.0.bytes(limits::CREDENTIAL_ID).map_err(bad)
+    }
+    /// 32 bytes, as every hash of what the browser asks to have signed.
+    pub fn hash(&mut self) -> Outcome<[u8; 32]> {
+        self.0.fixed().map_err(bad)
+    }
+    /// To the SSH agent.
+    pub fn message(&mut self) -> Outcome<&'a [u8]> {
+        self.0.bytes(limits::SSH_MESSAGE).map_err(bad)
+    }
+    /// The id is apart, because a new rule has none yet.
+    pub fn rule(&mut self) -> Outcome<(Option<RuleId>, Rule)> {
+        self.tuple(4)?;
+        let id = match self.0.bytes(16).map_err(bad)? {
+            [] => None,
+            b => Some(RuleId(b.try_into().map_err(|_| Code::BadRequest)?)),
+        };
+        let (name, per_hour) = (self.text(limits::SHORT_FIELD)?.into(), self.u64()?);
+        let fields = self.array(8)?;
+        let allows = match (self.u64()?, fields) {
+            (1, 1) => Allows::SignGit,
+            (2, 7) => Allows::Http(Http {
+                // Too long is what a person may have typed, so it is found out later, as a bad rule.
+                host: self.text(limits::SHORT_FIELD)?.into(),
+                port: u16::try_from(self.u64()?).unwrap_or(0),
+                methods: self.u64()?,
+                path: self.text(limits::SHORT_FIELD)?.into(),
+                auth: match (self.array(2)?, self.u64()?) {
+                    (1, 1) => Auth::Bearer,
+                    (1, 2) => Auth::Basic,
+                    (2, 3) => Auth::Header(self.text(limits::SHORT_FIELD)?.into()),
+                    _ => return Err(Code::BadRequest),
+                },
+                max_body: self.u64()?,
+            }),
+            _ => return Err(Code::BadRequest),
+        };
+        Ok((id, Rule { id: RuleId([0; 16]), name, per_hour, allows }))
+    }
+    /// `method, path and query, headers, body size`, as some program wrote them.
+    pub fn wanted_request(&mut self) -> Outcome<WantedRequest<'a>> {
+        let (method, target) = (self.text(MESSAGE_MAX)?, self.text(MESSAGE_MAX)?);
+        let headers = (0..self.array(1024)?).map(|_| {
+            self.tuple(2)?;
+            Ok((self.text(MESSAGE_MAX)?, self.text(MESSAGE_MAX)?))
+        });
+        Ok(WantedRequest { method, target, headers: headers.collect::<Outcome<_>>()?, body: self.u64()? })
+    }
+    pub fn anything(&mut self) -> Outcome<&'a [u8]> {
+        self.0.bytes(MESSAGE_MAX).map_err(bad)
+    }
+    /// COSE numbers, given without their minus sign.
+    pub fn algorithms(&mut self) -> Outcome<Vec<i64>> {
+        (0..self.array(CREDENTIALS)?).map(|_| i64::try_from(self.u64()?).map(|n| -n).map_err(|_| Code::BadRequest)).collect()
+    }
+    /// `user name, user handle, excluded, algorithms`, which follow the site.
+    pub fn wish(&mut self, site: &'a str) -> Outcome<Wish<'a>> {
+        let user_name = self.text(limits::SHORT_FIELD)?;
+        let user_handle = self.0.bytes(limits::USER_HANDLE).map_err(bad)?;
+        Ok(Wish { site, user_name, user_handle, excluded: self.credentials()?, algorithms: self.algorithms()? })
+    }
     pub fn end(self) -> Outcome<()> {
         self.0.end().map_err(bad)
     }
@@ -88,6 +162,14 @@ pub(crate) fn reply(n: usize, room: usize, write: impl FnOnce(&mut Writer)) -> O
     w.array(n);
     write(&mut w);
     Ok(w.finish())
+}
+
+/// `[rule name, item title]`, or `[]`: for the record of what was used.
+pub(crate) fn used(w: &mut Writer, by: Option<(&Rule, &str)>) {
+    w.array(by.map_or(0, |_| 2));
+    if let Some((rule, title)) = by {
+        w.text(&rule.name).text(title);
+    }
 }
 
 pub(crate) fn confirmed(yes: bool) -> Outcome<Reply> {
@@ -138,7 +220,8 @@ pub(crate) fn kind(n: u64) -> Outcome<ItemKind> {
     }
 }
 
-/// `[id, revision, kind, title, username, sites, has secret, has notes, has code, fields, passkeys]` each.
+/// `[id, revision, kind, title, username, sites, has secret, has notes, has code, fields, passkeys, rules,
+/// SSH public key?]` each.
 /// Kind 0 is an item that cannot be read. It must not keep the owner from all the others.
 pub(crate) fn list(vault: &Vault<Store, Checkpoints>, s: &Session) -> Outcome<Reply> {
     let ids = vault.items(s)?;
@@ -147,13 +230,13 @@ pub(crate) fn list(vault: &Vault<Store, Checkpoints>, s: &Session) -> Outcome<Re
     for id in ids {
         let (revision, p) = match vault.read(s, id) {
             Err(VaultError::IntegrityFailure | VaultError::UnsupportedFormat | VaultError::ResourceLimit) => {
-                w.array(11).bytes(&id.0).bytes(&vault.revision(s, id)?.0).u64(0).text("").text("").array(0);
-                w.u64(0).u64(0).u64(0).array(0).array(0);
+                w.array(13).bytes(&id.0).bytes(&vault.revision(s, id)?.0).u64(0).text("").text("").array(0);
+                w.u64(0).u64(0).u64(0).array(0).array(0).array(0).array(0);
                 continue;
             }
             other => other?,
         };
-        w.array(11).bytes(&id.0).bytes(&revision.0).u64(p.kind as u64).text(&p.title).text(&p.username).array(p.urls.len());
+        w.array(13).bytes(&id.0).bytes(&revision.0).u64(p.kind as u64).text(&p.title).text(&p.username).array(p.urls.len());
         for u in &p.urls {
             w.array(2).text(&u.url).u64(u.whole_site.into());
         }
@@ -164,6 +247,23 @@ pub(crate) fn list(vault: &Vault<Store, Checkpoints>, s: &Session) -> Outcome<Re
         w.array(p.passkeys.len());
         for k in &p.passkeys {
             w.array(2).text(&k.rp_id).text(&k.user_name);
+        }
+        w.array(p.rules.len());
+        for x in &p.rules {
+            w.array(4).bytes(&x.id.0).text(&x.name).u64(x.per_hour);
+            match &x.allows {
+                Allows::SignGit => _ = w.array(1).u64(1),
+                Allows::Http(h) => {
+                    w.array(7).u64(2).text(&h.host).u64(h.port.into()).u64(h.methods).text(&h.path);
+                    h.auth.write(&mut w);
+                    w.u64(h.max_body);
+                }
+            }
+        }
+        let key = signing::signer(&p);
+        w.array(key.iter().len());
+        if let Some(k) = &key {
+            w.text(&k.line());
         }
     }
     Ok(w.finish())
@@ -186,23 +286,158 @@ impl Wanted {
     }
 }
 
-/// The items for one page. One that cannot be read is left out: it could not be filled in either.
+/// Shows every item that can be read, one after the other. One that cannot could not be used either.
+pub(crate) fn each_item(vault: &Vault<Store, Checkpoints>, s: &Session, mut show: impl FnMut(ItemId, RevisionId, ItemPayload)) -> Outcome<()> {
+    for id in vault.items(s)? {
+        match vault.read(s, id) {
+            Err(VaultError::IntegrityFailure | VaultError::UnsupportedFormat | VaultError::ResourceLimit) => {}
+            other => {
+                let (revision, p) = other?;
+                show(id, revision, p);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The items for one page.
 pub(crate) fn usable(vault: &Vault<Store, Checkpoints>, s: &Session, wanted: Wanted, page: &Origin) -> Outcome<Reply> {
     let mut found = Vec::new();
-    for id in vault.items(s)? {
-        let (revision, p) = match vault.read(s, id) {
-            Err(VaultError::IntegrityFailure | VaultError::UnsupportedFormat | VaultError::ResourceLimit) => continue,
-            other => other?,
-        };
+    each_item(vault, s, |id, revision, p| {
         if let Some(saved) = fitting(&p.urls, page, true).filter(|_| wanted.is_in(&p)) {
             found.push((id, revision, p, saved));
         }
-    }
+    })?;
     reply(found.len(), found.len() * 512, |w| {
         for (id, revision, p, saved) in &found {
             w.array(5).bytes(&id.0).bytes(&revision.0).text(&p.title).text(&p.username).text(&saved.to_string());
         }
     })
+}
+
+/// The one field that a reference names. Another item of the same name makes it unclear, and that is as good
+/// as none.
+pub(crate) fn locate(vault: &Vault<Store, Checkpoints>, s: &Session, reference: &str) -> Outcome<Reply> {
+    let (title, field) = reference::read(reference).ok_or(Code::NotFound)?;
+    let mut found = Vec::new();
+    each_item(vault, s, |id, revision, p| {
+        if p.title == title {
+            found.push((id, revision, reference::part(&p, field)));
+        }
+    })?;
+    let [(id, revision, Some(part))] = found[..] else { return Err(Code::NotFound) };
+    let (part, index) = match part {
+        Part::Secret => (1, 0),
+        Part::Notes => (2, 0),
+        Part::Field(i) => (3, i as u64),
+        Part::Code => (4, 0),
+        Part::Username => (5, 0),
+    };
+    reply(4, 64, |w| _ = w.bytes(&id.0).bytes(&revision.0).u64(part).u64(index))
+}
+
+/// More than any site lists.
+const CREDENTIALS: usize = 1024;
+
+/// What a site asks a new passkey to be.
+pub(crate) struct Wish<'a> {
+    site: &'a str,
+    user_name: &'a str,
+    user_handle: &'a [u8],
+    excluded: Vec<Vec<u8>>,
+    algorithms: Vec<i64>,
+}
+
+impl Wish<'_> {
+    pub fn asked(&self) -> Registration<'_> {
+        Registration {
+            rp_id: self.site,
+            user_name: self.user_name,
+            user_handle: self.user_handle,
+            excluded: &self.excluded,
+            algorithms: &self.algorithms,
+        }
+    }
+}
+
+/// Whether this one may answer. A site that lists none leaves the choice to the owner.
+pub(crate) fn may_sign(k: &Passkey, site: &str, allowed: &[Vec<u8>]) -> bool {
+    k.rp_id == site && (allowed.is_empty() || allowed.contains(&k.credential_id))
+}
+
+/// Passkeys for one site.
+pub(crate) fn passkeys(vault: &Vault<Store, Checkpoints>, s: &Session, site: &str, allowed: &[Vec<u8>]) -> Outcome<Reply> {
+    let mut found = Vec::new();
+    each_item(vault, s, |id, revision, p| {
+        for k in p.passkeys.iter().filter(|k| may_sign(k, site, allowed)) {
+            found.push((id, revision, p.title.clone(), k.user_name.clone(), k.credential_id.clone()));
+        }
+    })?;
+    reply(found.len(), found.len() * 512, |w| {
+        for (id, revision, title, user, credential) in &found {
+            w.array(5).bytes(&id.0).bytes(&revision.0).text(title).text(user).bytes(credential);
+        }
+    })
+}
+
+/// What would become of a wish now.
+pub(crate) enum Plan {
+    New,
+    /// An earlier answer may never have reached the site: the same account, a moment ago, never used since.
+    /// It is given out again, or the owner would be left with two that look the same and one of them dead.
+    Again(ItemId, RevisionId, ItemPayload, usize),
+    /// The site does not want a second one beside it.
+    Excluded(ItemId, RevisionId, ItemPayload),
+}
+
+/// The passkeys made just now and never used. An older one is never given out again: its site may have
+/// revoked it because the key leaked, or may still have it and refuse to take it twice. In memory only, so
+/// after a restart there is a second passkey at worst.
+#[derive(Default)]
+pub(crate) struct Fresh(HashMap<Vec<u8>, u64>);
+
+impl Fresh {
+    const SECONDS: u64 = 5 * 60;
+
+    pub fn made(&mut self, credential: &[u8], now: u64) {
+        self.0.retain(|_, t| now.saturating_sub(*t) < Self::SECONDS);
+        self.0.insert(credential.into(), now);
+    }
+    pub fn forget(&mut self, credential: &[u8]) {
+        self.0.remove(credential);
+    }
+    fn has(&self, credential: &[u8], now: u64) -> bool {
+        self.0.get(credential).is_some_and(|t| now.saturating_sub(*t) < Self::SECONDS)
+    }
+}
+
+pub(crate) fn plan(vault: &Vault<Store, Checkpoints>, s: &Session, asked: &Registration<'_>, fresh: &Fresh, now: u64) -> Outcome<Plan> {
+    let mut plan = Plan::New;
+    let same = |k: &Passkey| {
+        k.rp_id == asked.rp_id && k.user_handle == asked.user_handle && k.user_name == asked.user_name && fresh.has(&k.credential_id, now)
+    };
+    each_item(vault, s, |id, revision, p| {
+        if matches!(plan, Plan::Excluded(..)) {
+        } else if p.passkeys.iter().any(|k| is_excluded(asked, k)) {
+            plan = Plan::Excluded(id, revision, p);
+        } else if let Some(at) = p.passkeys.iter().position(same) {
+            plan = Plan::Again(id, revision, p, at);
+        }
+    })?;
+    Ok(plan)
+}
+
+/// What the item of a new passkey is called: like its site. If the same account has one already, a number
+/// follows, larger than those there are, because nothing else would tell which of them is the later one.
+pub(crate) fn passkey_title(vault: &Vault<Store, Checkpoints>, s: &Session, asked: &Registration<'_>) -> Outcome<String> {
+    let mut last = 0u32;
+    each_item(vault, s, |_, _, p| {
+        if p.passkeys.iter().any(|k| k.rp_id == asked.rp_id && k.user_name == asked.user_name) {
+            let number = p.title.strip_prefix(asked.rp_id).and_then(|rest| rest.strip_prefix(' ')?.parse().ok());
+            last = last.max(number.unwrap_or(1));
+        }
+    })?;
+    Ok(if last == 0 { asked.rp_id.into() } else { format!("{} {}", asked.rp_id, last.saturating_add(1)) })
 }
 
 /// `[title?, username?, secret?, one-time code?, sites?, notes?, fields?, removed passkeys]`.

@@ -178,6 +178,7 @@ private struct Interrupting: VaultTransport {
         await m.start()
         await assertThrows(.sessionExpired) { try await m.create(password: password) }
         XCTAssertEqual(m.phase, .locked)
+        XCTAssertNil(m.job)
         try await m.unlock(.password(password))
     }
 
@@ -355,6 +356,23 @@ private struct Interrupting: VaultTransport {
         says(next, "捨てないでください")
     }
 
+    /// The window is back before the agent has finished with it.
+    func testAWindowThatComesBackEarlyWaitsForTheEndOfAChangeOfKeys() async throws {
+        let m = try await opened(), rig = rig!
+        let code = try await m.prepareRotation(.password(password))
+        let hold = Hold(rig, .state)
+        onMain(.rotate) { rig.dropConnections() }
+        await assertThrows(.unreachable) { try await m.rotate(typed: code, newPassword: other) }
+        await fulfillment(of: [hold.reached], timeout: 10)
+        let next = AppModel(rig.transport())
+        let starting = Task { await next.start() }
+        try await Task.sleep(for: .milliseconds(200))
+        hold.release()
+        await starting.value
+        XCTAssertEqual(next.phase, .locked)
+        says(next, "鍵を入れ替えました")
+    }
+
     /// The keychain did not answer when the new vault was already in use.
     func testAnUnclearEndOfANewVaultIsLookedUpAndTold() async throws {
         let m = model()
@@ -485,7 +503,7 @@ private struct Interrupting: VaultTransport {
     func testSuggestedPasswordsAreAccepted() async throws {
         let m = model()
         await m.start()
-        let words = try await m.suggestPassword()
+        let words = try await m.suggestWords().joined(separator: "-")
         let (good, bad) = (try await m.isStrong(words), try await m.isStrong("password1234"))
         XCTAssertTrue(good && !bad)
         XCTAssertNotEqual(randomPassword(), randomPassword())

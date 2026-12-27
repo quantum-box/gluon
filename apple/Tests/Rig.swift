@@ -139,9 +139,14 @@ final class Caller: Listening {
     let id = UUID()
     let program: Program
     init(_ program: Program = .app) { self.program = program }
+    let caller = CallerChain(process: 1, programs: ["vlt", "sh"])
     @MainActor func ended(_ session: UInt64) {}
     @MainActor func opened() {}
+    @MainActor func changed() {}
 }
+
+/// The rules that the agent wrote down.
+@MainActor final class Written { var all: [Rules] = [] }
 
 /// The agent as it is shipped, behind a real XPC connection. Only what surrounds it is ours.
 @MainActor final class Rig {
@@ -151,17 +156,18 @@ final class Caller: Listening {
     let around = FakeSurroundings()
     let clipboard = FakeClipboard()
     let clock = FakeClock()
+    let kept = Written()
     let agent: Agent
     private let doors: [Program: Remembering]
     private let listeners: [Program: NSXPCListener]
 
     /// The empty group selects notes in files, which only the library linked into the tests can do.
-    init(_ folder: URL, promptLimit: Duration = .seconds(30), team: String? = nil, time: @escaping @Sendable () -> Date = { Date() }) {
+    init(_ folder: URL, promptLimit: Duration = .seconds(30), team: String? = nil, courier: Courier = Courier(), time: @escaping @Sendable () -> Date = { Date() }) {
         agent = Agent(
             folder: folder, group: "", build: Self.build, engine: engine, touch: touch, around: around, clipboard: clipboard,
-            promptLimit: promptLimit, clock: { [clock] in clock.now }, time: time)
+            courier: courier, promptLimit: promptLimit, clock: { [clock] in clock.now }, time: time, keep: { [kept] in kept.all.append($0) })
         var (doors, listeners) = ([Program: Remembering](), [Program: NSXPCListener]())
-        for p in [Program.app, .autofill, .chromeHost] {
+        for p in [Program.app, .autofill, .chromeHost, .cli] {
             let door = Door(agent, for: p)
             let l = team.flatMap { door.listener(team: $0) { _ in .anonymous() } } ?? .anonymous()
             doors[p] = Remembering(door)
@@ -198,6 +204,14 @@ final class Caller: Listening {
     }
 }
 
+/// Most tests have only a name.
+extension AppModel {
+    func verifyBackup(_ file: URL, _ c: Credential) async throws -> Report { try await verifyBackup(.chosen(file), c) }
+    func restore(_ file: URL, _ c: Credential, newPassword: String, settingAside: Bool = false) async throws {
+        try await restore(.chosen(file), c, newPassword: newPassword, settingAside: settingAside)
+    }
+}
+
 let password = "dummy-master-password-for-tests"
 let other = "another-dummy-password-entirely"
 
@@ -214,18 +228,24 @@ let other = "another-dummy-password-entirely"
         try? FileManager.default.removeItem(at: root)
     }
 
-    func newRig(promptLimit: Duration = .seconds(30), time: @escaping @Sendable () -> Date = { Date() }) -> Rig {
+    func newRig(promptLimit: Duration = .seconds(30), courier: Courier = Courier(), time: @escaping @Sendable () -> Date = { Date() }) -> Rig {
         rig?.engine.end()
-        rig = Rig(root, promptLimit: promptLimit, time: time)
+        rig = Rig(root, promptLimit: promptLimit, courier: courier, time: time)
         return rig
     }
-    func opened(promptLimit: Duration = .seconds(30)) async throws -> AppModel {
-        let m = AppModel(newRig(promptLimit: promptLimit).transport())
+    func opened(promptLimit: Duration = .seconds(30), courier: Courier = Courier()) async throws -> AppModel {
+        let m = AppModel(newRig(promptLimit: promptLimit, courier: courier).transport())
+        m.readingTime = .zero // nobody reads here
         await m.start()
         XCTAssertEqual(m.phase, .new)
         try await m.create(password: password)
         XCTAssertEqual(m.phase, .open)
         return m
+    }
+    /// As when the vault was copied from another Mac.
+    func loseTheNote() throws {
+        let all = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)!.compactMap { $0 as? URL }
+        for f in all where f.lastPathComponent == "checkpoint" { try FileManager.default.removeItem(at: f) }
     }
     func login(_ title: String, secret: String = "dummy-secret", site: String? = nil) -> Patch {
         var d = Draft()

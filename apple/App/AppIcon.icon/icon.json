@@ -1,0 +1,34 @@
+{
+  "fill": {
+    "solid": "srgb:0.09020,0.39608,0.37255,1.00000"
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "glass": false,
+          "image-name": "keyhole.svg",
+          "name": "keyhole"
+        },
+        {
+          "glass": false,
+          "image-name": "half.svg",
+          "name": "half"
+        }
+      ],
+      "shadow": {
+        "kind": "none",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}

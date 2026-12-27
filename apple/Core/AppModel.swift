@@ -14,30 +14,84 @@ public enum Phase: Equatable, Sendable {
 /// Everything the window shows. Holds no key, and forgets every secret it was given on lock.
 @MainActor @Observable
 public final class AppModel {
-    public private(set) var phase = Phase.starting
+    public private(set) var phase = Phase.starting {
+        // There is a vault now, or it is not known. The first run would say that nothing was made.
+        didSet { if oldValue == .new, phase != .new, let job, job.kind == .firstRun, !job.committing { self.job = nil } }
+    }
     public private(set) var status = Status.normal
     public private(set) var origin: Freshness?
-    public private(set) var items: [Item] = []
+    public private(set) var items: [Item] = [] {
+        didSet {
+            index = Index(items)
+            shown = index.found(search)
+        }
+    }
+    @ObservationIgnored private var index = Index([])
+    /// What the search finds. Worked out once for each change, because one key press asks for it many times.
+    public private(set) var shown: [Item] = []
     public private(set) var revealed: [SecretPart: String] = [:]
     public private(set) var code: OneTimeCode?
+    /// What was signed under a rule, and what was refused, the latest first. Empty until it is asked for.
+    public private(set) var activity: [Use] = []
     public private(set) var working = false
     /// Whether the locked vault can be opened by Touch ID.
     public private(set) var touchID = false
+    /// What the owner chose about locking. Nil until the agent has told.
+    public private(set) var rules: Rules?
+    private var hasTouch = false
+    /// Touch ID is there and wanted, but the password has to come first.
+    public var touchLater: Bool { !touchID && hasTouch && rules?.touch == true }
+    /// The settings were asked for in the menu bar. Whoever opens them puts it back.
+    public var wantsSettings = false
     /// Shown once, also after a lock.
     public var notice: String?
     /// Why the vault itself, not the password, was refused at the last attempt.
     public private(set) var refused: Failure?
-    public var search = ""
-    public var selection: Data? {
-        didSet { if selection != oldValue { hide() } }
+    /// Opened with the recovery code: the password may be forgotten.
+    public private(set) var openedByCode = false
+    /// The long job that has the whole window.
+    public internal(set) var job: Job?
+    /// Something typed in the editor is not saved. A lock drops it, and says so.
+    public var hasUnsaved = false
+    public var search = "" {
+        didSet {
+            guard search != oldValue else { return }
+            copied = nil
+            shown = index.found(search)
+            if !search.isEmpty { selection = shown.first?.id }
+        }
     }
+    public var selection: Data? {
+        didSet {
+            guard selection != oldValue else { return }
+            hide()
+            copied = nil
+            asking.forget()
+        }
+    }
+    /// What the owner asks for on the page of an item.
+    @ObservationIgnored public private(set) lazy var asking = newAsking()
+    /// For a sheet, which tells its own results.
+    public func newAsking() -> Asking {
+        let new = Asking { [weak self] in await self?.withdraw() }
+        askings = askings.filter { $0.it != nil } + [Weak(it: new)]
+        return new
+    }
+    private struct Weak<T: AnyObject> { weak var it: T? }
+    @ObservationIgnored private var askings: [Weak<Asking>] = []
+    /// A question of this window is on the screen, or about to be.
+    var isAsked: Bool { askings.contains { $0.it?.waiting == true } }
+    /// Also those of sheets, which hold what was typed just as well.
+    @ObservationIgnored private var jobs: [Weak<Job>] = []
+    func made(_ new: Job) { jobs = jobs.filter { $0.it != nil } + [Weak(it: new)] }
+    var copied: Copied?
 
     public struct OneTimeCode: Equatable, Sendable {
         public let text: String
         public let until: Date
     }
 
-    private let now: @MainActor () -> Date
+    let now: @MainActor () -> Date
     private let client: VaultClient
     private var session: VaultClient.Session?
     /// The last one that the agent ended. The news can arrive before the answer that opened it.
@@ -50,6 +104,28 @@ public final class AppModel {
     /// A rescue is one step from being done, so leaving the Mac now matters as much as when open.
     public private(set) var examined = false
     private var starting = false
+    /// How many changes of items are on their way, whose end is not known yet.
+    private var saving = 0
+    /// A rule is being taken away.
+    public internal(set) var stopping = false
+    /// One has just gone, and the next one has moved to where its button was.
+    public internal(set) var settling = false
+    /// Counts looks at the items, and tells which one is shown: two may be on their way at once.
+    @ObservationIgnored private var refreshes = 0
+    @ObservationIgnored private var refreshed = 0
+    /// Counts how often everything on the screen was hidden. What was asked for before that is not shown.
+    private var covers = 0
+    /// How long the last page of a job is there before its button works.
+    @ObservationIgnored var readingTime = Duration.milliseconds(700)
+    /// What the agent was last told about paper.
+    private var writing = false
+    private var telling: Task<Void, Never>?
+    /// Why the way to the vault does not work, while `phase` is `unavailable`.
+    public private(set) var trouble: Failure?
+    /// Counts how often the agent went away.
+    public private(set) var losses = 0
+    /// Trying to reach it, before anything is said about it.
+    public private(set) var reconnecting = false
 
     public init(_ transport: any VaultTransport, now: @escaping @MainActor () -> Date = { Date() }) {
         (client, self.now) = (VaultClient(transport), now)
@@ -59,18 +135,20 @@ public final class AppModel {
     // MARK: Opening and locking
 
     /// Shows what the agent has now. It may still be open from before this window was.
-    public func start() async {
+    public func start(because why: String = "ロックしたので") async {
         guard !starting else { return }
         starting = true
         defer { starting = false }
-        forget()
-        refused = nil
+        let waiting = job?.page == .allow ? job : nil
+        forget(because: why)
+        (refused, trouble) = (nil, nil)
         await closing?.value
         let before = locks
         do {
             let client = client
             let look = try await background { try client.look(again: true) }
             touchID = look.touchID
+            await refreshRules()
             if let c = look.change { notice = Self.outcome(c.op, c.result) }
             if let session = look.open {
                 try await show(session, unless: before)
@@ -80,11 +158,16 @@ public final class AppModel {
                 case .ready: .locked
                 case .needsRescue: .needsRescue
                 }
+                if phase == .new {
+                    job = waiting ?? Job(.firstRun, self)
+                    waiting?.allowed()
+                }
             }
         } catch Failure.sessionExpired {
             phase = .locked // it was closed while we looked
         } catch {
             phase = .unavailable(Self.describe(error))
+            trouble = error as? Failure ?? .badRequest
         }
     }
 
@@ -95,7 +178,8 @@ public final class AppModel {
         let client = client
         let look = try? await background { try client.look(again: false) }
         touchID = look?.touchID ?? false
-        if look?.open != nil, phase == .locked, !working { await start() }
+        await refreshRules()
+        if look?.open != nil, phase == .locked, !working { await start(because: "保管庫が開いたので") }
     }
 
     public func create(password: String, startingOver: Bool = false) async throws {
@@ -114,6 +198,8 @@ public final class AppModel {
             if Self.isUnclear(op, error) {
                 if error as? Failure != .unreachable { await start() } // the new vault may be in use already
                 if phase != .new { notice = Self.outcome(op, .failure(error)) }
+            } else if before != locks, error as? Failure != .sessionExpired {
+                notice = Self.outcome(op, .failure(error)) // nobody is left to tell it on the page of the job
             }
             throw error
         }
@@ -128,18 +214,26 @@ public final class AppModel {
     }
 
     public func unlock(_ credential: Credential) async throws {
-        try await open { try $0.unlock(credential) }
+        let opened = try await open { try $0.unlock(credential) }
+        if opened, case .recoveryCode = credential, phase == .open { openedByCode = true }
     }
     public func unlockByTouch() async throws {
         try await open { try $0.unlockByTouch() }
     }
 
-    private func open(_ work: @escaping @Sendable (VaultClient) throws -> VaultClient.Session) async throws {
+    /// Whether this is what opened it.
+    @discardableResult private func open(_ work: @escaping @Sendable (VaultClient) throws -> VaultClient.Session) async throws -> Bool {
+        // Another program may have opened the vault. Opening it again now would end what is about to be shown.
+        if starting {
+            while starting { try? await Task.sleep(for: .milliseconds(20)) }
+            if phase == .open { return false }
+        }
         let before = locks
         do {
             let session = try await run(work)
             try await show(session, unless: before)
-            refused = nil
+            (refused, notice) = (nil, nil)
+            return true
         } catch {
             // The vault may have opened although the window did not. Nothing else would close it.
             if error as? Failure != .busy {
@@ -157,6 +251,8 @@ public final class AppModel {
         guard before == locks, ended != session.number else { throw Failure.sessionExpired }
         (self.session, status, origin, self.items) = (session, state.status, state.origin, Self.sorted(items))
         phase = .open
+        // It was opened some other way than by this job.
+        if job?.committing != true { job = nil }
     }
 
     /// What is on screen goes first; the agent may be in the middle of something long.
@@ -164,12 +260,24 @@ public final class AppModel {
         forget()
         close()
     }
+    /// Returns when the keys are gone.
+    public func locked() async {
+        lock()
+        await closing?.value
+    }
 
-    private func forget() {
+    private func forget(because why: String = "ロックしたので") {
+        if phase == .open, saving > 0 { notice = "保存できたか確認できません。開いて中身を見てください" } else if phase == .open, hasUnsaved { notice = "編集中の内容は保存していません" }
+        if let job { notice = job.whatIsLeft(because: why, nothingYet: phase == .new) ?? notice }
+        for j in jobs { j.it?.drop() }
+        (job, writing) = (nil, false)
         locks += 1
-        (session, items, search, selection, examined) = (nil, [], "", nil, false)
+        (session, items, activity, search, selection, examined) = (nil, [], [], "", nil, false)
+        (openedByCode, hasUnsaved, copied) = (false, false, nil)
+        asking.forget()
         hide()
         if phase == .open { phase = .locked }
+        if phase == .new { job = Job(.firstRun, self) }
     }
 
     private func close() {
@@ -183,8 +291,12 @@ public final class AppModel {
     private func hear(_ news: AgentNews) async {
         switch news {
         case .lost:
-            forget()
-            phase = .unavailable("Gluonの本体との接続が切れました。保管庫はロックされています")
+            forget(because: "Gluonの常駐との接続が切れたので")
+            phase = .unavailable("Gluonの常駐との接続が切れました。保管庫はロックされています")
+            trouble = .unreachable
+            losses += 1
+        case .settings:
+            wantsSettings = true
         case .ended(let session):
             ended = session
             if session == self.session?.number || examined && self.session == nil { forget() }
@@ -192,43 +304,60 @@ public final class AppModel {
             // What the window is doing may end with the vault open or locked, so look only after it.
             while working || starting { try? await Task.sleep(for: .milliseconds(100)) }
             if phase == .locked { await refreshTouchID() }
+        case .changed:
+            while working || starting { try? await Task.sleep(for: .milliseconds(100)) }
+            // Quietly: the owner did not ask for it, so nothing of the owner's may be turned away meanwhile.
+            if phase == .open { try? await refresh(quietly: true) }
         }
     }
 
     // MARK: Items
 
-    public var shown: [Item] {
-        let words = search.split(separator: " ")
-        return items.filter { i in
-            let all = [i.title, i.username] + i.sites.map(\.url)
-            return words.allSatisfy { w in all.contains { $0.localizedStandardContains(w) } }
-        }
-    }
     public var selected: Item? { items.first { $0.id == selection } }
 
     public func reveal(_ part: SecretPart) async throws {
         guard let item = selected else { return }
+        let before = covers
         let text = try await secret(item, part)
-        if selection == item.id { revealed[part] = text }
+        if selection == item.id, before == covers { revealed[part] = text }
     }
     public func hide(_ part: SecretPart) { revealed[part] = nil }
 
-    private func hide() { (revealed, code) = ([:], nil) }
+    /// Nothing secret is left on the screen.
+    public func hide() {
+        covers += 1
+        (revealed, code) = ([:], nil)
+    }
+    public func hideCode() { code = nil }
 
     public func revealCode() async throws {
         guard let item = selected, item.hasCode else { return }
-        let time = now()
+        let before = covers
         let c = try await run(quietly: true) { try $0.oneTimeCode($1, item.id) }
-        if selection == item.id { code = OneTimeCode(text: c.code, until: time.addingTimeInterval(Double(c.secondsLeft))) }
+        guard selection == item.id, before == covers else { return }
+        // The agent takes the code when the owner says yes, not when it was asked.
+        let new = OneTimeCode(text: c.code, until: now().addingTimeInterval(Double(c.secondsLeft)))
+        code = new
+        // It is shown once. The next one is another question.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(c.secondsLeft))
+            if self?.code == new { self?.code = nil }
+        }
     }
 
     public func copy(_ part: SecretPart) async throws {
         guard let item = selected else { return }
         try await run(quietly: true) { try $0.copy($1, item.id, part) }
     }
-    public func copyCode() async throws {
-        guard let item = selected else { return }
-        try await run(quietly: true) { try $0.copyCode($1, item.id) }
+    /// Returns for how many seconds the code is still good.
+    @discardableResult public func copyCode() async throws -> Int? {
+        guard let item = selected else { return nil }
+        return try await run(quietly: true) { try $0.copyCode($1, item.id) }
+    }
+    /// Takes back whatever the agent asks the owner for this window.
+    private func withdraw() async {
+        let client = client
+        try? await background { try client.withdraw() }
     }
 
     public func notes(of item: Item) async throws -> String {
@@ -239,38 +368,168 @@ public final class AppModel {
     }
 
     public func add(_ kind: Kind, _ patch: Patch, request: UUID) async throws {
+        saving += 1
+        defer { saving -= 1 }
         let id = try await run { try $0.add($1, request: request, kind, patch) }
         try await refresh()
         (search, selection) = ("", id)
     }
     public func edit(_ item: Item, _ patch: Patch) async throws {
         guard patch != Patch() else { return }
+        saving += 1
+        defer { saving -= 1 }
         try await run { try $0.edit($1, item, patch) }
         hide()
         try await refresh()
     }
     public func delete(_ item: Item) async throws {
+        let at = shown.firstIndex { $0.id == item.id }
         try await run { try $0.delete($1, item) }
-        selection = nil
         try await refresh()
+        guard selection == item.id else { return } // the owner has gone on to another one
+        let left = shown
+        selection = at.flatMap { left.isEmpty ? nil : left[min($0, left.count - 1)].id }
     }
 
+    // MARK: Signing for git
+
+    public func makeSSHKey(title: String) async throws {
+        saving += 1
+        defer { saving -= 1 }
+        let id = try await run { try $0.makeSSHKey($1, title: title) }
+        try await refresh()
+        (search, selection) = ("", id)
+    }
+    /// A new rule, or a changed one of the item's. The agent asks the owner with all of it.
+    public func allow(_ rule: Rule, for item: Item) async throws {
+        saving += 1
+        defer { saving -= 1 }
+        try await run { try $0.allow($1, item, rule) }
+        try await refresh()
+    }
+    public func remove(_ rule: Rule, from item: Item) async throws {
+        saving += 1
+        defer { saving -= 1 }
+        try await run { try $0.remove($1, item, rule) }
+        try await refresh()
+    }
+    public func refreshActivity() async throws { activity = try await run(quietly: true) { try $0.activity($1) } }
+
     /// Also the status: a change may be saved although the independent note is behind.
-    private func refresh() async throws {
-        let (items, state) = try await run { (try $0.items($1), try $0.state($1)) }
+    private func refresh(quietly: Bool = false) async throws {
+        refreshes += 1
+        let mine = refreshes
+        let (items, state) = try await run(quietly: quietly) { (try $0.items($1), try $0.state($1)) }
+        guard mine > refreshed else { return } // a later one was faster
+        refreshed = mine
         (self.items, status, origin) = (Self.sorted(items), state.status, state.origin)
     }
 
     private static func sorted(_ items: [Item]) -> [Item] {
         items.sorted {
+            if $0.damaged != $1.damaged { return $1.damaged }
             let order = $0.title.localizedStandardCompare($1.title)
             return order == .orderedSame ? $0.id.lexicographicallyPrecedes($1.id) : order == .orderedAscending
         }
     }
 
+    // MARK: Long jobs
+
+    /// Takes the whole window. Another one goes on, unless it has not begun or is done.
+    public func begin(_ kind: Job.Kind) { take(Job(kind, self)) }
+    func take(_ new: Job) {
+        guard [nil, .about, .allow, .done].contains(job?.page) else { return }
+        hide()
+        asking.forget()
+        job = new
+        paper(new.onPaper)
+    }
+
+    /// Restoring needs a locked vault.
+    public func lockToRestore() {
+        lock()
+        begin(.restore)
+    }
+
+    /// The owner is done with it, or gives it up. Nothing it held may stay.
+    func end(_ old: Job) {
+        guard job === old else { return }
+        job = nil
+        if examined { return lock() } // the agent holds something for it too
+        paper(false)
+        if phase == .new { job = Job(.firstRun, self) }
+    }
+
+    /// The agent is not there yet and was never seen, so nothing can have been made.
+    public func follow(_ setup: AgentSetup) async {
+        switch setup.step {
+        case .ready:
+            // A window that comes back finds everything as it was.
+            switch phase {
+            case .starting, .unavailable: await start()
+            case .new, .locked, .open, .needsRescue: break
+            }
+        case .explain, .approval, .misplaced: if !setup.worked, job == nil { job = Job(.firstRun, self) }
+        case .trouble: if phase != .open { job = nil }
+        case .looking, .refusedByMac: break
+        }
+    }
+
+    /// Quietly at first: macOS starts the agent again by itself. `again` is the owner's button, which also
+    /// replaces an agent that still does not answer.
+    public func reconnect(_ setup: AgentSetup, again: Bool = false) async {
+        guard !reconnecting else { return }
+        reconnecting = true
+        defer { reconnecting = false }
+        let wasReady = setup.step == .ready
+        await setup.reach()
+        if again, case .trouble = setup.step { await setup.registerAgain() }
+        if setup.step == .ready, wasReady { await start() } // otherwise `follow` does
+    }
+
+    /// Nothing can be lost by locking before there is a vault, except what is being written on paper.
+    public var canLock: Bool { phase != .new || examined || job?.committing == true }
+
+    /// Nobody looks at the window any more, so it shows nothing secret when it comes back. What is still on
+    /// its way is taken back.
+    public func windowClosed() {
+        asking.forget()
+        hide()
+        job?.putAway()
+    }
+
+    func paper(_ on: Bool) {
+        guard on != writing else { return }
+        writing = on
+        let (client, before) = (client, telling)
+        telling = Task {
+            await before?.value
+            try? await background { try client.paper(on) }
+        }
+    }
+
+    // MARK: Settings
+
+    public func refreshRules() async {
+        let client = client
+        guard let r = try? await background({ try client.rules() }) else { return }
+        (rules, hasTouch) = r
+    }
+    /// The agent asks first if this locks later or opens more easily. Whatever comes of it, what is shown
+    /// afterwards is what the agent does.
+    public func setRules(_ new: Rules) async throws {
+        let client = client
+        defer { Task { await refreshRules() } }
+        try await background { try client.setRules(new) }
+        rules = new
+    }
+    /// Whether the setting has a meaning on this Mac.
+    public var canUseTouch: Bool { hasTouch }
+
     // MARK: Looking after the vault
 
-    public func suggestPassword() async throws -> String { try await run { try $0.suggestPassword() } }
+    /// Six words, to be joined by "-".
+    public func suggestWords() async throws -> [String] { try await run { try $0.suggestWords() } }
     public func isStrong(_ password: String) async throws -> Bool { try await run(quietly: true) { try $0.isStrong(password) } }
 
     public func prepareRecovery(_ c: Credential) async throws -> String { try await run { try $0.prepareRecovery($1, c) } }
@@ -312,13 +571,15 @@ public final class AppModel {
     private static func outcome(_ op: Op, _ result: Result<Bool, any Error>) -> String {
         switch (op, result) {
         case (.rotate, .success(true)):
-            "鍵を入れ替えました。新しいパスワードで開いてください。前に作ったバックアップは、昔のパスワードで開けるままです。要らなければ消してください。"
+            "鍵を入れ替えました。新しいパスワードで開いてください。前に作ったバックアップは、昔のパスワードのままです。新しいバックアップを作り、新しいパスワードで開けることを確かめてから、前のバックアップと古い紙を捨ててください。"
         case (.rotate, .success(false)):
             "鍵は入れ替わりましたが、仕上げが残っています。新しいパスワードで開くと続けます。"
         case (.rotate, .failure(let e)) where isUnclear(op, e):
-            "鍵が入れ替わったか確認できません。新しいパスワードで開かなければ、今までのパスワードを試してください。復旧コードの紙は、どちらも捨てないでください。"
-        case (.rotate, .failure(let e)):
-            "鍵は入れ替わっていません。今までのパスワードで開いてください。さっき書いた新しい復旧コードは使えません。\n理由: \(describe(e))"
+            "鍵が入れ替わったか確認できません。新しいパスワードで開かなければ、今までのパスワードを試してください。紙は、どれも捨てないでください。"
+        case (.rotate, .failure(let e)) where e as? Failure == .passwordReused:
+            "今までと同じパスワードだったので、鍵は入れ替わっていません。今までのパスワードで開いてください。さっき書いた新しい紙は使えません。"
+        case (.rotate, .failure):
+            "鍵は入れ替わっていません。今までのパスワードで開いてください。さっき書いた新しい紙は使えません。"
         case (.confirmRecovery, .success):
             "新しい復旧コードを登録しました。前のコードは使えません。新しいコードの紙を残してください。"
         case (.confirmRecovery, .failure(let e)) where isUnclear(op, e):
@@ -340,8 +601,17 @@ public final class AppModel {
     }
 
     public func backup(to file: URL, _ c: Credential) async throws -> Report { try await run { try $0.backup($1, to: file, c) } }
-    public func verifyBackup(_ file: URL, _ c: Credential) async throws -> Report { try await run { try $0.verifyBackup(file, c) } }
-    public func restore(_ file: URL, _ c: Credential, newPassword: String, settingAside: Bool = false) async throws {
+    public func verifyBackup(_ file: FileHandle, _ c: Credential) async throws -> Report { try await run { try $0.verifyBackup(file, c) } }
+    /// The first step of a restore. What opens the file is kept until the last one, so leaving the Mac now
+    /// matters as much as when open.
+    public func checkBackup(_ file: FileHandle, _ c: Credential) async throws -> Report {
+        let before = locks
+        let report = try await verifyBackup(file, c)
+        guard before == locks else { throw Failure.sessionExpired }
+        if phase != .open { examined = true }
+        return report
+    }
+    public func restore(_ file: FileHandle, _ c: Credential, newPassword: String, settingAside: Bool = false) async throws {
         try await build(.restore, newPassword) { _ = try $0.restore(file, c, newPassword: newPassword, settingAside: settingAside) }
     }
 

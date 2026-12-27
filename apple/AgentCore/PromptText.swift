@@ -9,10 +9,61 @@ enum PromptText {
     static let startOver = "\(from)、今の保管庫の使用をやめて、空の保管庫で開始"
     static let restore = "\(from)、今の保管庫の使用をやめて、バックアップから復元"
     private static let from = "Gluonの画面から"
+    static func rules(_ old: Rules, _ new: Rules) -> String {
+        var what = [String]()
+        if new.idleMinutes > old.idleMinutes { what.append("使わないときのロックを\(old.idleMinutes)分から\(new.idleMinutes)分に変更") }
+        if new.touch, !old.touch { what.append("Touch IDで開くことを許可") }
+        return "\(from)、" + what.joined(separator: "、")
+    }
 
     static func reveal(_ i: Item, _ part: UInt64, _ index: UInt64) throws -> String { "\(from)、\(name(i))の\(try value(i, part, index))を表示" }
     static func copy(_ i: Item, _ part: UInt64, _ index: UInt64) throws -> String { "\(from)、\(name(i))の\(try value(i, part, index))をコピー" }
-    static func delete(_ i: Item) -> String { "\(from)、\(name(i))を削除" }
+    static func delete(_ i: Item) -> String {
+        // Often the only way into that account.
+        let lost = [(i.passkeys.count, "パスキー"), (i.rules.count, "自動で使うルール")].filter { $0.0 > 0 }.map { "\($0.1)\($0.0)件" }
+        return "\(from)、\(name(i))を削除" + (lost.isEmpty ? "" : "（\(lost.joined(separator: "と"))も消えます）")
+    }
+    /// All of the rule, because nobody is asked again afterwards.
+    static func allow(_ i: Item, _ r: Rule) throws -> String {
+        let what: String
+        switch r.allows {
+        case .signGit:
+            guard i.publicKey != nil else { throw Failure.badKey }
+            what = "どのプログラムからでも、どのリポジトリにも、Gitのすべての署名（コミット、タグ、署名付きpushなど）"
+        case .http(let h):
+            guard i.kind == .token || i.kind == .login, i.hasSecret else { throw Failure.badCredential }
+            what = "どのプログラムからでも、\(address(h))への\(methods(h))を、\(auth(i, h))付けて送ること（本文は\(h.maxBody)バイトまで）"
+        }
+        return "\(from)、\(name(i))のルール「\(clean(r.name))」を保存し、\(what)を、確認なしで1時間に\(r.perHour)回まで許可"
+    }
+    // Never shortened: the vault takes only short ones in plain letters.
+    private static func address(_ h: Rule.Http) -> String {
+        let all = "「https://\(h.host)\(h.port == 443 ? "" : ":\(h.port)")\(h.path)」"
+        return all + (h.path.hasSuffix("/*") ? "（その下のすべてのパス）" : "")
+    }
+    private static func methods(_ h: Rule.Http) -> String {
+        Rule.Http.Method.allCases.filter(h.methods.contains).map(\.rawValue).joined(separator: "・")
+    }
+    private static func auth(_ i: Item, _ h: Rule.Http) -> String {
+        switch h.auth {
+        case .bearer: "\(secret(i))をBearerトークンとして"
+        case .basic: "ユーザー名と\(secret(i))をBasic認証として"
+        case .header(let name): "\(secret(i))を「\(name)」ヘッダーとして"
+        }
+    }
+
+    /// What is given away comes first. Who asks comes last, because anybody can choose those names.
+    static func read(_ i: Item, _ part: UInt64, _ index: UInt64, for c: CallerChain) throws -> String {
+        let what = try readable(i, part, index)
+        // The first one is `vlt` itself.
+        let names = c.programs.dropFirst().map(clean).map { "「\($0.count > 20 ? $0.prefix(19) + "…" : $0)」" }
+        let from = names.isEmpty ? "不明" : names.joined(separator: "、その親は")
+        return "vltコマンドから、\(name(i))の\(what)を、ターミナルのプログラムにそのままの文字で出力（呼び出したのは\(from)。この名前は未確認）"
+    }
+    private static func readable(_ i: Item, _ part: UInt64, _ index: UInt64) throws -> String { part == 5 ? "ユーザー名" : try value(i, part, index) }
+    /// For the record of what was used.
+    static func field(_ i: Item, _ part: UInt64, _ index: UInt64) throws -> String { "\(item(i.title))の\(try readable(i, part, index))" }
+    static func item(_ title: String) -> String { "「\(clean(title))」" }
     static func commitImport(_ n: Int) -> String { "\(from)、1Passwordの\(n)件を取り込み" }
 
     /// The page first: whatever else the text says, the owner must see where this goes. A saved address
@@ -33,6 +84,26 @@ enum PromptText {
     static func choice(_ c: Candidate, _ page: Page) -> String {
         named(c.title, c.username) + (c.saved == page.origin ? "" : "、\(shown(c.saved))用")
     }
+
+    static func unlock(for l: PasskeyLogin, from program: Program) -> String {
+        "\(browser(program))から、\(shown(l.site))にパスキーでログインするため、保管庫のロックを解除（この後、もう一度確認します）"
+    }
+    static func unlock(for n: PasskeyRegistration, from program: Program) -> String {
+        "\(browser(program))から、\(shown(n.site))のパスキーを作るため、保管庫のロックを解除（この後、もう一度確認します）"
+    }
+    static func signIn(_ k: PasskeyFound, _ l: PasskeyLogin, from program: Program) -> String {
+        "\(browser(program))から、\(shown(l.site))に、\(named(k.title, k.user))のパスキーでログイン"
+    }
+    static func create(_ n: PasskeyRegistration, _ plan: PasskeyPlan, from program: Program) -> String {
+        let account = n.userName.isEmpty ? "名前のないアカウント" : "ユーザー名「\(clean(n.userName))」"
+        let start = "\(browser(program))から、\(shown(n.site))の\(account)の"
+        return switch plan {
+        case .new: "\(start)パスキーを作り、新しい項目として保存"
+        case .again(let c): "\(start)パスキーを登録。少し前に\(named(c.title, c.username))に保存したものを、鍵を変えずにもう一度使用"
+        case .excluded(let c): "\(start)パスキーは作らず、同じサイトのパスキーが\(named(c.title, c.username))にもうあると、サイトに返答"
+        }
+    }
+
     private static func wanted(_ f: Filling) -> String { f.wanted == .password ? "ユーザー名とパスワード" : "ワンタイムコード" }
     private static func place(_ p: Page) -> String { shown(p.origin) + (p.addressKnown ? "" : "（httpsかどうかと、ポート番号は不明）") }
     private static func browser(_ p: Program) -> String {
@@ -53,7 +124,14 @@ enum PromptText {
         if try given(3) { what.append("ワンタイムコードの設定") }
         if try given(5) { what.append("メモ") }
         if try given(6) { what.append("追加の欄") }
-        if try patch.list(7).count > 0 { what.append("パスキー") }
+        let removed = try patch.list(7)
+        if removed.count > 0 {
+            let keys = try (0..<removed.count).map { try removed.number($0) }.map { n -> Item.Passkey in
+                guard let at = Int(exactly: n), i.passkeys.indices.contains(at) else { throw Failure.notFound }
+                return i.passkeys[at]
+            }
+            what.append("パスキーを削除: \(short(keys.map { "\(shown($0.site))の「\(clean($0.user))」" }, 3))")
+        }
         if try given(4) {
             var sites = try Parts(try patch.list(4).value(0))
             var new = [Site]()
@@ -67,11 +145,12 @@ enum PromptText {
             guard added.count <= 3 else { throw Failure.tooManySites }
             let places = added.compactMap(host)
             guard places.count == added.count else { throw Failure.badSite }
-            if !added.isEmpty { what.append("使える場所に追加: \(places.joined(separator: "、"))") }
-            if !gone.isEmpty { what.append("使える場所から削除: \(short(gone.map { host($0) ?? "読めないアドレス" }, 3))") }
-            if added.isEmpty && gone.isEmpty { what.append("使える場所の順番") }
+            if !added.isEmpty { what.append("サイトに追加: \(places.joined(separator: "、"))") }
+            if !gone.isEmpty { what.append("サイトから削除: \(short(gone.map { host($0) ?? "読めないアドレス" }, 3))") }
+            if added.isEmpty && gone.isEmpty { what.append("サイトの順番") }
         }
         guard !what.isEmpty else { throw BadMessage() }
+        if !i.rules.isEmpty { what.append("自動で使うルール\(i.rules.count)件を停止") }
         return "\(from)、\(name(i))を変更（\(what.joined(separator: "、"))）"
     }
 

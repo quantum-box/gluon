@@ -9,12 +9,17 @@ public struct ChromeSetup: Sendable {
     private let host: URL
     private let chrome: URL
     private var folder: URL { chrome.appending(path: "NativeMessagingHosts", directoryHint: .isDirectory) }
-    private var file: URL { folder.appending(path: "\(Self.name).json") }
+    public var file: URL { folder.appending(path: "\(Self.name).json") }
 
     /// `app` must already be where it stays, because Chrome keeps the full path.
     public init(app: URL, chrome: URL = .applicationSupportDirectory.appending(path: "Google/Chrome", directoryHint: .isDirectory)) {
         (host, self.chrome) = (app.appending(path: "Contents/Helpers/gluon-chrome-host"), chrome)
     }
+
+    /// What `install` writes, for the owner to read first.
+    public var contents: String { (try? manifest()).map { String(decoding: $0, as: UTF8.self) } ?? "" }
+    /// What is there now, whoever wrote it.
+    public var present: String? { (try? Data(contentsOf: file)).map { String(decoding: $0, as: UTF8.self) } }
 
     /// False also if the file names a host in another place.
     public var isInstalled: Bool { (try? Data(contentsOf: file)).map { $0 == (try? manifest()) } ?? false }

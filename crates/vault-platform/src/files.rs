@@ -59,7 +59,7 @@ fn sync_name(path: &Path) -> std::io::Result<()> {
 }
 
 /// Development stand-in. Someone who can replace the database can usually replace this file too,
-/// so it catches accidents and partial restores, not a determined attacker. For tests and `vlt` only.
+/// so it catches accidents and partial restores, not a determined attacker. For tests and `vlt-dev` only.
 pub struct FileCheckpoint {
     path: PathBuf,
 }

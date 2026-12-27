@@ -54,8 +54,12 @@ private final class Client: NSObject, AgentLink, Listening, @unchecked Sendable 
         }
     }
 
+    var caller: CallerChain { CallerChain(process: connection?.processIdentifier ?? 0) }
+
     @MainActor func ended(_ session: UInt64) {
         (connection?.remoteObjectProxy as? any WindowLink)?.ended(session)
     }
     @MainActor func opened() { (connection?.remoteObjectProxy as? any WindowLink)?.opened() }
+    @MainActor func changed() { (connection?.remoteObjectProxy as? any WindowLink)?.changed() }
+    @MainActor func showSettings() { (connection?.remoteObjectProxy as? any WindowLink)?.showSettings() }
 }

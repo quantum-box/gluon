@@ -1,7 +1,8 @@
 import Foundation
 import Security
 
-/// How every program asks the agent. The numbers and messages are those of `Op`, `AgentOp` and `FillOp`.
+/// How every program asks the agent. The numbers and messages are those of `Op`, `AgentOp`, `FillOp` and
+/// `CliOp`.
 /// Which of them count depends on who is connected.
 @objc package protocol AgentLink {
     /// Replies with 0 and a message, or with the number of a `Failure` and nothing.
@@ -13,9 +14,14 @@ import Security
     func ended(_ session: UInt64)
     /// By another program, for example to fill in a page.
     func opened()
+    /// By another program, which saved something in the open vault.
+    func changed()
+    /// The owner chose them in the menu bar.
+    func showSettings()
 }
 
-package let messageMax = 2 * 1024 * 1024
+/// As in vault-service.
+package let messageMax = 5 * 1024 * 1024
 
 /// The programs that talk to each other. Each one names exactly which other it accepts.
 package enum Program: String, Sendable {
@@ -25,6 +31,8 @@ package enum Program: String, Sendable {
     case autofill = "com.quantum-box.gluon-dev.autofill"
     /// Started by Chrome for our extension there.
     case chromeHost = "com.quantum-box.gluon-dev.chrome-host"
+    /// The command `vlt`, started by the owner or by any program.
+    case cli = "com.quantum-box.gluon-dev.cli"
 
     /// Each kind of client has a service of its own, so that each listener lets in exactly one program.
     private var service: String? {
@@ -32,6 +40,7 @@ package enum Program: String, Sendable {
         case .app: "admin"
         case .autofill: "fill"
         case .chromeHost: "browser"
+        case .cli: "cli"
         case .agent: nil
         }
     }

@@ -1,7 +1,10 @@
 //! Creating and using WebAuthn credentials (ES256). The caller must have verified the owner
 //! first: every result here states that this happened.
+//!
+//! Nothing here knows which page asks. The browser checks that the page belongs to the site and puts
+//! the page's origin into the hash that is signed. We see only the site and the hash.
 
-use crate::site::normal_rp_id;
+use crate::site::is_rp_id;
 use p256::ecdsa::{Signature, SigningKey, signature::Signer};
 use sha2::{Digest, Sha256};
 use vault_crypto::{Entropy, random};
@@ -19,8 +22,6 @@ pub struct Registration<'a> {
     pub rp_id: &'a str,
     pub user_name: &'a str,
     pub user_handle: &'a [u8],
-    /// Not used: attestation `none` signs nothing.
-    pub client_data_hash: &'a [u8; 32],
     /// The site refuses a second passkey beside any of these.
     pub excluded: &'a [Vec<u8>],
     /// COSE algorithm numbers the site accepts.
@@ -38,23 +39,33 @@ pub struct Assertion {
     pub signature: Vec<u8>,
 }
 
+/// Whether we could make what is asked for, before anybody is bothered with a question.
+pub fn check(asked: &Registration<'_>) -> Result<()> {
+    if !asked.algorithms.contains(&ES256) {
+        return Err(VaultError::UnsupportedFormat);
+    }
+    if !is_rp_id(asked.rp_id) {
+        return Err(VaultError::NotFound);
+    }
+    if !(1..=limits::USER_HANDLE).contains(&asked.user_handle.len()) || asked.user_name.len() > limits::SHORT_FIELD {
+        return Err(VaultError::ResourceLimit);
+    }
+    Ok(())
+}
+
+/// The site excludes this one. One site must not learn of passkeys at another, so only its own count.
+pub fn is_excluded(asked: &Registration<'_>, p: &Passkey) -> bool {
+    p.rp_id == asked.rp_id && asked.excluded.contains(&p.credential_id)
+}
+
 /// `AlreadyExists` if the site excludes a passkey it already has among `existing`.
 pub fn create<'a>(
     rng: &dyn Entropy,
     asked: &Registration<'_>,
     existing: impl IntoIterator<Item = &'a Passkey>,
 ) -> Result<Created> {
-    if !asked.algorithms.contains(&ES256) {
-        return Err(VaultError::UnsupportedFormat);
-    }
-    if normal_rp_id(asked.rp_id).as_deref() != Some(asked.rp_id) {
-        return Err(VaultError::NotFound);
-    }
-    if !(1..=limits::USER_HANDLE).contains(&asked.user_handle.len()) || asked.user_name.len() > limits::SHORT_FIELD {
-        return Err(VaultError::ResourceLimit);
-    }
-    // One site must not learn of passkeys at another, so only its own count.
-    if existing.into_iter().any(|p| p.rp_id == asked.rp_id && asked.excluded.contains(&p.credential_id)) {
+    check(asked)?;
+    if existing.into_iter().any(|p| is_excluded(asked, p)) {
         return Err(VaultError::AlreadyExists);
     }
     let mut passkey = Passkey {
@@ -64,13 +75,21 @@ pub fn create<'a>(
         user_name: asked.user_name.into(),
         private_key: [0; 32],
     };
-    let key = generate(rng, &mut passkey)?;
-    let mut data = authenticator_data(asked.rp_id, CREATED);
+    generate(rng, &mut passkey)?;
+    let attestation_object = attest(&passkey)?;
+    Ok(Created { passkey, attestation_object })
+}
+
+/// What a site is told about a passkey when it registers it. The same each time, so that an answer that
+/// got lost can be given again.
+pub fn attest(passkey: &Passkey) -> Result<Vec<u8>> {
+    let key = signing_key(passkey)?;
+    let mut data = authenticator_data(&passkey.rp_id, CREATED);
     data.extend([0; 16]); // AAGUID: which product made it is nobody's business
     data.extend((passkey.credential_id.len() as u16).to_be_bytes());
     data.extend(&passkey.credential_id);
     data.extend(cose_key(&key));
-    Ok(Created { passkey, attestation_object: attestation_object(&data) })
+    Ok(attestation_object(&data))
 }
 
 /// Signs only for exactly the site the passkey was made for.
@@ -84,11 +103,11 @@ pub fn sign(passkey: &Passkey, rp_id: &str, client_data_hash: &[u8; 32]) -> Resu
 }
 
 /// Fills in the private key. About one draw in four billion is out of range.
-fn generate(rng: &dyn Entropy, passkey: &mut Passkey) -> Result<SigningKey> {
+fn generate(rng: &dyn Entropy, passkey: &mut Passkey) -> Result<()> {
     for _ in 0..4 {
         rng.fill(&mut passkey.private_key)?;
-        if let Ok(key) = signing_key(passkey) {
-            return Ok(key);
+        if signing_key(passkey).is_ok() {
+            return Ok(());
         }
     }
     Err(VaultError::RandomUnavailable)
@@ -134,7 +153,6 @@ mod tests {
             rp_id: "example.com",
             user_name: "dummy-user",
             user_handle: b"dummy-handle",
-            client_data_hash: &HASH,
             excluded: &[],
             algorithms: &[-257, ES256],
         }
@@ -240,6 +258,12 @@ mod tests {
         assert!(a.rp_id == "example.com" && a.user_name == "dummy-user" && a.user_handle == b"dummy-handle");
         assert!(a.private_key != b.private_key && a.credential_id != b.credential_id);
         assert!(a.private_key[..] != a.credential_id[..]);
+    }
+
+    #[test]
+    fn an_answer_that_got_lost_can_be_given_again() {
+        let c = made(&asked());
+        assert_eq!(attest(&c.passkey).unwrap(), c.attestation_object);
     }
 
     #[test]

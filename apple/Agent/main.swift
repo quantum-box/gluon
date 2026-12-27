@@ -25,20 +25,34 @@ let awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowin
 
 let agent = Agent(
     folder: .applicationSupportDirectory.appending(path: Program.agent.rawValue, directoryHint: .isDirectory),
-    group: group, build: Identity.build, engine: RustVault(), touch: ThisMacTouch(), around: ThisMac(), clipboard: SystemClipboard())
+    group: group, build: Identity.build, engine: RustVault(), touch: ThisMacTouch(), around: ThisMac(), clipboard: SystemClipboard(),
+    rules: Rules(stored: UserDefaults.standard.dictionary(forKey: "rules") ?? [:]), keep: { UserDefaults.standard.set($0.stored, forKey: "rules") })
 
 // How launchd ends us, also when a new version takes over.
 signal(SIGTERM, SIG_IGN)
 let stop = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
 stop.setEventHandler {
     MainActor.assumeIsolated { agent.lock(waiting: true) }
+    ssh.close()
     exit(0)
 }
 stop.activate()
 
-let doors = [Program.app, .autofill, .chromeHost].map { Door(agent, for: $0) }
+let ssh = SSHDoor(agent, in: .homeDirectory.appending(path: ".gluon-dev", directoryHint: .isDirectory))
+let doors = [Program.app, .autofill, .chromeHost, .cli].map { Door(agent, for: $0) }
 let listeners = doors.compactMap { $0.listener(team: team) }
 for l in listeners { l.activate() }
 Task { await agent.watch() }
+Task {
+    var served = true
+    while true {
+        let serves = ssh.tend()
+        if serves != served { log.notice("The socket for git is \(serves ? "ready" : "not ours to use", privacy: .public).") }
+        served = serves
+        try? await Task.sleep(for: .seconds(5))
+    }
+}
 NSApplication.shared.setActivationPolicy(.accessory)
+let menuBar = MenuBar(agent, OurWindow())
+menuBar.follow()
 NSApplication.shared.run()

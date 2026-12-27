@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 use vault_types::*;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
-pub(crate) const ITEM_SCHEMA: u64 = 1;
+/// 2 added the rules.
+pub(crate) const ITEM_SCHEMA: u64 = 2;
 pub(crate) const MANIFEST_SCHEMA: u64 = 1;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -91,6 +92,147 @@ impl Passkey {
     }
 }
 
+/// Permission to use an item without asking the owner each time. It is kept inside the item: whoever can
+/// only write to the disk cannot add one, and it is gone when the item is.
+#[derive(Clone, PartialEq, Eq, Zeroize)]
+pub struct Rule {
+    #[zeroize(skip)]
+    pub id: RuleId,
+    pub name: String,
+    pub per_hour: u64,
+    #[zeroize(skip)]
+    pub allows: Allows,
+}
+
+/// Each kind of use has a number and its own limits. Nothing is allowed that is not named here.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Allows {
+    /// Signatures for git by the SSH key in the item. What is signed holds only a hash, so there is no
+    /// limit to set on the repository, the program, or commits as opposed to tags.
+    SignGit,
+    /// Requests that carry the item's secret. Whoever asks for one never gets to see it.
+    Http(Http),
+}
+
+/// Where a secret may be sent, and how. Only the sizes are checked here: `vault-use` alone knows what the
+/// parts mean, and looks at them again before each use.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Http {
+    pub host: String,
+    pub port: u16,
+    /// One bit for each of `METHODS`.
+    pub methods: u64,
+    /// One path, or all that begin with it if it ends with `/*`.
+    pub path: String,
+    pub auth: Auth,
+    /// In bytes.
+    pub max_body: u64,
+}
+
+/// How the server wants to be shown the secret.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Auth {
+    /// `Authorization: Bearer <secret>`
+    Bearer,
+    /// `Authorization: Basic <user name and secret>`
+    Basic,
+    /// The secret alone, in a header of this name.
+    Header(String),
+}
+
+impl Http {
+    pub const METHODS: [&str; 6] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"];
+
+    fn is_valid(&self) -> bool {
+        let sized = |s: &str, max| (1..=max).contains(&s.len());
+        sized(&self.host, limits::HTTP_HOST)
+            && self.port > 0
+            && (1..1 << Self::METHODS.len()).contains(&self.methods)
+            && sized(&self.path, limits::HTTP_PATH)
+            && !matches!(&self.auth, Auth::Header(name) if !sized(name, limits::HTTP_HEADER_NAME))
+            && self.max_body <= limits::HTTP_BODY
+    }
+}
+
+impl Rule {
+    pub fn is_valid(&self) -> bool {
+        self.allows.is_valid()
+            && (1..=limits::RULE_NAME).contains(&self.name.chars().count())
+            && !self.name.trim().is_empty()
+            && !self.name.contains(char::is_control)
+            && (1..=limits::RULE_PER_HOUR).contains(&self.per_hour)
+    }
+}
+
+impl Allows {
+    const SIGN_GIT: u64 = 1;
+    const HTTP: u64 = 2;
+
+    fn is_valid(&self) -> bool {
+        match self {
+            Self::SignGit => true,
+            Self::Http(h) => h.is_valid(),
+        }
+    }
+
+    fn room(&self) -> usize {
+        match self {
+            Self::SignGit => 0,
+            Self::Http(h) => h.host.len() + h.path.len() + if let Auth::Header(name) = &h.auth { name.len() } else { 0 } + 48,
+        }
+    }
+
+    /// `{0: number of the kind, then its limits}`
+    fn write(&self, w: &mut Writer) {
+        match self {
+            Self::SignGit => _ = w.map(1).f(0).u64(Self::SIGN_GIT),
+            Self::Http(h) => {
+                w.map(7).f(0).u64(Self::HTTP).f(1).text(&h.host).f(2).u64(h.port.into()).f(3).u64(h.methods);
+                w.f(4).text(&h.path).f(5);
+                h.auth.write(w);
+                w.f(6).u64(h.max_body);
+            }
+        }
+    }
+
+    fn read(r: &mut Reader<'_>) -> Result<Self> {
+        let fields = r.map_len(8)?;
+        match (r.f(0)?.u64()?, fields) {
+            (Self::SIGN_GIT, 1) => Ok(Self::SignGit),
+            (Self::HTTP, 7) => Ok(Self::Http(Http {
+                host: r.f(1)?.text(limits::HTTP_HOST)?.into(),
+                port: u16::try_from(r.f(2)?.u64()?).map_err(|_| VaultError::IntegrityFailure)?,
+                methods: r.f(3)?.u64()?,
+                path: r.f(4)?.text(limits::HTTP_PATH)?.into(),
+                auth: Auth::read(r.f(5)?)?,
+                max_body: r.f(6)?.u64()?,
+            })),
+            _ => Err(VaultError::UnsupportedFormat),
+        }
+    }
+}
+
+/// `[1]`, `[2]` or `[3, name]`, stored and in messages alike.
+impl Auth {
+    pub fn write(&self, w: &mut Writer) {
+        match self {
+            Self::Bearer => _ = w.array(1).u64(1),
+            Self::Basic => _ = w.array(1).u64(2),
+            Self::Header(name) => _ = w.array(2).u64(3).text(name),
+        }
+    }
+
+    pub fn read(r: &mut Reader<'_>) -> Result<Self> {
+        let parts = r.array(2)?;
+        match (r.u64()?, parts) {
+            (1, 1) => Ok(Self::Bearer),
+            (2, 1) => Ok(Self::Basic),
+            (3, 2) => Ok(Self::Header(r.text(limits::HTTP_HEADER_NAME)?.into())),
+            _ => Err(VaultError::UnsupportedFormat),
+        }
+    }
+}
+
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct ItemPayload {
     #[zeroize(skip)]
@@ -103,6 +245,7 @@ pub struct ItemPayload {
     pub notes: String,
     pub fields: Vec<Field>,
     pub passkeys: Vec<Passkey>,
+    pub rules: Vec<Rule>,
 }
 
 impl ItemPayload {
@@ -117,6 +260,7 @@ impl ItemPayload {
             totp: None,
             fields: Vec::new(),
             passkeys: Vec::new(),
+            rules: Vec::new(),
         }
     }
 
@@ -128,7 +272,8 @@ impl ItemPayload {
             + self.totp.iter().map(|t| t.seed.len() + 32).sum::<usize>()
             + self.urls.iter().map(|u| u.url.len() + 8).sum::<usize>()
             + self.fields.iter().map(|f| f.name.len() + f.value.len() + 32).sum::<usize>()
-            + self.passkeys.iter().map(|k| k.rp_id.len() + k.credential_id.len() + k.user_handle.len() + k.user_name.len() + 96).sum::<usize>();
+            + self.passkeys.iter().map(|k| k.rp_id.len() + k.credential_id.len() + k.user_handle.len() + k.user_name.len() + 96).sum::<usize>()
+            + self.rules.iter().map(|x| x.name.len() + 48 + x.allows.room()).sum::<usize>();
         if !short(&self.title)
             || !short(&self.username)
             || !self.totp.iter().all(Totp::is_valid)
@@ -138,12 +283,14 @@ impl ItemPayload {
             || !self.fields.iter().all(|f| short(&f.name))
             || self.passkeys.len() > limits::PASSKEYS
             || !self.passkeys.iter().all(Passkey::is_valid)
+            || self.rules.len() > limits::RULES
+            || !self.rules.iter().all(Rule::is_valid)
             || size > limits::ITEM_PLAIN
         {
             return Err(VaultError::ResourceLimit);
         }
         let mut w = Writer::with_capacity(size);
-        w.map(9).f(0).u64(self.kind as u64).f(1).text(&self.title).f(2).text(&self.username);
+        w.map(10).f(0).u64(self.kind as u64).f(1).text(&self.title).f(2).text(&self.username);
         w.f(3).text(&self.secret).f(4).array(self.totp.iter().len());
         if let Some(t) = &self.totp {
             w.map(4).f(0).bytes(&t.seed).f(1).u64(t.hash as u64).f(2).u64(t.digits).f(3).u64(t.period);
@@ -161,12 +308,17 @@ impl ItemPayload {
             w.map(6).f(0).u64(Passkey::ES256).f(1).text(&k.rp_id).f(2).bytes(&k.credential_id);
             w.f(3).bytes(&k.user_handle).f(4).text(&k.user_name).f(5).bytes(&k.private_key);
         }
+        w.f(9).array(self.rules.len());
+        for x in &self.rules {
+            w.map(4).f(0).bytes(&x.id.0).f(1).text(&x.name).f(2).u64(x.per_hour).f(3);
+            x.allows.write(&mut w);
+        }
         Ok(w.finish())
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         let mut r = Reader::new(bytes, limits::ITEM_PLAIN)?;
-        r.map(9)?;
+        r.map(10)?;
         let kind = match r.f(0)?.u64()? {
             1 => ItemKind::Login,
             2 => ItemKind::Note,
@@ -222,6 +374,19 @@ impl ItemPayload {
                 return Err(VaultError::IntegrityFailure);
             }
             p.passkeys.push(k);
+        }
+        for _ in 0..r.f(9)?.array(limits::RULES)? {
+            r.map(4)?;
+            let x = Rule {
+                id: RuleId(r.f(0)?.fixed()?),
+                name: r.f(1)?.text(limits::SHORT_FIELD)?.into(),
+                per_hour: r.f(2)?.u64()?,
+                allows: Allows::read(r.f(3)?)?,
+            };
+            if !x.is_valid() {
+                return Err(VaultError::IntegrityFailure);
+            }
+            p.rules.push(x);
         }
         r.end()?;
         Ok(p)

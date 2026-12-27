@@ -1360,14 +1360,17 @@ version = "0.0.1"
 name = "vault-use"
 version = "0.0.1"
 dependencies = [
+ "base64ct",
  "p256",
  "psl",
  "ring",
  "sha2",
+ "tempfile",
  "url",
  "vault-crypto",
  "vault-format",
  "vault-types",
+ "zeroize",
 ]
 
 [[package]]
@@ -1383,7 +1386,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
-name = "vlt"
+name = "vlt-dev"
 version = "0.0.1"
 dependencies = [
  "rpassword",

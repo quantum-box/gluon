@@ -46,8 +46,10 @@ public final class XPCTransport: VaultTransport {
         let data = Data(wiping: request)
         // Every window starts with a look. Its other requests may take as long as they need.
         let limit: Double? = switch op {
-        case AgentOp.look.rawValue, FillOp.find.rawValue: patience
-        case FillOp.fill.rawValue: patience * 4 // up to three questions of half a minute
+        case AgentOp.look.rawValue, FillOp.find.rawValue, FillOp.findPasskeys.rawValue: patience
+        case FillOp.fill.rawValue, FillOp.signIn.rawValue, FillOp.createPasskey.rawValue: patience * 4 // up to three questions of half a minute
+        case CliOp.read.rawValue: patience * 2 // one question
+        case CliOp.http.rawValue: patience * 4 // more than the agent waits for the server
         default: nil
         }
         return VaultReply(value: try ask(try ready(), op, data, file, limit: limit))
@@ -132,10 +134,39 @@ package struct FillClient: Sendable {
         }
     }
     /// For the owner to choose from, already without characters that could mislead.
-    package struct Choice: Equatable, Sendable {
+    package struct Choice: Hashable, Sendable {
         package let item: Data
         package let title: String
         package let username: String
+        /// The credential id, if this is a passkey.
+        package var passkey: Data?
+    }
+
+    /// What a site wants signed. The hash covers the page's origin, which only the browser knows.
+    package struct Login: Equatable, Sendable {
+        package let site: String
+        package let hash: Data
+        /// None: any passkey of the site.
+        package let allowed: [Data]
+        package init(site: String, hash: Data, allowed: [Data]) { (self.site, self.hash, self.allowed) = (site, hash, allowed) }
+    }
+    package struct Signed: Equatable, Sendable {
+        package let userHandle: Data
+        package let credential: Data
+        package let authenticatorData: Data
+        package let signature: Data
+    }
+    /// The hash is not needed: an attestation of the kind `none` signs nothing.
+    package struct NewPasskey: Equatable, Sendable {
+        package let site: String
+        package let userName: String
+        package let userHandle: Data
+        package let excluded: [Data]
+        /// COSE numbers.
+        package let algorithms: [Int]
+        package init(site: String, userName: String, userHandle: Data, excluded: [Data], algorithms: [Int]) {
+            (self.site, self.userName, self.userHandle, self.excluded, self.algorithms) = (site, userName, userHandle, excluded, algorithms)
+        }
     }
 
     private let transport: XPCTransport
@@ -145,8 +176,7 @@ package struct FillClient: Sendable {
 
     package func find(_ wanted: Wanted, _ page: Page) throws -> (ready: Ready, choices: [Choice]) {
         var p = try ask(.find, [.number(wanted.rawValue)] + page.values)
-        guard let ready = Ready(rawValue: try p.number()) else { throw BadMessage() }
-        return (ready, try p.each(parts: 3) { Choice(item: try $0.bytes(), title: try $0.text(), username: try $0.text()) })
+        return (try Self.ready(&p), try p.each(parts: 3) { Choice(item: try $0.bytes(), title: try $0.text(), username: try $0.text()) })
     }
     package func password(_ page: Page, item: Data? = nil) throws -> (username: String, password: String) {
         var p = try fill(.password, page, item)
@@ -156,16 +186,85 @@ package struct FillClient: Sendable {
         var p = try fill(.code, page, item)
         return (try p.text(), try p.count())
     }
+
+    package func passkeys(for l: Login) throws -> (ready: Ready, choices: [Choice]) {
+        var p = try ask(.findPasskeys, [.text(l.site), Self.list(l.allowed)])
+        return (try Self.ready(&p), try p.each(parts: 4) {
+            let (item, passkey) = (try $0.bytes(), try $0.bytes())
+            return Choice(item: item, title: try $0.text(), username: try $0.text(), passkey: passkey)
+        })
+    }
+    package func signIn(_ l: Login, with choice: Choice? = nil) throws -> Signed {
+        let chosen = choice.flatMap { c in c.passkey.map { Value.list([.bytes(c.item), .bytes($0)]) } }
+        var p = try ask(.signIn, [.text(l.site), .bytes(l.hash), Self.list(l.allowed), .maybe(chosen)], 4)
+        return Signed(userHandle: try p.bytes(), credential: try p.bytes(), authenticatorData: try p.bytes(), signature: try p.bytes())
+    }
+    package func create(_ n: NewPasskey) throws -> (credential: Data, attestation: Data) {
+        // Our messages have no negative numbers, and every signature algorithm has one.
+        let algorithms = n.algorithms.filter { $0 < 0 }.map { Value.number(UInt64($0.magnitude)) }
+        var p = try ask(.createPasskey, [.text(n.site), .text(n.userName), .bytes(n.userHandle), Self.list(n.excluded), .list(algorithms)])
+        return (try p.bytes(), try p.bytes())
+    }
+    private static func list(_ all: [Data]) -> Value { .list(all.map(Value.bytes)) }
+    private static func ready(_ p: inout Parts) throws -> Ready {
+        guard let ready = Ready(rawValue: try p.number()) else { throw BadMessage() }
+        return ready
+    }
+
     /// From any thread. Ends a call that is waiting, and the question on the screen.
     package func cancel() { transport.close() }
 
     private func fill(_ wanted: Wanted, _ page: Page, _ item: Data?) throws -> Parts {
         try ask(.fill, [.number(wanted.rawValue)] + page.values + [.maybe(item.map(Value.bytes))])
     }
-    private func ask(_ op: FillOp, _ values: [Value]) throws -> Parts {
+    private func ask(_ op: FillOp, _ values: [Value], _ parts: Int = 2) throws -> Parts {
         var bytes = [UInt8]()
         Value.list(values).write(to: &bytes)
-        return try Parts(try transport.send(op.rawValue, bytes, nil).value, 2)
+        return try Parts(try transport.send(op.rawValue, bytes, nil).value, parts)
+    }
+}
+
+/// All that `vlt` can do. Calls block.
+package struct CLIClient: Sendable {
+    package struct Header: Equatable, Sendable {
+        package let name: String
+        package let value: String
+        package init(name: String, value: String) { (self.name, self.value) = (name, value) }
+    }
+    package struct Request: Equatable, Sendable {
+        package let rule: String
+        package let method: String
+        /// The path and what follows it.
+        package let target: String
+        package let headers: [Header]
+        package let body: Data
+        package init(rule: String, method: String, target: String, headers: [Header] = [], body: Data = Data()) {
+            (self.rule, self.method, self.target, self.headers, self.body) = (rule, method, target, headers, body)
+        }
+    }
+    package struct Response: Equatable, Sendable {
+        package let status: Int
+        package let headers: [Header]
+        package let body: Data
+    }
+
+    private let transport: XPCTransport
+    package init(_ transport: XPCTransport) { self.transport = transport }
+
+    package func read(_ reference: String) throws -> String {
+        var p = try ask(.read, [.text(reference)], 1)
+        return try p.text()
+    }
+    package func http(_ r: Request) throws -> Response {
+        let headers = r.headers.map { Value.list([.text($0.name), .text($0.value)]) }
+        var p = try ask(.http, [.text(r.rule), .text(r.method), .text(r.target), .list(headers), .bytes(r.body)], 3)
+        return Response(status: try p.count(), headers: try p.each(parts: 2) { Header(name: try $0.text(), value: try $0.text()) }, body: try p.bytes())
+    }
+
+    private func ask(_ op: CliOp, _ values: [Value], _ parts: Int) throws -> Parts {
+        var bytes = [UInt8]()
+        Value.list(values).write(to: &bytes)
+        return try Parts(try transport.send(op.rawValue, bytes, nil).value, parts)
     }
 }
 
@@ -174,6 +273,8 @@ private final class Ears: NSObject, WindowLink {
     init(_ act: @escaping @Sendable (AgentNews) -> Void) { self.act = act }
     func ended(_ session: UInt64) { act(.ended(session)) }
     func opened() { act(.opened) }
+    func changed() { act(.changed) }
+    func showSettings() { act(.settings) }
 }
 
 private final class Answer: Sendable {
