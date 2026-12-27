@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use vault_crypto::{OsEntropy, random};
 use vault_format::{ItemKind, ItemPayload};
-use vault_platform::FileCheckpoint;
+use vault_platform::{Checkpoint, CheckpointStore, FileCheckpoint};
 use vault_protocol::{Credential, Status, Vault, create};
 use vault_types::*;
 
@@ -98,12 +98,58 @@ fn big(n: u8) -> String {
     char::from(b'a' + n).to_string().repeat(600_000)
 }
 
+/// The two moments around the swap that a timer cannot be trusted to hit.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Moment {
+    /// The replacement is announced, the old file is still in place.
+    Announced,
+    /// The new file is in place, the checkpoint still names the old one.
+    Swapped,
+}
+
+/// The real checkpoint, except that it can hold the process at one moment until it is killed.
+struct Holding {
+    file: FileCheckpoint,
+    at: Option<Moment>,
+    announced: bool,
+}
+
+impl Holding {
+    fn reached(&self, m: Moment) {
+        if self.at == Some(m) {
+            eprintln!("held");
+            loop {
+                std::thread::park();
+            }
+        }
+    }
+}
+
+impl CheckpointStore for Holding {
+    fn load(&self) -> Result<Option<Checkpoint>> {
+        self.file.load()
+    }
+    fn save(&mut self, c: &Checkpoint) -> Result<()> {
+        if self.announced && c.next.is_none() {
+            self.reached(Moment::Swapped);
+        }
+        self.file.save(c)?;
+        self.announced = c.next.is_some();
+        if self.announced {
+            self.reached(Moment::Announced);
+        }
+        Ok(())
+    }
+}
+
 #[test]
 #[ignore = "helper process"]
 fn rotator() {
     let Some(dir) = std::env::var_os("VLT_KILL_DIR").map(PathBuf::from) else { return };
     let mut n: u32 = std::env::var("VLT_KILL_FROM").unwrap().parse().unwrap();
-    let mut v = load(&dir);
+    let at = std::env::var("VLT_KILL_AT").ok().map(|m| if m == "Announced" { Moment::Announced } else { Moment::Swapped });
+    let checkpoint = Holding { file: FileCheckpoint::new(dir.join("checkpoint")), at, announced: false };
+    let mut v = Vault::load(&dir.join("vault.db"), checkpoint, Box::new(OsEntropy)).unwrap();
     let mut out = std::io::stderr();
     loop {
         let old = password(n);
@@ -130,10 +176,16 @@ fn killing_a_key_replacement_leaves_the_old_vault_or_the_new_one() {
         v.put(&s, RequestId([i; 16]), ItemId([i; 16]), None, &p).unwrap();
     }
     drop(v);
-    let (mut interrupted, mut moved) = (0, 0);
+    let mut interrupted = 0;
     for i in 0..24u64 {
+        let at = match i % 8 {
+            1 => Some(Moment::Announced),
+            5 => Some(Moment::Swapped),
+            _ => None,
+        };
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "rotator", "--ignored", "--nocapture"])
+            .envs(at.map(|m| ("VLT_KILL_AT", format!("{m:?}"))))
             .env("VLT_KILL_DIR", dir)
             .env("VLT_KILL_FROM", now.to_string())
             .stdout(Stdio::null())
@@ -142,7 +194,9 @@ fn killing_a_key_replacement_leaves_the_old_vault_or_the_new_one() {
             .unwrap();
         let mut lines = BufReader::new(child.stderr.take().unwrap()).lines().map(|l| l.unwrap());
         assert!(lines.by_ref().any(|l| l.starts_with("start ")));
-        if i % 2 == 0 {
+        if at.is_some() {
+            assert!(lines.by_ref().any(|l| l == "held"), "the replacement reaches {at:?}");
+        } else if i % 2 == 0 {
             // Anywhere in the long part: resealing, writing and rereading.
             std::thread::sleep(Duration::from_millis(i * 40));
         } else {
@@ -164,13 +218,17 @@ fn killing_a_key_replacement_leaves_the_old_vault_or_the_new_one() {
         let ids: Vec<_> = (0..BIG_ITEMS).map(|i| ItemId([i; 16])).collect();
         assert!(v.items(&s).unwrap() == ids);
         assert!((0..BIG_ITEMS).all(|i| v.read(&s, ItemId([i; 16])).unwrap().1.secret == big(i)));
-        if v.status(&s).unwrap() == Status::Interrupted {
+        let status = v.status(&s).unwrap();
+        match at {
+            Some(Moment::Announced) => assert!(n == now && status == Status::Interrupted, "{n} {status:?}"),
+            Some(Moment::Swapped) => assert!(n == now + 1 && status == Status::Replaced, "{n} {status:?}"),
+            None => {}
+        }
+        if status == Status::Interrupted {
             interrupted += 1;
             v.cancel_rotation(&s).unwrap();
         }
-        moved += u32::from(n != now);
         now = n;
     }
     println!("24 kills during replacement: {interrupted} reported as interrupted, reached {now}");
-    assert!(interrupted > 0 && moved > 0 && moved < 24, "the kills must land on every side");
 }
