@@ -104,8 +104,12 @@ public final class AppModel {
     /// A rescue is one step from being done, so leaving the Mac now matters as much as when open.
     public private(set) var examined = false
     private var starting = false
-    /// Adding or changing an item, whose end is not known yet.
-    private var saving = false
+    /// How many changes of items are on their way, whose end is not known yet.
+    private var saving = 0
+    /// A rule is being taken away.
+    public internal(set) var stopping = false
+    /// One has just gone, and the next one has moved to where its button was.
+    public internal(set) var settling = false
     /// Counts looks at the items, and tells which one is shown: two may be on their way at once.
     @ObservationIgnored private var refreshes = 0
     @ObservationIgnored private var refreshed = 0
@@ -263,7 +267,7 @@ public final class AppModel {
     }
 
     private func forget(because why: String = "ロックしたので") {
-        if phase == .open, saving { notice = "保存できたか確認できません。開いて中身を見てください" } else if phase == .open, hasUnsaved { notice = "編集中の内容は保存していません" }
+        if phase == .open, saving > 0 { notice = "保存できたか確認できません。開いて中身を見てください" } else if phase == .open, hasUnsaved { notice = "編集中の内容は保存していません" }
         if let job { notice = job.whatIsLeft(because: why, nothingYet: phase == .new) ?? notice }
         for j in jobs { j.it?.drop() }
         (job, writing) = (nil, false)
@@ -364,16 +368,16 @@ public final class AppModel {
     }
 
     public func add(_ kind: Kind, _ patch: Patch, request: UUID) async throws {
-        saving = true
-        defer { saving = false }
+        saving += 1
+        defer { saving -= 1 }
         let id = try await run { try $0.add($1, request: request, kind, patch) }
         try await refresh()
         (search, selection) = ("", id)
     }
     public func edit(_ item: Item, _ patch: Patch) async throws {
         guard patch != Patch() else { return }
-        saving = true
-        defer { saving = false }
+        saving += 1
+        defer { saving -= 1 }
         try await run { try $0.edit($1, item, patch) }
         hide()
         try await refresh()
@@ -390,16 +394,22 @@ public final class AppModel {
     // MARK: Signing for git
 
     public func makeSSHKey(title: String) async throws {
+        saving += 1
+        defer { saving -= 1 }
         let id = try await run { try $0.makeSSHKey($1, title: title) }
         try await refresh()
         (search, selection) = ("", id)
     }
     /// A new rule, or a changed one of the item's. The agent asks the owner with all of it.
     public func allow(_ rule: Rule, for item: Item) async throws {
+        saving += 1
+        defer { saving -= 1 }
         try await run { try $0.allow($1, item, rule) }
         try await refresh()
     }
     public func remove(_ rule: Rule, from item: Item) async throws {
+        saving += 1
+        defer { saving -= 1 }
         try await run { try $0.remove($1, item, rule) }
         try await refresh()
     }

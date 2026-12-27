@@ -658,8 +658,8 @@ extension Listening {
                 return try $0.call(.sshAnswer, request)
             }
             var r = try Parts(try reply.withUnsafeBytes { try Value(reading: $0) }, 3)
-            let (answer, result, rule) = (try r.bytes(), try r.number(), try r.texts().first)
-            if let result = Use.Result(rawValue: result) { note(result, caller, rule) } // not for the list of keys
+            let (answer, result, by) = (try r.bytes(), try r.number(), try By(r.texts()))
+            if let result = Use.Result(rawValue: result) { note(result, caller, by) } // not for the list of keys
             return answer
         } catch {
             note(error as? Failure == .sessionExpired ? .locked : .failed, caller)
@@ -670,10 +670,17 @@ extension Listening {
     /// Only ever goes forward, whatever happens to the Mac's clock. Uses of rules are counted by it.
     private var seconds: UInt64 { UInt64(max(0, (clock() - started).components.seconds)) }
 
-    private func note(_ result: Use.Result, _ caller: CallerChain, _ rule: String? = nil) {
+    /// What was used: a rule of an item, or one of its fields.
+    private struct By {
+        var rule: String?, about: String?
+        init(about: String? = nil) { self.about = about }
+        /// From the vault: the rule's name and the item's title, or nothing.
+        init(_ names: [String]) { (rule, about) = (names.first, names.count > 1 ? PromptText.item(names[1]) : nil) }
+    }
+    private func note(_ result: Use.Result, _ caller: CallerChain, _ by: By = By()) {
         // What is refused could be repeated without end, to push out what was not.
         if uses.count >= Self.usesKept { uses.remove(at: uses.firstIndex { $0.result.refused } ?? 0) }
-        uses.append(Use(time: time(), process: Int(caller.process), programs: caller.programs, rule: rule, result: result))
+        uses.append(Use(time: time(), process: Int(caller.process), programs: caller.programs, rule: by.rule, about: by.about, result: result))
     }
 
     // MARK: Programs in the terminal
@@ -682,6 +689,7 @@ extension Listening {
     /// caller cannot, but does see how long it took.
     private func read(_ m: Message, _ client: any Listening) async throws -> Data {
         let caller = client.caller
+        var by = By()
         do {
             try m.expect(1)
             guard let session = open?.session else { throw Failure.sessionExpired }
@@ -689,7 +697,10 @@ extension Listening {
             let found = try Message(try await opened(request) { try $0.call(.locate, request) })
             let (id, part, index) = (try found.data(0), try found.number(2), try found.number(3))
             let item = Message.of(.number(session), .bytes(id), try found.value(1))
-            let reply = try await approved(CliOp.read.rawValue, item, item: 1, base: 2, client.id, { try PromptText.read($0, part, index, for: caller) }) { [time] direct in
+            let reply = try await approved(CliOp.read.rawValue, item, item: 1, base: 2, client.id, {
+                by.about = try PromptText.field($0, part, index)
+                return try PromptText.read($0, part, index, for: caller)
+            }) { [time] direct in
                 switch part {
                 case 4: try direct.call(.oneTimeCode, .of(.number(session), .bytes(id), .number(Self.unixTime(time())))) // of the moment of the yes
                 case 5: Self.reply(.text(try direct.item(session, id).username))
@@ -698,7 +709,7 @@ extension Listening {
             }
             guard clients[client.id] != nil else { throw Failure.notConfirmed }
             let text = try Message(reply).value(0)
-            note(.read, caller)
+            note(.read, caller, by)
             return Self.reply(text)
         } catch {
             let why: Use.Result = switch error as? Failure {
@@ -707,7 +718,7 @@ extension Listening {
             case .notConfirmed, .promptOpen, .tooManyCancels: .notConfirmed
             default: .failed
             }
-            note(why, caller)
+            note(why, caller, by)
             throw error
         }
     }
@@ -720,7 +731,7 @@ extension Listening {
         guard sending.count < Self.sendingMax else { throw Failure.busy }
         sending[id] = (client.id, nil)
         defer { sending[id] = nil }
-        let parcel: Courier.Parcel, rule: String?, session: UInt64, request: Message
+        let parcel: Courier.Parcel, by: By, session: UInt64, request: Message
         do {
             guard let open else { throw Failure.sessionExpired }
             session = open.session
@@ -729,10 +740,10 @@ extension Listening {
             request = try Message(list: [.number(session), .number(seconds)] + (0..<4).map(m.value) + [.number(UInt64(body.count))])
             var r = try Parts(try await opened(request) { try $0.call(.httpPrepare, request) }.withUnsafeBytes { try Value(reading: $0) }, 3)
             let result = try r.number()
-            rule = try r.texts().first
+            by = try By(r.texts())
             var allowed = try Parts(try r.next())
             guard result == 1 else {
-                note(Use.Result(rawValue: result) ?? .failed, caller, rule)
+                note(Use.Result(rawValue: result) ?? .failed, caller, by)
                 throw Failure.notGiven
             }
             parcel = try Courier.Parcel(try allowed.next(), method: try m.text(1), body: body)
@@ -751,11 +762,11 @@ extension Listening {
             let answer = try trip.result.get()
             let check = try Message(list: [.number(session), .list(parcel.secrets.map(Value.text)), .list(answer.texts.map(Value.bytes))])
             guard try Message(try await opened(check, aside: true) { try $0.call(.httpCheck, check) }).number(0) == 0 else { throw Failure.answerWithheld }
-            note(.sent, caller, rule)
+            note(.sent, caller, by)
             return Self.reply(.number(UInt64(answer.status)), .list(answer.headers.map { .list([.text($0.name), .text($0.value)]) }), .bytes(answer.body))
         } catch {
             let withheld = error as? Failure == .answerWithheld
-            note(withheld ? .withheld : .noAnswer, caller, rule)
+            note(withheld ? .withheld : .noAnswer, caller, by)
             throw withheld ? Failure.answerWithheld : .noAnswer
         }
     }

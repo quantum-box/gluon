@@ -196,8 +196,8 @@ package enum AgentOp: UInt32, CaseIterable, Sendable {
     case copy = 1003
     /// `[]` → `[session, status]`
     case unlockByTouch = 1004
-    /// `[session]` → `[[time, process, [program...], [rule name]?, result]...]`, the latest first. Results
-    /// are those of `Use.Result`.
+    /// `[session]` → `[[time, process, [program...], [rule name]?, [item and field]?, result]...]`, the latest
+    /// first. Results are those of `Use.Result`.
     case activity = 1005
     /// `[]` → `[]`. Takes back the question that this window caused. It counts as one without a yes.
     case withdraw = 1010
@@ -406,7 +406,7 @@ public struct Use: Equatable, Sendable {
         case notConfirmed = 14
 
         /// Nothing left the vault.
-        package var refused: Bool {
+        public var refused: Bool {
             switch self {
             case .signed, .sent, .withheld, .noAnswer, .read: false
             case .notForGit, .noRule, .tooMany, .notUnderstood, .locked, .failed, .notInRule, .noSuchField, .notConfirmed: true
@@ -438,21 +438,23 @@ public struct Use: Equatable, Sendable {
     public let programs: [String]
     /// As it was called then.
     public let rule: String?
+    /// The item, and for `read` also the field, as in the agent's questions. Nil if none was found.
+    public let about: String?
     public let result: Result
 
-    package init(time: Date, process: Int, programs: [String], rule: String?, result: Result) {
-        (self.time, self.process, self.programs, self.rule, self.result) = (time, process, programs, rule, result)
+    package init(time: Date, process: Int, programs: [String], rule: String?, about: String?, result: Result) {
+        (self.time, self.process, self.programs, self.rule, self.about, self.result) = (time, process, programs, rule, about, result)
     }
     package init(_ p: inout Parts) throws {
         (time, process) = (Date(timeIntervalSince1970: Double(try p.number())), try p.count())
-        (programs, rule) = (try p.texts(), try p.texts().first)
+        (programs, rule, about) = (try p.texts(), try p.texts().first, try p.texts().first)
         guard let result = Result(rawValue: try p.number()) else { throw BadMessage() }
         self.result = result
     }
     package var value: Value {
         .list([
             .number(UInt64(max(0, time.timeIntervalSince1970))), .number(UInt64(max(0, process))), .list(programs.map(Value.text)),
-            .maybe(rule.map(Value.text)), .number(result.rawValue),
+            .maybe(rule.map(Value.text)), .maybe(about.map(Value.text)), .number(result.rawValue),
         ])
     }
 }

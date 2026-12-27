@@ -183,7 +183,7 @@ public struct VaultClient: Sendable {
         var all = [Use]()
         var p = try Parts(try call(AgentOp.activity.rawValue, [.number(s.number)]))
         while !p.isEmpty {
-            var u = try Parts(try p.next(), 5)
+            var u = try Parts(try p.next(), 6)
             all.append(try Use(&u))
         }
         return all

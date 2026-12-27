@@ -78,7 +78,7 @@ import XCTest
 
         let ends: [(String, () -> Void)] = [
             ("selection", { m.selection = elsewhere; m.selection = here }), ("search", { m.search = "si" }),
-            ("time", { self.time += 61 }), ("username", { m.usernameCopied() }),
+            ("time", { self.time += 61 }), ("username", { m.plainCopied("ユーザー名") }),
         ]
         for (name, end) in ends {
             m.search = ""

@@ -42,11 +42,20 @@ public final class Asking {
         await one.task?.value
     }
 
-    /// For what the agent does without asking anybody. Only a failure is told.
-    public func quietly(_ work: @escaping @MainActor () async throws -> Void) async {
-        guard !waiting else { return }
-        outcome = .none
-        do { try await work() } catch { outcome = Self.end(error, "") }
+    /// For what the agent does without asking anybody. Only a failure is told, after `about`. Returns whether
+    /// it was done.
+    @discardableResult public func quietly(about: String = "", _ work: @escaping @MainActor () async throws -> Void) async -> Bool {
+        guard !waiting else { return false }
+        let one = One(), before = last
+        one.task = before?.task // may still be on its way out
+        (last, outcome) = (one, .none)
+        do {
+            try await work()
+            return true
+        } catch {
+            if last === one { outcome = Self.end(error, "", about) }
+            return false
+        }
     }
 
     /// The owner no longer wants it. Whether it was done all the same shows when it ends.
@@ -66,6 +75,8 @@ public final class Asking {
 
     public func say(_ text: String) { if !waiting { outcome = .done(text) } }
     public func clear(_ text: String) { if outcome == .done(text) { outcome = .none } }
+    /// What was done is no longer so.
+    func clearDone() { if case .done = outcome { outcome = .none } }
 
     private func withdraw(_ one: One) {
         one.unwanted = true
@@ -78,12 +89,12 @@ public final class Asking {
         }
     }
 
-    private static func end(_ error: any Error, _ refused: String) -> Outcome {
+    private static func end(_ error: any Error, _ refused: String, _ about: String = "") -> Outcome {
         switch error as? Failure {
         case .notConfirmed: .refused(refused)
-        case .tooManyCancels: .failed("続けて3回取り消したので、5分間は受け付けません。5分待ってから、もう一度押してください")
-        case .promptOpen: .failed("ほかの確認が出ています。先にそちらに答えてください")
-        default: .failed(AppModel.describe(error))
+        case .tooManyCancels: .failed(about + "続けて3回取り消したので、5分間は受け付けません。5分待ってから、もう一度押してください")
+        case .promptOpen: .failed(about + "ほかの確認が出ています。先にそちらに答えてください")
+        default: .failed(about + AppModel.describe(error))
         }
     }
 }

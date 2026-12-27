@@ -80,6 +80,7 @@ struct AlwaysThere: Registration { // stands in for macOS
         let folder = URL(filePath: path)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         self.folder = folder
+        executionTimeAllowance = 300 // dozens of pictures, on a Mac that may be busy
         NSApplication.shared.setActivationPolicy(.prohibited)
     }
 
@@ -254,14 +255,15 @@ struct AlwaysThere: Registration { // stands in for macOS
     }
 
     /// Sheets are windows of their own, which would appear on the screen, so each is drawn alone.
+    private func sheet(_ name: String, _ look: Look = .light, room: CGFloat = 576, size: TextSize = .normal, h: CGFloat? = nil, _ v: some View, then: (NSWindow) async throws -> Void = { _ in }) async throws {
+        let all = v.environment(\.room, room).background(Color(nsColor: .windowBackgroundColor))
+        let fit = NSHostingView(rootView: all.environment(\.zoom, size.zoom)).fittingSize
+        try await shot(name, max(fit.width, 100), h ?? max(fit.height, 100), look, size: size, tools: false, of: all.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top), then: then)
+    }
+
     func testSheets() async throws {
         let (m, painted) = try await vault()
         await m.start()
-        func sheet(_ name: String, _ look: Look = .light, room: CGFloat = 576, size: TextSize = .normal, h: CGFloat? = nil, _ v: some View, then: (NSWindow) async throws -> Void = { _ in }) async throws {
-            let all = v.environment(\.room, room).background(Color(nsColor: .windowBackgroundColor))
-            let fit = NSHostingView(rootView: all.environment(\.zoom, size.zoom)).fittingSize
-            try await shot(name, max(fit.width, 100), h ?? max(fit.height, 100), look, size: size, tools: false, of: all.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top), then: then)
-        }
         for look in [Look.light, .dark] { try await sheet("20-add-login", look, h: 560, EditorSheet(model: m)) }
         try await sheet("20-add-login-made", h: 576, EditorSheet(model: m)) { w in
             // From the first field on.
@@ -308,6 +310,116 @@ struct AlwaysThere: Registration { // stands in for macOS
         try await sheet("92-large-text-editor-minimum", room: 616, size: .largest, h: 616, EditorSheet(model: m))
         try await sheet("26-discard", .dark, h: 200, AskPage(title: "入力した内容を捨てますか？", text: "まだ保存していません。", danger: "捨てる", safe: "編集に戻る") {})
     }
+
+    /// Rules, keys and `vlt`.
+    func testUse() async throws {
+        let m = try await opened(promptLimit: .seconds(60))
+        let secret = "dummy-Zx7Kq2mVt9RbZ4wLsP3n"
+        try await m.add(.token, patch(kind: .token, "Sample Deploy Token", site: "https://api.example.com", field: "環境", secret: secret).1, request: UUID())
+        try await m.add(.login, patch("青空銀行（ダミー）", "hanako", secret: secret).1, request: UUID())
+        let odd = "--it's $(名前) `x` " + String(repeating: "とても長い", count: 8)
+        try await m.add(.token, patch(kind: .token, odd, secret: secret).1, request: UUID())
+        try await m.makeSSHKey(title: "Git署名用の鍵")
+        func item(_ title: String) -> Item { m.items.first { $0.title == title }! }
+        let v = await window(m)
+        func page(_ name: String, _ title: String, _ w: CGFloat = 960, _ h: CGFloat = 900, _ look: Look = .light, size: TextSize = .normal, then: (NSWindow) async throws -> Void = { _ in }) async throws {
+            try await shot(name, w, h, look, size: size, of: v) { w in
+                m.selection = nil
+                m.selection = item(title).id
+                try await then(w)
+            }
+        }
+        try await page("14-git-key", "Git署名用の鍵")
+        try await page("13-token-no-rule", "Sample Deploy Token")
+        for look in [Look.light, .dark] { try await sheet("28-git-steps", look, room: 900, GitSheet(model: m, item: item("Git署名用の鍵"))) }
+        try await sheet("28-git-steps-minimum", room: 436, h: 436, GitSheet(model: m, item: item("Git署名用の鍵")))
+        try await sheet("27-rule-git", .light, RuleSheet(model: m, item: item("Git署名用の鍵")))
+        let http = { RuleSheet(model: m, item: item("Sample Deploy Token")) }
+        for look in [Look.light, .dark] { try await sheet("27-rule-http", look, http()) }
+        try await sheet("27-rule-http-minimum", room: 436, h: 436, http())
+        try await sheet("27-rule-http-largest", room: 616, size: .largest, h: 616, http())
+        try await sheet("27-rule-http-more", room: 900, h: 760, http()) { w in press("詳しい設定", in: w) }
+        try await sheet("27-rule-http-more-largest", room: 1300, size: .largest, h: 1160, http()) { w in press("詳しい設定", in: w) }
+        try await sheet("27-rule-http-slips", room: 900, h: 760, http()) { w in
+            for (hint, text) in [("例: status", "status"), ("api.example.com", "https://api.example.com/"), ("/v1/me", "/v1/me?x=1")] {
+                w.makeFirstResponder(try XCTUnwrap(all(NSTextField.self, in: w.contentView!).first { $0.placeholderString == hint }))
+                (w.firstResponder as? NSTextView)?.selectAll(nil)
+                type(text, in: w)
+                try await Task.sleep(for: .milliseconds(200))
+            }
+            press("保存", in: w)
+        }
+        try await sheet("27-rule-long-name", .light, RuleSheet(model: m, item: item(odd)))
+        for size in [TextSize.normal, .largest] { try await sheet("24-make-key-\(size)", size: size, MakeKeySheet(model: m)) }
+        for look in [Look.light, .dark] { try await sheet("29-terminal", look, room: 900, TerminalSheet(model: m, helpers: "/Applications/Gluon.app/Contents/Helpers")) }
+        try await sheet("29-terminal-largest", room: 616, size: .largest, h: 616, TerminalSheet(model: m, helpers: "/Applications/Gluon.app/Contents/Helpers"))
+
+        try await m.allow(Rule(name: "Git", allows: .signGit), for: item("Git署名用の鍵"))
+        try await m.allow(Rule(name: "status", allows: .http(.init(host: "api.example.com", path: "/v1/*"))), for: item("Sample Deploy Token"))
+        try await m.allow(Rule(name: "デプロイ", perHour: 10, allows: .http(.init(host: "api.example.com", port: 8443, methods: [.post, .delete], path: "/v1/deploys", auth: .header("X-Api-Key"), maxBody: 1024 * 1024))), for: item("Sample Deploy Token"))
+        let name = "--it's $(x) \u{202E}" + String(repeating: "長", count: 40)
+        for n in [name, String(name.visible.prefix(59))] {
+            try await m.allow(Rule(name: n, allows: .http(.init(host: String(repeating: "long-name.", count: 9) + "example", methods: Set(Rule.Http.Method.allCases), path: "/" + String(repeating: "a", count: 97) + "/*"))), for: item(odd))
+        }
+        for look in [Look.light, .dark] {
+            try await page("14-git-key-allowed", "Git署名用の鍵", 960, 900, look)
+            try await page("13-token-rules", "Sample Deploy Token", 960, 1100, look)
+        }
+        try await page("13-token-rules-minimum", "Sample Deploy Token", 760, 480)
+        try await page("13-token-rules-minimum-told", "Sample Deploy Token", 760, 480) { w in
+            try await Task.sleep(for: .milliseconds(300))
+            let scrolls = all(NSScrollView.self, in: w.contentView!)
+            let long = try XCTUnwrap(scrolls.max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) })
+            long.contentView.scroll(to: .init(x: 0, y: 420))
+            long.reflectScrolledClipView(long.contentView)
+            m.asking.say("トークンの指し方をコピーしました")
+        }
+        try await page("13-token-rules-largest", "Sample Deploy Token", 900, 1500, size: .largest)
+        try await page("13-token-hostile", odd, 760, 1500)
+        let saved = { item("Sample Deploy Token").rules[0] }
+        let changing = { RuleSheet(model: m, item: item("Sample Deploy Token"), rule: saved()) }
+        rig.touch.owner = .no
+        try await sheet("27-rule-changed-no", h: 576, changing()) { w in
+            w.makeFirstResponder(try XCTUnwrap(all(NSTextField.self, in: w.contentView!).first { $0.stringValue == "120" }))
+            (w.firstResponder as? NSTextView)?.selectAll(nil)
+            type("5", in: w)
+            try await Task.sleep(for: .milliseconds(200))
+            press("保存", in: w)
+        }
+        rig.touch.owner = .yes
+        try await sheet("27-rule-changed-conflict", h: 576, changing()) { w in
+            w.makeFirstResponder(try XCTUnwrap(all(NSTextField.self, in: w.contentView!).first { $0.stringValue == "120" }))
+            (w.firstResponder as? NSTextView)?.selectAll(nil)
+            type("5", in: w)
+            var other = saved()
+            other.name = "status"
+            try await m.allow(other, for: item("Sample Deploy Token"))
+            press("保存", in: w)
+        }
+        try await sheet("22-edit-with-rules", h: 576, EditorSheet(model: m, item: item("Sample Deploy Token")))
+
+        let (new, fill, vlt) = (FillClient.NewPasskey(site: "example.com", userName: "hanako", userHandle: Data([1]), excluded: [], algorithms: [-7]), FillClient(rig.transport(as: .autofill)), CLIClient(rig.transport(as: .cli)))
+        for _ in 0..<2 {
+            _ = try await background { try fill.create(new) }
+            rig.clock.advance(.seconds(301))
+        }
+        await eventually { m.items.contains { $0.title == "example.com 2" } }
+        try await page("15-passkey-twins", "example.com 2", 960, 620)
+        try await sheet("25-delete-twin", h: 340, AskPage(title: "「example.com 2」を削除しますか？", text: item("example.com 2").lostByDeleting, danger: "削除", safe: "やめる") {})
+
+        func activity(_ name: String, _ look: Look = .light, size: TextSize = .normal) async throws {
+            try await shot(name, 560 * size.zoom, 480 * size.zoom, look, size: size, tools: false, of: SettingsPage(height: 480) { ActivitySettings(model: m) }.tint(nil as Color?).background(Color(nsColor: .windowBackgroundColor)))
+        }
+        try await activity("73-settings-activity-empty")
+        for r in ["op://Gluon/Sample Deploy Token/credential", "op://Gluon/ない/credential"] { _ = try? await background { try vlt.read(r) } }
+        _ = try? await background { try vlt.http(.init(rule: "status", method: "POST", target: "/v1/x", headers: [])) }
+        _ = try? await background { try vlt.http(.init(rule: String(name.visible.prefix(59)), method: "GET", target: "/x", headers: [])) }
+        for look in [Look.light, .dark] { try await activity("73-settings-activity", look) }
+        try await activity("73-settings-activity-largest", size: .largest)
+        await m.locked()
+        try await activity("73-settings-activity-locked")
+    }
+
     // MARK: Around the vault
 
     /// The painted damage is in the way of some jobs.

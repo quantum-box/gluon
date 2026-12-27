@@ -3,6 +3,8 @@ import Foundation
 /// What Return does for the selected item, and what its filled button says.
 public enum MainAction: Equatable, Sendable {
     case copy(SecretPart), copyCode
+    /// Is no secret, so the window puts it on the clipboard itself.
+    case copyPublicKey
     case show(SecretPart)
 }
 
@@ -23,6 +25,7 @@ extension AppModel {
         guard let item = selected, !item.damaged else { return nil }
         if item.kind == .note, item.hasNotes { return revealed[.notes] == nil ? .show(.notes) : .copy(.notes) }
         if item.hasCode, !item.hasSecret || codeIsNext { return .copyCode }
+        if item.publicKey != nil { return .copyPublicKey }
         return item.hasSecret ? .copy(.secret) : nil
     }
     var codeIsNext: Bool { copied.map { $0.back && $0.item == selection && now() < $0.until } ?? false }
@@ -55,7 +58,7 @@ extension AppModel {
         case .copy(let part): await copyAsked(part)
         case .copyCode: await copyCodeAsked()
         case .show(let part): await showAsked(part)
-        case nil: break
+        case .copyPublicKey, nil: break
         }
     }
 
@@ -98,10 +101,23 @@ extension AppModel {
         if revealed[part] == nil { await showAsked(part) } else { hide(part) }
     }
 
-    /// Is no secret, so the window put it on the clipboard itself. The password is no longer there.
-    public func usernameCopied() {
+    /// Something that is no secret, so the window put it on the clipboard itself. The password is no longer there.
+    public func plainCopied(_ name: String? = nil) {
         copied = nil
-        asking.say("ユーザー名をコピーしました")
+        if let name { asking.say("\(name)をコピーしました") } else { asking.clearDone() }
+    }
+
+    /// Asks nothing: whoever wants a rule gone must not have to prove who they are first.
+    public func stopAsked(_ rule: Rule, of item: Item) async {
+        guard !stopping, !settling else { return }
+        stopping = true
+        let gone = await asking.quietly(about: "ルール「\(rule.shortName)」は、まだ使えるかもしれません。") { [self] in try await remove(rule, from: item) }
+        stopping = false
+        guard gone, selection == item.id else { return }
+        asking.say("ルール「\(rule.shortName)」をやめました。もう使えません")
+        settling = true
+        try? await Task.sleep(for: readingTime)
+        settling = false
     }
 
     public func deleteAsked(_ item: Item) async {
@@ -183,11 +199,29 @@ public extension Item {
         if !fields.isEmpty { all.append("ほかの欄\(fields.count)件") }
         if hasNotes { all.append("メモ") }
         var text = (all.isEmpty ? "" : all.joined(separator: "、") + "が消えます。") + "元に戻せません。"
+        if !passkeys.isEmpty {
+            let most = 5
+            text += "\n\n消えるパスキー:" + passkeys.prefix(most).map { "\n・\($0.spoken)" }.joined()
+            if passkeys.count > most { text += "\n・ほか\(passkeys.count - most)件" }
+        }
         if kind == .login { text += "\n\nサイトのアカウントは消えません。" }
-        let sites = passkeys.map(\.site.visible).unique
-        if !sites.isEmpty { text += "ただし、パスキーを消すと \(sites.joined(separator: "、")) に入れなくなることがあります。" }
+        if !passkeys.isEmpty { text += "ただし、ほかに入る方法がなければ、アカウントに入れなくなります。先に、別の方法で入れるか確かめてください。" }
         return text
     }
+    /// Beside the private half of an SSH key. Gluon uses one that it can only for git.
+    var whoHoldsTheKey: String {
+        publicKey == nil
+            ? "これを持つ人は、サーバーに入れます。サーバーに登録するのは、これではなく公開鍵です。"
+            : "これを持つ人は、あなたとして署名できます。公開鍵を登録したサーバーがあれば、そこにも入れます。人に渡すのは、これではなく公開鍵です。"
+    }
+    /// Before saving a change.
+    var stopsByEditing: String? {
+        rules.isEmpty ? nil : "続けて使うものは、保存した後で、もう一度許してください。止まるのは、\(rules.prefix(5).map { "「\($0.name.visible.short(30))」" }.joined())\(rules.count > 5 ? "ほか" : "")です。"
+    }
+}
+
+public extension Item.Passkey {
+    var spoken: String { "\(site.visible)（\(user.isBlank ? "ユーザー名なし" : user.visible.short(60))）" }
 }
 
 public extension Kind {
@@ -213,13 +247,6 @@ public extension String {
     }
     func short(_ most: Int) -> String {
         unicodeScalars.count > most ? String(String.UnicodeScalarView(unicodeScalars.prefix(most - 1))) + "…" : self
-    }
-}
-
-extension Array where Element: Hashable {
-    var unique: [Element] {
-        var seen = Set<Element>()
-        return filter { seen.insert($0).inserted }
     }
 }
 

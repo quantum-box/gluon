@@ -207,8 +207,8 @@ pub enum Op {
     /// `[credential, attestation]`, once the passkey is on disk. Only for the plan that the owner was told: a new item, or
     /// the named one once more. States that the owner was verified, like `PasskeySign`.
     PasskeyCreate = 39,
-    /// `[session, seconds, message]` → `[answer, result, [rule name]?]`: one message to the SSH agent and what
-    /// goes back, both without their length. Never asks anybody. The seconds are of any clock that only goes
+    /// `[session, seconds, message]` → `[answer, result, [rule name, item title] or []]`: one message to the SSH agent and
+    /// what goes back, both without their length. Never asks anybody. The seconds are of any clock that only goes
     /// forward. Results: 0 keys listed, 1 signed, 2 not for git, 3 no rule for that key, 4 too many in an
     /// hour, 5 not understood.
     SshAnswer = 40,
@@ -227,7 +227,7 @@ pub enum Op {
     /// Needs no handle.
     RuleCheck = 44,
     /// `[session, seconds, rule name, method, path and query, [[name, value]...], body size]` → `[result, [rule
-    /// name]?, [address, [[name, value]...], [secret...]]?]`: whether some program may have this sent, and then
+    /// name, item title] or [], [address, [[name, value]...], [secret...]]?]`: whether some program may have this sent, and then
     /// exactly what to send. Never asks anybody. The seconds are as for `SshAnswer`. Results: 1 allowed, 3 no
     /// such rule, 4 too many in an hour, 8 not allowed by the rule. The last header shows the server the
     /// secret, and no answer that holds one of the secrets may be passed on.
@@ -858,7 +858,7 @@ impl Slot {
                         let made = passkey::create(&OsEntropy, &asked, [])?;
                         let credential = made.passkey.credential_id.clone();
                         // Always an item of its own: a page never gets to change one that the owner made.
-                        let mut p = ItemPayload::new(ItemKind::Login, site);
+                        let mut p = ItemPayload::new(ItemKind::Login, &passkey_title(vault, session, &asked)?);
                         p.username = asked.user_name.into();
                         p.passkeys = vec![made.passkey];
                         // On disk first. A site that knows a passkey we have lost would lock the owner out.

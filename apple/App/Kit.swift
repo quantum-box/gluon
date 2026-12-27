@@ -233,12 +233,15 @@ struct CodeText: View {
 struct OutcomeLine: View {
     @Environment(\.zoom) private var zoom
     @Environment(\.accessibilityReduceMotion) private var still
-    let outcome: Outcome; var cancel: () -> Void = {}
+    let outcome: Outcome
+    /// The same line once more, where it can be seen. The other one tells VoiceOver and takes esc.
+    var again = false
+    var cancel: () -> Void = {}
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             switch outcome {
             case .none: Text(" ").accessibilityHidden(true)
-            case .waiting: Image(systemName: "touchid"); Text("確認を待っています。出てきた画面で答えてください"); TextButton("やめる", action: cancel).keyboardShortcut(.cancelAction).padding(.leading, 6)
+            case .waiting: Image(systemName: "touchid"); Text("確認を待っています。出てきた画面で答えてください"); TextButton("やめる", action: cancel).keyboardShortcut(again ? nil : .cancelAction).padding(.leading, 6)
             case .done(let s): Group { Image(systemName: "checkmark"); Text(s) }.foregroundStyle(Color.mark)
             case .refused(let s): Group { Image(systemName: "xmark"); Text(s) }.foregroundStyle(Color.soft)
             case .failed(let s): Group { Image(systemName: "exclamationmark.triangle"); Text(s) }.foregroundStyle(Color.bad)
@@ -247,7 +250,7 @@ struct OutcomeLine: View {
         .styled(.callout).fixedSize(horizontal: false, vertical: true).frame(minHeight: 32 * zoom, alignment: .leading)
         .animation(still ? nil : .easeInOut(duration: 0.15), value: outcome)
         // Also the one it begins with: most sheets show this line only when there is something to tell.
-        .onChange(of: outcome, initial: true) { if let spoken { announce(spoken) } }
+        .onChange(of: outcome, initial: true) { if !again, let spoken { announce(spoken) } }
     }
     private var spoken: String? {
         switch outcome {
@@ -564,14 +567,16 @@ struct TroublePage<Content: View>: View {
         .background(Color.page)
     }
 }
-/// A sheet: title, content that scrolls, buttons that do not.
-struct SheetPage<Content: View, Buttons: View>: View {
+/// A sheet: title, content that scrolls, what became of it and buttons that do not.
+struct SheetPage<Content: View, Buttons: View, Told: View>: View {
     @Environment(\.zoom) private var zoom
     @Environment(\.room) private var room
     let title: String; var width: CGFloat = 580; var note = ""; var takesSecrets = false
     @ViewBuilder var content: Content
     @ViewBuilder var buttons: Buttons
+    @ViewBuilder var told: Told
     @State private var height: CGFloat = 0
+    @State private var below: CGFloat = 0
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
@@ -581,12 +586,19 @@ struct SheetPage<Content: View, Buttons: View>: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             // As tall as what is in it, but never taller than the window it belongs to.
-            .frame(height: min(max(height, 120), max(room - (takesSecrets ? 130 : 100) * zoom, 200)))
+            .frame(height: min(max(height, 120), max(room - (takesSecrets ? 130 : 100) * zoom - below, 200)))
             Hairline()
             if takesSecrets { DummyNotice() }
+            VStack(alignment: .leading, spacing: 10) { told }.padding(.horizontal, 24).frame(maxWidth: .infinity, alignment: .leading).padding(.top, below > 0 ? 12 : 0)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { below = $0 }
             HStack(spacing: 10) { Text(note).help(); Spacer(minLength: 8); HStack(spacing: 10) { buttons }.fixedSize() }.padding(.horizontal, 24).padding(.vertical, 14)
         }
         .frame(width: width).styled(.body)
+    }
+}
+extension SheetPage where Told == EmptyView {
+    init(title: String, width: CGFloat = 580, note: String = "", takesSecrets: Bool = false, @ViewBuilder content: () -> Content, @ViewBuilder buttons: () -> Buttons) {
+        self.init(title: title, width: width, note: note, takesSecrets: takesSecrets, content: content, buttons: buttons, told: { EmptyView() })
     }
 }
 /// Before something that cannot be taken back, or that throws away work. Return and esc both do the safe thing.

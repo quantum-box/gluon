@@ -8,6 +8,7 @@ final class Desk {
     enum Sheet: Identifiable {
         case add(name: String), edit(Item)
         case delete(Item), openPlain(URL), restore
+        case rule(Item, Rule?), makeKey(name: String), git(Item), terminal
         case backup, verify
 
         var id: String {
@@ -17,6 +18,10 @@ final class Desk {
             case .delete: "delete"
             case .openPlain: "openPlain"
             case .restore: "restore"
+            case .rule: "rule"
+            case .makeKey: "makeKey"
+            case .git: "git"
+            case .terminal: "terminal"
             case .backup: "backup"
             case .verify: "verify"
             }
@@ -34,7 +39,7 @@ final class Desk {
     /// Nothing else may be asked for meanwhile.
     var busy: Bool { sheet != nil || model.asking.waiting }
     var item: Item? { busy ? nil : model.selected.flatMap { $0.damaged ? nil : $0 } }
-    var canSave: Bool { !busy && model.readOnly == nil }
+    var canSave: Bool { !busy && !model.stopping && model.readOnly == nil }
 
     func search() { searches += 1 }
     /// Takes the whole window, and this desk away.
@@ -43,7 +48,9 @@ final class Desk {
     func edit() { if canSave, let item { sheet = .edit(item) } }
     func delete() { if canSave, let item = model.selected { sheet = .delete(item) } }
 
-    func doMain() { if !busy { Task { await model.doMain() } } }
+    func doMain() {
+        if model.main == .copyPublicKey { copyPublicKey() } else if !busy { Task { await model.doMain() } }
+    }
     func copy(_ part: SecretPart) { if !busy { Task { await model.copyAsked(part) } } }
     func copyMainSecret() { if let part = model.mainSecret { copy(part) } }
     func copyCode() { if !busy { Task { await model.copyCodeAsked() } } }
@@ -55,10 +62,31 @@ final class Desk {
 
     func copyUsername() {
         guard let name = item?.username, !name.isEmpty else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(name, forType: .string)
-        model.usernameCopied()
+        put(name, as: "ユーザー名")
     }
+    func copyPublicKey() { if let key = item?.publicKey { put(key, as: "公開鍵") } }
+    /// For what is no secret. The page tells it.
+    func put(_ text: String, as name: String) {
+        guard !busy else { return }
+        Clip.put(text)
+        model.plainCopied(name)
+    }
+
+    /// One for git is enough, and only a login or a token can be sent to a server.
+    func mayAddRule(to item: Item) -> Bool {
+        switch item.kind {
+        case .sshKey: item.publicKey != nil && item.rules.isEmpty
+        case .login, .token: item.hasSecret && item.rules.count < Rule.most
+        case .note: false
+        }
+    }
+    func addRule() { if canSave, let item, mayAddRule(to: item) { sheet = .rule(item, nil) } }
+    func change(_ rule: Rule) { if canSave, let item { sheet = .rule(item, rule) } }
+    func stop(_ rule: Rule) { if canSave, let item { Task { await model.stopAsked(rule, of: item) } } }
+    /// Also in place of the sheet for a new item.
+    func makeKey(_ name: String = "") { if model.readOnly == nil, !model.asking.waiting { sheet = .makeKey(name: name) } }
+    func explainGit() { if let item, item.publicKey != nil { sheet = .git(item) } }
+    func explainTerminal() { if !busy { sheet = .terminal } }
     func open(_ site: Site?) {
         guard !busy, let site, let link = site.link else { return }
         if site.isEncrypted { NSWorkspace.shared.open(link) } else { sheet = .openPlain(link) }
@@ -96,11 +124,17 @@ struct VaultCommands: Commands {
             Button("\(mainName)をコピー") { desk?.copyMainSecret() }.keyboardShortcut("c", modifiers: [.command, .shift]).disabled(item == nil || model.mainSecret == nil)
             Button("コードをコピー") { desk?.copyCode() }.keyboardShortcut("c", modifiers: [.command, .option]).disabled(item?.hasCode != true)
             Button("ユーザー名をコピー") { desk?.copyUsername() }.keyboardShortcut("u", modifiers: [.command, .shift]).disabled(item?.username.isEmpty != false)
+            Button("公開鍵をコピー") { desk?.copyPublicKey() }.disabled(item?.publicKey == nil)
             Button("\(mainName)を\(shown ? "隠す" : "表示")") { desk?.toggleMainSecret() }.keyboardShortcut("r").disabled(item == nil || model.mainSecret == nil)
             Button("サイトを開く") { desk?.open(item?.sites.first) }.keyboardShortcut("o").disabled(item?.sites.first?.link == nil)
             Divider()
             Button("項目を追加…") { desk?.add() }.keyboardShortcut("n").disabled(desk?.canSave != true)
             Button("編集…") { desk?.edit() }.keyboardShortcut("e").disabled(desk?.canSave != true || item == nil)
+            Divider()
+            Button("Git用のSSH鍵を作る…") { desk?.makeKey() }.disabled(desk?.canSave != true)
+            Button("自動で使うルールを作る…") { desk?.addRule() }.disabled(desk?.canSave != true || item.map { desk?.mayAddRule(to: $0) } != true)
+            Button("Gitの設定の手順…") { desk?.explainGit() }.disabled(item?.publicKey == nil)
+            Divider()
             Button("この項目を削除…") { desk?.delete() }.keyboardShortcut(.delete).disabled(desk?.canSave != true || model.selected == nil || desk?.typing == true)
         }
         CommandMenu("保管庫") {
@@ -112,6 +146,8 @@ struct VaultCommands: Commands {
             CareItems(desk: desk)
             Divider()
             Button("ブラウザで使う…") { openSettings(.browsers) }
+            Button("ターミナルとAIで使う…") { desk?.explainTerminal() }.disabled(desk?.busy ?? true)
+            Button("使用の記録…") { openSettings(.activity) }
         }
     }
 

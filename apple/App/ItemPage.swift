@@ -9,6 +9,8 @@ struct ItemPage: View {
     let item: Item
 
     private var waiting: Bool { model.asking.waiting }
+    /// Whether the line under the buttons is in view. What was asked for further down is told there too.
+    @State private var told = true
 
     var body: some View {
         ScrollView {
@@ -26,10 +28,23 @@ struct ItemPage: View {
                     VStack(alignment: .leading, spacing: 8) { buttons }
                 }
                 .padding(.top, 16).disabled(waiting).animation(still ? nil : .easeInOut(duration: 0.15), value: model.main)
-                OutcomeLine(outcome: model.asking.outcome) { model.asking.stop() }
+                OutcomeLine(outcome: model.asking.outcome) { model.asking.stop() }.accessibilityHidden(!told)
+                    .onGeometryChange(for: Bool.self) { g in
+                        g.bounds(of: .scrollView).map { $0.minY <= 8 && $0.maxY >= g.size.height - 8 } ?? true
+                    } action: { told = $0 }
                 VStack(spacing: 0) { rows }.disabled(waiting)
+                UseSection(model: model, desk: desk, item: item).disabled(waiting)
             }
             .padding(24).frame(maxWidth: 640, alignment: .leading).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !told, model.asking.outcome != .none {
+                VStack(spacing: 0) {
+                    Hairline()
+                    OutcomeLine(outcome: model.asking.outcome, again: true) { model.asking.stop() }
+                        .padding(.horizontal, 24).padding(.vertical, 4).frame(maxWidth: 640, alignment: .leading).frame(maxWidth: .infinity, alignment: .leading)
+                }.background(Color.page)
+            }
         }
     }
 
@@ -44,6 +59,9 @@ struct ItemPage: View {
         case .show(let part):
             MainButton("\(item.name(of: part))を表示", "eye", key: "↩") { desk.doMain() }
             SideButton("\(item.name(of: part))をコピー", "doc.on.doc", key: "⇧⌘C") { desk.copy(part) }
+        case .copyPublicKey:
+            MainButton("公開鍵をコピー", "doc.on.doc", key: "↩") { desk.doMain() }
+            if item.hasSecret { SideButton("\(item.kind.secretName)をコピー", key: "⇧⌘C") { desk.copyMainSecret() } }
         case .copy(.notes):
             MainButton("メモをコピー", "doc.on.doc", key: "↩") { desk.doMain() }
             SideButton("隠す", "eye.slash", key: "⌘R") { desk.toggleMainSecret() }
@@ -59,12 +77,12 @@ struct ItemPage: View {
     // MARK: Rows
 
     private enum Row: Hashable {
-        case username, secret, code, site(Int), passkey(Int), field(Int), notes
+        case username, publicKey, secret, code, site(Int), passkey(Int), field(Int), notes
     }
     /// What the item does not have is left out.
     private var all: [Row] {
         let name: [Row] = item.username.isEmpty ? [] : [.username], secret: [Row] = item.hasSecret ? [.secret] : []
-        return (item.kind == .login ? name + secret : secret + name) + (item.hasCode ? [.code] : [])
+        return (item.kind == .login ? name + secret : (item.publicKey == nil ? [] : [.publicKey]) + secret + name) + (item.hasCode ? [.code] : [])
             + item.sites.indices.map(Row.site) + item.passkeys.indices.map(Row.passkey) + item.fields.indices.map(Row.field)
             + (item.hasNotes && item.kind != .note ? [.notes] : [])
     }
@@ -79,17 +97,25 @@ struct ItemPage: View {
             if !all.isEmpty { Hairline() }
         }
         ForEach(all, id: \.self) { row($0, last: $0 == all.last) }
+        if let twins = item.twinsNote(among: model.items) { Text(verbatim: twins).help().frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10) }
     }
 
     @ViewBuilder private func row(_ r: Row, last: Bool) -> some View {
         switch r {
         case .username:
             FieldRow("ユーザー名", last: last) { Stored(item.username.visible) } action: { IconButton("doc.on.doc", "ユーザー名をコピー（⇧⌘U）") { desk.copyUsername() } }
+        case .publicKey:
+            FieldRow("公開鍵", last: last) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: item.publicKey ?? "").styled(.callout, mono: true).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    Text("人に見せてよい方です。GitHubなどに登録します。").help()
+                }
+            }
         case .secret:
             FieldRow(item.kind.secretName, last: last) {
                 VStack(alignment: .leading, spacing: 3) {
                     value(.secret)
-                    if item.kind == .sshKey { Text("これを持つ人は、サーバーに入れます。サーバーに登録するのは、これではなく公開鍵です。").help() }
+                    if item.kind == .sshKey { Text(item.whoHoldsTheKey).help() }
                 }
             } action: { eye(.secret, key: "（⌘R）") }
         case .code: CodeRow(model: model, desk: desk, last: last)
@@ -99,11 +125,13 @@ struct ItemPage: View {
                 if site.link != nil { IconButton("arrow.up.right", i == 0 ? "サイトを開く（⌘O）" : "サイトを開く") { desk.open(site) } }
             }
         case .passkey(let i):
+            let k = item.passkeys[i]
             FieldRow("パスキー", last: last) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(verbatim: item.passkeys[i].site.visible).fixedSize(horizontal: false, vertical: true)
-                    Text(verbatim: [item.passkeys[i].user.visible, "Safariで使えます。Chromeでは、まだ使えません"].filter { !$0.isEmpty }.joined(separator: "　")).help()
-                }
+                    Text(verbatim: k.site.visible).fixedSize(horizontal: false, vertical: true)
+                    Text(verbatim: k.user.isBlank ? "ユーザー名なし" : "ユーザー名: \(k.user.visible)").fixedSize(horizontal: false, vertical: true)
+                    Text("Safariでのログインに使えます。Chromeでは、まだ使えません。").help()
+                }.accessibilityElement(children: .combine)
             }
         case .field(let i):
             // The list says only that it is there, also when it needs no hiding.

@@ -50,13 +50,13 @@ pub(crate) fn prepare(vault: &Vault<Store, Checkpoints>, s: &Session, uses: &Mut
     let [(p, rule)] = &found[..] else { return answer(Judged::NoRule, None, None) };
     let Allows::Http(h) = &rule.allows else { return answer(Judged::NoRule, None, None) };
     let (Some(url), Some((header, secrets))) = (http::judge(h, wanted), credential(p, h)) else {
-        return answer(Judged::NotInRule, Some(rule), None);
+        return answer(Judged::NotInRule, Some((rule, &p.title)), None);
     };
     // The last question, so that nothing refused uses anything up.
     if !guard(uses).count(rule, now) {
-        return answer(Judged::TooMany, Some(rule), None);
+        return answer(Judged::TooMany, Some((rule, &p.title)), None);
     }
-    answer(Judged::Yes, Some(rule), Some((url, wanted, header, secrets)))
+    answer(Judged::Yes, Some((rule, &p.title)), Some((url, wanted, header, secrets)))
 }
 
 /// Without holding the vault: a long answer takes a while, and a lock must never wait for it.
@@ -78,16 +78,14 @@ pub(crate) fn check(slot: &Mutex<Slot>, mut r: Request<'_>) -> Outcome<Reply> {
 
 type Send<'a> = (String, &'a Wanted<'a>, Header, Vec<Zeroizing<String>>);
 
-fn answer(result: Judged, rule: Option<&Rule>, send: Option<Send<'_>>) -> Outcome<Reply> {
+fn answer(result: Judged, rule: Option<(&Rule, &str)>, send: Option<Send<'_>>) -> Outcome<Reply> {
     let room = send.iter().map(|(url, w, h, all)| {
         let theirs: usize = w.headers.iter().map(|(a, b)| a.len() + b.len() + 16).sum();
         url.len() + theirs + h.0.len() + h.1.len() + all.iter().map(|s| s.len() + 8).sum::<usize>() + 64
     });
-    reply(3, 512 + room.sum::<usize>(), |w| {
-        w.u64(result as u64).array(rule.iter().len());
-        if let Some(r) = rule {
-            w.text(&r.name);
-        }
+    reply(3, 512 + rule.map_or(0, |(_, title)| title.len()) + room.sum::<usize>(), |w| {
+        w.u64(result as u64);
+        used(w, rule);
         w.array(send.iter().len());
         if let Some((url, wanted, (name, value), secrets)) = &send {
             w.array(3).text(url).array(wanted.headers.len() + 1);

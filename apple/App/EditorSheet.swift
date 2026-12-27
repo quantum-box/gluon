@@ -5,6 +5,8 @@ import SwiftUI
 struct EditorSheet: View {
     let model: AppModel
     private let item: Item?
+    /// Leaves this sheet for the one that makes a key, with the name typed so far.
+    private var makeKey: ((String) -> Void)?
     private let start: Draft
     @State private var draft: Draft
     @State private var asking: Asking
@@ -23,11 +25,12 @@ struct EditorSheet: View {
     private enum Part { case secret, code, notes }
     fileprivate enum Focus: Hashable { case name, secret, code, notes, key, site(UUID), field(UUID) }
 
-    init(model: AppModel, name: String = "") {
+    init(model: AppModel, name: String = "", makeKey: ((String) -> Void)? = nil) {
         var draft = Draft()
         draft.title = name
         draft.addresses = [.init()]
         self.init(model, nil, draft)
+        self.makeKey = makeKey
     }
     init(model: AppModel, item: Item) { self.init(model, item, Draft(item)) }
     private init(_ model: AppModel, _ item: Item?, _ draft: Draft) {
@@ -39,9 +42,16 @@ struct EditorSheet: View {
 
     private var busy: Bool { saving || asking.waiting }
     private var changed: Bool { draft != start }
+    /// Nothing but the name would be lost by going to another sheet, and the name goes along.
+    private var onlyNamed: Bool {
+        var d = draft
+        (d.title, d.kind) = (start.title, start.kind)
+        return d == start
+    }
 
     var body: some View {
         SheetPage(title: item.map { "「\($0.shortName)」を編集" } ?? "新しい項目", note: conflict ? "" : draft.isComplete ? "保存するまで、何も変わりません" : "名前を入れてください", takesSecrets: true) {
+            if let item, let stops = item.stopsByEditing { Problem("保存すると、自動で使うルール\(item.rules.count)件が止まります", stops, color: .warn) }
             VStack(alignment: .leading, spacing: 14) {
                 if item == nil {
                     EditRow("種類") { Segments(name: "種類", all: Kind.allCases.map { ($0, $0.name) }, value: $draft.kind) }
@@ -59,11 +69,12 @@ struct EditorSheet: View {
                 more
             }
             .disabled(busy)
-            if conflict { Problem("保存していません", "この項目は、ほかの場所で先に変更されました。入力した内容は、まだこの画面にあります。「やめる」を押すと消えます。要るものを控えてから、項目を開き直してください。") }
-            if asking.outcome != .none { OutcomeLine(outcome: asking.outcome) { asking.stop() } }
         } buttons: {
             SideButton("やめる", key: "esc") { if changed { discarding = true } else { dismiss() } }.keyboardShortcut(.cancelAction).disabled(busy)
             MainButton("保存", key: "⌘S", busy: saving, action: save).keyboardShortcut("s").disabled(!draft.isComplete || conflict || asking.waiting)
+        } told: {
+            if conflict { Problem("保存していません", "この項目は、ほかの場所で先に変更されました。入力した内容は、まだこの画面にあります。「やめる」を押すと消えます。要るものを控えてから、項目を開き直してください。") }
+            if asking.outcome != .none { OutcomeLine(outcome: asking.outcome) { asking.stop() } }
         }
         .interactiveDismissDisabled()
         .onChange(of: draft.addresses.first?.site.url) {
@@ -95,6 +106,7 @@ struct EditorSheet: View {
             do {
                 try await model.edit(item, draft.patch)
                 dismiss()
+                if !item.rules.isEmpty, draft.patch != Patch() { model.asking.say("保存しました。自動で使うルール\(item.rules.count)件が止まりました。続けて使うなら、もう一度許してください") }
             } catch Failure.revisionConflict { conflict = true }
             return nil
         }
@@ -137,6 +149,7 @@ struct EditorSheet: View {
                     VStack(alignment: .leading, spacing: 6) {
                         LongText(title, $draft.secret, mono: true).focused($focus, equals: .key)
                         Text("秘密の方の鍵を貼り付けます。ファイルの名前の最後に .pub が付かない方です。").help()
+                        if let makeKey, onlyNamed { TextButton("貼り付けずに、Git用の鍵を新しく作る…") { makeKey(draft.title) } }
                     }
                 } else {
                     NewSecret(text: $draft.secret, prompt: draft.kind == .login ? "サイトで使うパスワード" : title, makes: draft.kind == .login, focus: $focus)
@@ -159,8 +172,8 @@ struct EditorSheet: View {
                 let removed = draft.removedPasskeys.contains(i)
                 EditRow("パスキー") {
                     VStack(alignment: .leading, spacing: 4) {
-                        Kept(title: "パスキー", says: k.site.visible, more: "消す…", removed: removed, remove: { draft.removedPasskeys.insert(i) }, back: { draft.removedPasskeys.remove(i) })
-                        if removed { Text(verbatim: "パスキーを消すと、\(k.site.visible) に入れなくなることがあります").styled(.callout).foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true) }
+                        Kept(title: "パスキー", says: k.spoken, more: "消す…", removed: removed, remove: { draft.removedPasskeys.insert(i) }, back: { draft.removedPasskeys.remove(i) })
+                        if removed { Text(verbatim: "\(k.spoken)のパスキーが消えます。ほかに入る方法がなければ、アカウントに入れなくなります").styled(.callout).foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true) }
                     }
                 }
             }
@@ -230,7 +243,7 @@ struct EditorSheet: View {
 }
 
 /// Label and field. The label is drawn for the eye only; the group carries its name.
-private struct EditRow<V: View>: View {
+struct EditRow<V: View>: View {
     @Environment(\.zoom) private var zoom
     let label: String
     @ViewBuilder var v: V
@@ -243,7 +256,7 @@ private struct EditRow<V: View>: View {
     }
 }
 
-private struct Plain: View {
+struct Plain: View {
     let name: String
     @Binding var text: String
     var prompt = ""

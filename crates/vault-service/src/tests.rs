@@ -491,6 +491,28 @@ fn a_new_passkey_is_an_item_of_its_own_and_on_disk_before_the_answer() {
 }
 
 #[test]
+fn a_second_passkey_of_the_same_account_is_told_apart_by_its_name() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let mut now = 0;
+    let mut make = |site: &str, user: &str| {
+        now += 1000; // too late to be given the last one again
+        let (id, _) = bed.create_at(now, s, site, user, b"one", &[], None).unwrap();
+        let all = bed.passkeys(s, site, &[&id]).unwrap();
+        (all[0].2.clone(), all[0].0, all[0].1)
+    };
+    assert_eq!(make("example.com", "me").0, "example.com");
+    let second = make("example.com", "me");
+    assert_eq!(second.0, "example.com 2");
+    assert_eq!(make("example.com", "you").0, "example.com", "another account");
+    assert_eq!(make("example.net", "me").0, "example.net", "another site");
+    assert_eq!(make("example.com", "me").0, "example.com 3");
+    // A number is not used again for a later one while a larger one is there, nor does a new name confuse it.
+    bed.call(Op::Delete, |w| _ = w.array(4).u64(s).bytes(&[7; 16]).bytes(&second.1).bytes(&second.2)).unwrap();
+    assert_eq!(make("example.com", "me").0, "example.com 4");
+}
+
+#[test]
 fn a_passkey_that_could_not_be_saved_is_never_given_out() {
     let bed = Bed::new();
     let s = bed.unlock();
@@ -1149,7 +1171,7 @@ impl Bed {
         let b = self.call(Op::SshAnswer, |w| _ = w.array(3).u64(s).u64(now).bytes(message))?;
         let mut r = Request::new(&b)?;
         r.tuple(3)?;
-        Ok((r.message()?.to_vec(), r.u64()?, r.some(|r| Ok(r.text(4096)?.to_owned()))?))
+        Ok((r.message()?.to_vec(), r.u64()?, used(&mut r)?))
     }
     /// The one rule of an item, as the list shows it.
     fn rules(&self, s: u64) -> Vec<(Vec<u8>, String, u64)> {
@@ -1162,6 +1184,16 @@ impl Bed {
     }
 }
 
+/// Which rule of which item.
+fn used(r: &mut Request<'_>) -> Outcome<Option<String>> {
+    match r.array(2)? {
+        0 => Ok(None),
+        _ => {
+            let rule = r.text(4096)?.to_owned();
+            Ok(Some(format!("{rule} of {}", r.text(4096)?)))
+        }
+    }
+}
 fn string(s: &[u8]) -> Vec<u8> {
     [&(s.len() as u32).to_be_bytes(), s].concat()
 }
@@ -1186,7 +1218,7 @@ fn an_ssh_key_signs_only_under_a_rule_and_only_for_git() {
     bed.set_rule(s, made, &[], "CANARY-rule", 2).unwrap();
     let keys = bed.ssh(s, 0, &[11]).unwrap();
     assert_eq!(keys.0, [&[12, 0, 0, 0, 1][..], &string(&key), &string(b"Gluon")].concat());
-    let named = Some("CANARY-rule".to_owned());
+    let named = Some("CANARY-rule of CANARY-key".to_owned());
     assert_eq!(bed.ssh(s, 0, &ask).unwrap(), (right, 1, named.clone()));
 
     let login = [&string(&[9; 32])[..], &[50], &string(b"git"), &string(b"ssh-connection"), &string(b"publickey"), &[1], &string(b"ssh-ed25519"), &string(&key)].concat();
@@ -1340,7 +1372,7 @@ impl Bed {
         let mut r = Request::new(&b)?;
         r.tuple(3)?;
         let text = |r: &mut Request<'_>| r.text(8192).map(str::to_owned);
-        let (result, name) = (r.u64()?, r.some(text)?);
+        let (result, name) = (r.u64()?, used(&mut r)?);
         let sent = r.some(|r| {
             r.tuple(3)?;
             let url = text(r)?;
@@ -1359,7 +1391,7 @@ fn a_request_is_prepared_only_under_its_rule_and_only_so_often() {
     let token = at(bed.call(Op::Add, |w| { w.array(4).u64(s).bytes(&[1; 16]).u64(3); simple(w, [Some("CANARY-t"), None, Some(TOKEN), None, None]); }).unwrap());
     assert_eq!(bed.http(s, 0, "api", "GET", "/v1/a").unwrap(), (3, None, None));
     let made = bed.allow(s, token, &[], "api", "/v1/*").unwrap();
-    let named = Some("api".to_owned());
+    let named = Some("api of CANARY-t".to_owned());
     for (method, target) in [("GET", "/v2"), ("GET", "/v1/../v2"), ("PUT", "/v1/a"), ("GET", "/v1/%2e%2e/a")] {
         assert_eq!(bed.http(s, 0, "api", method, target).unwrap(), (8, named.clone(), None), "{target}");
     }

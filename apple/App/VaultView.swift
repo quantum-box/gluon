@@ -50,6 +50,9 @@ struct VaultView: View {
             Button("編集", systemImage: "pencil") { desk.edit() }.labelStyle(.titleAndIcon)
                 .disabled(!desk.canSave || desk.item == nil).help(model.readOnly ?? "編集（⌘E）")
             Menu("そのほかの操作", systemImage: "ellipsis") {
+                Button("Git用のSSH鍵を作る…") { desk.makeKey() }.disabled(!desk.canSave)
+                Button("ターミナルとAIで使う…") { desk.explainTerminal() }.disabled(desk.busy)
+                Divider()
                 Button("この項目を削除…", role: .destructive) { desk.delete() }.disabled(!desk.canSave || model.selected == nil)
                 Divider()
                 CareItems(desk: desk)
@@ -91,14 +94,18 @@ struct VaultView: View {
 
     @ViewBuilder private func sheet(_ s: Desk.Sheet) -> some View {
         switch s {
-        case .add(let name): EditorSheet(model: model, name: name)
+        case .add(let name): EditorSheet(model: model, name: name) { desk.makeKey($0) }
         case .edit(let item): EditorSheet(model: model, item: item)
         case .delete(let item):
             AskPage(title: item.damaged ? "読めない項目を削除しますか？" : "「\(item.shortName)」を削除しますか？", text: item.lostByDeleting, danger: "削除", safe: "やめる") { Task { await model.deleteAsked(item) } }
         case .openPlain(let link):
             AskPage(title: "このサイトは暗号化されていません。開きますか？", text: link.absoluteString, danger: "開く", dangerous: false, safe: "やめる") { NSWorkspace.shared.open(link) }
         case .restore:
-            AskPage(title: "ロックしてから復元します", text: "復元が終わるまで、今の保管庫は変わりません。", danger: "続ける", dangerous: false, safe: "やめる") { model.lockToRestore() }
+            AskPage(title: "ロックしてから復元します", text: "復元が終わるまで、今の保管庫は変わりません。復元すると、自動で使うルールは全部外れます。続けて使うものは、後でもう一度許します。", danger: "続ける", dangerous: false, safe: "やめる") { model.lockToRestore() }
+        case .rule(let item, let rule): RuleSheet(model: model, item: item, rule: rule)
+        case .makeKey(let name): MakeKeySheet(model: model, name: name)
+        case .git(let item): GitSheet(model: model, item: item)
+        case .terminal: TerminalSheet(model: model)
         case .backup: BackupSheet(model: model)
         case .verify: VerifySheet(model: model)
         }

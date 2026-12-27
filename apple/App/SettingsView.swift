@@ -2,7 +2,7 @@ import AuthenticationServices
 import GluonCore
 import SwiftUI
 
-enum SettingsTab { case general, lock, browsers }
+enum SettingsTab { case general, lock, activity, browsers }
 
 struct SettingsView: View {
     let model: AppModel
@@ -15,6 +15,8 @@ struct SettingsView: View {
             SettingsPage { GeneralSettings(model: model, setup: setup) }.tabItem { Label("一般", systemImage: "gearshape") }.tag(SettingsTab.general)
             // Nothing is shown that does not work now.
             if model.rules != nil, setup.step == .ready { SettingsPage { LockSettings(model: model) }.tabItem { Label("ロック", systemImage: "lock") }.tag(SettingsTab.lock) }
+            // The menu leads here at any time, so it says why there is nothing.
+            SettingsPage(height: 480) { ActivitySettings(model: model, ready: setup.step == .ready) }.tabItem { Label("使用の記録", systemImage: "clock.arrow.circlepath") }.tag(SettingsTab.activity)
             SettingsPage(height: 600) { BrowserSettings(chrome: chrome, placed: setup.step != .misplaced) }.tabItem { Label("ブラウザ", systemImage: "globe") }.tag(SettingsTab.browsers)
         }
         .task { await model.refreshRules() }
@@ -106,7 +108,7 @@ struct BrowserSettings: View {
     var body: some View {
         Section("Safari") {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Macの「自動入力とパスワード」で、\(nameInSettings)をオンにします。ログイン欄を押すと、Gluonを選べます。").fixedSize(horizontal: false, vertical: true)
+                Text("Macの「自動入力とパスワード」で、\(nameInSettings)をオンにします。ログイン欄を押すと、Gluonを選べます。パスキーを作るときと、パスキーでログインするときも、同じ設定で使えます。").fixedSize(horizontal: false, vertical: true)
                 Button("Macの設定を開く") { ASSettingsHelper.openCredentialProviderAppSettings { e in if e != nil { Task { @MainActor in problem = "開けませんでした。システム設定 → 一般 → 自動入力とパスワード を開いてください" } } } }
                 if let problem { Text(problem).styled(.callout).foregroundStyle(Color.bad) }
             }

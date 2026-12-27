@@ -20,14 +20,14 @@ pub(crate) enum Signed {
     NotUnderstood = 5,
 }
 
-/// The first item that has this key and a rule for it, for each key once.
-fn signers(vault: &Vault<Store, Checkpoints>, s: &Session) -> Outcome<Vec<(Signer, Rule)>> {
-    let mut all: Vec<(Signer, Rule)> = Vec::new();
+/// The first item that has this key and a rule for it, for each key once. With its title.
+fn signers(vault: &Vault<Store, Checkpoints>, s: &Session) -> Outcome<Vec<(Signer, Rule, String)>> {
+    let mut all: Vec<(Signer, Rule, String)> = Vec::new();
     each_item(vault, s, |_, _, p| {
         if let (Some(rule), Some(signer)) = (p.rules.iter().find(|r| r.allows == Allows::SignGit), signer(&p))
-            && all.iter().all(|(other, _)| other.key() != signer.key())
+            && all.iter().all(|(other, ..)| other.key() != signer.key())
         {
-            all.push((signer, rule.clone()));
+            all.push((signer, rule.clone(), p.title.clone()));
         }
     })?;
     Ok(all)
@@ -43,26 +43,24 @@ pub(crate) fn answer(vault: &Vault<Store, Checkpoints>, s: &Session, uses: &Mute
     let (reply, result, rule) = match Asked::read(message) {
         None => (ssh::REFUSED.to_vec(), Signed::NotUnderstood, None),
         Some(Asked::Keys) => {
-            let keys: Vec<_> = signers(vault, s)?.iter().map(|(k, _)| k.key()).collect();
+            let keys: Vec<_> = signers(vault, s)?.iter().map(|(k, ..)| k.key()).collect();
             (ssh::keys(&keys), Signed::Listed, None)
         }
-        Some(Asked::Signature { key, data }) => match signers(vault, s)?.into_iter().find(|(k, _)| k.key() == key) {
+        Some(Asked::Signature { key, data }) => match signers(vault, s)?.into_iter().find(|(k, ..)| k.key() == key) {
             None => (ssh::REFUSED.to_vec(), Signed::NoRule, None),
-            Some((signer, rule)) => {
+            Some((signer, rule, title)) => {
                 let (reply, result) = match ForGit::read(data) {
                     None => (ssh::REFUSED.to_vec(), Signed::NotForGit),
                     Some(_) if !guard(uses).count(&rule, now) => (ssh::REFUSED.to_vec(), Signed::TooMany),
                     Some(data) => (signer.sign(&data), Signed::Yes),
                 };
-                (reply, result, Some(rule))
+                (reply, result, Some((rule, title)))
             }
         },
     };
     wire::reply(3, reply.len() + 512, |w| {
-        w.bytes(&reply).u64(result as u64).array(rule.iter().len());
-        if let Some(r) = &rule {
-            w.text(&r.name);
-        }
+        w.bytes(&reply).u64(result as u64);
+        wire::used(w, rule.as_ref().map(|(r, title)| (r, &**title)));
     })
 }
 

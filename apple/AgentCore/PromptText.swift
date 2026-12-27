@@ -54,12 +54,16 @@ enum PromptText {
 
     /// What is given away comes first. Who asks comes last, because anybody can choose those names.
     static func read(_ i: Item, _ part: UInt64, _ index: UInt64, for c: CallerChain) throws -> String {
-        let what = part == 5 ? "ユーザー名" : try value(i, part, index)
+        let what = try readable(i, part, index)
         // The first one is `vlt` itself.
         let names = c.programs.dropFirst().map(clean).map { "「\($0.count > 20 ? $0.prefix(19) + "…" : $0)」" }
         let from = names.isEmpty ? "不明" : names.joined(separator: "、その親は")
         return "vltコマンドから、\(name(i))の\(what)を、ターミナルのプログラムにそのままの文字で出力（呼び出したのは\(from)。この名前は未確認）"
     }
+    private static func readable(_ i: Item, _ part: UInt64, _ index: UInt64) throws -> String { part == 5 ? "ユーザー名" : try value(i, part, index) }
+    /// For the record of what was used.
+    static func field(_ i: Item, _ part: UInt64, _ index: UInt64) throws -> String { "\(item(i.title))の\(try readable(i, part, index))" }
+    static func item(_ title: String) -> String { "「\(clean(title))」" }
     static func commitImport(_ n: Int) -> String { "\(from)、1Passwordの\(n)件を取り込み" }
 
     /// The page first: whatever else the text says, the owner must see where this goes. A saved address

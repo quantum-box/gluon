@@ -5,23 +5,29 @@ import XCTest
 @testable import GluonCore
 
 /// The real views, with keys as they arrive from the keyboard, and what VoiceOver is told.
-@MainActor final class KeyTests: RigCase {
-    private var heard: [String] = []
+@MainActor class ScreenCase: RigCase {
+    var heard: [String] = []
+    /// What the window put on the clipboard itself. The owner's own is left alone.
+    var clipped: [String] = []
     private var windows: [NSWindow] = []
     private var speak: (String) -> Void = { _ in }
+    private var put: (String) -> Void = { _ in }
 
     override func setUp() async throws {
         try await super.setUp()
         speak = Speech.say
         Speech.say = { [unowned self] in heard.append($0) }
+        put = Clip.put
+        Clip.put = { [unowned self] in clipped.append($0) }
     }
     override func tearDown() async throws {
         Speech.say = speak
+        Clip.put = put
         for w in windows { w.contentView = nil }
         try await super.tearDown()
     }
 
-    private func show(_ v: some View, _ h: CGFloat = 620) async throws -> NSWindow {
+    func show(_ v: some View, _ h: CGFloat = 620) async throws -> NSWindow {
         NSApplication.shared.setActivationPolicy(.prohibited)
         let w = Offscreen(contentRect: .init(x: -9000, y: -9000, width: 960, height: h), styleMask: .titled, backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false
@@ -32,32 +38,49 @@ import XCTest
         try await settle()
         return w
     }
-    private func whole(_ m: AppModel) async throws -> NSWindow {
+    func whole(_ m: AppModel) async throws -> NSWindow {
         let setup = AgentSetup(AlwaysThere(), signed: true, placed: true, greet: {})
         await setup.look()
         return try await show(RootView(model: m, setup: setup).guarded().roomFor(.normal))
     }
-    private func settle() async throws { try await Task.sleep(for: .milliseconds(500)) }
-    private func key(_ c: String, _ code: UInt16, _ w: NSWindow, repeated: Bool = false) async throws {
+    func settle() async throws { try await Task.sleep(for: .milliseconds(500)) }
+    func key(_ c: String, _ code: UInt16, _ w: NSWindow, repeated: Bool = false) async throws {
         let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, characters: c, charactersIgnoringModifiers: c, isARepeat: repeated, keyCode: code)!
         NSApplication.shared.postEvent(e, atStart: true)
         _ = NSApplication.shared.nextEvent(matching: .keyDown, until: .now, inMode: .default, dequeue: true)
         w.sendEvent(e)
         try await settle()
     }
-    private func enter(_ w: NSWindow, repeated: Bool = false) async throws { try await key("\r", 36, w, repeated: repeated) }
-    private func type(_ s: String, _ w: NSWindow, line: UInt = #line) async throws {
+    func enter(_ w: NSWindow, repeated: Bool = false) async throws { try await key("\r", 36, w, repeated: repeated) }
+    func type(_ s: String, _ w: NSWindow, line: UInt = #line) async throws {
         let editor = try XCTUnwrap(w.firstResponder as? NSTextView, "no field has the keyboard", line: line)
         editor.insertText(s, replacementRange: .init(location: NSNotFound, length: 0))
         try await Task.sleep(for: .milliseconds(200))
     }
-    private func isOn(_ name: String, _ w: NSWindow, line: UInt = #line) throws -> Bool {
+    /// What can be seen without scrolling. `least` is the height that is covered at the bottom.
+    func inView(_ text: String, _ w: NSWindow, above least: CGFloat = 0) -> Bool {
+        let s = NSSelectorFromString("accessibilityFrame")
+        typealias F = @convention(c) (NSObject, Selector) -> NSRect
+        var all = w.convertToScreen(w.contentView!.convert(w.contentView!.bounds, to: nil))
+        (all.origin.y, all.size.height) = (all.minY + least, all.height - least)
+        return spoken(w.contentView).contains { $0.text.contains(text) && $0.element.responds(to: s) && all.contains(unsafeBitCast($0.element.method(for: s), to: F.self)($0.element, s)) }
+    }
+    func scroll(_ w: NSWindow, toEnd: Bool) async throws {
+        func all(_ v: NSView) -> [NSScrollView] { ((v as? NSScrollView).map { [$0] } ?? []) + v.subviews.flatMap(all) }
+        let page = try XCTUnwrap(w.contentView.map(all)?.max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }), document = try XCTUnwrap(page.documentView)
+        page.contentView.scroll(to: .init(x: 0, y: toEnd == document.isFlipped ? max(0, document.frame.height - page.contentView.bounds.height) : 0))
+        page.reflectScrolledClipView(page.contentView)
+        try await settle()
+    }
+    func isOn(_ name: String, _ w: NSWindow, line: UInt = #line) throws -> Bool {
         let e = try XCTUnwrap(spoken(w.contentView).first { $0.text == name }, "no \(name)", line: line).element
         let s = NSSelectorFromString("isAccessibilityEnabled")
         typealias F = @convention(c) (NSObject, Selector) -> Bool
         return unsafeBitCast(e.method(for: s), to: F.self)(e, s)
     }
+}
 
+@MainActor final class KeyTests: ScreenCase {
     // MARK: The filled button
 
     func testTheFilledButtonIsOffWhileItCanDoNothing() async throws {

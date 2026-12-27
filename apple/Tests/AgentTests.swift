@@ -215,6 +215,23 @@ import XCTest
         XCTAssertEqual(rig.engine.count(.reveal), 0)
     }
 
+    /// The vault may be busy with something long after the yes.
+    func testAYesThatWaitedTooLongReleasesNothing() async throws {
+        let m = try await opened(), engine = rig.engine, clock = rig.clock
+        try await m.add(.login, login("one"), request: UUID())
+        m.selection = m.items[0].id
+        // The last look at the item is in the same turn as the work, after the yes.
+        let asked = Mutex(false)
+        rig.touch.meanwhile = { asked.withLock { $0 = true } }
+        engine.before.withLock { $0 = { op in if op == .list, asked.withLock({ $0 }) { clock.advance(.seconds(31)) } } }
+        await assertThrows(.notConfirmed) { try await m.reveal(.secret) }
+        XCTAssertEqual(engine.count(.reveal), 0)
+        XCTAssertEqual(m.revealed, [:])
+        engine.before.withLock { $0 = nil }
+        try await m.reveal(.secret)
+        XCTAssertEqual(engine.count(.reveal), 1)
+    }
+
     func testAPromptThatNobodyAnswersEnds() async throws {
         let o = try await ready(promptLimit: .milliseconds(100))
         rig.touch.owner = .silent

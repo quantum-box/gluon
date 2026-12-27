@@ -164,6 +164,14 @@ pub(crate) fn reply(n: usize, room: usize, write: impl FnOnce(&mut Writer)) -> O
     Ok(w.finish())
 }
 
+/// `[rule name, item title]`, or `[]`: for the record of what was used.
+pub(crate) fn used(w: &mut Writer, by: Option<(&Rule, &str)>) {
+    w.array(by.map_or(0, |_| 2));
+    if let Some((rule, title)) = by {
+        w.text(&rule.name).text(title);
+    }
+}
+
 pub(crate) fn confirmed(yes: bool) -> Outcome<Reply> {
     reply(1, 8, |w| _ = w.u64(yes.into()))
 }
@@ -417,6 +425,19 @@ pub(crate) fn plan(vault: &Vault<Store, Checkpoints>, s: &Session, asked: &Regis
         }
     })?;
     Ok(plan)
+}
+
+/// What the item of a new passkey is called: like its site. If the same account has one already, a number
+/// follows, larger than those there are, because nothing else would tell which of them is the later one.
+pub(crate) fn passkey_title(vault: &Vault<Store, Checkpoints>, s: &Session, asked: &Registration<'_>) -> Outcome<String> {
+    let mut last = 0u32;
+    each_item(vault, s, |_, _, p| {
+        if p.passkeys.iter().any(|k| k.rp_id == asked.rp_id && k.user_name == asked.user_name) {
+            let number = p.title.strip_prefix(asked.rp_id).and_then(|rest| rest.strip_prefix(' ')?.parse().ok());
+            last = last.max(number.unwrap_or(1));
+        }
+    })?;
+    Ok(if last == 0 { asked.rp_id.into() } else { format!("{} {}", asked.rp_id, last.saturating_add(1)) })
 }
 
 /// `[title?, username?, secret?, one-time code?, sites?, notes?, fields?, removed passkeys]`.

@@ -42,6 +42,7 @@ private let notFor = "the caller learns nothing"
         XCTAssertTrue(code.count == 6 && code.allSatisfy(\.isNumber), code)
         try await m.refreshActivity()
         XCTAssertEqual(m.activity.map(\.result), Array(repeating: .read, count: 6))
+        XCTAssertEqual(m.activity.map(\.about), ["ワンタイムコード", "1番目の追加の欄「PIN」", "メモ", "ユーザー名", "パスワード", "パスワード"].map { "「Example」の\($0)" })
         XCTAssertFalse(m.activity[0].programs.isEmpty)
         XCTAssertEqual(m.activity[0].process, Int(getpid()))
     }
@@ -108,6 +109,7 @@ private let notFor = "the caller learns nothing"
         XCTAssertEqual(rig.engine.count(.reveal), 1)
         try await m.refreshActivity()
         XCTAssertEqual(m.activity.map(\.result), [.failed, .notConfirmed, .notConfirmed] + Array(repeating: .noSuchField, count: 8))
+        XCTAssertEqual(m.activity.map(\.about), Array(repeating: "「Example」のパスワード", count: 3) + Array(repeating: nil, count: 8), "what was asked for but is not there is not repeated")
         rig.agent.lock()
         await eventually { m.phase == .locked }
         await assertThrows(.notGiven, notFor) { _ = try await self.read("op://Gluon/Example/password") }
@@ -302,6 +304,7 @@ struct RanCLI: Sendable {
         let done = try await results(m)
         XCTAssertEqual(done, [.sent])
         XCTAssertEqual(m.activity[0].rule, "api")
+        XCTAssertEqual(m.activity[0].about, "「Example」")
         XCTAssertEqual(m.activity[0].process, Int(getpid()))
     }
 

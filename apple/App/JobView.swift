@@ -261,9 +261,14 @@ struct JobView: View {
                     }
                 }
                 FieldRow("最新かどうか") { noted("確認できません", "パスワードを変えた後なのに、昔の方で開いたなら、これは昔の保管庫です。") }
+                rulesGo
                 FieldRow("復旧コード", last: true) { Text("前の紙は、新しい保管庫では使えません。移した後に作り直します。").fixedSize(horizontal: false, vertical: true) }
             }
         } buttons: { quitButton; Spacer(); main("新しいパスワードを決める") }
+    }
+
+    private var rulesGo: some View {
+        FieldRow("ルール") { Text("自動で使うルールは、全部外れます。続けて使うものは、後でもう一度許します。").fixedSize(horizontal: false, vertical: true) }
     }
 
     private var checked: some View {
@@ -272,6 +277,7 @@ struct JobView: View {
                 Hairline()
                 FieldRow("ファイル") { Stored(job.file?.lastPathComponent.visible ?? "") }
                 FieldRow("最新かどうか") { Text("分かりません") }
+                rulesGo
                 FieldRow("入らないもの", last: !job.hadVault) { Text("このバックアップを作った後に、足した項目と変えた内容").fixedSize(horizontal: false, vertical: true) }
                 if job.hadVault { FieldRow("今の保管庫", last: true) { Text("復元すると、アプリからは開けなくなります。ファイルは消しません。").fixedSize(horizontal: false, vertical: true) } }
             }
@@ -461,6 +467,7 @@ struct JobView: View {
             step("\(n)件を\(job.kind == .rescue ? "移し" : "復元し")ました", "これからは、新しい紙のパスワードで開きます。", stop: nil) {
                 Facts([
                     ("復旧コード", "新しい保管庫には、まだありません。続けて作れます。"),
+                    ("ルール", "自動で使うルールは、全部外れました。Gitの署名や vlt http で使い続けるものは、項目の画面でもう一度許してください。"),
                     ("前の紙", "まだ捨てないでください。\(job.hadVault ? "元の保管庫の" : "バックアップの")ファイルを開けるのは、前の紙だけです。新しい方で足りないものがないと分かったら、捨てます。"),
                 ])
             } buttons: {

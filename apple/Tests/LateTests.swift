@@ -141,6 +141,33 @@ import XCTest
         XCTAssertEqual(m.notice, unsaved, "no save had begun")
     }
 
+    func testALockDuringAChangeOfRulesOrANewKeyIsNotCalledUnsaved() async throws {
+        let m = try await opened(), unknown = "保存できたか確認できません。開いて中身を見てください"
+        lock(after: .makeSshKey)
+        try? await m.makeSSHKey(title: "Key")
+        await eventually { m.phase == .locked }
+        XCTAssertEqual(m.notice, unknown)
+        quiet()
+        try await m.unlock(.password(password))
+        XCTAssertEqual(m.items.map(\.title), ["Key"], "it was made")
+
+        m.hasUnsaved = true // as the sheet says
+        lock(after: .setRule)
+        try? await m.allow(Rule(name: "Git", allows: .signGit), for: m.items[0])
+        await eventually { m.phase == .locked }
+        XCTAssertEqual(m.notice, unknown)
+        quiet()
+        try await m.unlock(.password(password))
+        XCTAssertEqual(m.items[0].rules.map(\.name), ["Git"], "it counts")
+
+        m.selection = m.items[0].id
+        lock(after: .removeRule)
+        await m.stopAsked(m.items[0].rules[0], of: m.items[0])
+        await eventually { m.phase == .locked }
+        XCTAssertEqual(m.notice, unknown)
+        XCTAssertEqual(m.asking.outcome, .none, "nothing is told on the page any more")
+    }
+
     func testALostAgentDuringASaveIsNotCalledUnsaved() async throws {
         let m = try await opened(), hold = Hold(rig, .add)
         m.hasUnsaved = true

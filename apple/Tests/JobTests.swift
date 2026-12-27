@@ -326,6 +326,70 @@ import XCTest
         XCTAssertFalse(rig.agent.isOpen)
     }
 
+    func testALateYesDoesNotLoosenARule() async throws {
+        let m = try await opened(), window = VaultClient(rig.transport())
+        var strict = Rules(), loose = Rules()
+        (strict.idleMinutes, loose.idleMinutes) = (1, 5)
+        try await m.setRules(strict)
+        let agent = rig.agent
+        rig.touch.answersLate = true
+        rig.touch.meanwhile = { agent.lock() }
+        await assertThrows(.notConfirmed, "locked") { try await m.setRules(loose) }
+        XCTAssertEqual(agent.rules, strict)
+        // The gate drops these answers too, so the agent's own look is reached only from here on.
+        let caller = Caller()
+        agent.joined(caller)
+        func ask() async -> Int32 {
+            var bytes = [UInt8]()
+            Value.list([.number(5), .flag(true), .flag(true)]).write(to: &bytes)
+            return await agent.answer(AgentOp.setRules.rawValue, Data(bytes), nil, from: caller).0
+        }
+        rig.touch.meanwhile = { try await background { try window.setRules(Rules(minutes: 1, touch: false, menuBar: true)) } }
+        let code = await ask()
+        XCTAssertEqual(code, Failure.notConfirmed.rawValue, "it was a yes to a change of something else")
+        XCTAssertFalse(agent.rules.touch)
+        XCTAssertEqual(agent.rules.idleMinutes, 1)
+        rig.touch.meanwhile = nil
+        let again = await ask()
+        XCTAssertEqual([again, Int32(agent.rules.idleMinutes)], [0, 5])
+    }
+
+    /// While something is copied onto paper, only the agent's own limit counts, and only as long as that window
+    /// and that unlocking last.
+    func testPaperGivesTimeOnlyWhileItIsThere() async throws {
+        let m = try await opened(), agent = rig.agent
+        var r = Rules()
+        r.idleMinutes = 1
+        try await m.setRules(r)
+        let page = Caller()
+        func paper(_ on: Bool = true) async {
+            var bytes = [UInt8]()
+            Value.list([.flag(on)]).write(to: &bytes)
+            let code = await agent.answer(AgentOp.paper.rawValue, Data(bytes), nil, from: page).0
+            XCTAssertEqual(code, 0)
+        }
+        func isOpen(after idle: Duration) -> Bool {
+            rig.around.idle = idle
+            agent.check()
+            rig.around.idle = .zero
+            return agent.isOpen
+        }
+        agent.joined(page)
+        await paper()
+        XCTAssertTrue(isOpen(after: .seconds(120)), "somebody is writing")
+        XCTAssertFalse(isOpen(after: .seconds(600)), "but not for ever")
+
+        await eventually { m.phase == .locked }
+        try await m.unlock(.password(password))
+        XCTAssertFalse(isOpen(after: .seconds(120)), "the paper was worth nothing after the lock")
+
+        await eventually { m.phase == .locked }
+        try await m.unlock(.password(password))
+        await paper()
+        agent.left(page.id)
+        XCTAssertFalse(isOpen(after: .seconds(120)), "the window has gone")
+    }
+
     func testWithoutTouchIDOnlyThePasswordOpens() async throws {
         let m = try await opened()
         await m.locked()

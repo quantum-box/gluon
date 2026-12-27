@@ -97,6 +97,7 @@ import XCTest
         try await m.refreshActivity()
         XCTAssertEqual(m.activity.map(\.result), [.signed, .signed])
         XCTAssertEqual(m.activity.map(\.rule), ["AI commits", "AI commits"])
+        XCTAssertEqual(m.activity.map(\.about), ["「Dummy key」", "「Dummy key」"])
         let programs = m.activity[0].programs
         XCTAssertEqual(programs.first, "ssh-keygen")
         XCTAssertTrue(programs.dropFirst().first?.hasPrefix("git") ?? false, "\(programs)")
