@@ -63,19 +63,23 @@ fn look(folder: &Path, place: PlaceId) -> Outcome<(Vec<Ours>, bool)> {
 }
 
 /// Whether a folder holds backups from before a replacement of the keys.
-#[derive(Clone, Copy)]
-enum Old {
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Old {
     None = 0,
     Some = 1,
     Unknown = 2,
 }
 
 /// Deletes those from before a replacement of the keys, if they `may_go`, and looks what is there after that.
-fn old_ones(folder: &Path, place: PlaceId, vault: VaultId, may_go: bool) -> Old {
+/// `may_go` is asked after the folder was read. If the keys of `vault` are in use then, none of the files
+/// found can be from after another replacement, however long the disk took. Later answers count for nothing.
+pub(crate) fn old_ones(folder: &Path, place: PlaceId, vault: VaultId, may_go: &mut dyn FnMut() -> bool) -> Old {
+    let old: Vec<_> = ours(folder, place).into_iter().flatten().filter(|o| o.vault != vault).collect();
+    let may_go = may_go();
     // An unfinished one may be whole, and only lack its name.
     let unfinished = may_go && !clear_unfinished(folder, place);
     if may_go {
-        for o in ours(folder, place).into_iter().flatten().filter(|o| o.vault != vault) {
+        for o in old {
             let _ = std::fs::remove_file(&o.file);
         }
     }
@@ -156,11 +160,13 @@ pub(crate) fn keep(slot: &Mutex<Slot>, mut r: Request<'_>) -> Outcome<Reply> {
         }
     }
     let may_go = old_may_go && settled;
-    let here = old_ones(&folder, place, vault, may_go);
+    // This may have waited so long for a disk that the vault was locked, and its keys replaced, meanwhile.
+    let mut still = || may_go && reach(&mut |_, _| Ok(())).is_ok();
+    let here = old_ones(&folder, place, vault, &mut still);
     let mut old = vec![here];
     for f in &before {
         // Not looked at as long as nothing there may go: it may be a disk that does not answer.
-        old.push(if *f == folder { here } else if may_go { old_ones(f, place, vault, true) } else { Old::Unknown });
+        old.push(if *f == folder { here } else if may_go { old_ones(f, place, vault, &mut still) } else { Old::Unknown });
     }
     reply(3, 16 + old.len(), |w| {
         w.u64(made).u64(items as u64).array(old.len());

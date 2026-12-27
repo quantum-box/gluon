@@ -1,6 +1,7 @@
 //! Backups without the owner: which are made, which go, and what a lock does to them.
 
 use super::*;
+use crate::kept::{Old, old_ones};
 
 impl Bed {
     fn aside(&self) -> PathBuf {
@@ -182,6 +183,30 @@ fn after_a_replacement_the_old_ones_go_once_a_new_one_is_good() {
     let new = only(&now);
     bed.verify(&new, OTHER).unwrap();
     assert_eq!(bed.verify(&new, PASSWORD), Err(Code::UnlockFailed));
+}
+
+/// An attempt can wait for its disk until the keys were replaced and a new backup was made. For that attempt the
+/// new one is of another vault.
+#[test]
+fn an_attempt_from_before_a_replacement_leaves_the_new_backup() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let folder = bed.aside();
+    bed.keep(s, "20270101-080000").unwrap();
+    let (file, hidden) = (only(&folder), folder.join("not yet there"));
+    let name = file.file_stem().unwrap().to_str().unwrap();
+    let hex = name.rsplit('-').next().unwrap();
+    let place = PlaceId(std::array::from_fn(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()));
+    let before = VaultId([0; 16]);
+    // Its session is over.
+    assert_eq!(old_ones(&folder, place, before, &mut || false), Old::Some);
+    // It was not over yet when asked, but then this file was not there yet either.
+    std::fs::rename(&file, &hidden).unwrap();
+    let mut asked = || std::fs::rename(&hidden, &file).is_ok();
+    assert_eq!(old_ones(&folder, place, before, &mut asked), Old::Some);
+    bed.verify(&file, PASSWORD).unwrap();
+    assert_eq!(old_ones(&folder, place, before, &mut || true), Old::None);
+    assert!(!file.exists());
 }
 
 /// Notes that cannot say that a replacement of the keys is over, as long as `stuck`.
