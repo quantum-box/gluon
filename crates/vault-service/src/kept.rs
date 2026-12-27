@@ -142,8 +142,10 @@ pub(crate) fn keep(slot: &Mutex<Slot>, mut r: Request<'_>) -> Outcome<Reply> {
         Some((items, file)) => (0, items, file),
         None => {
             let file = folder.join(Name { place, time }.text());
+            let items = write_aside(&file, reach)?;
+            // An unfinished one may be whole, so it stays as long as nothing better is there.
             clear_unfinished(&folder, place);
-            (1, write_aside(&file, reach)?, file)
+            (1, items, file)
         }
     };
 

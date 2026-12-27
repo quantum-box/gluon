@@ -295,6 +295,12 @@ fn a_backup_that_cannot_be_made_leaves_nothing() {
     let left = only(&folder).with_extension("gluonbackup.vlt-partial");
     std::fs::write(&left, "half").unwrap();
     bed.change(s, 1);
+    // An attempt that fails takes nothing away, not even that.
+    let taken = left.with_file_name(left.file_name().unwrap().to_str().unwrap().replace("-080000-", "-090000-"));
+    std::fs::create_dir(&taken).unwrap();
+    assert_eq!(bed.keep(s, "20270101-090000"), Err(Code::Storage));
+    assert!(left.exists());
+    std::fs::remove_dir(&taken).unwrap();
     bed.keep(s, "20270101-090000").unwrap();
     only(&folder);
 }
