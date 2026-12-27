@@ -142,7 +142,7 @@ struct JobView: View {
                     if job.repeats { Problem("前の入れ替えは、途中で止まっています", "はじめからやり直します。途中で書いた新しい紙は捨ててください。", color: .warn) }
                     Facts([
                         ("新しくなる", "マスターパスワード、復旧コード、中身を守る鍵"), ("変わらない", "保存した項目。サイトごとのパスワードもそのままです。"),
-                        ("残る危険", "前に作ったバックアップは、昔のパスワードで開けるままです。終わったら新しく作り、新しいパスワードで開けることを確かめてから、前のものを消してください。"), ("用意するもの", "紙とペン。続けて使える10分。"),
+                        ("残る危険", "自分で作ったバックアップは、昔のパスワードで開けるままです。終わったら新しく作り、新しいパスワードで開けることを確かめてから、前のものを消してください。自動バックアップは、新しいものを確かめた後に、前のものが消えます。外してあるディスクのものは、つなぐまで残ります。"), ("用意するもの", "紙とペン。続けて使える10分。"),
                     ])
                 }
             } buttons: { quitButton; Spacer(); main("始める") }
@@ -317,7 +317,7 @@ struct JobView: View {
     private var code: some View {
         step("このコードを紙に書く", "左から右へ、番号の順に書きます。写真やメモアプリには残さないでください。", stop: stopOnPaper) {
             VStack(alignment: .leading, spacing: 14) {
-                PaperGrid(parts: Job.groups(of: job.code), columns: 4, style: .number, lead: ("VLT0", "ここも書いてください"))
+                PaperGrid(parts: Job.groups(of: job.code), columns: 4, style: .number, lead: ("VLT1", "ここも書いてください"))
                 markAsNew
             }
         } buttons: { quitButton; Spacer(); main("紙に書いた") }
@@ -447,7 +447,7 @@ struct JobView: View {
         case .recovery:
             step("登録しました", stop: nil) {
                 Facts([
-                    ("これから", "この紙で保管庫を開けます。マスターパスワードの紙とは、別の場所に置いてください。"), ("前の紙", "前の紙があれば、使えなくなりました。捨ててください。"),
+                    ("これから", "この紙で保管庫を開けます。マスターパスワードの紙とは、別の場所に置いてください。"), ("前の紙", "前の紙があれば、今の保管庫には使えなくなりました。前に作ったバックアップは、自動のものも、前の紙で開けます。捨ててください。"),
                     ("残る危険", "前の紙を見られたかもしれないなら、これだけでは足りません。鍵を入れ替えてください。前に作ったバックアップは、新しいものを確かめてから消します。"),
                 ])
             } buttons: { Spacer(); main("閉じる") { job.stop() } }
@@ -497,7 +497,7 @@ struct BackupSource: View {
             HStack {
                 if let f = job.file { Stored(f.lastPathComponent.visible) } else { Text("ファイルを選んでください").foregroundStyle(Color.soft) }
                 Spacer()
-                SideButton("選ぶ…") { Task { if let f = await chooser.file() { job.choose(f) } } }.disabled(chooser.isOpen)
+                SideButton("選ぶ…") { Task { if let f = await chooser.file(startingIn: job.backupFolder) { job.choose(f) } } }.disabled(chooser.isOpen)
             }
             EntryField("バックアップを作ったときのパスワード", $job.entry, problem: job.problem, submit: submit)
         }
@@ -518,8 +518,9 @@ struct BackupSource: View {
         defer { panel = nil }
         return await new.begin() == .OK ? new.url : nil
     }
-    func file(_ types: [UTType] = []) async -> URL? {
+    func file(_ types: [UTType] = [], startingIn folder: URL? = nil) async -> URL? {
         let new = NSOpenPanel()
+        new.directoryURL = folder // macOS ignores one that is not there
         new.allowedContentTypes = types
         return await ask(new)
     }

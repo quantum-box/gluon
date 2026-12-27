@@ -19,8 +19,10 @@ final class Offscreen: NSWindow {
 final class Painted: VaultTransport {
     let inner: any VaultTransport
     let status = Mutex<UInt64?>(nil), origin = Mutex<Value?>(nil), extra = Mutex(false)
+    let backups = Mutex<Backups?>(nil)
     init(_ inner: any VaultTransport) { self.inner = inner }
     func send(_ op: UInt32, _ request: consuming [UInt8], _ file: FileHandle?) throws -> VaultReply {
+        if op == AgentOp.backups.rawValue, let b = backups.withLock({ $0 }) { return VaultReply(value: .list(b.value)) }
         let reply = try inner.send(op, request, file)
         guard case .list(var all) = reply.value else { return reply }
         if op == Op.state.rawValue {
@@ -598,6 +600,41 @@ struct AlwaysThere: Registration { // stands in for macOS
         try FileManager.default.removeItem(at: root)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         try await shot("42-file-missing", of: bare(StoppedPage(model: m)))
+    }
+
+    private static func kept(_ failure: Failure? = nil, folder: String? = nil, last: Date? = Date(timeIntervalSince1970: 1_798_300_000), late: Bool = false, old: [String] = []) -> Backups {
+        Backups(folder: folder ?? "/Users/hanako/Library/Application Support/com.quantum-box.gluon-dev.backups", isUsual: folder == nil, last: last, items: 7, failure: failure, isLate: late, old: old)
+    }
+
+    func testBackups() async throws {
+        let (m, painted) = try await vault()
+        let v = await window(m)
+        func page(_ name: String, _ b: Backups, _ look: Look = .light, size: TextSize = .normal) async throws {
+            painted.backups.withLock { $0 = b }
+            await m.refreshBackups()
+            let page = SettingsPage(height: 600) { BackupSettings(model: m) }
+            try await shot(name, 560 * size.zoom, 600 * size.zoom, look, size: size, tools: false, of: page.tint(nil as Color?).background(Color(nsColor: .windowBackgroundColor)))
+        }
+        for look in [Look.light, .dark] { try await page("73-settings-backups", Self.kept(), look) }
+        try await page("73-settings-backups-largest", Self.kept(), size: .largest)
+        try await page("73-settings-backups-none", Self.kept(last: nil))
+        try await page("73-settings-backups-failing", Self.kept(.notFound, folder: "/Volumes/バックアップ用のディスク/Gluon"))
+        try await page("73-settings-backups-old", Self.kept(old: ["/Volumes/バックアップ用のディスク/Gluon"]))
+        try await page("73-settings-backups-damaged", Self.kept(.integrityFailure))
+        try await shot("09-backup-banner", of: v) { _ in select(m, "Example Mail") }
+        try await shot("09-backup-banner-minimum", 760, 480, .dark, of: v) { _ in select(m, "Example Mail") }
+    }
+
+    func testOtherVersions() async throws {
+        for (name, kind) in [("49-trial", "trial"), ("49-newer", "later")] {
+            _ = try await lay(kind)
+            let m = AppModel(newRig().transport())
+            await m.start()
+            if kind == "later" { await assertThrows(.unsupportedFormat) { try await m.unlock(.password("dummy vector password")) } }
+            for look in [Look.light, .dark] { try await jobShot(name, m, 960, 620, look) }
+            try await jobShot(name + "-minimum", m, 760, 480)
+            try await jobShot(name + "-largest", m, 900, 660, size: .largest)
+        }
     }
 
     func testAround() async throws {

@@ -5,10 +5,6 @@ use std::collections::BTreeMap;
 use vault_types::*;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
-/// 2 added the rules.
-pub(crate) const ITEM_SCHEMA: u64 = 2;
-pub(crate) const MANIFEST_SCHEMA: u64 = 1;
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u64)]
 pub enum ItemKind {
@@ -141,6 +137,7 @@ pub enum Auth {
 }
 
 impl Http {
+    /// The order is stored: another one would let a rule do what the owner never allowed. New ones go last.
     pub const METHODS: [&str; 6] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"];
 
     fn is_valid(&self) -> bool {
@@ -246,6 +243,9 @@ pub struct ItemPayload {
     pub fields: Vec<Field>,
     pub passkeys: Vec<Passkey>,
     pub rules: Vec<Rule>,
+    /// Stands in for the first field that a later version adds.
+    #[cfg(feature = "rehearsal")]
+    pub later: String,
 }
 
 impl ItemPayload {
@@ -261,7 +261,19 @@ impl ItemPayload {
             fields: Vec::new(),
             passkeys: Vec::new(),
             rules: Vec::new(),
+            #[cfg(feature = "rehearsal")]
+            later: String::new(),
         }
+    }
+
+    /// The lowest number that has a place for all of this. An item that uses nothing new stays readable by
+    /// older programs.
+    pub fn schema(&self) -> u64 {
+        #[cfg(feature = "rehearsal")]
+        if !self.later.is_empty() {
+            return format::SCHEMA + 1;
+        }
+        format::SCHEMA
     }
 
     pub fn encode(&self) -> Result<Zeroizing<Vec<u8>>> {
@@ -290,7 +302,7 @@ impl ItemPayload {
             return Err(VaultError::ResourceLimit);
         }
         let mut w = Writer::with_capacity(size);
-        w.map(10).f(0).u64(self.kind as u64).f(1).text(&self.title).f(2).text(&self.username);
+        w.map(9 + self.schema()).f(0).u64(self.kind as u64).f(1).text(&self.title).f(2).text(&self.username);
         w.f(3).text(&self.secret).f(4).array(self.totp.iter().len());
         if let Some(t) = &self.totp {
             w.map(4).f(0).bytes(&t.seed).f(1).u64(t.hash as u64).f(2).u64(t.digits).f(3).u64(t.period);
@@ -313,12 +325,17 @@ impl ItemPayload {
             w.map(4).f(0).bytes(&x.id.0).f(1).text(&x.name).f(2).u64(x.per_hour).f(3);
             x.allows.write(&mut w);
         }
+        #[cfg(feature = "rehearsal")]
+        if !self.later.is_empty() {
+            w.f(10).text(&self.later);
+        }
         Ok(w.finish())
     }
 
-    pub fn decode(bytes: &[u8]) -> Result<Self> {
+    /// `schema` is the number in the envelope around it.
+    pub fn decode(schema: u64, bytes: &[u8]) -> Result<Self> {
         let mut r = Reader::new(bytes, limits::ITEM_PLAIN)?;
-        r.map(10)?;
+        r.map(9 + schema)?;
         let kind = match r.f(0)?.u64()? {
             1 => ItemKind::Login,
             2 => ItemKind::Note,
@@ -387,6 +404,10 @@ impl ItemPayload {
                 return Err(VaultError::IntegrityFailure);
             }
             p.rules.push(x);
+        }
+        #[cfg(feature = "rehearsal")]
+        if schema > format::SCHEMA {
+            p.later = r.f(10)?.text(limits::ITEM_PLAIN)?.into();
         }
         r.end()?;
         Ok(p)

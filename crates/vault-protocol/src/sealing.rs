@@ -79,7 +79,7 @@ pub(crate) fn seal_manifest(rng: &dyn Entropy, kek: &Key<ManifestWrap>, context:
     Ok(object(ObjectKind::Manifest, ManifestEnvelope { context, key, payload }.encode()))
 }
 
-fn expect_digest(kind: ObjectKind, bytes: &[u8], want: &Digest) -> Result<()> {
+pub(crate) fn expect_digest(kind: ObjectKind, bytes: &[u8], want: &Digest) -> Result<()> {
     if digest(kind, bytes) == *want { Ok(()) } else { Err(VaultError::IntegrityFailure) }
 }
 
@@ -112,13 +112,14 @@ pub(crate) fn open_item_key(wrap: &Key<ItemWrap>, identity: VaultIdentity, item:
 
 pub(crate) fn open_version(key: &ItemKey, e: &Entry, bytes: &[u8]) -> Result<ItemPayload> {
     expect_digest(ObjectKind::ItemVersion, bytes, &e.version_digest)?;
-    let want = ContentContext { key: key.context, revision: e.revision, content_key: e.content_key };
     let env = ItemVersionEnvelope::decode(bytes)?;
+    let schema = env.context.schema; // vouched for by the digest, and part of what is authenticated below
+    let want = ContentContext { key: key.context, revision: e.revision, content_key: e.content_key, schema };
     if env.context != want {
         return Err(VaultError::IntegrityFailure);
     }
     let cek: Key<ItemCek> = key.kek.unwrap_key(&want.wrap_aad(), &env.key)?;
-    ItemPayload::decode(unpad(&cek.open(&want.payload_aad(), &env.payload)?)?)
+    ItemPayload::decode(schema, unpad(&cek.open(&want.payload_aad(), &env.payload)?)?)
 }
 
 pub(crate) fn read_item(store: &impl Storage, wrap: &Key<ItemWrap>, id: VaultIdentity, item: ItemId, e: &Entry) -> Result<ItemPayload> {
@@ -134,10 +135,10 @@ pub(crate) fn new_item_key(rng: &dyn Entropy, wrap: &Key<ItemWrap>, identity: Va
     Ok((ItemKey { context, kek, digest: o.digest }, o))
 }
 
-/// Always a fresh revision, content key and nonces, even for identical content.
-pub(crate) fn seal_version(rng: &dyn Entropy, key: &ItemKey, plain: &[u8]) -> Result<(Entry, Object)> {
+/// Always a fresh revision, content key and nonces, even for identical content. `schema` is the payload's own.
+pub(crate) fn seal_version(rng: &dyn Entropy, key: &ItemKey, schema: u64, plain: &[u8]) -> Result<(Entry, Object)> {
     let context =
-        ContentContext { key: key.context, revision: RevisionId(random(rng)?), content_key: KeyId(random(rng)?) };
+        ContentContext { key: key.context, revision: RevisionId(random(rng)?), content_key: KeyId(random(rng)?), schema };
     let cek: Key<ItemCek> = Key::generate(rng)?;
     let env = ItemVersionEnvelope {
         context,

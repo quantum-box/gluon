@@ -435,7 +435,7 @@ struct CodeField: View {
         HStack(alignment: .top, spacing: 6) {
             Group {
                 if hidden { SecureField("復旧コード", text: $text) } else {
-                    TextField("復旧コード（VLT0-…）", text: $text, axis: .vertical).lineLimit(2...5)
+                    TextField("復旧コード（VLT1-…）", text: $text, axis: .vertical).lineLimit(2...5)
                         // What is pasted may end with a line break. It means "go" too.
                         .onChange(of: text) { if text.contains(where: \.isNewline) { text.removeAll(where: \.isNewline); submit() } }
                 }

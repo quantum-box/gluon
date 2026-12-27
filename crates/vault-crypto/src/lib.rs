@@ -12,7 +12,7 @@ use core::marker::PhantomData;
 use hkdf::hmac::{Hmac, Mac};
 use sha2::{Digest as _, Sha256};
 use vault_format::{KdfProfile, Sealed, cbor::Writer};
-use vault_types::{Result, VaultError, limits};
+use vault_types::{Result, VaultError, format::label, limits};
 use zeroize::{Zeroize, Zeroizing};
 
 pub trait Entropy: Send {
@@ -83,7 +83,7 @@ impl<U: Usage> Key<U> {
     pub fn derive<D: Usage>(&self, info: &[u8]) -> Key<D> {
         const { assert!(!D::DERIVE.is_empty(), "this key is random, not derived") };
         let mut out = Key::zero();
-        hkdf::Hkdf::<Sha256>::new(Some(b"vlt-draft-hkdf-sha256"), &*self.0)
+        hkdf::Hkdf::<Sha256>::new(Some(label::HKDF_SALT), &*self.0)
             .expand(info, &mut *out.0)
             .expect("32 bytes is a valid HKDF length");
         out
@@ -91,7 +91,7 @@ impl<U: Usage> Key<U> {
 
     /// Separate keys for encrypting and committing.
     fn split(&self) -> [Zeroizing<[u8; 32]>; 2] {
-        let hk = hkdf::Hkdf::<Sha256>::new(Some(b"vlt-draft-seal-v2"), &*self.0);
+        let hk = hkdf::Hkdf::<Sha256>::new(Some(label::SEAL_SALT), &*self.0);
         ["encrypt", "commit"].map(|label| {
             let mut k = Zeroizing::new([0; 32]);
             hk.expand(label.as_bytes(), &mut *k).expect("32 bytes is a valid HKDF length");
