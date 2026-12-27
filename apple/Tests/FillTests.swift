@@ -673,3 +673,16 @@ import XCTest
         XCTAssertFalse(p.isVisible)
     }
 }
+
+/// For the pictures. Here, because a `Picker` is something else to SwiftUI.
+@MainActor func questionPanel(_ dark: Bool) -> NSView {
+    let p = Picker("mail.example.com に入力する項目を選んでください", ["Example Mail（hanako@example.com）", "Example Mail 2（me）"]).panel
+    // One that is in front, as the real one is.
+    let front = Offscreen(contentRect: p.contentLayoutRect, styleMask: .borderless, backing: .buffered, defer: true)
+    front.isReleasedWhenClosed = false
+    front.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    front.contentView = p.contentView
+    kept.append(front)
+    return front.contentView!
+}
+@MainActor private var kept: [NSWindow] = []

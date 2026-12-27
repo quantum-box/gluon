@@ -9,6 +9,12 @@ enum PromptText {
     static let startOver = "\(from)、今の保管庫の使用をやめて、空の保管庫で開始"
     static let restore = "\(from)、今の保管庫の使用をやめて、バックアップから復元"
     private static let from = "Gluonの画面から"
+    static func rules(_ old: Rules, _ new: Rules) -> String {
+        var what = [String]()
+        if new.idleMinutes > old.idleMinutes { what.append("使わないときのロックを\(old.idleMinutes)分から\(new.idleMinutes)分に変更") }
+        if new.touch, !old.touch { what.append("Touch IDで開くことを許可") }
+        return "\(from)、" + what.joined(separator: "、")
+    }
 
     static func reveal(_ i: Item, _ part: UInt64, _ index: UInt64) throws -> String { "\(from)、\(name(i))の\(try value(i, part, index))を表示" }
     static func copy(_ i: Item, _ part: UInt64, _ index: UInt64) throws -> String { "\(from)、\(name(i))の\(try value(i, part, index))をコピー" }
@@ -135,9 +141,9 @@ enum PromptText {
             guard added.count <= 3 else { throw Failure.tooManySites }
             let places = added.compactMap(host)
             guard places.count == added.count else { throw Failure.badSite }
-            if !added.isEmpty { what.append("使える場所に追加: \(places.joined(separator: "、"))") }
-            if !gone.isEmpty { what.append("使える場所から削除: \(short(gone.map { host($0) ?? "読めないアドレス" }, 3))") }
-            if added.isEmpty && gone.isEmpty { what.append("使える場所の順番") }
+            if !added.isEmpty { what.append("サイトに追加: \(places.joined(separator: "、"))") }
+            if !gone.isEmpty { what.append("サイトから削除: \(short(gone.map { host($0) ?? "読めないアドレス" }, 3))") }
+            if added.isEmpty && gone.isEmpty { what.append("サイトの順番") }
         }
         guard !what.isEmpty else { throw BadMessage() }
         if !i.rules.isEmpty { what.append("自動で使うルール\(i.rules.count)件を停止") }

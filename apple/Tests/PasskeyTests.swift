@@ -183,6 +183,22 @@ struct Site256 {
         assertNothingDone()
     }
 
+    /// The window looks at its list because of the new passkey. The owner did not ask for that, so it must not
+    /// turn away the owner's password.
+    func testAnUnlockIsNotTurnedAwayWhileTheListIsComing() async throws {
+        let m = try await opened(), hold = Hold(rig, .list)
+        _ = try await create(new())
+        await fulfillment(of: [hold.reached], timeout: 10)
+        rig.agent.lock()
+        await eventually { m.phase == .locked }
+        let unlocking = Task { try await m.unlock(.password(password)) }
+        try await Task.sleep(for: .milliseconds(200))
+        hold.release()
+        try await unlocking.value
+        XCTAssertEqual(m.phase, .open)
+        XCTAssertEqual(m.items.count, 1)
+    }
+
     /// The question said that there would be a new item. Meanwhile there is one already.
     func testAPasskeyThatAppearsDuringTheQuestionIsNotDoubled() async throws {
         let m = try await opened()

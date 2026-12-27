@@ -16,6 +16,8 @@ import Security
     func opened()
     /// By another program, which saved something in the open vault.
     func changed()
+    /// The owner chose them in the menu bar.
+    func showSettings()
 }
 
 /// As in vault-service.

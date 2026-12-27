@@ -184,10 +184,10 @@ enum Stop: Equatable {
 
     var message: String {
         switch self {
-        case .noAgent: "Gluonの本体が動いていません。Gluonを開いて準備を済ませてから、もう一度試してください"
-        case .lost: "Gluonの本体との接続が切れました。何も入力していません"
+        case .noAgent: "Gluonの常駐が動いていません。Gluonを開いて準備を済ませてから、もう一度試してください"
+        case .lost: "Gluonの常駐との接続が切れました。何も入力していません"
         case .nothing(nil): "このサイトに使えるパスキーもパスワードも、Gluonにありません"
-        case .nothing(let wanted?): "このページに合う\(wanted.name)は、Gluonにありません。Gluonで項目の「使える場所」にこのページを足すと、ここに出ます"
+        case .nothing(let wanted?): "このページに合う\(wanted.name)は、Gluonにありません。Gluonで項目の「サイト」にこのページを足すと、ここに出ます"
         case .noPage: "どのページに入力するのかが分からないため、入力できません"
         case .refused: "本人の確認ができなかったので、何も入力していません"
         // Its own message speaks of Gluon's window, which also puts it right.

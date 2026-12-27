@@ -166,15 +166,21 @@ final class TLSServer: Sendable {
             join(c)
         }
     }
-    /// macOS sometimes picks a port that is still in use, and such a connection would wait forever.
-    private func join(_ c: NWConnection) {
-        let on = NWConnection(host: "127.0.0.1", port: tls.port!, using: .tcp)
-        on.stateUpdateHandler = { [weak self, weak on] state in
+    /// macOS sometimes picks a port that is still in use, and then the same one again and again. Such a
+    /// connection would wait forever, so every further try picks a port of its own.
+    private func join(_ c: NWConnection, from port: NWEndpoint.Port = .any) {
+        let way = NWParameters.tcp
+        if port != .any { way.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: port) }
+        let on = NWConnection(host: "127.0.0.1", port: tls.port!, using: way)
+        let again = { @Sendable [weak self] in
+            on.cancel()
+            self?.queue.asyncAfter(deadline: .now() + 0.01) { [weak self] in self?.join(c, from: .init(rawValue: .random(in: 49152...65535))!) }
+        }
+        queue.asyncAfter(deadline: .now() + 2) { if on.state == .preparing { again() } } // nobody would tell us
+        on.stateUpdateHandler = { [weak on] state in
             guard let on else { return }
             switch state {
-            case .waiting:
-                on.cancel()
-                self?.queue.asyncAfter(deadline: .now() + 0.01) { self?.join(c) }
+            case .waiting: again()
             case .ready:
                 c.send(content: Data("HTTP/1.1 200 OK\r\n\r\n".utf8), completion: .contentProcessed { _ in })
                 Self.pump(c, on)

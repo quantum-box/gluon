@@ -109,17 +109,17 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
         switch self {
         case .badRequest, .requestIdReused, .notAllowed: "アプリの内部エラーです。何も変えていません"
         case .weakPassword: "パスワードが弱すぎます。12文字以上の、推測されにくいものにしてください"
-        case .badOneTimeCode: "ワンタイムコードの設定を読めません"
+        case .badOneTimeCode: "ワンタイムコードの設定を読めません。サイトに出ている設定キーを、そのまま貼り付けてください"
         case .notAnExport: "1Passwordの書き出しファイル（.1pux）として読めません"
         case .notABackup: "選んだファイルは、Gluonのバックアップではないか、壊れています。保管庫には影響ありません"
-        case .badSite: "使える場所のアドレスは「https://example.com」の形で書いてください。「同じサイト全体」は、登録されたドメインのときだけ選べます"
+        case .badSite: "サイトのアドレスは「https://example.com」の形で書いてください。「自動入力を、同じサイト全体で使う」は、登録されたドメインのときだけ選べます"
         case .badKey: "この鍵では署名できません。パスフレーズのない、Ed25519のSSH鍵だけが使えます"
         case .badRule: "このルールは保存できません。名前は1〜60文字、回数は1時間に1〜1000回です。送り先は「api.example.com」のような名前、パスは「/v1/me」か、「/v1/*」のように最後だけを「/*」にした形です"
         case .badCredential: "この項目の秘密は、このルールの形ではサーバーに送れません。推測できない長いランダムな値（目安は16文字以上）で、空白や改行のないものだけが使えます"
         case .unlockFailed: "開けません。パスワードか復旧コードが違うか、保管庫が壊れています"
         case .recoveryNotConfigured: "復旧コードは登録されていません"
         case .codeMistyped: "復旧コードの打ち間違いです。何も変えていません"
-        case .unsupportedFormat: "このGluonでは開けない形式です"
+        case .unsupportedFormat: "このGluonでは開けない形式です。新しいGluonで開いてください"
         case .integrityFailure: "止めました。保管庫の中身が書き換えられているか、壊れています"
         case .revisionConflict: "ほかの場所で先に変更されました。開き直してください"
         case .rollbackRejected: "止めました。保管庫が、前に見たものより古い状態に戻っています"
@@ -129,23 +129,23 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
         case .passwordReused: "今までと同じパスワードです。違うものにしてください"
         case .notCommitted: "保存できませんでした。何も変えていません"
         case .indeterminate: "保存できたか確認できません。一度ロックして開き直し、中身を見てください"
-        case .resourceLimit: "大きすぎます。何も変えていません"
+        case .resourceLimit: "大きすぎます。何も変えていません。小さくして、もう一度試してください"
         case .sessionExpired: "ロックされました。もう一度開いてください"
-        case .notFound: "見つかりません"
+        case .notFound: "見つかりません。項目を選び直してください"
         case .alreadyExists: "同じものがもうあります"
         case .busy: "ほかの処理が保管庫を使っています。少し待ってからやり直してください"
-        case .randomUnavailable: "安全な乱数を作れません。何も変えていません"
-        case .storage: "ディスクを読み書きできません"
+        case .randomUnavailable: "安全な乱数を作れません。何も変えていません。もう一度試してください"
+        case .storage: "ディスクを読み書きできません。空きを確かめて、もう一度試してください"
         case .checkpointUnavailable: "今は控えを確かめられません。保管庫が壊れたわけではありません。少し待ってから、もう一度試してください"
         case .notConfirmed: "本人の確認ができなかったので、何もしていません"
         case .promptOpen: "ほかの確認が出ています。先にそちらを終えてください"
         case .tooManyCancels: "確認が続けて取り消されたか、答えがありませんでした。5分たってから、もう一度試してください"
         case .cannotWatch: "画面のロックなどをMacから知らせてもらえないため、安全のため開けません"
         case .passwordNeeded: "今はTouch IDで開けません。マスターパスワードを入れてください"
-        case .unreachable: "Gluonの本体に接続できません"
+        case .unreachable: "Gluonの常駐につながりません"
         case .impostor: "別のプログラムがGluonを名乗っています。秘密は送っていません"
-        case .outdated: "Gluonの本体が、画面とは違う版です。登録し直してください"
-        case .tooManySites: "使える場所は、一度に3つまで足せます。何回かに分けて保存してください"
+        case .outdated: "Gluonの常駐が、画面とは違う版です。登録し直してください"
+        case .tooManySites: "サイトは、一度に3つまで足せます。何回かに分けて保存してください"
         case .openGluon: "Gluonを開いて、マスターパスワードでロックを解除してから、もう一度試してください"
         case .badPage: "このページには入力できません。「https」で始まるページだけに入力します"
         case .chooseOne: "このページに合う項目がいくつもあります。どれかを選んでください"
@@ -191,13 +191,23 @@ package enum AgentOp: UInt32, CaseIterable, Sendable {
     /// `[again]` → `[situation, Touch ID works, session?, [operation, failure or 0, finished]?]`. `again`
     /// looks at the disk afresh. The last part is a change of keys whose end a window may not have heard.
     case look = 1002
-    /// `[session, item, part, index]` → `[]`. Parts as for reveal, and 4 for the one-time code.
+    /// `[session, item, part, index]` → `[]`. Parts as for reveal, and 4 for the one-time code, which
+    /// answers `[seconds left]`.
     case copy = 1003
     /// `[]` → `[session, status]`
     case unlockByTouch = 1004
     /// `[session]` → `[[time, process, [program...], [rule name]?, result]...]`, the latest first. Results
     /// are those of `Use.Result`.
     case activity = 1005
+    /// `[]` → `[]`. Takes back the question that this window caused. It counts as one without a yes.
+    case withdraw = 1010
+    /// `[on]` → `[]`. This window shows what the owner is copying onto paper, or no longer does. Meanwhile
+    /// idleness locks only after the agent's own limit, although the owner may have chosen less.
+    case paper = 1011
+    /// `[]` → `[idle minutes, Touch ID, menu bar, this Mac has Touch ID]`
+    case rules = 1012
+    /// `[idle minutes, Touch ID, menu bar]` → `[]`. Asks the owner before anything gets looser.
+    case setRules = 1013
 }
 
 /// Asked by the programs that fill in pages, which can ask nothing else but `hello`. `wanted` is a `Wanted`.
@@ -568,19 +578,26 @@ public struct Report: Equatable, Sendable {
 public struct ImportPreview: Equatable, Sendable {
     public let items: Int
     public let archived: Int
-    public let left: [String]
+    /// What does not come along as it was.
+    public let left: [Left]
 
-    static func describe(_ reason: UInt64) -> String {
-        switch reason {
-        case 1: "取り込めないファイル・添付"
-        case 2: "取り込めない古いパスワードの履歴"
-        case 3: "読めなかったワンタイムコードの設定（追加の欄に残します）"
-        case 4: "2つ目以降のワンタイムコード（追加の欄に残します）"
-        case 5: "取り込めない種類の欄"
-        case 6: "取り込めないタグ・お気に入り"
-        case 7: "大きすぎて取り込めない項目"
-        case 8: "読めない項目"
-        default: "取り込めない内容"
+    public struct Left: Equatable, Sendable {
+        let reason: UInt64
+        public let count: Int
+        /// Kept as an extra field, only not in its place.
+        public var isKept: Bool { reason == 3 || reason == 4 }
+        public var name: String {
+            switch reason {
+            case 1: "ファイル・添付"
+            case 2: "古いパスワードの履歴"
+            case 3: "読めなかったワンタイムコードの設定"
+            case 4: "2つ目以降のワンタイムコード"
+            case 5: "知らない種類の欄"
+            case 6: "タグ・お気に入り"
+            case 7: "大きすぎる項目"
+            case 8: "読めない項目"
+            default: "そのほか"
+            }
         }
     }
 }

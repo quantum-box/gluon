@@ -274,6 +274,7 @@ private final class Ears: NSObject, WindowLink {
     func ended(_ session: UInt64) { act(.ended(session)) }
     func opened() { act(.opened) }
     func changed() { act(.changed) }
+    func showSettings() { act(.settings) }
 }
 
 private final class Answer: Sendable {

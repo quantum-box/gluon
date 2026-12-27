@@ -161,7 +161,7 @@ pub enum Op {
     CommitImport = 22,
     /// `[password]` → `[score, accepted]`. Needs no handle.
     CheckPassword = 23,
-    /// `[]` → `[words]`. Needs no handle.
+    /// `[]` → `[word, word, word, word, word, word]`, to be joined by "-". Needs no handle.
     SuggestPassword = 24,
     /// `[]` → `[[place, last change, in use]...]`: vaults on this disk that `Rescue` could start from.
     ListRescuable = 25,
@@ -328,7 +328,7 @@ impl Service {
             Op::SuggestPassword => {
                 r.nothing()?;
                 let words = password::passphrase(&OsEntropy)?;
-                return reply(1, 256, |w| _ = w.text(&words));
+                return reply(words.len(), 256, |w| words.iter().for_each(|word| _ = w.text(word)));
             }
             Op::SiteOrigin => {
                 r.tuple(1)?;

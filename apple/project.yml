@@ -47,6 +47,9 @@ targets:
       - {target: GluonAutoFill}
     settings:
       base:
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: YES
         # Dummy data only: the real name is kept for the build that may hold real secrets.
         PRODUCT_BUNDLE_IDENTIFIER: com.quantum-box.gluon-dev
         CODE_SIGN_ENTITLEMENTS: $(APP_ENTITLEMENTS)
@@ -93,10 +96,13 @@ targets:
   GluonAutoFill:
     type: app-extension
     platform: macOS
-    sources: [AutoFill]
+    # The same look as in the window.
+    sources: [AutoFill, App/Kit.swift, App/Assets.xcassets]
     dependencies: [{target: GluonCore}]
     settings:
       base:
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: YES
         PRODUCT_BUNDLE_IDENTIFIER: com.quantum-box.gluon-dev.autofill
         OTHER_CODE_SIGN_FLAGS: *runtime
         CODE_SIGN_ENTITLEMENTS: $(FILL_ENTITLEMENTS)
@@ -153,12 +159,13 @@ targets:
     type: bundle.unit-test
     platform: macOS
     # Programs cannot be linked into a test, so their files are.
-    sources: [Tests, {path: AutoFill, includes: ["*.swift"]}, {path: ChromeHost, excludes: [main.swift]}, {path: CLI, excludes: [main.swift]}]
+    sources: [Tests, {path: AutoFill, includes: ["*.swift"]}, {path: ChromeHost, excludes: [main.swift]}, {path: CLI, excludes: [main.swift]}, {path: App, excludes: [GluonApp.swift, Info.plist]}]
     dependencies: [{target: GluonCore}, {target: GluonAgentCore}]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.quantum-box.gluon-dev.tests
         GENERATE_INFOPLIST_FILE: YES
+        ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: YES
         SWIFT_INCLUDE_PATHS: $(SRCROOT)/../crates/vault-ffi/include
         # Another library than the agent's: only this one can keep its notes in files.
         OTHER_LDFLAGS: $(SRCROOT)/../target/app-tests/release/libvault_ffi.a -framework Security -framework CoreFoundation

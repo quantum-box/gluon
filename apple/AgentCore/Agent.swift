@@ -12,6 +12,10 @@ package protocol Listening: AnyObject, Sendable {
     @MainActor func opened()
     /// Another client saved something in the open vault.
     @MainActor func changed()
+    @MainActor func showSettings()
+}
+extension Listening {
+    package func showSettings() {}
 }
 
 /// Holds the only open vault, and decides on every request whether it may pass.
@@ -43,15 +47,30 @@ package protocol Listening: AnyObject, Sendable {
     private var clients: [UUID: any Listening] = [:]
     private var handle: UInt64?
     private var situation = Situation.nothingYet
-    private var open: Open?
+    private var open: Open? { didSet { if (open == nil) != (oldValue == nil) { changed() } } }
     /// A rescue is one step from being done, so leaving the Mac now matters as much as when open.
     private var examined = false
+    /// The window whose owner is copying something onto paper, which a lock would make worthless.
+    private var paper: UUID?
+    package private(set) var rules: Rules {
+        didSet {
+            keep(rules)
+            changed()
+        }
+    }
+    private let keep: @MainActor (Rules) -> Void
+    /// After opening, locking and a change of the rules.
+    package var changed: @MainActor () -> Void = {}
     private var enrolment: Enrolment?
     /// Counts locks. Whatever began before one is over.
     private var locks = 0
     private var closing: Task<Void, Never>?
     /// Ends when the last request to open the vault has been dealt with.
     private var entering: Task<Void, Never>?
+    /// Ends when a change of keys is over and `news` tells how, if it has to.
+    private var changing: Task<Void, Never>?
+    /// Looking at the disk afresh. Meanwhile there is no `handle`, and whoever needs one waits.
+    private var reopening: Task<Void, any Error>?
     private var lastPresence: ContinuousClock.Instant
     private var lastCheck: ContinuousClock.Instant
     /// How a change of keys ended, if a window may not have heard it. Kept until the vault opens, because
@@ -74,8 +93,10 @@ package protocol Listening: AnyObject, Sendable {
     /// `folder` and `group` are ours to choose. No request can name either.
     package init(
         folder: URL, group: String, build: String, engine: any VaultEngine, touch: any Touch, around: any Surroundings, clipboard: any Clipboard,
-        courier: Courier = Courier(), promptLimit: Duration = .seconds(30), clock: @escaping @Sendable () -> ContinuousClock.Instant = { .now }, time: @escaping @Sendable () -> Date = { Date() }
+        courier: Courier = Courier(), promptLimit: Duration = .seconds(30), clock: @escaping @Sendable () -> ContinuousClock.Instant = { .now }, time: @escaping @Sendable () -> Date = { Date() },
+        rules: Rules = Rules(), keep: @escaping @MainActor (Rules) -> Void = { _ in }
     ) {
+        (self.rules, self.keep) = (rules, keep)
         (self.folder, self.group, self.build, self.engine, self.touch) = (folder, group, build, engine, touch)
         (self.around, self.clipboard, self.courier, self.clock, self.time) = (around, clipboard, courier, clock, time)
         (lastPresence, lastCheck, started) = (clock(), clock(), clock())
@@ -88,9 +109,14 @@ package protocol Listening: AnyObject, Sendable {
     /// Quitting the app does not lock, but nobody is left to get an answer.
     package func left(_ id: UUID) {
         clients[id] = nil
+        if paper == id { paper = nil }
         gate.withdraw(for: id)
         for s in sending.values where s.client == id { s.task?.cancel() }
     }
+
+    /// For the menu bar.
+    package var isOpen: Bool { open != nil }
+    package func showSettings() { for c in clients.values where c.program == .app { c.showSettings() } }
 
     // MARK: Locking
 
@@ -100,7 +126,7 @@ package protocol Listening: AnyObject, Sendable {
         gate.withdraw()
         for s in sending.values { s.task?.cancel() }
         let told = open?.session ?? (examined ? 0 : nil)
-        (open, examined, importing.items) = (nil, false, 0)
+        (open, examined, paper, importing.items) = (nil, false, nil, 0)
         if let told { for c in clients.values where c.program == .app { c.ended(told) } }
         clipboard.clearOurs()
         guard let handle else { return }
@@ -119,7 +145,8 @@ package protocol Listening: AnyObject, Sendable {
         let slept = now - lastCheck > Self.checkEvery * 12
         lastCheck = now
         guard open != nil || examined else { return }
-        let idle = around.idle.map { $0 >= Self.idleLimit } ?? true
+        let limit = paper == nil ? min(.seconds(rules.idleMinutes * 60), Self.idleLimit) : Self.idleLimit
+        let idle = around.idle.map { $0 >= limit } ?? true
         let tooLong = open != nil && now - lastPresence >= Self.openLimit
         if around.screenLocked ?? true || idle || tooLong || slept { lock() }
     }
@@ -195,6 +222,23 @@ package protocol Listening: AnyObject, Sendable {
                 var out = [UInt8]()
                 Value.list(uses.reversed().map(\.value)).write(to: &out)
                 return Data(wiping: out)
+            case .withdraw:
+                try m.expect(0)
+                gate.withdraw(for: client)
+                return Self.reply()
+            case .paper:
+                try m.expect(1)
+                let on = try m.number(0) == 1
+                if on, open != nil || examined, clients[client] != nil { paper = client }
+                if !on, paper == client { paper = nil }
+                return Self.reply()
+            case .rules:
+                try m.expect(0)
+                return Self.reply(.number(UInt64(rules.idleMinutes)), .flag(rules.touch), .flag(rules.menuBar), .flag(touch.fingers?.isEmpty == false))
+            case .setRules:
+                try m.expect(3)
+                let new = try Rules(minutes: try m.number(0), touch: try m.number(1) == 1, menuBar: try m.number(2) == 1)
+                return try await set(new, client)
             }
         }
         // No default: a new operation must be judged before it can pass.
@@ -225,9 +269,13 @@ package protocol Listening: AnyObject, Sendable {
         case .listRescuable:
             return try await vault(op, m)
         case .verifyBackup:
-            return try await vault { [exchange] direct in
+            let before = locks
+            let report = try await vault { [exchange] direct in
                 try exchange.with(copyOf: file) { try direct.call(op, try m.with([0: $0])) }
             }
+            // While locked this is the first step of a restore, and the window keeps what opens the file.
+            if open == nil, before == locks { examined = true }
+            return report
         case .examine:
             let before = locks
             let found = try await vault(op, m)
@@ -257,8 +305,10 @@ package protocol Listening: AnyObject, Sendable {
             return try await approved(op.rawValue, m, item: 1, client, { try PromptText.reveal($0, part, index) }) { try $0.call(op, m) }
         case .oneTimeCode:
             try m.expect(3)
-            let now = try m.with([2: .number(unixTime)]) // ours, so that nobody collects codes for later
-            return try await approved(op.rawValue, m, item: 1, client, { try PromptText.reveal($0, 4, 0) }) { try $0.call(op, now) }
+            // Ours, so that nobody collects codes for later, and of the moment of the yes, or it could be over.
+            return try await approved(op.rawValue, m, item: 1, client, { try PromptText.reveal($0, 4, 0) }) { [time] in
+                try $0.call(op, try m.with([2: .number(Self.unixTime(time()))]))
+            }
         case .edit:
             try m.expect(5)
             let patch = try m.list(4)
@@ -282,7 +332,18 @@ package protocol Listening: AnyObject, Sendable {
         }
     }
 
-    private var unixTime: UInt64 { Self.unixTime(time()) }
+    /// Asks before the vault stays open longer or opens more easily than the owner had chosen.
+    private func set(_ new: Rules, _ client: UUID) async throws -> Data {
+        let (old, before) = (rules, locks)
+        if old.isLooser(in: new) {
+            _ = try await present(client, PromptText.rules(old, new))
+            guard clients[client] != nil, rules == old, before == locks else { throw Failure.notConfirmed }
+        }
+        rules = new
+        if !new.touch { endEnrolment() }
+        return Self.reply()
+    }
+
     private nonisolated static func unixTime(_ now: Date) -> UInt64 { UInt64(max(0, now.timeIntervalSince1970)) }
 
     private nonisolated static func reply(_ values: Value...) -> Data {
@@ -303,10 +364,16 @@ package protocol Listening: AnyObject, Sendable {
     private var touchReady: Bool { enrolment?.state(touch, now: clock()) == .good && canWatch }
 
     private func look(again: Bool) async throws -> Data {
+        await changing?.value // or the vault would look open, and nothing would tell which password counts
         await closing?.value
+        // Looking afresh would close the vault under whoever is just opening it.
+        while let last = entering {
+            await last.value
+            if entering == last { entering = nil }
+        }
         let works = touchWorks
         // Opening afresh would also end Touch ID, so a vault that can use it is left alone.
-        if open == nil && (handle == nil || again && enrolment == nil) { try await openFolder() } else {
+        if open == nil && (handle == nil || again && enrolment == nil) { try await reopen() } else {
             try await onQueue {} // if the vault is stuck, the window must find out here, where it does not wait for ever
         }
         let change = news.map { op, result -> Value in
@@ -317,6 +384,14 @@ package protocol Listening: AnyObject, Sendable {
             return .list([.number(UInt64(op.rawValue)), .number(UInt64(code)), .flag(finished)])
         }
         return Self.reply(.number(situation.rawValue), .flag(works), .maybe(open.map { .number($0.session) }), .maybe(change))
+    }
+
+    private func reopen() async throws {
+        if let reopening { return try await reopening.value } // asked for twice at once
+        let mine = Task { try await openFolder() }
+        reopening = mine
+        defer { reopening = nil }
+        try await mine.value
     }
 
     private func openFolder() async throws {
@@ -330,7 +405,6 @@ package protocol Listening: AnyObject, Sendable {
             guard let s = Situation(rawValue: try r.number(1)) else { throw BadMessage() }
             return (try r.number(0), s)
         }
-        if let other = handle { queue.async { _ = try? engine.call(other, .close, .of()) } } // asked for twice at once
         (handle, situation) = (new, found)
     }
 
@@ -343,7 +417,7 @@ package protocol Listening: AnyObject, Sendable {
             var secret = try r.data(2)
             defer { secret.resetBytes(in: 0..<secret.count) }
             // Without Touch ID the password goes on working, so this is no failure.
-            if before == locks { enrolment = try? Enrolment(secret, touch, now: clock()) }
+            if before == locks, rules.touch { enrolment = try? Enrolment(secret, touch, now: clock()) }
             return Self.reply(.number(try r.number(0)), .number(try r.number(1)))
         case 2:
             let (reply, _) = try await enter(client) { try $0.call(.unlock, m) }
@@ -613,11 +687,11 @@ package protocol Listening: AnyObject, Sendable {
             guard let session = open?.session else { throw Failure.sessionExpired }
             let request = Message.of(.number(session), try m.value(0))
             let found = try Message(try await opened(request) { try $0.call(.locate, request) })
-            let (id, part, index, now) = (try found.data(0), try found.number(2), try found.number(3), unixTime)
+            let (id, part, index) = (try found.data(0), try found.number(2), try found.number(3))
             let item = Message.of(.number(session), .bytes(id), try found.value(1))
-            let reply = try await approved(CliOp.read.rawValue, item, item: 1, base: 2, client.id, { try PromptText.read($0, part, index, for: caller) }) { direct in
+            let reply = try await approved(CliOp.read.rawValue, item, item: 1, base: 2, client.id, { try PromptText.read($0, part, index, for: caller) }) { [time] direct in
                 switch part {
-                case 4: try direct.call(.oneTimeCode, .of(.number(session), .bytes(id), .number(now)))
+                case 4: try direct.call(.oneTimeCode, .of(.number(session), .bytes(id), .number(Self.unixTime(time())))) // of the moment of the yes
                 case 5: Self.reply(.text(try direct.item(session, id).username))
                 default: try direct.call(.reveal, .of(.number(session), .bytes(id), .number(part), .number(index)))
                 }
@@ -721,6 +795,12 @@ package protocol Listening: AnyObject, Sendable {
     /// Goes on during a lock, so its result is told whatever happened meanwhile.
     private func changeKeys(_ op: Op, _ m: Message, _ client: UUID) async throws -> Data {
         guard let open, try m.number(0) == open.session else { throw Failure.sessionExpired }
+        let (over, finish) = AsyncStream<Never>.makeStream(), before = changing
+        changing = Task {
+            await before?.value
+            for await _ in over {}
+        }
+        defer { finish.finish() }
         let result: Result<Data, any Error>
         do {
             result = .success(try await vault(op, m))
@@ -744,6 +824,7 @@ package protocol Listening: AnyObject, Sendable {
     }
 
     private func vault(aside: Bool = false, _ work: @escaping @Sendable (Direct) throws -> Data) async throws -> Data {
+        _ = await reopening?.result
         guard let handle else { throw Failure.busy }
         let direct = Direct(engine: engine, handle: handle)
         if aside { return try await background { try work(direct) } }
@@ -827,13 +908,13 @@ package protocol Listening: AnyObject, Sendable {
     }
 
     private func copy(_ m: Message, _ client: UUID) async throws -> Data {
-        let (part, index, now) = (try m.number(2), try m.number(3), unixTime)
-        let reply = try await approved(AgentOp.copy.rawValue, m, item: 1, client, { try PromptText.copy($0, part, index) }) { direct in
-            part == 4 ? try direct.call(.oneTimeCode, try m.with([2: .number(now)], only: 0..<3)) : try direct.call(.reveal, m)
+        let (part, index) = (try m.number(2), try m.number(3))
+        let reply = try await approved(AgentOp.copy.rawValue, m, item: 1, client, { try PromptText.copy($0, part, index) }) { [time] direct in
+            part == 4 ? try direct.call(.oneTimeCode, try m.with([2: .number(Self.unixTime(time()))], only: 0..<3)) : try direct.call(.reveal, m)
         }
         guard clients[client] != nil, case .text(let text) = try Message(reply).value(0) else { throw Failure.sessionExpired }
         clipboard.put(text, secret: true)
-        return Self.reply()
+        return part == 4 ? Self.reply(.number(try Message(reply).number(1))) : Self.reply()
     }
 }
 
