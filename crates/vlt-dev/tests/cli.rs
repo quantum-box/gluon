@@ -10,7 +10,7 @@ const TITLE: &str = "CANARY-title-c2e8";
 const USER: &str = "CANARY-user-55d0";
 
 fn vlt(dir: &Path, args: &[&str], input: &[&str]) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_vlt"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_vlt-dev"))
         .args(["--stdin", "--dir"]).arg(dir).args(args)
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
         .spawn().unwrap();
@@ -65,7 +65,7 @@ fn recovery(dir: &Path, retype: impl Fn(&str) -> String) -> (bool, String) {
 
 /// Runs `command` and types back whatever `retype` makes of the displayed code, then `rest`.
 fn with_code(dir: &Path, command: &str, retype: impl Fn(&str) -> String, rest: &[&str]) -> (bool, String) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_vlt"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_vlt-dev"))
         .args(["--stdin", "--dir"]).arg(dir).arg(command)
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
         .spawn().unwrap();

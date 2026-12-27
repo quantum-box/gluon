@@ -7,6 +7,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 helper=Contents/Helpers/GluonAgent.app
 host=Contents/Helpers/gluon-chrome-host
+cli=Contents/Helpers/vlt
 fill=Contents/PlugIns/GluonAutoFill.appex
 base=com.quantum-box.gluon-dev
 rights() { printf '<plist version="1.0"><dict>%s</dict></plist>' "$2" > "$tmp/$1.plist"; }
@@ -17,6 +18,7 @@ sandbox=$(yes com.apple.security.app-sandbox)
 group=$(one com.apple.security.application-groups "ABCDE12345.$base")
 rights debug "$(yes com.apple.security.get-task-allow)"
 rights agent-name "<key>com.apple.application-identifier</key><string>ABCDE12345.$base.agent</string>"
+rights cli-name "<key>com.apple.application-identifier</key><string>ABCDE12345.$base.cli</string>"
 rights host-name "<key>com.apple.application-identifier</key><string>ABCDE12345.$base.chrome-host</string>"
 # As in a signed build of a team that nobody here belongs to.
 rights window "$autofill"
@@ -62,12 +64,12 @@ link() { mkdir -p "$1/Contents/Resources"; ln -s ../MacOS/Gluon "$1/Contents/Res
 environment() { plutil -insert EnvironmentVariables -json '{"X":"y"}' "$1/Contents/Library/LaunchAgents/"*.plist; seal "$1"; }
 second_agent() { cp "$1/Contents/Library/LaunchAgents/"*.agent.plist "$1/Contents/Library/LaunchAgents/other.plist"; seal "$1"; }
 # How a program without a bundle carries its build number, as the real one does.
-bare() { # file, build
-    printf '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>%s</string><key>CFBundleVersion</key><string>%s</string></dict></plist>' "$base.chrome-host" "$2" > "$tmp/bare.plist"
+bare() { # file, build, name
+    printf '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>%s</string><key>CFBundleVersion</key><string>%s</string></dict></plist>' "$base.$3" "$2" > "$tmp/bare.plist"
     printf 'int main(void) { return 0; }' | cc -x c - -Wl,-sectcreate,__TEXT,__info_plist,"$tmp/bare.plist" -o "$1"
     seal "$1"
 }
-host_of_another_build() { bare "$1/$host" 999; seal "$1"; }
+host_of_another_build() { bare "$1/$host" 999 chrome-host; seal "$1"; }
 host_without_a_build() { printf 'int main(void) { return 0; }' | cc -x c - -o "$1/$host"; sign --options runtime --identifier "$base.chrome-host" "$1/$host"; seal "$1"; }
 host_renamed() { sign --options runtime --identifier com.example.other "$1/$host"; seal "$1"; }
 host_soft() { sign "$1/$host"; seal "$1"; }
@@ -86,11 +88,23 @@ host_unreadable() {
 }
 host_missing() { rm "$1/$host"; seal "$1"; }
 vault_in_host() { cp "$1/$helper/Contents/MacOS/GluonAgent" "$1/$host"; strip "$1/$host" 2>/dev/null; sign --options runtime --identifier "$base.chrome-host" "$1/$host"; seal "$1"; }
+cli_missing() { rm "$1/$cli"; seal "$1"; }
+cli_renamed() { sign --options runtime --identifier com.example.other "$1/$cli"; seal "$1"; }
+cli_soft() { sign "$1/$cli"; seal "$1"; }
+cli_debuggable() { sign --options runtime --entitlements "$tmp/debug.plist" "$1/$cli"; seal "$1"; }
+cli_of_another_build() { bare "$1/$cli" 999 cli; seal "$1"; }
+vault_in_cli() { cp "$1/$helper/Contents/MacOS/GluonAgent" "$1/$cli"; strip "$1/$cli" 2>/dev/null; sign --options runtime --identifier "$base.cli" "$1/$cli"; seal "$1"; }
+# The tool for developers opens vaults by itself, without the library that the agent uses.
+tool_as_cli() { cp ../target/app-tests/release/vlt-dev "$1/$cli"; strip "$1/$cli" 2>/dev/null; sign --options runtime --identifier "$base.cli" "$1/$cli"; seal "$1"; }
+tool_as_window() { cp ../target/app-tests/release/vlt-dev "$1/Contents/MacOS/Gluon"; strip "$1/Contents/MacOS/Gluon" 2>/dev/null; seal "$1"; }
+tool_as_host() { cp ../target/app-tests/release/vlt-dev "$1/$host"; strip "$1/$host" 2>/dev/null; sign --options runtime --identifier "$base.chrome-host" "$1/$host"; seal "$1"; }
+tool_as_fill() { cp ../target/app-tests/release/vlt-dev "$1/$fill/Contents/MacOS/GluonAutoFill"; strip "$1/$fill/Contents/MacOS/GluonAutoFill" 2>/dev/null; seal "$1/$fill"; seal "$1"; }
 fill_renamed() { sign --options runtime --identifier com.example.other "$1/$fill"; seal "$1"; }
 fill_soft() { sign "$1/$fill"; seal "$1"; }
 fill_of_another_build() { plutil -replace CFBundleVersion -string 999 "$1/$fill/Contents/Info.plist"; seal "$1/$fill"; seal "$1"; }
 vault_in_fill() { cp "$1/$helper/Contents/MacOS/GluonAgent" "$1/$fill/Contents/MacOS/GluonAutoFill"; strip "$1/$fill/Contents/MacOS/GluonAutoFill" 2>/dev/null; seal "$1/$fill"; seal "$1"; }
-passkeys() { plutil -insert NSExtension.NSExtensionAttributes.ASCredentialProviderExtensionCapabilities.ProvidesPasskeys -bool YES "$1/$fill/Contents/Info.plist"; seal "$1/$fill"; seal "$1"; }
+more_offers() { plutil -insert NSExtension.NSExtensionAttributes.ASCredentialProviderExtensionCapabilities.SupportsConditionalPasskeyRegistration -bool YES "$1/$fill/Contents/Info.plist"; seal "$1/$fill"; seal "$1"; }
+fewer_offers() { plutil -remove NSExtension.NSExtensionAttributes.ASCredentialProviderExtensionCapabilities.ProvidesPasskeys "$1/$fill/Contents/Info.plist"; seal "$1/$fill"; seal "$1"; }
 suggesting() {
     printf '#import <AuthenticationServices/AuthenticationServices.h>\nint main(void) { return ASCredentialIdentityStore.sharedStore == nil; }' |
         cc -x objective-c - -framework AuthenticationServices -framework Foundation -o "$1/$fill/Contents/MacOS/GluonAutoFill"
@@ -99,9 +113,9 @@ suggesting() {
 # Every program with the rights it should have, except that one of them gets others.
 entitled() { # app, program, rights
     local p
-    for p in "$helper agent" "$fill fill" "$host" " window"; do
+    for p in "$helper agent" "$fill fill" "$host" "$cli" " window"; do
         local place=${p%% *} own=${p#* }
-        [ "$place" = "$host" ] && own=
+        [[ $place = "$host" || $place = "$cli" ]] && own=
         [ "$place" = "${2:-none}" ] && own=$3
         sign --options runtime ${own:+--entitlements "$tmp/$own.plist"} "$1/$place"
     done
@@ -112,6 +126,8 @@ fill_group() { entitled "$1" "$fill" fill-group; }
 fill_keychain() { entitled "$1" "$fill" fill-keychain; }
 fill_named_agent() { entitled "$1" "$fill" agent-name; }
 host_keychain() { entitled "$1" "$host" agent; }
+cli_keychain() { entitled "$1" "$cli" agent; }
+cli_name() { entitled "$1" "$cli" cli-name; }
 host_name() { entitled "$1" "$host" host-name; }
 host_group() { entitled "$1" "$host" fill; }
 agent_group() { entitled "$1" "$helper" fill; }
@@ -149,6 +165,19 @@ refused "host with the agent's keychain" "chrome-host has other entitlements" ho
 refused "host with a right that needs a profile" "chrome-host has other entitlements" host_name ABCDE12345
 refused "host in our group" "chrome-host has other entitlements" host_group ABCDE12345
 
+refused "command missing" "unexpected programs" cli_missing
+refused "command with another identifier" "vlt has another identifier" cli_renamed
+refused "command without hardened runtime" "vlt runs without the hardened runtime" cli_soft
+refused "debuggable command" "vlt has other entitlements" cli_debuggable
+refused "command of another build" "vlt is from another build" cli_of_another_build
+refused "vault in the command" "vlt contains the vault" vault_in_cli
+refused "developer tool as the command" "vlt contains the vault" tool_as_cli
+refused "developer tool as the window" "MacOS/Gluon contains the vault" tool_as_window
+refused "developer tool as the host" "chrome-host contains the vault" tool_as_host
+refused "developer tool as the extension" "AutoFill contains the vault" tool_as_fill
+refused "command with the agent's keychain" "vlt has other entitlements" cli_keychain ABCDE12345
+refused "command with a right that needs a profile" "vlt has other entitlements" cli_name ABCDE12345
+
 refused "extension with another identifier" "AutoFill has another identifier" fill_renamed
 refused "extension without hardened runtime" "AutoFill runs without the hardened runtime" fill_soft
 refused "extension of another build" "AutoFill is from another build" fill_of_another_build
@@ -158,6 +187,7 @@ refused "extension in another group" "AutoFill has other entitlements" fill_grou
 refused "extension with the agent's keychain" "AutoFill has other entitlements" fill_keychain ABCDE12345
 refused "extension named like the agent" "AutoFill claims to be another program" fill_named_agent ABCDE12345
 refused "agent with the extension's rights" "GluonAgent has other entitlements" agent_group ABCDE12345
-refused "passkeys offered" "offers something else" passkeys
+refused "passkeys made without the owner" "offers something else" more_offers
+refused "passkeys not offered" "offers something else" fewer_offers
 refused "names given to macOS" "names to suggest" suggesting
 echo "check-test: every bad app was refused"

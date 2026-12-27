@@ -192,7 +192,9 @@ pub fn restore(
 ) -> Result<Report> {
     let mut report = None;
     build(path, checkpoint, new_password, rng, |seeder| {
-        let r = read_all(backup, credential, known, |p| {
+        let r = read_all(backup, credential, known, |mut p| {
+            // The owner may have narrowed or removed them since. Each one needs a new yes.
+            p.rules.clear();
             // New IDs too, so the two vaults cannot be linked by them.
             seeder.add(ItemId(random(rng)?), &p)
         })?;

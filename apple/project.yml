@@ -43,6 +43,7 @@ targets:
       - {target: GluonCore}
       - {target: GluonAgent, embed: true, link: false, copy: {destination: wrapper, subpath: Contents/Helpers}}
       - {target: GluonChromeHost, embed: true, link: false, copy: {destination: wrapper, subpath: Contents/Helpers}}
+      - {target: GluonCLI, embed: true, link: false, copy: {destination: wrapper, subpath: Contents/Helpers}}
       - {target: GluonAutoFill}
     settings:
       base:
@@ -111,7 +112,7 @@ targets:
           NSExtensionPointIdentifier: com.apple.authentication-services-credential-provider-ui
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ProviderViewController
           NSExtensionAttributes:
-            ASCredentialProviderExtensionCapabilities: {ProvidesPasswords: true, ProvidesOneTimeCodes: true}
+            ASCredentialProviderExtensionCapabilities: {ProvidesPasswords: true, ProvidesOneTimeCodes: true, ProvidesPasskeys: true}
   # Started by Chrome. Asks the agent for everything.
   GluonChromeHost:
     type: tool
@@ -131,11 +132,28 @@ targets:
         # profile, and a bare file has no place for one.
         ENTITLEMENTS_REQUIRED: NO
         ENTITLEMENTS_ALLOWED: NO
+  # The command `vlt`. Asks the agent for everything.
+  GluonCLI:
+    type: tool
+    platform: macOS
+    sources: [CLI]
+    dependencies: [{target: GluonCore}]
+    settings:
+      base:
+        PRODUCT_NAME: vlt
+        PRODUCT_BUNDLE_IDENTIFIER: com.quantum-box.gluon-dev.cli
+        OTHER_CODE_SIGN_FLAGS: *runtime
+        SKIP_INSTALL: YES
+        # As for the Chrome host.
+        GENERATE_INFOPLIST_FILE: YES
+        CREATE_INFOPLIST_SECTION_IN_BINARY: YES
+        ENTITLEMENTS_REQUIRED: NO
+        ENTITLEMENTS_ALLOWED: NO
   GluonTests:
     type: bundle.unit-test
     platform: macOS
     # Programs cannot be linked into a test, so their files are.
-    sources: [Tests, {path: AutoFill, includes: ["*.swift"]}, {path: ChromeHost, excludes: [main.swift]}]
+    sources: [Tests, {path: AutoFill, includes: ["*.swift"]}, {path: ChromeHost, excludes: [main.swift]}, {path: CLI, excludes: [main.swift]}]
     dependencies: [{target: GluonCore}, {target: GluonAgentCore}]
     settings:
       base:

@@ -12,8 +12,9 @@ plain() { plutil -convert xml1 -o - -; }
 window=Contents/MacOS/Gluon
 agent=Contents/Helpers/GluonAgent.app/Contents/MacOS/GluonAgent
 host=Contents/Helpers/gluon-chrome-host
+cli=Contents/Helpers/vlt
 fill=Contents/PlugIns/GluonAutoFill.appex/Contents/MacOS/GluonAutoFill
-all=("$window" "$agent" "$host" "$fill")
+all=("$window" "$agent" "$host" "$cli" "$fill")
 # Whatever could be run, also a script.
 programs=$(cd "$app" && { find . -type f -exec file {} + | sed -n 's/^\.\/\(.*\): *Mach-O.*/\1/p'; find . -type f -perm +111 | sed 's/^\.\///'; } | sort -u)
 [ "$programs" = "$(printf '%s\n' "${all[@]}" | sort)" ] || fail "unexpected programs: $programs"
@@ -21,12 +22,15 @@ programs=$(cd "$app" && { find . -type f -exec file {} + | sed -n 's/^\.\/\(.*\)
 
 codesign --verify --deep --strict "$app" || fail "the signature is not valid"
 
-# Two signs each, because a name can be stripped and a text can be renamed.
+# A name can be stripped, so each part of the vault also has a text that it cannot work without. `vlt-draft-`
+# is in the encryption itself: every program that can open a vault has it, however it was built.
 holds() { [ "$(nm "$app/$1" 2>/dev/null | grep -c "$2")" != 0 ] || [ "$(grep -a -c "$3" "$app/$1")" != 0 ]; }
-for p in "$window" "$host" "$fill"; do
-    holds "$p" ' _gl_call$' gluon-checkpoint && fail "$p contains the vault"
+for p in "$window" "$host" "$cli" "$fill"; do
+    holds "$p" ' _gl_call$' 'gluon-checkpoint\|note-kept-in-a-file\|vlt-draft-' && fail "$p contains the vault"
 done
-holds "$agent" ' _gl_call$' gluon-checkpoint || fail "the agent does not contain the vault"
+for text in gluon-checkpoint vlt-draft-; do # or looking for it above would prove nothing
+    grep -a -q "$text" "$app/$agent" || fail "the agent does not contain the vault"
+done
 holds "$agent" 'FileRegistry\|FileCheckpoint' note-kept-in-a-file && fail "the agent can keep its notes in files"
 
 version=$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")
@@ -36,6 +40,7 @@ for p in "${all[@]}"; do
         "$window") name=$base entitled=$autofill ;;
         "$agent") name=$base.agent entitled="<key>keychain-access-groups</key><array><string>$team.$base.agent</string></array>" ;;
         "$host") name=$base.chrome-host entitled= ;;
+        "$cli") name=$base.cli entitled= ;;
         "$fill") name=$base.autofill entitled="$autofill<key>com.apple.security.app-sandbox</key><true/><key>com.apple.security.application-groups</key><array><string>$team.$base</string></array>" ;;
     esac
     [ -n "$team" ] || entitled=
@@ -51,7 +56,7 @@ for p in "${all[@]}"; do
     # These two may only repeat who it is. The first also opens the keychain group of that name.
     for own in "com.apple.application-identifier=$team.$name" "com.apple.developer.team-identifier=$team"; do
         key=${own%%=*}
-        [ "$p" != "$host" ] || break # without a profile, macOS would not even start it
+        [[ $p != "$host" && $p != "$cli" ]] || break # without a profile, macOS would not even start it
         grep -q "<key>$key</key>" <<< "$rights" || continue
         [ -n "$team" ] && [ "$(plutil -extract "${key//./\\.}" raw -o - - <<< "$rights")" = "${own#*=}" ] || fail "$p claims to be another program"
         rights=$(plutil -remove "${key//./\\.}" -o - - <<< "$rights")
@@ -70,7 +75,7 @@ offers=$(plutil -extract NSExtension xml1 -o - "$app/${fill%/MacOS/*}/Info.plist
     <key>NSExtensionPointIdentifier</key><string>com.apple.authentication-services-credential-provider-ui</string>
     <key>NSExtensionPrincipalClass</key><string>GluonAutoFill.ProviderViewController</string>
     <key>NSExtensionAttributes</key><dict><key>ASCredentialProviderExtensionCapabilities</key><dict>
-        <key>ProvidesPasswords</key><true/><key>ProvidesOneTimeCodes</key><true/>
+        <key>ProvidesPasswords</key><true/><key>ProvidesOneTimeCodes</key><true/><key>ProvidesPasskeys</key><true/>
     </dict></dict></dict></plist>')" ] || fail "the extension offers something else to macOS"
 # Names kept there can be read without asking us.
 for p in "${all[@]}"; do

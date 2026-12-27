@@ -11,6 +11,8 @@ final class FillModel {
         /// Whether anything fits is not known before the vault is open.
         case locked
         case choices([FillClient.Choice])
+        /// A new passkey for this site and account. Nothing is made yet.
+        case offer(site: String, user: String)
         /// The agent's question is on the screen.
         case asking
         case stopped(Stop)
@@ -19,16 +21,31 @@ final class FillModel {
     enum Filled: Equatable, Sendable {
         case password(user: String, password: String)
         case code(String)
+        case signedIn(FillClient.Login, FillClient.Signed)
+        case created(FillClient.NewPasskey, credential: Data, attestation: Data)
+        /// The owner agreed to tell the site that it has a passkey here already.
+        case excluded
+    }
+
+    /// What macOS asks for.
+    enum Ask: Sendable {
+        /// Without a page if macOS did not say where this is for.
+        case fill(Wanted, FillClient.Page?)
+        /// A site that takes a passkey mostly takes a password too, and macOS asks only once.
+        case signIn(FillClient.Login, orAt: FillClient.Page?)
+        case create(FillClient.NewPasskey)
     }
 
     private(set) var step = Step.looking
-    private(set) var wanted = Wanted.password
+    /// Nil for passkeys, which are asked for in another way.
+    private(set) var wanted: Wanted? = .password
+    private(set) var headline = ""
     /// Why the owner has to choose or open again.
     private(set) var note: String?
 
     private let connect: @MainActor () -> FillClient
     private var client: FillClient?
-    private var page: FillClient.Page?
+    private var request: Ask?
     private var done: (@MainActor (Filled) -> Void)?
     /// Counts what was asked. An answer to anything but the last one belongs to the past and is dropped.
     private var turn = 0
@@ -38,10 +55,15 @@ final class FillModel {
     /// Every sheet gets a connection of its own.
     init(_ connect: @escaping @MainActor () -> FillClient) { self.connect = connect }
 
-    /// `page` is nil if macOS did not say where this is for. Calls `done` once at most.
-    func start(_ wanted: Wanted, _ page: FillClient.Page?, done: @escaping @MainActor (Filled) -> Void) {
+    /// Calls `done` once at most.
+    func start(_ request: Ask, done: @escaping @MainActor (Filled) -> Void) {
         leave()
-        (self.wanted, self.page, self.done, client) = (wanted, page, done, connect())
+        (wanted, headline) = switch request {
+        case .fill(let w, _): (w, "Gluonから\(w.name)を入力")
+        case .signIn: (nil, "Gluonでログイン")
+        case .create: (nil, "Gluonにパスキーを保存")
+        }
+        (self.request, self.done, client) = (request, done, connect())
         look()
     }
 
@@ -49,17 +71,25 @@ final class FillModel {
     func leave() {
         turn += 1
         client?.cancel()
-        (client, page, done, note, step) = (nil, nil, nil, nil, .looking)
+        (client, request, done, note, step) = (nil, nil, nil, nil, .looking)
     }
 
     func look() { look(because: nil) }
 
     private func look(because why: String?) {
-        guard let client else { return }
-        guard let page else { return stop(.noPage) }
+        guard let client, let request else { return }
         (step, note, met) = (.looking, nil, false)
         let wanted = wanted
-        ask { try client.find(wanted, page) } then: { [self] r in
+        let find: @Sendable () throws -> (ready: Ready, choices: [FillClient.Choice])
+        switch request {
+        case .fill(_, nil): return stop(.noPage)
+        case .fill(let wanted, let page?): find = { try client.find(wanted, page) }
+        case .signIn(let login, let page): find = { try client.everything(for: login, at: page) }
+        case .create(let new):
+            (step, note) = (.offer(site: new.site, user: new.userName), why)
+            return
+        }
+        ask { try find() } then: { [self] r in
             met = true
             switch r.ready {
             case .yes where !r.choices.isEmpty: (step, note) = (.choices(r.choices), why)
@@ -70,24 +100,33 @@ final class FillModel {
         } or: { [self] in stop(Stop($0, wanted, met: met)) }
     }
 
-    /// Without a choice, only for a locked vault: the agent opens it first.
+    /// Without a choice, only for a locked vault, which the agent opens first, or to make what is offered.
     func fill(_ choice: FillClient.Choice? = nil) {
-        guard let client, let page else { return }
+        guard let client, let request else { return }
         switch (step, choice) {
-        case (.locked, nil): break
+        case (.locked, nil), (.offer, nil): break
         case (.choices(let shown), let c?) where shown.contains(c): break
         default: return // a second click
         }
         (step, note) = (.asking, nil)
-        let wanted = wanted
         ask {
-            switch wanted {
-            case .password:
-                let r = try client.password(page, item: choice?.item)
-                return Filled.password(user: r.username, password: r.password)
-            case .code: return .code(try client.code(page, item: choice?.item).code)
+            switch request {
+            case .fill(.code, let page?):
+                return .code(try client.code(page, item: choice?.item).code)
+            case .fill(_, let page?):
+                return try client.filled(page, choice)
+            case .signIn(_, let page?) where choice != nil && choice?.passkey == nil:
+                return try client.filled(page, choice)
+            case .signIn(let login, _):
+                return .signedIn(login, try client.signIn(login, with: choice))
+            case .create(let new):
+                do {
+                    let r = try client.create(new)
+                    return .created(new, credential: r.credential, attestation: r.attestation)
+                } catch Failure.alreadyExists { return .excluded }
+            case .fill(_, nil): throw Failure.badRequest
             }
-        } then: { [self] filled in
+        } then: { [self] (filled: Filled) in
             let done = done
             leave()
             done?(filled)
@@ -96,6 +135,8 @@ final class FillModel {
             // The list is out of date, or there was none yet. Looking asks the owner nothing.
             case .chooseOne, .sessionExpired: look(because: e.message)
             case .revisionConflict: look(because: "項目が変わりました。もう一度選んでください")
+            // There is no passkey. Now that the vault is open, there may be a password.
+            case .notFound where wanted == nil: look(because: nil)
             default: stop(Stop(e, wanted, met: met))
             }
         }
@@ -126,12 +167,13 @@ enum Stop: Equatable {
     case noAgent
     /// It had answered before.
     case lost
-    case nothing(Wanted)
+    /// Nil is a passkey, as everywhere here.
+    case nothing(Wanted?)
     case noPage
     case refused
     case failure(Failure)
 
-    init(_ f: Failure, _ wanted: Wanted, met: Bool) {
+    init(_ f: Failure, _ wanted: Wanted?, met: Bool) {
         self = switch f {
         case .unreachable: met ? .lost : .noAgent
         case .notFound: .nothing(wanted)
@@ -144,7 +186,8 @@ enum Stop: Equatable {
         switch self {
         case .noAgent: "Gluonの本体が動いていません。Gluonを開いて準備を済ませてから、もう一度試してください"
         case .lost: "Gluonの本体との接続が切れました。何も入力していません"
-        case .nothing(let wanted): "このページに合う\(wanted.name)は、Gluonにありません。Gluonで項目の「使える場所」にこのページを足すと、ここに出ます"
+        case .nothing(nil): "このサイトに使えるパスキーもパスワードも、Gluonにありません"
+        case .nothing(let wanted?): "このページに合う\(wanted.name)は、Gluonにありません。Gluonで項目の「使える場所」にこのページを足すと、ここに出ます"
         case .noPage: "どのページに入力するのかが分からないため、入力できません"
         case .refused: "本人の確認ができなかったので、何も入力していません"
         // Its own message speaks of Gluon's window, which also puts it right.
@@ -156,7 +199,8 @@ enum Stop: Equatable {
     /// An impostor is never tried again, and the others would only end the same way.
     var canRetry: Bool {
         switch self {
-        case .noPage, .failure(.impostor), .failure(.unsigned), .failure(.badPage), .failure(.badRequest), .failure(.notAllowed): false
+        case .noPage, .failure(.impostor), .failure(.unsigned), .failure(.badPage), .failure(.badRequest), .failure(.notAllowed),
+             .failure(.passkeyNotPossible): false
         default: true
         }
     }
@@ -168,5 +212,27 @@ extension Wanted {
         case .password: "パスワード"
         case .code: "ワンタイムコード"
         }
+    }
+}
+
+private extension FillClient {
+    func filled(_ page: Page, _ choice: Choice?) throws -> FillModel.Filled {
+        let r = try password(page, item: choice?.item)
+        return .password(user: r.username, password: r.password)
+    }
+
+    /// Passkeys first, then passwords. A page where no password may go can still take a passkey.
+    func everything(for login: Login, at page: Page?) throws -> (ready: Ready, choices: [Choice]) {
+        var all = try passkeys(for: login)
+        guard let page, all.ready == .yes || all.ready == .nothing else { return all }
+        do {
+            let more = try find(.password, page)
+            switch more.ready {
+            case .yes: all = (.yes, all.choices + more.choices)
+            case .nothing: break
+            case .locked, .openGluon: return more // it was locked in between
+            }
+        } catch Failure.badPage {}
+        return all
     }
 }

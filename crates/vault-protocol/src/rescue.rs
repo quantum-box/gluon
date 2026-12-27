@@ -67,8 +67,12 @@ pub fn rescue(
     build(path, checkpoint, new_password, rng, |seeder| {
         let id = old.context.identity;
         for (item, e) in old.manifest.items.iter().filter(|(item, _)| !shown.lost.contains(item)) {
+            let mut p = read_item(salvage.store()?, &old.keys.items, id, *item, e)?;
+            // Whoever can write to the disk chose which state this is. A rule that the owner has narrowed
+            // or removed since must not come back without a new yes.
+            p.rules.clear();
             // New IDs too, so the two vaults cannot be linked by them.
-            seeder.add(ItemId(random(rng)?), &read_item(salvage.store()?, &old.keys.items, id, *item, e)?)?;
+            seeder.add(ItemId(random(rng)?), &p)?;
         }
         Ok(Some(Origin { vault: id.vault, commit: old.context.commit, head: old.head, freshness: Freshness::Unknown }))
     })

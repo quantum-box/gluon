@@ -59,6 +59,10 @@ package final class Message: @unchecked Sendable {
         guard case .bytes(let b) = try value(i) else { throw BadMessage() }
         return b
     }
+    func text(_ i: Int) throws -> String {
+        guard case .text(let t) = try value(i) else { throw BadMessage() }
+        return t
+    }
     package func list(_ i: Int) throws -> Message { try Message(try raw(i), of: self) }
 
     package func expect(_ n: Int) throws { if count != n { throw BadMessage() } }
@@ -76,6 +80,12 @@ package final class Message: @unchecked Sendable {
         }
         defer { out.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
         return try Message(out)
+    }
+
+    convenience init(list values: [Value]) throws {
+        var out = [UInt8]()
+        Value.list(values).write(to: &out)
+        try self.init(out)
     }
 
     package static func of(_ values: Value...) -> Message {

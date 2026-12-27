@@ -21,6 +21,17 @@ pub mod limits {
     /// WebAuthn caps for a credential ID and a user handle.
     pub const CREDENTIAL_ID: usize = 1023;
     pub const USER_HANDLE: usize = 64;
+    pub const RULES: usize = 16;
+    /// In characters. The owner is shown the whole name before a rule counts, and longer ones are cut there.
+    pub const RULE_NAME: usize = 60;
+    pub const RULE_PER_HOUR: u64 = 1000;
+    /// A request to the SSH agent. Those that we grant are far smaller.
+    pub const SSH_MESSAGE: usize = 16 * 1024;
+    /// Of a rule for HTTP. Short enough that the owner is shown all of it.
+    pub const HTTP_HOST: usize = 100;
+    pub const HTTP_PATH: usize = 100;
+    pub const HTTP_HEADER_NAME: usize = 40;
+    pub const HTTP_BODY: u64 = 1024 * 1024;
     pub const MANIFEST: usize = 16 * 1024 * 1024;
     pub const ITEMS: usize = 10_000;
     pub const RECEIPTS: usize = 256;
@@ -48,6 +59,8 @@ ids!(
     OwnerId, VaultId, SlotId, ItemId, KeyId, RevisionId, CommitId, RequestId,
     /// Where a vault is stored on this Mac. Says nothing about which vault it is.
     PlaceId,
+    /// Stays the same when a rule is changed, so that its uses go on being counted.
+    RuleId,
 );
 
 impl PlaceId {

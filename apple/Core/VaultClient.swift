@@ -11,6 +11,8 @@ public enum AgentNews: Sendable {
     case ended(UInt64)
     /// By another program.
     case opened
+    /// Another program saved something in the open vault.
+    case changed
     /// The way to the vault is gone.
     case lost
 }
@@ -97,7 +99,7 @@ public struct VaultClient: Sendable {
         var all = [Item]()
         var p = try call(.list, s, [], nil)
         while !p.isEmpty {
-            var i = try Parts(try p.next(), 11)
+            var i = try Parts(try p.next(), 13)
             let (id, revision) = (try i.bytes(), try i.bytes())
             let number = try i.number()
             guard let kind = number == 0 ? .note : Kind(rawValue: number) else { throw BadMessage() }
@@ -106,7 +108,8 @@ public struct VaultClient: Sendable {
                 sites: try i.each { Site(url: try $0.text(), wholeSite: try $0.flag()) },
                 hasSecret: try i.flag(), hasNotes: try i.flag(), hasCode: try i.flag(),
                 fields: try i.each { Item.Field(name: try $0.text(), hidden: try $0.flag()) },
-                passkeys: try i.each { Item.Passkey(site: try $0.text(), user: try $0.text()) }, damaged: number == 0))
+                passkeys: try i.each { Item.Passkey(site: try $0.text(), user: try $0.text()) },
+                rules: try i.each { try Rule(&$0) }, publicKey: try i.texts().first, damaged: number == 0))
         }
         return all
     }
@@ -143,6 +146,31 @@ public struct VaultClient: Sendable {
 
     public func delete(_ s: Session, _ item: Item) throws {
         _ = try call(.delete, s, [.bytes(UUID().data), .bytes(item.id), .bytes(item.revision)], 1)
+    }
+
+    /// Made inside the vault. The private half never has to be anywhere else.
+    public func makeSSHKey(_ s: Session, title: String) throws -> Data {
+        var p = try call(.makeSshKey, s, [.bytes(UUID().data), .text(title)], 3)
+        return try p.bytes()
+    }
+
+    /// A new rule, or a change of the one with the same id. Asks the owner either way.
+    public func allow(_ s: Session, _ item: Item, _ rule: Rule) throws {
+        _ = try call(.setRule, s, [.bytes(UUID().data), .bytes(item.id), .bytes(item.revision), rule.value], 3)
+    }
+    /// Asks nothing: stopping must be easy.
+    public func remove(_ s: Session, _ item: Item, _ rule: Rule) throws {
+        _ = try call(.removeRule, s, [.bytes(UUID().data), .bytes(item.id), .bytes(item.revision), .bytes(rule.id)], 3)
+    }
+    /// The latest first.
+    public func activity(_ s: Session) throws -> [Use] {
+        var all = [Use]()
+        var p = try Parts(try call(AgentOp.activity.rawValue, [.number(s.number)]))
+        while !p.isEmpty {
+            var u = try Parts(try p.next(), 5)
+            all.append(try Use(&u))
+        }
+        return all
     }
 
     /// The code counts only once it has been typed back.

@@ -139,6 +139,13 @@ package struct Parts {
         guard case .text(let s) = try next() else { throw BadMessage() }
         return s
     }
+    package mutating func texts() throws -> [String] {
+        guard case .list(let l) = try next() else { throw BadMessage() }
+        return try l.map {
+            guard case .text(let s) = $0 else { throw BadMessage() }
+            return s
+        }
+    }
     package mutating func each<T>(parts: Int? = nil, _ read: (inout Parts) throws -> T) throws -> [T] {
         guard case .list(let l) = try next() else { throw BadMessage() }
         return try l.map {

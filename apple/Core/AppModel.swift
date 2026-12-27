@@ -20,6 +20,8 @@ public final class AppModel {
     public private(set) var items: [Item] = []
     public private(set) var revealed: [SecretPart: String] = [:]
     public private(set) var code: OneTimeCode?
+    /// What was signed under a rule, and what was refused, the latest first. Empty until it is asked for.
+    public private(set) var activity: [Use] = []
     public private(set) var working = false
     /// Whether the locked vault can be opened by Touch ID.
     public private(set) var touchID = false
@@ -167,7 +169,7 @@ public final class AppModel {
 
     private func forget() {
         locks += 1
-        (session, items, search, selection, examined) = (nil, [], "", nil, false)
+        (session, items, activity, search, selection, examined) = (nil, [], [], "", nil, false)
         hide()
         if phase == .open { phase = .locked }
     }
@@ -192,6 +194,9 @@ public final class AppModel {
             // What the window is doing may end with the vault open or locked, so look only after it.
             while working || starting { try? await Task.sleep(for: .milliseconds(100)) }
             if phase == .locked { await refreshTouchID() }
+        case .changed:
+            while working || starting { try? await Task.sleep(for: .milliseconds(100)) }
+            if phase == .open { try? await refresh() }
         }
     }
 
@@ -254,6 +259,24 @@ public final class AppModel {
         selection = nil
         try await refresh()
     }
+
+    // MARK: Signing for git
+
+    public func makeSSHKey(title: String) async throws {
+        let id = try await run { try $0.makeSSHKey($1, title: title) }
+        try await refresh()
+        (search, selection) = ("", id)
+    }
+    /// A new rule, or a changed one of the item's. The agent asks the owner with all of it.
+    public func allow(_ rule: Rule, for item: Item) async throws {
+        try await run { try $0.allow($1, item, rule) }
+        try await refresh()
+    }
+    public func remove(_ rule: Rule, from item: Item) async throws {
+        try await run { try $0.remove($1, item, rule) }
+        try await refresh()
+    }
+    public func refreshActivity() async throws { activity = try await run(quietly: true) { try $0.activity($1) } }
 
     /// Also the status: a change may be saved although the independent note is behind.
     private func refresh() async throws {

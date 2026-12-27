@@ -8,6 +8,7 @@
 <key>TEAM.com.quantum-box.gluon-dev.admin</key><true/>
 <key>TEAM.com.quantum-box.gluon-dev.fill</key><true/>
 <key>TEAM.com.quantum-box.gluon-dev.browser</key><true/>
+<key>TEAM.com.quantum-box.gluon-dev.cli</key><true/>
 </dict>
 <key>LimitLoadToSessionType</key><string>Aqua</string>
 <key>ProcessType</key><string>Interactive</string>

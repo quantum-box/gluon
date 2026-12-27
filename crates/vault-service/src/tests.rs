@@ -364,6 +364,257 @@ fn an_item_is_filled_only_into_its_own_pages() {
     assert_eq!(found(&bed, s, 1, 1, "https://example.com").err(), Some(Code::SessionExpired));
 }
 
+fn wish(w: &mut Writer, user: &str, handle: &[u8], excluded: &[&[u8]]) {
+    w.text(user).bytes(handle).array(excluded.len());
+    for e in excluded {
+        w.bytes(e);
+    }
+    w.array(2).u64(257).u64(7);
+}
+
+type Told = Option<([u8; 16], [u8; 16])>;
+
+impl Bed {
+    fn plan(&self, s: u64, site: &str, user: &str, handle: &[u8], excluded: &[&[u8]]) -> Outcome<(u64, Told)> {
+        self.plan_at(0, s, site, user, handle, excluded)
+    }
+    fn plan_at(&self, now: u64, s: u64, site: &str, user: &str, handle: &[u8], excluded: &[&[u8]]) -> Outcome<(u64, Told)> {
+        let b = self.call(Op::PasskeyPlan, |w| wish(w.array(7).u64(s).u64(now).text(site), user, handle, excluded))?;
+        let mut r = Request::new(&b)?;
+        r.tuple(2)?;
+        let n = r.u64()?;
+        let about = r.some(|r| {
+            r.tuple(4)?;
+            Ok((r.id()?, r.id()?))
+        })?;
+        Ok((n, about))
+    }
+    /// Credential id and attestation.
+    fn create(&self, s: u64, site: &str, user: &str, handle: &[u8], excluded: &[&[u8]], told: Told) -> Outcome<(Vec<u8>, Vec<u8>)> {
+        self.create_at(0, s, site, user, handle, excluded, told)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn create_at(&self, now: u64, s: u64, site: &str, user: &str, handle: &[u8], excluded: &[&[u8]], told: Told) -> Outcome<(Vec<u8>, Vec<u8>)> {
+        let b = self.call(Op::PasskeyCreate, |w| {
+            wish(w.array(8).u64(s).u64(now).text(site), user, handle, excluded);
+            w.array(told.iter().len());
+            if let Some((item, base)) = told {
+                w.array(2).bytes(&item).bytes(&base);
+            }
+        })?;
+        let mut r = Reader::new(&b, MESSAGE_MAX).unwrap();
+        r.array(2).unwrap();
+        Ok((r.bytes(1023).unwrap().into(), r.bytes(4096).unwrap().into()))
+    }
+    /// Item, revision, title, user name and credential id of each.
+    #[allow(clippy::type_complexity)]
+    fn passkeys(&self, s: u64, site: &str, allowed: &[&[u8]]) -> Outcome<Vec<([u8; 16], [u8; 16], String, String, Vec<u8>)>> {
+        let b = self.call(Op::PasskeyMatch, |w| {
+            w.array(3).u64(s).text(site).array(allowed.len());
+            allowed.iter().for_each(|a| _ = w.bytes(a));
+        })?;
+        let mut r = Request::new(&b)?;
+        (0..r.array(100)?)
+            .map(|_| {
+                r.tuple(5)?;
+                Ok((r.id()?, r.id()?, r.text(100)?.into(), r.text(100)?.into(), r.credential()?.into()))
+            })
+            .collect()
+    }
+    fn sign(&self, s: u64, site: &str, allowed: &[&[u8]], item: [u8; 16], base: [u8; 16], credential: &[u8]) -> Outcome<Reply> {
+        self.call(Op::PasskeySign, |w| {
+            w.array(7).u64(s).text(site).bytes(&[7; 32]).array(allowed.len());
+            allowed.iter().for_each(|a| _ = w.bytes(a));
+            w.bytes(&item).bytes(&base).bytes(credential);
+        })
+    }
+}
+
+/// The library that signs is not asked here whether the signature is good: the app's tests do that.
+#[test]
+fn a_passkey_signs_only_for_its_own_site_and_as_it_was_shown() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let (id, _) = bed.create(s, "example.com", "me", b"one", &[], None).unwrap();
+    let (other, _) = bed.create(s, "example.com", "you", b"two", &[], None).unwrap();
+    bed.create(s, "example.net", "me", b"one", &[], None).unwrap();
+
+    let all = bed.passkeys(s, "example.com", &[]).unwrap();
+    assert_eq!(all.len(), 2);
+    let (item, base, title, user, _) = all.iter().find(|k| k.4 == id).unwrap().clone();
+    assert_eq!((&title[..], &user[..]), ("example.com", "me"));
+    let only = bed.passkeys(s, "example.com", &[&[9; 16], &id]).unwrap();
+    assert!(only.len() == 1 && only[0].4 == id);
+    assert_eq!(bed.passkeys(s, "example.com", &[&[9; 16]]).unwrap().len(), 0);
+
+    let b = bed.sign(s, "example.com", &[&id], item, base, &id).unwrap();
+    let mut r = Reader::new(&b, MESSAGE_MAX).unwrap();
+    r.array(3).unwrap();
+    assert_eq!(r.bytes(64).unwrap(), b"one");
+
+    // The caller knows everything about it, and still gets no signature for anywhere else.
+    for site in ["example.net", "www.example.com", "com", "localhost"] {
+        assert_eq!(bed.sign(s, site, &[], item, base, &id).err(), Some(Code::NotFound), "{site}");
+        assert!(bed.passkeys(s, site, &[]).unwrap().iter().all(|k| k.4 != id), "{site}");
+    }
+    for site in ["", "Example.com", "example.com.", "https://example.com", "127.0.0.1", "ex\u{430}mple.com"] {
+        assert_eq!(bed.sign(s, site, &[], item, base, &id).err(), Some(Code::BadSite), "{site}");
+        assert_eq!(bed.passkeys(s, site, &[]).err(), Some(Code::BadSite), "{site}");
+        assert_eq!(bed.create(s, site, "me", b"one", &[], None).err(), Some(Code::BadSite), "{site}");
+        let check = bed.call(Op::PasskeyCheck, |w| _ = w.array(2).text(site).array(0));
+        assert_eq!(check.err(), Some(Code::BadSite), "{site}");
+    }
+    assert_eq!(bed.sign(s, "example.com", &[&other], item, base, &id).err(), Some(Code::NotFound), "not one that the site takes");
+    assert_eq!(bed.sign(s, "example.com", &[], item, base, &other).err(), Some(Code::NotFound), "it is in another item");
+    assert_eq!(bed.sign(s, "example.com", &[], item, [0; 16], &id).err(), Some(Code::RevisionConflict));
+    bed.call(Op::Lock, |w| _ = w.array(0)).unwrap();
+    assert_eq!(bed.sign(s, "example.com", &[], item, base, &id).err(), Some(Code::SessionExpired));
+}
+
+#[test]
+fn a_new_passkey_is_an_item_of_its_own_and_on_disk_before_the_answer() {
+    let mut bed = Bed::new();
+    let s = bed.unlock();
+    let old = bed.add(s, [1; 16], [Some("example.com"), Some("me"), Some("CANARY-secret"), None, None]).unwrap();
+    assert_eq!(bed.plan(s, "example.com", "me", b"one", &[]).unwrap(), (0, None));
+    let (id, attestation) = bed.create(s, "example.com", "me", b"one", &[], None).unwrap();
+    assert!(attestation.windows(id.len()).any(|w| w == id));
+    // As if the Mac had stopped right after the answer.
+    bed.service = Arc::default();
+    bed.open();
+    let s = bed.unlock();
+    let all = bed.passkeys(s, "example.com", &[&id]).unwrap();
+    assert_eq!(all.len(), 1);
+    assert_ne!(all[0].0, old.0);
+    assert!(bed.sign(s, "example.com", &[], all[0].0, all[0].1, &id).is_ok());
+    assert_eq!(bed.reveal(s, old.0, 1, 0).unwrap(), "CANARY-secret", "the login that was there is untouched");
+}
+
+#[test]
+fn a_passkey_that_could_not_be_saved_is_never_given_out() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    // No file can be made beside the database, so nothing can be saved.
+    let place = bed.place();
+    let allow = |mode| std::fs::set_permissions(&place, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    allow(0o500);
+    let refused = bed.create(s, "example.com", "me", b"one", &[], None).err();
+    allow(0o700);
+    assert_eq!(refused, Some(Code::NotCommitted));
+    assert_eq!(bed.passkeys(s, "example.com", &[]).unwrap().len(), 0);
+}
+
+/// The answer to the first try got lost: the owner tries again, and the site has never seen the first one.
+#[test]
+fn a_repeated_wish_gets_the_same_passkey_and_no_second_item() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let first = bed.create(s, "example.com", "me", b"one", &[], None).unwrap();
+    let (n, told) = bed.plan(s, "example.com", "me", b"one", &[&[9; 16]]).unwrap();
+    assert_eq!(n, 1);
+    assert_eq!(bed.create(s, "example.com", "me", b"one", &[], None).err(), Some(Code::RevisionConflict), "the owner was told of a new one");
+    assert_eq!(bed.create(s, "example.com", "me", b"one", &[], Some((told.unwrap().0, [0; 16]))).err(), Some(Code::RevisionConflict));
+    assert_eq!(bed.create(s, "example.com", "me", b"one", &[], told).unwrap(), first);
+    assert_eq!(bed.passkeys(s, "example.com", &[]).unwrap().len(), 1);
+    // Another account, or another site, is no repetition.
+    for (site, user, handle) in [("example.com", "me", b"two"), ("example.com", "you", b"one"), ("example.net", "me", b"one")] {
+        assert_eq!(bed.plan(s, site, user, handle, &[]).unwrap(), (0, None));
+        assert_eq!(bed.create(s, site, user, handle, &[], told).err(), Some(Code::RevisionConflict));
+        assert_ne!(bed.create(s, site, user, handle, &[], None).unwrap().0, first.0);
+    }
+}
+
+/// The site may have revoked it because the key leaked, or may still have it and take no passkey twice.
+#[test]
+fn a_passkey_that_was_used_or_is_older_is_never_given_out_again() {
+    let mut bed = Bed::new();
+    let mut s = bed.unlock();
+    let wish = |bed: &Bed, now, s| bed.plan_at(now, s, "example.com", "me", b"one", &[]).unwrap();
+    let make = |bed: &Bed, now, s, told| bed.create_at(now, s, "example.com", "me", b"one", &[], told).unwrap();
+    let public = |attestation: &[u8]| attestation[attestation.len() - 77..].to_vec();
+
+    let first = make(&bed, 1000, s, None);
+    let (_, told) = wish(&bed, 1299, s);
+    assert_eq!(make(&bed, 1299, s, told), first, "a moment ago");
+    let (item, base) = told.unwrap();
+    bed.sign(s, "example.com", &[], item, base, &first.0).unwrap();
+    assert_eq!(wish(&bed, 1001, s), (0, None), "it was used");
+    assert_eq!(bed.create_at(1001, s, "example.com", "me", b"one", &[], told).err(), Some(Code::RevisionConflict));
+    let second = make(&bed, 1001, s, None);
+    assert!(second.0 != first.0 && public(&second.1) != public(&first.1));
+
+    assert_eq!(wish(&bed, 1300, s).0, 1, "neither the second try nor a look starts the time anew");
+    let (_, told) = wish(&bed, 1300, s);
+    make(&bed, 1300, s, told);
+    assert_eq!(wish(&bed, 1301, s), (0, None), "it is too old");
+    let third = make(&bed, 1301, s, None);
+    assert_eq!(wish(&bed, 0, s).0, 1);
+
+    bed.call(Op::Lock, |w| _ = w.array(0)).unwrap();
+    s = bed.unlock();
+    assert_eq!(wish(&bed, 1302, s).0, 1, "a lock forgets nothing");
+    bed.service = Arc::default();
+    bed.open();
+    s = bed.unlock();
+    assert_eq!(wish(&bed, 1302, s), (0, None), "after a restart nobody knows how old it is");
+    let all = bed.passkeys(s, "example.com", &[]).unwrap();
+    assert!(all.len() == 3 && [first.0, second.0, third.0].iter().all(|id| all.iter().any(|k| k.4 == *id)), "none was lost");
+}
+
+/// The order of items is by chance, so this looks at many.
+#[test]
+fn an_excluded_passkey_counts_more_than_one_to_give_out_again() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    for i in 0..24u8 {
+        let handle = [i; 8];
+        let (id, _) = bed.create(s, "example.com", "me", &handle, &[], None).unwrap();
+        bed.create(s, "example.com", "you", &handle, &[], None).unwrap();
+        assert_eq!(bed.plan(s, "example.com", "you", &handle, &[]).unwrap().0, 1);
+        let (n, about) = bed.plan(s, "example.com", "you", &handle, &[&id]).unwrap();
+        assert_eq!(n, 2, "{i}");
+        let all = bed.passkeys(s, "example.com", &[&id]).unwrap();
+        assert_eq!(about, Some((all[0].0, all[0].1)), "the owner is told of the one the site knows");
+    }
+}
+
+#[test]
+fn a_passkey_that_the_site_excludes_stops_another_one() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let (id, _) = bed.create(s, "example.com", "me", b"one", &[], None).unwrap();
+    let excluded: &[&[u8]] = &[&[9; 16], &id];
+    for (user, handle) in [("me", b"one"), ("you", b"two")] {
+        let (n, about) = bed.plan(s, "example.com", user, handle, excluded).unwrap();
+        assert_eq!(n, 2);
+        for told in [None, about] {
+            assert_eq!(bed.create(s, "example.com", user, handle, excluded, told).err(), Some(Code::RevisionConflict));
+        }
+    }
+    assert_eq!(bed.passkeys(s, "example.com", &[]).unwrap().len(), 1);
+    // A site that asks about the passkeys of another learns nothing.
+    assert_eq!(bed.plan(s, "example.net", "me", b"one", excluded).unwrap(), (0, None));
+}
+
+#[test]
+fn what_we_cannot_make_is_refused_before_anybody_is_asked() {
+    let bed = Bed::new();
+    let check = |user: &str, handle: &[u8], algorithms: &[u64]| {
+        bed.call(Op::PasskeyCheck, |w| {
+            w.array(2).text("example.com").array(1).array(4).text(user).bytes(handle).array(0).array(algorithms.len());
+            algorithms.iter().for_each(|a| _ = w.u64(*a));
+        })
+        .err()
+    };
+    assert_eq!(check("", b"h", &[257, 7]), None);
+    assert_eq!(check("", b"h", &[257, 8]), Some(Code::UnsupportedFormat));
+    assert_eq!(check("", b"h", &[]), Some(Code::UnsupportedFormat));
+    assert_eq!(check("", b"h", &[7, u64::MAX]), Some(Code::BadRequest));
+    assert_eq!(check("", b"", &[7]), Some(Code::ResourceLimit));
+    assert_eq!(check("", &[1; 65], &[7]), Some(Code::BadRequest));
+    assert_eq!(check(&"a".repeat(4097), b"h", &[7]), Some(Code::ResourceLimit));
+}
+
 #[test]
 fn a_page_is_shown_as_it_is_compared() {
     let bed = Bed::new();
@@ -684,6 +935,11 @@ fn damaged_requests_are_refused_and_change_nothing() {
             Op::PageOrigin => _ = w.array(2).u64(1).text("https://a.test"),
             Op::Match => { head(w, 4); w.u64(1).u64(1).text("https://a.test"); }
             Op::Fill => { head(w, 7); w.u64(1).u64(1).text("https://a.test").bytes(&item).bytes(&base).u64(0); }
+            Op::PasskeyCheck => { w.array(2).text("a.test").array(1).array(4); wish(w, "me", b"handle", &[]); }
+            Op::PasskeyMatch => { head(w, 3); w.text("a.test").array(1).bytes(&[1; 16]); }
+            Op::PasskeySign => { head(w, 7); w.text("a.test").bytes(&[0; 32]).array(0).bytes(&item).bytes(&base).bytes(&[1; 16]); }
+            Op::PasskeyPlan => { head(w, 7); w.u64(0).text("a.test"); wish(w, "me", b"handle", &[&[1; 16]]); }
+            Op::PasskeyCreate => { head(w, 8); w.u64(0).text("a.test"); wish(w, "me", b"handle", &[]); w.array(0); }
             Op::State | Op::List | Op::CancelRotation => head(w, 1),
             Op::Reveal => { head(w, 4); w.bytes(&item).u64(1).u64(0); }
             Op::OneTimeCode => { head(w, 3); w.bytes(&item).u64(0); }
@@ -698,6 +954,14 @@ fn damaged_requests_are_refused_and_change_nothing() {
             Op::Restore => _ = w.array(5).text(file).u64(1).text(PASSWORD).text(OTHER).u64(1),
             Op::Create => _ = w.array(2).text(PASSWORD).u64(1),
             Op::PreviewImport => { head(w, 2); w.text(file); }
+            Op::SshAnswer => { head(w, 3); w.u64(0).bytes(&[11]); }
+            Op::SetRule => { head(w, 5); w.bytes(&[6; 16]).bytes(&item).bytes(&base).array(4).bytes(&[]).text("r").u64(1).array(1).u64(1); }
+            Op::RemoveRule => { head(w, 5); w.bytes(&[7; 16]).bytes(&item).bytes(&base).bytes(&[8; 16]); }
+            Op::MakeSshKey => { head(w, 3); w.bytes(&[9; 16]).text("key"); }
+            Op::RuleCheck => { w.array(1); web(w, &[], "r", "/*"); }
+            Op::HttpPrepare => { head(w, 7); w.u64(0).text("r").text("GET").text("/a").array(1).array(2).text("Accept").text("x").u64(0); }
+            Op::HttpCheck => { head(w, 3); w.array(1).text("secret").array(1).bytes(b"text"); }
+            Op::Locate => { head(w, 2); w.text("op://Gluon/t/password"); }
             Op::CommitImport => { head(w, 2); w.bytes(&[5; 16]); }
         });
         for n in 0..request.len() {
@@ -729,7 +993,7 @@ fn the_app_uses_the_same_numbers() {
             })
             .collect()
     };
-    for (s, r, n) in [("enum Op:", "pub enum Op {", 34), ("enum Failure:", "pub enum Code {", 28)] {
+    for (s, r, n) in [("enum Op:", "pub enum Op {", 47), ("enum Failure:", "pub enum Code {", 31)] {
         let (s, r) = (numbers(swift, s, "case "), numbers(rust, r, ""));
         assert_eq!(s, r);
         assert_eq!(r.len(), n);
@@ -846,3 +1110,392 @@ fn a_vault_that_could_not_be_named_leaves_nothing_behind() {
 }
 
 mod keychain;
+
+/// An item and its revision.
+type At = ([u8; 16], [u8; 16]);
+
+fn at(b: Reply) -> At {
+    let mut r = Request::new(&b).ok().unwrap();
+    r.tuple(3).unwrap();
+    (r.id().unwrap(), r.id().unwrap())
+}
+
+impl Bed {
+    fn ssh_key(&self, s: u64) -> At {
+        at(self.call(Op::MakeSshKey, |w| _ = w.array(3).u64(s).bytes(&random::<16>(&OsEntropy).unwrap()).text("CANARY-key")).unwrap())
+    }
+    fn set_rule(&self, s: u64, (item, base): At, id: &[u8], name: &str, per_hour: u64) -> Outcome<At> {
+        let request = random::<16>(&OsEntropy).unwrap();
+        self.call(Op::SetRule, |w| {
+            w.array(5).u64(s).bytes(&request).bytes(&item).bytes(&base);
+            w.array(4).bytes(id).text(name).u64(per_hour).array(1).u64(1);
+        })
+        .map(at)
+    }
+    /// What `ssh-keygen` would hold: the public key, and the whole answer that a signature of `data` must be.
+    fn expected(&self, s: u64, (item, _): At, data: &[u8]) -> (Vec<u8>, Vec<u8>) {
+        let k = vault_use::ssh::Signer::read(&self.reveal(s, item, 1, 0).unwrap()).unwrap();
+        (k.key(), vault_use::ssh::ForGit::read(data).map(|d| k.sign(&d)).unwrap_or_default())
+    }
+    fn ssh(&self, s: u64, now: u64, message: &[u8]) -> Outcome<(Vec<u8>, u64, Option<String>)> {
+        let b = self.call(Op::SshAnswer, |w| _ = w.array(3).u64(s).u64(now).bytes(message))?;
+        let mut r = Request::new(&b)?;
+        r.tuple(3)?;
+        Ok((r.message()?.to_vec(), r.u64()?, r.some(|r| Ok(r.text(4096)?.to_owned()))?))
+    }
+    /// The one rule of an item, as the list shows it.
+    fn rules(&self, s: u64) -> Vec<(Vec<u8>, String, u64)> {
+        let mut all = Vec::new();
+        let vault = self.service.slots.lock().unwrap()[&self.handle].clone();
+        let slot = vault.lock().unwrap();
+        let (v, session) = (slot.vault.as_ref().unwrap(), slot.current(s).unwrap());
+        each_item(v, session, |_, _, p| all.extend(p.rules.iter().map(|r| (r.id.0.to_vec(), r.name.clone(), r.per_hour)))).unwrap();
+        all
+    }
+}
+
+fn string(s: &[u8]) -> Vec<u8> {
+    [&(s.len() as u32).to_be_bytes(), s].concat()
+}
+fn for_git(hash: u8) -> Vec<u8> {
+    [&b"SSHSIG"[..], &string(b"git"), &string(b""), &string(b"sha512"), &string(&[hash; 64])].concat()
+}
+fn wanted(key: &[u8], data: &[u8]) -> Vec<u8> {
+    [&[13][..], &string(key), &string(data), &[0; 4]].concat()
+}
+const NO_KEYS: [u8; 5] = [12, 0, 0, 0, 0];
+
+#[test]
+fn an_ssh_key_signs_only_under_a_rule_and_only_for_git() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let made = bed.ssh_key(s);
+    let (key, right) = bed.expected(s, made, &for_git(1));
+    let ask = wanted(&key, &for_git(1));
+    assert_eq!(bed.ssh(s, 0, &[11]).unwrap(), (NO_KEYS.into(), 0, None), "without a rule nobody hears of the key");
+    assert_eq!(bed.ssh(s, 0, &ask).unwrap(), (vec![5], 3, None));
+
+    bed.set_rule(s, made, &[], "CANARY-rule", 2).unwrap();
+    let keys = bed.ssh(s, 0, &[11]).unwrap();
+    assert_eq!(keys.0, [&[12, 0, 0, 0, 1][..], &string(&key), &string(b"Gluon")].concat());
+    let named = Some("CANARY-rule".to_owned());
+    assert_eq!(bed.ssh(s, 0, &ask).unwrap(), (right, 1, named.clone()));
+
+    let login = [&string(&[9; 32])[..], &[50], &string(b"git"), &string(b"ssh-connection"), &string(b"publickey"), &[1], &string(b"ssh-ed25519"), &string(&key)].concat();
+    let file = [&b"SSHSIG"[..], &string(b"file"), &string(b""), &string(b"sha512"), &string(&[1; 64])].concat();
+    for data in [login, file] {
+        assert_eq!(bed.ssh(s, 0, &wanted(&key, &data)).unwrap(), (vec![5], 2, named.clone()));
+    }
+    // Add, remove, remove all, lock, unlock, extension, and a request with something after it.
+    for other in [&[17][..], &[18], &[19], &[22], &[23], &[27], &[], &[&ask[..], &[0]].concat()] {
+        assert_eq!(bed.ssh(s, 0, other).unwrap(), (vec![5], 5, None));
+    }
+    assert_eq!(bed.ssh(s, 0, &ask).unwrap().1, 1, "what was refused did not count");
+    assert_eq!(bed.ssh(s, 0, &ask).unwrap(), (vec![5], 4, named));
+    assert_eq!(bed.ssh(s, 0, &vec![11; limits::SSH_MESSAGE + 1]), Err(Code::BadRequest));
+}
+
+#[test]
+fn a_rule_ends_with_every_change_that_the_owner_did_not_allow_it_for() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let signs = |now: At, s| bed.ssh(s, 0, &wanted(&bed.expected(s, now, &for_git(1)).0, &for_git(1))).unwrap().1;
+
+    let edited = bed.set_rule(s, bed.ssh_key(s), &[], "r", 9).unwrap();
+    assert_eq!(signs(edited, s), 1);
+    let edited = at(bed.call(Op::Edit, |w| { w.array(5).u64(s).bytes(&[1; 16]).bytes(&edited.0).bytes(&edited.1); simple(w, [Some("new title"), None, None, None, None]); }).unwrap());
+    assert_eq!((signs(edited, s), bed.rules(s).len()), (3, 0));
+
+    let removed = bed.set_rule(s, edited, &[], "r", 9).unwrap();
+    assert_eq!(signs(removed, s), 1);
+    let id = bed.rules(s)[0].0.clone();
+    let remove = |base: [u8; 16], id: &[u8]| bed.call(Op::RemoveRule, |w| _ = w.array(5).u64(s).bytes(&[2; 16]).bytes(&removed.0).bytes(&base).bytes(id));
+    assert_eq!(remove(edited.1, &id).err(), Some(Code::RevisionConflict));
+    assert_eq!(remove(removed.1, &[7; 16]).err(), Some(Code::NotFound));
+    let removed = at(remove(removed.1, &id).unwrap());
+    assert_eq!((signs(removed, s), bed.rules(s).len()), (3, 0));
+
+    let deleted = bed.set_rule(s, removed, &[], "r", 9).unwrap();
+    let key = bed.expected(s, deleted, &[]).0;
+    bed.call(Op::Delete, |w| _ = w.array(4).u64(s).bytes(&[3; 16]).bytes(&deleted.0).bytes(&deleted.1)).unwrap();
+    assert_eq!(bed.ssh(s, 0, &wanted(&key, &for_git(1))).unwrap().1, 3);
+
+    bed.set_rule(s, bed.ssh_key(s), &[], "r", 9).unwrap();
+    bed.call(Op::Lock, |w| _ = w.array(0)).unwrap();
+    for message in [vec![11], wanted(&key, &for_git(1))] {
+        assert_eq!(bed.ssh(s, 0, &message), Err(Code::SessionExpired));
+    }
+}
+
+#[test]
+fn uses_go_on_being_counted_across_locks_and_changes_of_the_rule() {
+    let mut bed = Bed::new();
+    let mut s = bed.unlock();
+    let made = bed.set_rule(s, bed.ssh_key(s), &[], "r", 2).unwrap();
+    let ask = wanted(&bed.expected(s, made, &[]).0, &for_git(1));
+    assert_eq!([0, 10].map(|t| bed.ssh(s, t, &ask).unwrap().1), [1, 1]);
+    bed.call(Op::Lock, |w| _ = w.array(0)).unwrap();
+    s = bed.unlock();
+    assert_eq!(bed.ssh(s, 20, &ask).unwrap().1, 4);
+    bed.close();
+    bed.open();
+    s = bed.unlock();
+    assert_eq!(bed.ssh(s, 20, &ask).unwrap().1, 4);
+    let id = bed.rules(s)[0].0.clone();
+    bed.set_rule(s, made, &id, "another name", 3).unwrap();
+    assert_eq!(bed.rules(s), [(id, "another name".into(), 3)]);
+    assert_eq!([20, 20, 3600, 3600].map(|t| bed.ssh(s, t, &ask).unwrap().1), [1, 4, 1, 4]);
+}
+
+#[test]
+fn a_rule_must_fit_the_item_and_be_the_only_one_of_its_kind() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let made = bed.ssh_key(s);
+    for (name, n) in [("", 1), (" ", 1), ("a\nb", 1), ("r", 0), ("r", limits::RULE_PER_HOUR + 1), (&"r".repeat(limits::RULE_NAME + 1), 1)] {
+        assert_eq!(bed.set_rule(s, made, &[], name, n).err(), Some(Code::BadRule));
+    }
+    assert_eq!(bed.set_rule(s, made, &[1; 16], "r", 1).err(), Some(Code::NotFound));
+    assert_eq!(bed.set_rule(s, made, &[1; 15], "r", 1).err(), Some(Code::BadRequest));
+    let now = bed.set_rule(s, made, &[], "r", 1).unwrap();
+    assert_eq!(bed.set_rule(s, made, &[], "r", 1).err(), Some(Code::RevisionConflict));
+    assert_eq!(bed.set_rule(s, now, &[], "r", 1).err(), Some(Code::AlreadyExists));
+    let login = bed.add(s, [1; 16], [Some("t"), None, Some(&bed.reveal(s, made.0, 1, 0).unwrap()), None, None]).unwrap();
+    assert_eq!(bed.set_rule(s, login, &[], "r", 1).err(), Some(Code::BadKey), "not an SSH key item");
+    let other = bed.call(Op::Add, |w| { w.array(4).u64(s).bytes(&[2; 16]).u64(4); simple(w, [Some("t"), None, Some("not a key"), None, None]); }).unwrap();
+    assert_eq!(bed.set_rule(s, at(other), &[], "r", 1).err(), Some(Code::BadKey));
+    assert_eq!(bed.rules(s).len(), 1);
+}
+
+/// The backup may be from before a rule was narrowed or removed.
+#[test]
+fn a_backup_brings_no_rule_back() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let made = bed.set_rule(s, bed.ssh_key(s), &[], "r", 1000).unwrap();
+    let ask = wanted(&bed.expected(s, made, &[]).0, &for_git(1));
+    assert_eq!(bed.ssh(s, 0, &ask).unwrap().1, 1);
+    let file = bed.backup(s);
+    bed.call(Op::Lock, |w| _ = w.array(0)).unwrap();
+    bed.restore(&file, 1).unwrap();
+    let s = bed.unlock_with(1, OTHER).unwrap();
+    assert_eq!(bed.rules(s), []);
+    assert_eq!(bed.ssh(s, 1, &ask).unwrap().1, 3);
+}
+
+/// Whoever can write to the disk puts an old vault back, and the owner has no way on but to rescue it.
+#[test]
+fn an_old_vault_put_back_and_rescued_brings_no_rule_back() {
+    let mut bed = Bed::new();
+    let s = bed.unlock();
+    let key = bed.set_rule(s, bed.ssh_key(s), &[], "r", 1000).unwrap();
+    let token = bed.add(s, [1; 16], [Some("a"), None, Some(TOKEN), None, None]).unwrap();
+    bed.allow(s, token, &[], "web", "/*").unwrap();
+    let ask = wanted(&bed.expected(s, key, &[]).0, &for_git(1));
+    assert_eq!((bed.ssh(s, 0, &ask).unwrap().1, bed.http(s, 0, "web", "GET", "/a").unwrap().0), (1, 1));
+    let old = std::fs::read(bed.place().join("vault.db")).unwrap();
+    let id = bed.rules(s).into_iter().find(|r| r.1 == "r").unwrap().0;
+    bed.call(Op::RemoveRule, |w| _ = w.array(5).u64(s).bytes(&[9; 16]).bytes(&key.0).bytes(&key.1).bytes(&id)).unwrap();
+    for n in 2..8 {
+        bed.add(s, [n; 16], [Some("t"), None, None, None, None]).unwrap();
+    }
+    bed.close();
+    std::fs::write(bed.place().join("vault.db"), &old).unwrap();
+    bed.open();
+    assert_eq!(bed.unlock_with(1, PASSWORD), Err(Code::RollbackRejected));
+    let place = bed.rescuable()[0].0.clone();
+    bed.examine(&place, PASSWORD).unwrap();
+    bed.rescue(&place, PASSWORD).unwrap();
+    let s = bed.unlock_with(1, OTHER).unwrap();
+    assert_eq!(bed.rules(s), []);
+    assert_eq!((bed.ssh(s, 1, &ask).unwrap().1, bed.http(s, 1, "web", "GET", "/a").unwrap().0), (3, 3), "both are unknown");
+}
+
+const TOKEN: &str = "ghp_x7Kq2mVt9RbZ4wLs";
+const OTHER_TOKEN: &str = "ghp_Jd83hQp0ZsX5nYcA";
+
+/// A rule for GET and POST to api.test, as a bearer token.
+fn web(w: &mut Writer, id: &[u8], name: &str, path: &str) {
+    w.array(4).bytes(id).text(name).u64(2);
+    w.array(7).u64(2).text("api.test").u64(443).u64(5).text(path).array(1).u64(1).u64(10);
+}
+
+type Sent = (String, Vec<(String, String)>, Vec<String>);
+
+impl Bed {
+    fn allow(&self, s: u64, (item, base): At, id: &[u8], name: &str, path: &str) -> Outcome<At> {
+        let request = random::<16>(&OsEntropy).unwrap();
+        self.call(Op::SetRule, |w| { w.array(5).u64(s).bytes(&request).bytes(&item).bytes(&base); web(w, id, name, path); }).map(at)
+    }
+    fn http(&self, s: u64, now: u64, name: &str, method: &str, target: &str) -> Outcome<(u64, Option<String>, Option<Sent>)> {
+        let b = self.call(Op::HttpPrepare, |w| _ = w.array(7).u64(s).u64(now).text(name).text(method).text(target).array(1).array(2).text("Accept").text("x/y").u64(0))?;
+        let mut r = Request::new(&b)?;
+        r.tuple(3)?;
+        let text = |r: &mut Request<'_>| r.text(8192).map(str::to_owned);
+        let (result, name) = (r.u64()?, r.some(text)?);
+        let sent = r.some(|r| {
+            r.tuple(3)?;
+            let url = text(r)?;
+            let headers = (0..r.array(20)?).map(|_| { r.tuple(2)?; Ok((text(r)?, text(r)?)) }).collect::<Outcome<_>>()?;
+            Ok((url, headers, (0..r.array(2)?).map(|_| text(r)).collect::<Outcome<_>>()?))
+        })?;
+        r.end()?;
+        Ok((result, name, sent))
+    }
+}
+
+#[test]
+fn a_request_is_prepared_only_under_its_rule_and_only_so_often() {
+    let bed = Bed::new();
+    let mut s = bed.unlock();
+    let token = at(bed.call(Op::Add, |w| { w.array(4).u64(s).bytes(&[1; 16]).u64(3); simple(w, [Some("CANARY-t"), None, Some(TOKEN), None, None]); }).unwrap());
+    assert_eq!(bed.http(s, 0, "api", "GET", "/v1/a").unwrap(), (3, None, None));
+    let made = bed.allow(s, token, &[], "api", "/v1/*").unwrap();
+    let named = Some("api".to_owned());
+    for (method, target) in [("GET", "/v2"), ("GET", "/v1/../v2"), ("PUT", "/v1/a"), ("GET", "/v1/%2e%2e/a")] {
+        assert_eq!(bed.http(s, 0, "api", method, target).unwrap(), (8, named.clone(), None), "{target}");
+    }
+    assert_eq!(bed.http(s, 0, "API", "GET", "/v1/a").unwrap(), (3, None, None));
+    let headers = [("Accept", "x/y"), ("Authorization", &*format!("Bearer {TOKEN}"))].map(|(a, b)| (a.to_owned(), b.to_owned()));
+    let yes = (1, named.clone(), Some(("https://api.test/v1/a?b=1".to_owned(), headers.to_vec(), vec![TOKEN.to_owned()])));
+    assert_eq!(bed.http(s, 0, "api", "GET", "/v1/a?b=1").unwrap(), yes, "what was refused did not count");
+    assert_eq!(bed.http(s, 0, "api", "POST", "/v1/a").unwrap().0, 1);
+    assert_eq!(bed.http(s, 0, "api", "GET", "/v1/a").unwrap(), (4, named, None));
+
+    bed.call(Op::Lock, |w| _ = w.array(0)).unwrap();
+    assert_eq!(bed.http(s, 0, "api", "GET", "/v1/a").err(), Some(Code::SessionExpired));
+    s = bed.unlock();
+    assert_eq!(bed.http(s, 0, "api", "GET", "/v1/a").unwrap().0, 4, "a lock does not start a new hour");
+    assert_eq!(bed.http(s, 3600, "api", "GET", "/v1/a").unwrap().0, 1);
+
+    bed.call(Op::Edit, |w| { w.array(5).u64(s).bytes(&[2; 16]).bytes(&made.0).bytes(&made.1); simple(w, [Some("n"), None, None, None, None]); }).unwrap();
+    assert_eq!(bed.http(s, 9999, "api", "GET", "/v1/a").unwrap().0, 3, "every change of the item ends it");
+}
+
+#[test]
+fn a_rule_for_requests_has_a_name_and_a_meaning_of_its_own() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let a = bed.add(s, [1; 16], [Some("a"), None, Some(TOKEN), None, None]).unwrap();
+    let b = bed.add(s, [2; 16], [Some("b"), None, Some(OTHER_TOKEN), None, None]).unwrap();
+    let check = |name: &str, path: &str| bed.service.call(0, Op::RuleCheck as u32, &write(|w| { w.array(1); web(w, &[], name, path); })).map(|_| ()).err();
+    for (name, path) in [("", "/*"), ("r", "/../*"), ("r", "/a*"), ("r", ""), ("r", &"/a".repeat(100))] {
+        assert_eq!(check(name, path), Some(Code::BadRule), "{path}");
+        assert_eq!(bed.allow(s, a, &[], name, path).err(), Some(Code::BadRule), "{path}");
+    }
+    assert_eq!(check("r", "/*"), None);
+    let a = bed.allow(s, a, &[], "r", "/*").unwrap();
+    assert_eq!(bed.allow(s, b, &[], "r", "/*").err(), Some(Code::AlreadyExists), "in another item");
+    assert_eq!(bed.allow(s, a, &[], "r", "/*").err(), Some(Code::AlreadyExists), "in the same item");
+    let id = bed.rules(s)[0].0.clone();
+    let a = bed.allow(s, a, &id, "r", "/b").unwrap();
+    assert_eq!([("r", "/b"), ("r", "/c")].map(|(n, t)| bed.http(s, 0, n, "GET", t).unwrap().0), [1, 8]);
+    bed.allow(s, a, &[], "r2", "/c").unwrap();
+    assert_eq!(bed.http(s, 0, "r2", "GET", "/c").unwrap().0, 1);
+
+    // One is easy to guess, one not in a form that could be sent, a note is not made for it, and neither is a key for SSH.
+    for (n, kind, secret) in [(3, 1, "83920174"), (4, 1, &*format!("{TOKEN}\nline-feed")), (5, 4, TOKEN)] {
+        let other = at(bed.call(Op::Add, |w| { w.array(4).u64(s).bytes(&[n; 16]).u64(kind); simple(w, [Some("t"), None, Some(secret), None, None]); }).unwrap());
+        assert_eq!(bed.allow(s, other, &[], "x", "/*").err(), Some(Code::BadCredential), "{secret}");
+    }
+}
+
+/// A rule cannot be saved with one, but an item could come from an older version.
+#[test]
+fn a_secret_that_can_be_guessed_is_not_sent_either() {
+    let mut p = ItemPayload::new(ItemKind::Login, "t");
+    let h = vault_format::Http { host: "api.test".into(), port: 443, methods: 1, path: "/*".into(), auth: vault_format::Auth::Basic, max_body: 0 };
+    p.username = "someone@example.test".into();
+    for (secret, yes) in [("83920174", false), ("correct horse", false), ("someone@example.test", false), ("api.test-api.test", false), (TOKEN, true)] {
+        p.secret = secret.into();
+        assert_eq!(http::credential(&p, &h).is_some(), yes, "{secret}");
+    }
+}
+
+#[test]
+fn every_rule_has_an_id_of_its_own() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let a = bed.add(s, [1; 16], [Some("a"), None, Some(TOKEN), None, None]).unwrap();
+    let a = bed.allow(s, a, &[], "one", "/one").unwrap();
+    let a = bed.allow(s, a, &[], "two", "/two").unwrap();
+    let ids = |s| bed.rules(s).into_iter().map(|r| r.0).collect::<Vec<_>>();
+    let before = ids(s);
+    assert!(before.len() == 2 && before[0] != before[1]);
+    let ask = |name: &str, target: &str| bed.http(s, 0, name, "GET", target).unwrap().0;
+    assert_eq!([ask("one", "/one"), ask("one", "/one"), ask("one", "/one")], [1, 1, 4]);
+    assert_eq!(ask("two", "/two"), 1, "each has a count of its own");
+    bed.allow(s, a, &before[1], "two", "/new").unwrap();
+    assert_eq!([ask("two", "/two"), ask("two", "/new"), ask("one", "/one")], [8, 1, 4], "only the second one changed");
+    assert_eq!(ids(s), before);
+}
+
+#[test]
+fn an_answer_is_searched_for_every_secret_in_every_text() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let held = |s, secrets: &[&str], texts: &[&[u8]]| {
+        let b = bed.call(Op::HttpCheck, |w| {
+            w.array(3).u64(s).array(secrets.len());
+            secrets.iter().for_each(|x| _ = w.text(x));
+            w.array(texts.len());
+            texts.iter().for_each(|x| _ = w.bytes(x));
+        })?;
+        let mut r = Request::new(&b)?;
+        r.tuple(1)?;
+        r.flag()
+    };
+    let body = vec![b'x'; 4 << 20];
+    assert_eq!(held(s, &["secret-1", "secret-2"], &[b"header", &body]), Ok(false));
+    assert_eq!(held(s, &["secret-1"], &[&b"x"[..]; 3000]), Ok(false));
+    assert_eq!(held(s, &["secret-1"], &[&[&b"x"[..]; 3000][..], &[b"secret-1"]].concat()), Ok(true));
+    for texts in [[&b"secret-1"[..], b""], [b"", b"a secret-2"], [b"", b"7365637265742d31"]] {
+        assert_eq!(held(s, &["secret-1", "secret-2"], &texts), Ok(true));
+    }
+    for none in [&[][..], &[""], &["secret-1", ""]] {
+        assert_eq!(held(s, none, &[b""]), Err(Code::BadRequest));
+    }
+    assert_eq!(held(s + 1, &["secret-1"], &[b""]), Err(Code::SessionExpired));
+}
+
+/// The server chooses the answer, and must not be able to keep the vault open.
+#[test]
+fn locking_never_waits_for_the_search_of_an_answer() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let secret = format!("{}b", "a".repeat(4095));
+    let body = [&b"&amp;\\\\"[..], &b"%61".repeat(1 << 20)].concat();
+    let request = write(|w| { w.array(3).u64(s).array(1).text(&secret); w.array(1).bytes(&body); });
+    std::thread::scope(|t| {
+        let search = t.spawn(|| bed.service.call(bed.handle, Op::HttpCheck as u32, &request).err());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let slot = guard(&bed.service.slots).get(&bed.handle).cloned().unwrap();
+        assert!(slot.try_lock().is_ok() && !search.is_finished(), "nothing holds the vault during a search");
+        bed.call(Op::Lock, |w| _ = w.array(0)).unwrap();
+        assert!(!search.is_finished());
+        assert_eq!(search.join().unwrap(), Some(Code::SessionExpired), "and after a lock nobody hears the result");
+    });
+}
+
+#[test]
+fn a_reference_leads_to_one_field_or_nowhere() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let a = bed.add(s, [1; 16], [Some("a"), Some("me"), Some("v"), None, Some("n")]).unwrap();
+    for n in [2, 3] {
+        bed.add(s, [n; 16], [Some("twice"), None, Some("v"), None, None]).unwrap();
+    }
+    let find = |s, reference: &str| {
+        let b = bed.call(Op::Locate, |w| _ = w.array(2).u64(s).text(reference))?;
+        let mut r = Request::new(&b)?;
+        r.tuple(4)?;
+        Ok(((r.id()?, r.id()?), r.u64()?, r.u64()?))
+    };
+    for (name, part) in [("password", 1), ("notesPlain", 2), ("username", 5)] {
+        assert_eq!(find(s, &format!("op://Gluon/a/{name}")), Ok((a, part, 0)));
+    }
+    for none in ["op://Gluon/a/other", "op://Gluon/A/password", "op://Gluon/none/password", "op://Gluon/twice/password", "op://Other/a/password", "a", ""] {
+        assert_eq!(find(s, none), Err(Code::NotFound), "{none}");
+    }
+    assert_eq!(find(s + 1, "op://Gluon/a/password"), Err(Code::SessionExpired));
+}

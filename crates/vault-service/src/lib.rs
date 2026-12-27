@@ -3,7 +3,9 @@
 //! Messages are arrays with a fixed length, in the same strict encoding as the vault itself.
 //! An optional value is an array of none or one. No reply names a key, and no error carries text.
 
+mod http;
 mod password;
+mod signing;
 mod wire;
 
 use std::collections::HashMap;
@@ -12,7 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use vault_crypto::{DeviceSecret, Key, OsEntropy, RecoverySecret, parse_totp, random, totp_code};
 use vault_format::cbor::{Reader, Writer};
-use vault_format::{Field, Freshness, ItemKind, ItemPayload, Passkey, Site};
+use vault_format::{Allows, Field, Freshness, ItemKind, ItemPayload, Passkey, Site};
 use vault_import::{Import, ImportError, read_1pux};
 use vault_platform::{CheckpointStore, KeychainRegistry, Registry, place_folder};
 use vault_protocol::{
@@ -20,15 +22,17 @@ use vault_protocol::{
 };
 use vault_store::{Store, create_folder, hold};
 use vault_types::*;
-use vault_use::site::{Origin, fitting, from_safari_domain, is_valid, parse_origin};
+use vault_use::passkey::{self, Registration, is_excluded};
+use vault_use::rule::Uses;
+use vault_use::site::{Origin, fitting, from_safari_domain, is_rp_id, is_valid, parse_origin};
 use wire::*;
 use zeroize::Zeroizing;
 
 pub type Reply = Zeroizing<Vec<u8>>;
 type Outcome<T> = Result<T, Code>;
 
-/// The largest message either way. An item can be up to 1 MiB.
-pub const MESSAGE_MAX: usize = 2 * 1024 * 1024;
+/// The largest message either way. An item can be up to 1 MiB, and an answer from the network 4 MiB.
+pub const MESSAGE_MAX: usize = 5 * 1024 * 1024;
 
 /// Part of the interface: numbers are never reused.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -42,6 +46,12 @@ pub enum Code {
     NotABackup = 5,
     /// The address could never match a page, or `whole site` is asked for something nobody registered.
     BadSite = 6,
+    /// Not an Ed25519 key without a passphrase, so nothing can be signed with it.
+    BadKey = 7,
+    /// The name, the number of uses, or a part of what is allowed is not one that a rule can have.
+    BadRule = 8,
+    /// The item has no secret that can be shown to a server in the way that the rule says.
+    BadCredential = 9,
     UnlockFailed = 10,
     RecoveryNotConfigured = 11,
     CodeMistyped = 12,
@@ -178,15 +188,65 @@ pub enum Op {
     /// `[session, wanted, named, page, item, base, unix time]` → `[username, password]` or `[code, seconds
     /// left]`. Compares the item with the page itself, whatever was listed before.
     Fill = 34,
+    /// `[site, [user name, user handle, excluded, algorithms]?]` → `[]`, or why no passkey could be used or
+    /// made there. The site is an rp id in its one normal form, the excluded are credential ids, and the
+    /// algorithms are COSE numbers without their minus sign. Needs no handle.
+    PasskeyCheck = 35,
+    /// `[session, site, allowed]` → `[[item, revision, title, user name, credential]...]`: the passkeys of
+    /// exactly that site, and of these credential ids if any are given.
+    PasskeyMatch = 36,
+    /// `[session, site, client data hash, allowed, item, base, credential]` → `[user handle, authenticator
+    /// data, signature]`. Compares everything itself, whatever was listed before. The result states that the
+    /// owner was verified, so only a caller who has just done that may ask.
+    PasskeySign = 37,
+    /// `[session, seconds, site, user name, user handle, excluded, algorithms]` → `[plan, [item, revision,
+    /// title, username]?]`: 0 a new item, 1 the passkey of that item once more, as it was made a moment ago and
+    /// never used, 2 none, as the site excludes one there. The seconds are as for `SshAnswer`.
+    PasskeyPlan = 38,
+    /// `[session, seconds, site, user name, user handle, excluded, algorithms, [item, base]?]` →
+    /// `[credential, attestation]`, once the passkey is on disk. Only for the plan that the owner was told: a new item, or
+    /// the named one once more. States that the owner was verified, like `PasskeySign`.
+    PasskeyCreate = 39,
+    /// `[session, seconds, message]` → `[answer, result, [rule name]?]`: one message to the SSH agent and what
+    /// goes back, both without their length. Never asks anybody. The seconds are of any clock that only goes
+    /// forward. Results: 0 keys listed, 1 signed, 2 not for git, 3 no rule for that key, 4 too many in an
+    /// hour, 5 not understood.
+    SshAnswer = 40,
+    /// `[session, request, item, base, rule]` → `[item, revision, confirmed]`. A rule is `[id, name, uses per
+    /// hour, allowed]`, with an empty id for a new one. Allowed is `[1]` for signatures for git, or `[2, host,
+    /// port, methods, path, shown, largest body]` for requests over HTTPS. Methods are the sum of 1 GET, 2 HEAD,
+    /// 4 POST, 8 PUT, 16 PATCH, 32 DELETE. Shown is `[1]` as a bearer token, `[2]` as user name and password, or
+    /// `[3, name]` in a header. Lets others use the item without a question from then on, so only a caller who
+    /// has just asked the owner may ask. Not repeatable, like `Edit`.
+    SetRule = 41,
+    /// `[session, request, item, base, rule id]` → `[item, revision, confirmed]`
+    RemoveRule = 42,
+    /// `[session, request, title]` → `[item, revision, confirmed]`: a new SSH key that was never outside.
+    MakeSshKey = 43,
+    /// `[rule]` → `[]`, or `BadRule`. Before the owner is asked, who must only be shown what could be saved.
+    /// Needs no handle.
+    RuleCheck = 44,
+    /// `[session, seconds, rule name, method, path and query, [[name, value]...], body size]` → `[result, [rule
+    /// name]?, [address, [[name, value]...], [secret...]]?]`: whether some program may have this sent, and then
+    /// exactly what to send. Never asks anybody. The seconds are as for `SshAnswer`. Results: 1 allowed, 3 no
+    /// such rule, 4 too many in an hour, 8 not allowed by the rule. The last header shows the server the
+    /// secret, and no answer that holds one of the secrets may be passed on.
+    HttpPrepare = 45,
+    /// `[session, [secret...], [bytes...]]` → `[held]`: whether one of the texts gives away a secret.
+    HttpCheck = 46,
+    /// `[session, op://Gluon/item/field]` → `[item, revision, part, index]`, only if exactly one item and one
+    /// field have these names. Parts as for `Reveal`, and 4 the one-time code, 5 the user name.
+    Locate = 47,
 }
 
 impl Op {
-    pub const ALL: [Op; 34] = [
+    pub const ALL: [Op; 47] = [
         Op::Open, Op::Close, Op::Create, Op::Unlock, Op::Lock, Op::State, Op::List, Op::Reveal, Op::OneTimeCode, Op::Add, Op::Edit,
         Op::Delete, Op::PrepareRecovery, Op::ConfirmRecovery, Op::PrepareRotation, Op::Rotate, Op::CancelRotation, Op::Backup,
         Op::VerifyBackup, Op::Restore, Op::PreviewImport, Op::CommitImport, Op::CheckPassword, Op::SuggestPassword,
         Op::ListRescuable, Op::Examine, Op::Rescue, Op::UnlockEnrolling, Op::UnlockDevice, Op::ForgetDevice, Op::SiteOrigin,
-        Op::PageOrigin, Op::Match, Op::Fill,
+        Op::PageOrigin, Op::Match, Op::Fill, Op::PasskeyCheck, Op::PasskeyMatch, Op::PasskeySign, Op::PasskeyPlan, Op::PasskeyCreate,
+        Op::SshAnswer, Op::SetRule, Op::RemoveRule, Op::MakeSshKey, Op::RuleCheck, Op::HttpPrepare, Op::HttpCheck, Op::Locate,
     ];
 
     fn from_number(n: u32) -> Option<Self> {
@@ -207,6 +267,8 @@ struct Slot {
     import: Option<Vec<ItemPayload>>,
     /// What the owner was shown before a rescue, and where.
     found: Option<(Option<PlaceId>, Found)>,
+    uses: Arc<Mutex<Uses>>,
+    fresh: Arc<Mutex<Fresh>>,
     /// The vault in use was not accepted, and no unlock has succeeded since. A wrong password in
     /// between changes nothing.
     refused: bool,
@@ -240,6 +302,9 @@ enum Situation {
 pub struct Service {
     last: AtomicU64,
     slots: Mutex<HashMap<u64, Arc<Mutex<Slot>>>>,
+    /// Not of one vault: neither locking nor opening it afresh may start a new count.
+    uses: Arc<Mutex<Uses>>,
+    fresh: Arc<Mutex<Fresh>>,
 }
 
 /// A panic elsewhere must not make locking impossible.
@@ -288,6 +353,25 @@ impl Service {
                     w.u64(known.into());
                 });
             }
+            Op::PasskeyCheck => {
+                r.tuple(2)?;
+                let site = r.site()?;
+                let wish = r.some(|r| {
+                    r.tuple(4)?;
+                    r.wish(site)
+                })?;
+                r.end()?;
+                if let Some(w) = &wish {
+                    passkey::check(&w.asked())?;
+                }
+                return reply(0, 8, |_| ());
+            }
+            Op::RuleCheck => {
+                r.tuple(1)?;
+                let (_, rule) = r.rule()?;
+                r.end()?;
+                return if signing::is_usable(&rule) { reply(0, 8, |_| ()) } else { Err(Code::BadRule) };
+            }
             Op::Close => {
                 r.nothing()?;
                 let slot = guard(&self.slots).remove(&handle).ok_or(Code::SessionExpired)?;
@@ -302,6 +386,9 @@ impl Service {
         }
         if op == Op::PreviewImport {
             return preview_import(&slot, r);
+        }
+        if op == Op::HttpCheck {
+            return http::check(&slot, r);
         }
         let mut slot = guard(&slot);
         let done = slot.run(op, r);
@@ -322,7 +409,7 @@ impl Service {
     }
 
     fn start(&self, root: PathBuf, registry: Box<dyn Registry>) -> Outcome<Reply> {
-        let mut slot = Slot { root, registry, vault: None, session: None, recovery: None, rotation: None, import: None, found: None, refused: false };
+        let mut slot = Slot { root, registry, vault: None, session: None, recovery: None, rotation: None, import: None, found: None, uses: self.uses.clone(), fresh: self.fresh.clone(), refused: false };
         let situation = slot.load()? as u64;
         let handle = self.last.fetch_add(1, Ordering::Relaxed) + 1;
         guard(&self.slots).insert(handle, Arc::new(Mutex::new(slot)));
@@ -710,6 +797,80 @@ impl Slot {
                     }
                 }
             }
+            Op::PasskeyMatch => {
+                expects(3)?;
+                let (site, allowed) = (r.site()?, r.credentials()?);
+                r.end()?;
+                passkeys(vault, session, site, &allowed)
+            }
+            Op::PasskeySign => {
+                expects(7)?;
+                let (site, hash, allowed) = (r.site()?, r.hash()?, r.credentials()?);
+                let (item, base, credential) = (ItemId(r.id()?), RevisionId(r.id()?), r.credential()?);
+                r.end()?;
+                let (current, p) = vault.read(session, item)?;
+                if current != base {
+                    return Err(Code::RevisionConflict);
+                }
+                let k = p.passkeys.iter().find(|k| k.credential_id == credential && may_sign(k, site, &allowed)).ok_or(Code::NotFound)?;
+                // Used, so its site has it: never again the answer to a lost one.
+                guard(&self.fresh).forget(credential);
+                let a = passkey::sign(k, site, &hash)?;
+                reply(3, a.authenticator_data.len() + a.signature.len() + k.user_handle.len(), |w| {
+                    w.bytes(&k.user_handle).bytes(&a.authenticator_data).bytes(&a.signature);
+                })
+            }
+            Op::PasskeyPlan => {
+                expects(7)?;
+                let (now, site) = (r.u64()?, r.site()?);
+                let wish = r.wish(site)?;
+                r.end()?;
+                passkey::check(&wish.asked())?;
+                let (n, about) = match plan(vault, session, &wish.asked(), &guard(&self.fresh), now)? {
+                    Plan::New => (0, None),
+                    Plan::Again(id, revision, p, _) => (1, Some((id, revision, p))),
+                    Plan::Excluded(id, revision, p) => (2, Some((id, revision, p))),
+                };
+                reply(2, 512, |w| {
+                    w.u64(n).array(about.iter().len());
+                    if let Some((id, revision, p)) = &about {
+                        w.array(4).bytes(&id.0).bytes(&revision.0).text(&p.title).text(&p.username);
+                    }
+                })
+            }
+            Op::PasskeyCreate => {
+                expects(8)?;
+                let (now, site) = (r.u64()?, r.site()?);
+                let wish = r.wish(site)?;
+                let told = r.some(|r| {
+                    r.tuple(2)?;
+                    Ok((ItemId(r.id()?), RevisionId(r.id()?)))
+                })?;
+                r.end()?;
+                let asked = wish.asked();
+                passkey::check(&asked)?;
+                let plan = plan(vault, session, &asked, &guard(&self.fresh), now)?; // on its own line, to let go of the lock
+                let (credential, attestation) = match (plan, told) {
+                    (Plan::Again(id, revision, p, at), Some(told)) if told == (id, revision) => {
+                        (p.passkeys[at].credential_id.clone(), passkey::attest(&p.passkeys[at])?)
+                    }
+                    (Plan::New, None) => {
+                        let made = passkey::create(&OsEntropy, &asked, [])?;
+                        let credential = made.passkey.credential_id.clone();
+                        // Always an item of its own: a page never gets to change one that the owner made.
+                        let mut p = ItemPayload::new(ItemKind::Login, site);
+                        p.username = asked.user_name.into();
+                        p.passkeys = vec![made.passkey];
+                        // On disk first. A site that knows a passkey we have lost would lock the owner out.
+                        vault.put(session, RequestId(random(&OsEntropy)?), ItemId(random(&OsEntropy)?), None, &p)?;
+                        guard(&self.fresh).made(&credential, now);
+                        (credential, made.attestation_object)
+                    }
+                    // Not what the owner said yes to.
+                    _ => return Err(Code::RevisionConflict),
+                };
+                reply(2, credential.len() + attestation.len(), |w| _ = w.bytes(&credential).bytes(&attestation))
+            }
             Op::Add => {
                 expects(4)?;
                 let request = RequestId(r.id()?);
@@ -729,7 +890,59 @@ impl Slot {
                 }
                 change(&mut r, &mut p)?;
                 r.end()?;
+                // The owner allowed them for the item as it was.
+                p.rules.clear();
                 saved(item, vault.put(session, request, item, Some(base), &p)?)
+            }
+            Op::SshAnswer => {
+                expects(3)?;
+                let (now, message) = (r.u64()?, r.message()?);
+                r.end()?;
+                signing::answer(vault, session, &self.uses, now, message)
+            }
+            Op::SetRule | Op::RemoveRule => {
+                expects(5)?;
+                let (request, item, base) = (RequestId(r.id()?), ItemId(r.id()?), RevisionId(r.id()?));
+                let (current, mut p) = vault.read(session, item)?;
+                if current != base {
+                    return Err(Code::RevisionConflict);
+                }
+                if op == Op::SetRule {
+                    let (id, rule) = r.rule()?;
+                    // The caller of a rule for HTTP knows it by its name alone.
+                    if matches!(rule.allows, Allows::Http(_)) && http::named(vault, session, &rule.name)?.iter().any(|(_, other)| Some(other.id) != id) {
+                        return Err(Code::AlreadyExists);
+                    }
+                    signing::set_rule(&mut p, id, rule)?;
+                } else {
+                    let id = RuleId(r.id()?);
+                    let at = p.rules.iter().position(|x| x.id == id).ok_or(Code::NotFound)?;
+                    p.rules.remove(at);
+                }
+                r.end()?;
+                saved(item, vault.put(session, request, item, Some(base), &p)?)
+            }
+            Op::MakeSshKey => {
+                expects(3)?;
+                let request = RequestId(r.id()?);
+                let mut p = ItemPayload::new(ItemKind::SshKey, r.text(limits::SHORT_FIELD)?);
+                r.end()?;
+                p.secret = std::mem::take(&mut *vault_use::ssh::new_key(&OsEntropy)?);
+                let item = ItemId(random(&OsEntropy)?);
+                saved(item, vault.put(session, request, item, None, &p)?)
+            }
+            Op::HttpPrepare => {
+                expects(7)?;
+                let (now, name) = (r.u64()?, r.text(limits::SHORT_FIELD)?);
+                let wanted = r.wanted_request()?;
+                r.end()?;
+                http::prepare(vault, session, &self.uses, now, name, &wanted)
+            }
+            Op::Locate => {
+                expects(2)?;
+                let reference = r.text(limits::ITEM_PLAIN)?;
+                r.end()?;
+                locate(vault, session, reference)
             }
             Op::Delete => {
                 expects(4)?;

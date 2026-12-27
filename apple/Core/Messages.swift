@@ -36,6 +36,19 @@ package enum Op: UInt32, CaseIterable, Sendable {
     case pageOrigin = 32
     case match = 33
     case fill = 34
+    case passkeyCheck = 35
+    case passkeyMatch = 36
+    case passkeySign = 37
+    case passkeyPlan = 38
+    case passkeyCreate = 39
+    case sshAnswer = 40
+    case setRule = 41
+    case removeRule = 42
+    case makeSshKey = 43
+    case ruleCheck = 44
+    case httpPrepare = 45
+    case httpCheck = 46
+    case locate = 47
 }
 
 public enum Failure: Int32, Error, CaseIterable, Sendable {
@@ -45,6 +58,9 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
     case notAnExport = 4
     case notABackup = 5
     case badSite = 6
+    case badKey = 7
+    case badRule = 8
+    case badCredential = 9
     case unlockFailed = 10
     case recoveryNotConfigured = 11
     case codeMistyped = 12
@@ -83,6 +99,11 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
     case openGluon = 112
     case badPage = 113
     case chooseOne = 114
+    case passkeyNotPossible = 115
+    /// All that a program in the terminal learns when it gets nothing, whatever the reason.
+    case notGiven = 116
+    case noAnswer = 117
+    case answerWithheld = 118
 
     public var message: String {
         switch self {
@@ -92,6 +113,9 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
         case .notAnExport: "1Passwordの書き出しファイル（.1pux）として読めません"
         case .notABackup: "選んだファイルは、Gluonのバックアップではないか、壊れています。保管庫には影響ありません"
         case .badSite: "使える場所のアドレスは「https://example.com」の形で書いてください。「同じサイト全体」は、登録されたドメインのときだけ選べます"
+        case .badKey: "この鍵では署名できません。パスフレーズのない、Ed25519のSSH鍵だけが使えます"
+        case .badRule: "このルールは保存できません。名前は1〜60文字、回数は1時間に1〜1000回です。送り先は「api.example.com」のような名前、パスは「/v1/me」か、「/v1/*」のように最後だけを「/*」にした形です"
+        case .badCredential: "この項目の秘密は、このルールの形ではサーバーに送れません。推測できない長いランダムな値（目安は16文字以上）で、空白や改行のないものだけが使えます"
         case .unlockFailed: "開けません。パスワードか復旧コードが違うか、保管庫が壊れています"
         case .recoveryNotConfigured: "復旧コードは登録されていません"
         case .codeMistyped: "復旧コードの打ち間違いです。何も変えていません"
@@ -125,6 +149,10 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
         case .openGluon: "Gluonを開いて、マスターパスワードでロックを解除してから、もう一度試してください"
         case .badPage: "このページには入力できません。「https」で始まるページだけに入力します"
         case .chooseOne: "このページに合う項目がいくつもあります。どれかを選んでください"
+        case .passkeyNotPossible: "このサイトが求める種類のパスキーは、Gluonでは作れません"
+        case .notGiven: "渡せません。名前が違う、ルールに合わない、回数を超えた、ロック中、許可されなかった、のどれかです。どれなのかは、ここには出しません"
+        case .noAnswer: "サーバーの答えを受け取れませんでした。相手には届いているかもしれません"
+        case .answerWithheld: "送りましたが、答えは渡せません。秘密が含まれているか、中を確かめられない形です"
         case .unsigned: "このGluonは署名されていないので、保管庫を開けません"
         }
     }
@@ -167,6 +195,9 @@ package enum AgentOp: UInt32, CaseIterable, Sendable {
     case copy = 1003
     /// `[]` → `[session, status]`
     case unlockByTouch = 1004
+    /// `[session]` → `[[time, process, [program...], [rule name]?, result]...]`, the latest first. Results
+    /// are those of `Use.Result`.
+    case activity = 1005
 }
 
 /// Asked by the programs that fill in pages, which can ask nothing else but `hello`. `wanted` is a `Wanted`.
@@ -179,6 +210,31 @@ package enum FillOp: UInt32, CaseIterable, Sendable {
     /// said yes. Opens a locked vault by Touch ID first. The browser may not name an item: the agent lets
     /// the owner choose. The extension gets `chooseOne` if it named none and several fit.
     case fill = 2002
+
+    // Only for the extension. A site is an rp id, exactly as the browser gave it after checking that the
+    // page belongs to it. The agent cannot see the page.
+
+    /// `[site, allowed]` → `[ready, [[item, credential, title, user name]...]]`. Asks the owner nothing.
+    /// Allowed are the credential ids that the site takes, or none if it takes any.
+    case findPasskeys = 2003
+    /// `[site, client data hash, allowed, [item, credential]?]` → `[user handle, credential, authenticator
+    /// data, signature]`, after the owner said yes to the site and the account. A locked vault is opened by
+    /// Touch ID first, which is a question of its own. `chooseOne` if none was named and several fit.
+    case signIn = 2004
+    /// `[site, user name, user handle, excluded, algorithms]` → `[credential, attestation]`, after the owner
+    /// said yes and the passkey is on disk. `alreadyExists`, also only after a yes, if the site excludes one
+    /// that is here. Algorithms are COSE numbers without their minus sign.
+    case createPasskey = 2005
+}
+
+/// Asked by `vlt`, which can ask nothing else but `hello`. There is no way to ask what there is. Everything
+/// that ends without an answer ends in `notGiven`, whatever the reason.
+package enum CliOp: UInt32, CaseIterable, Sendable {
+    /// `[op://Gluon/item/field]` → `[text]`, after the owner said yes to exactly this. Never opens the vault.
+    case read = 3001
+    /// `[rule name, method, path and query, [[name, value]...], body]` → `[status, [[name, value]...], body]`,
+    /// if a rule allows it. Asks nobody. `noAnswer` and `answerWithheld`: it may have been sent.
+    case http = 3002
 }
 
 package enum Wanted: UInt64, Sendable {
@@ -219,8 +275,176 @@ public struct Item: Identifiable, Equatable, Sendable {
     public let hasCode: Bool
     public let fields: [Field]
     public let passkeys: [Passkey]
+    public var rules: [Rule] = []
+    /// For git and GitHub. Nil if this is no SSH key, or one that cannot sign here.
+    public var publicKey: String?
     /// Its contents cannot be read. It can only be deleted.
     public var damaged = false
+}
+
+/// Lets an item be used without a question. Only the owner's yes makes one, and every edit of the item ends it.
+public struct Rule: Identifiable, Equatable, Sendable {
+    public enum Allows: Equatable, Sendable {
+        /// Signatures for git by the SSH key. The key signs only a hash, so there is no limit to set on the
+        /// repository or the program. Tags are included.
+        case signGit
+        /// Requests over HTTPS that carry the item's secret. Whoever asks for one gets the answer, never the
+        /// secret.
+        case http(Http)
+    }
+    public struct Http: Equatable, Sendable {
+        /// In the order of their bits in messages.
+        public enum Method: String, CaseIterable, Sendable {
+            case get = "GET", head = "HEAD", post = "POST", put = "PUT", patch = "PATCH", delete = "DELETE"
+        }
+        public enum Auth: Equatable, Sendable {
+            /// `Authorization: Bearer <secret>`
+            case bearer
+            /// `Authorization: Basic <user name and secret>`
+            case basic
+            /// The secret alone, in a header of this name.
+            case header(String)
+        }
+        /// A name with a dot in it, in small letters. No address and no `localhost`.
+        public var host: String
+        public var port: Int
+        public var methods: Set<Method>
+        /// One path, or all below it if it ends with `/*`. What follows a `?` is not limited.
+        public var path: String
+        public var auth: Auth
+        /// In bytes, up to 1 MiB.
+        public var maxBody: Int
+
+        public init(host: String, port: Int = 443, methods: Set<Method> = [.get], path: String, auth: Auth = .bearer, maxBody: Int = 64 * 1024) {
+            (self.host, self.port, self.methods, self.path, self.auth, self.maxBody) = (host, port, methods, path, auth, maxBody)
+        }
+
+        fileprivate init(_ p: inout Parts) throws {
+            (host, port) = (try p.text(), try p.count())
+            let bits = try p.number()
+            methods = Set(Method.allCases.enumerated().filter { bits & 1 << $0.offset != 0 }.map(\.element))
+            path = try p.text()
+            var how = try Parts(try p.next())
+            auth = switch try how.number() {
+            case 1: .bearer
+            case 2: .basic
+            case 3: .header(try how.text())
+            default: throw BadMessage()
+            }
+            maxBody = try p.count()
+        }
+        fileprivate var values: [Value] {
+            let bits = Method.allCases.enumerated().reduce(UInt64(0)) { methods.contains($1.element) ? $0 | 1 << $1.offset : $0 }
+            let how: [Value] = switch auth {
+            case .bearer: [.number(1)]
+            case .basic: [.number(2)]
+            case .header(let name): [.number(3), .text(name)]
+            }
+            return [.text(host), .number(UInt64(clamping: port)), .number(bits), .text(path), .list(how), .number(UInt64(clamping: maxBody))]
+        }
+    }
+    public static let usualPerHour = 120
+
+    /// Empty until it is saved.
+    public let id: Data
+    public var name: String
+    /// In any hour, 1 to 1000.
+    public var perHour: Int
+    public var allows: Allows
+
+    public init(name: String, perHour: Int = Rule.usualPerHour, allows: Allows) {
+        (id, self.name, self.perHour, self.allows) = (Data(), name, perHour, allows)
+    }
+    package init(_ p: inout Parts) throws {
+        (id, name, perHour) = (try p.bytes(), try p.text(), try p.count())
+        var what = try Parts(try p.next())
+        allows = switch try what.number() {
+        case 1: .signGit
+        case 2: .http(try Http(&what))
+        default: throw BadMessage()
+        }
+        guard what.isEmpty else { throw BadMessage() }
+    }
+
+    var value: Value {
+        let what: [Value] = switch allows {
+        case .signGit: [.number(1)]
+        case .http(let h): [.number(2)] + h.values
+        }
+        return .list([.bytes(id), .text(name), .number(UInt64(clamping: perHour)), .list(what)])
+    }
+}
+
+/// What a program outside got or was refused, by a rule or by the owner. Kept only in the agent's memory.
+public struct Use: Equatable, Sendable {
+    public enum Result: UInt64, Sendable {
+        case signed = 1
+        case notForGit = 2
+        case noRule = 3
+        case tooMany = 4
+        case notUnderstood = 5
+        // From the agent. The vault does not know these.
+        case locked = 6
+        case failed = 7
+        // The vault knows this one again.
+        case notInRule = 8
+        case sent = 9
+        case withheld = 10
+        case noAnswer = 11
+        case read = 12
+        case noSuchField = 13
+        case notConfirmed = 14
+
+        /// Nothing left the vault.
+        package var refused: Bool {
+            switch self {
+            case .signed, .sent, .withheld, .noAnswer, .read: false
+            case .notForGit, .noRule, .tooMany, .notUnderstood, .locked, .failed, .notInRule, .noSuchField, .notConfirmed: true
+            }
+        }
+        public var message: String {
+            switch self {
+            case .signed: "署名しました"
+            case .notForGit: "Gitの署名ではないので断りました（サーバーへのログインなど）"
+            case .noRule: "使えるルールがないので断りました"
+            case .tooMany: "1時間の回数を超えたので断りました"
+            case .notUnderstood: "対応していない頼みなので断りました"
+            case .locked: "ロック中なので断りました"
+            case .failed: "保管庫を読めないので断りました"
+            case .notInRule: "ルールにない送り方なので断りました"
+            case .sent: "秘密を付けて送り、答えを渡しました"
+            case .withheld: "秘密を付けて送りましたが、答えに秘密が含まれているか、中を確かめられないので、渡しませんでした"
+            case .noAnswer: "秘密を付けて送ろうとしましたが、答えを受け取れませんでした"
+            case .read: "許可されたので、中身を渡しました"
+            case .noSuchField: "その名前の項目や欄がないか、2つ以上あるので断りました"
+            case .notConfirmed: "許可されなかったので、中身を渡しませんでした"
+            }
+        }
+    }
+
+    public let time: Date
+    public let process: Int
+    /// The caller, then whoever started it, as they call themselves. A hint and no proof.
+    public let programs: [String]
+    /// As it was called then.
+    public let rule: String?
+    public let result: Result
+
+    package init(time: Date, process: Int, programs: [String], rule: String?, result: Result) {
+        (self.time, self.process, self.programs, self.rule, self.result) = (time, process, programs, rule, result)
+    }
+    package init(_ p: inout Parts) throws {
+        (time, process) = (Date(timeIntervalSince1970: Double(try p.number())), try p.count())
+        (programs, rule) = (try p.texts(), try p.texts().first)
+        guard let result = Result(rawValue: try p.number()) else { throw BadMessage() }
+        self.result = result
+    }
+    package var value: Value {
+        .list([
+            .number(UInt64(max(0, time.timeIntervalSince1970))), .number(UInt64(max(0, process))), .list(programs.map(Value.text)),
+            .maybe(rule.map(Value.text)), .number(result.rawValue),
+        ])
+    }
 }
 
 /// A vault on this disk that is not accepted as it is.

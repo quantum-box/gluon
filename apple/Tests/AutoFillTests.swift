@@ -15,7 +15,7 @@ import XCTest
         begin(wanted, page)
         await settled()
     }
-    private func begin(_ wanted: Wanted, _ page: FillClient.Page?) { model.start(wanted, page) { self.filled.append($0) } }
+    private func begin(_ wanted: Wanted, _ page: FillClient.Page?) { model.start(.fill(wanted, page)) { self.filled.append($0) } }
     /// Neither looking nor asking.
     private func settled(line: UInt = #line) async { await eventually(line: line) { ![.looking, .asking].contains(model.step) } }
     private func finished(_ n: Int = 1, line: UInt = #line) async { await eventually(line: line) { filled.count == n } }

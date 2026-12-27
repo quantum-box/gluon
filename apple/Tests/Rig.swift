@@ -139,8 +139,10 @@ final class Caller: Listening {
     let id = UUID()
     let program: Program
     init(_ program: Program = .app) { self.program = program }
+    let caller = CallerChain(process: 1, programs: ["vlt", "sh"])
     @MainActor func ended(_ session: UInt64) {}
     @MainActor func opened() {}
+    @MainActor func changed() {}
 }
 
 /// The agent as it is shipped, behind a real XPC connection. Only what surrounds it is ours.
@@ -156,12 +158,12 @@ final class Caller: Listening {
     private let listeners: [Program: NSXPCListener]
 
     /// The empty group selects notes in files, which only the library linked into the tests can do.
-    init(_ folder: URL, promptLimit: Duration = .seconds(30), team: String? = nil, time: @escaping @Sendable () -> Date = { Date() }) {
+    init(_ folder: URL, promptLimit: Duration = .seconds(30), team: String? = nil, courier: Courier = Courier(), time: @escaping @Sendable () -> Date = { Date() }) {
         agent = Agent(
             folder: folder, group: "", build: Self.build, engine: engine, touch: touch, around: around, clipboard: clipboard,
-            promptLimit: promptLimit, clock: { [clock] in clock.now }, time: time)
+            courier: courier, promptLimit: promptLimit, clock: { [clock] in clock.now }, time: time)
         var (doors, listeners) = ([Program: Remembering](), [Program: NSXPCListener]())
-        for p in [Program.app, .autofill, .chromeHost] {
+        for p in [Program.app, .autofill, .chromeHost, .cli] {
             let door = Door(agent, for: p)
             let l = team.flatMap { door.listener(team: $0) { _ in .anonymous() } } ?? .anonymous()
             doors[p] = Remembering(door)
@@ -214,13 +216,13 @@ let other = "another-dummy-password-entirely"
         try? FileManager.default.removeItem(at: root)
     }
 
-    func newRig(promptLimit: Duration = .seconds(30), time: @escaping @Sendable () -> Date = { Date() }) -> Rig {
+    func newRig(promptLimit: Duration = .seconds(30), courier: Courier = Courier(), time: @escaping @Sendable () -> Date = { Date() }) -> Rig {
         rig?.engine.end()
-        rig = Rig(root, promptLimit: promptLimit, time: time)
+        rig = Rig(root, promptLimit: promptLimit, courier: courier, time: time)
         return rig
     }
-    func opened(promptLimit: Duration = .seconds(30)) async throws -> AppModel {
-        let m = AppModel(newRig(promptLimit: promptLimit).transport())
+    func opened(promptLimit: Duration = .seconds(30), courier: Courier = Courier()) async throws -> AppModel {
+        let m = AppModel(newRig(promptLimit: promptLimit, courier: courier).transport())
         await m.start()
         XCTAssertEqual(m.phase, .new)
         try await m.create(password: password)

@@ -538,7 +538,7 @@ import XCTest
         // Even with everything that only a window can know.
         let s = Value.number(try XCTUnwrap(look.open).number)
         rig.engine.ops.withLock { $0 = [] }
-        let numbers = Op.allCases.map(\.rawValue) + AgentOp.allCases.filter { $0 != .hello }.map(\.rawValue) + [0, 2000, 2003, .max]
+        let numbers = Op.allCases.map(\.rawValue) + AgentOp.allCases.filter { $0 != .hello }.map(\.rawValue) + [0, 2000, 2006, .max]
         for p in [Program.chromeHost, .autofill] {
             let t = rig.transport(as: p)
             for n in numbers {
@@ -558,7 +558,7 @@ import XCTest
         let (id, page) = (Value.bytes(try item(m, "Example").id), Value.text("https://example.test"))
         let fillOp = FillOp.fill.rawValue, findOp = FillOp.find.rawValue
         let both: [(UInt32, [Value])] = [
-            (findOp, []), (findOp, [.number(1), .number(1)]), (findOp, [.number(3), .number(1), page]), (findOp, [.number(1), .number(3), page]),
+            (findOp, []), (findOp, [.number(1), .number(1)]), (findOp, [.number(3), .number(1), page]), (findOp, [.number(1), .number(3), page]), (fillOp, [.number(3), .number(1), page, .list([])]),
             (findOp, [.number(1), .number(1), id]), (fillOp, [.number(1), .number(1), page]), (fillOp, [.number(1), .number(1), page, id]),
             (fillOp, [.number(1), .number(1), page, .list([id, id])]), (fillOp, [.number(1), .number(1), page, .list([.text("x")])]),
         ]

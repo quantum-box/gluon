@@ -32,13 +32,24 @@ signal(SIGTERM, SIG_IGN)
 let stop = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
 stop.setEventHandler {
     MainActor.assumeIsolated { agent.lock(waiting: true) }
+    ssh.close()
     exit(0)
 }
 stop.activate()
 
-let doors = [Program.app, .autofill, .chromeHost].map { Door(agent, for: $0) }
+let ssh = SSHDoor(agent, in: .homeDirectory.appending(path: ".gluon-dev", directoryHint: .isDirectory))
+let doors = [Program.app, .autofill, .chromeHost, .cli].map { Door(agent, for: $0) }
 let listeners = doors.compactMap { $0.listener(team: team) }
 for l in listeners { l.activate() }
 Task { await agent.watch() }
+Task {
+    var served = true
+    while true {
+        let serves = ssh.tend()
+        if serves != served { log.notice("The socket for git is \(serves ? "ready" : "not ours to use", privacy: .public).") }
+        served = serves
+        try? await Task.sleep(for: .seconds(5))
+    }
+}
 NSApplication.shared.setActivationPolicy(.accessory)
 NSApplication.shared.run()

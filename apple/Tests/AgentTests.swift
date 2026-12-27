@@ -47,8 +47,8 @@ import XCTest
         let secret = Value.bytes(Data(count: 32))
         let forbidden: [(UInt32, [Value])] = [
             (Op.open.rawValue, [.text(root.path), .text("")]), (Op.close.rawValue, []), (Op.unlockEnrolling.rawValue, [.text(password)]),
-            (Op.unlockDevice.rawValue, [secret]), (Op.forgetDevice.rawValue, []), (0, []), (31, []), (1000, []), (1005, []), (.max, []),
-            (32, [.number(1), .text("https://a.test")]), (33, []), (34, []), (2001, []), (2002, []),
+            (Op.unlockDevice.rawValue, [secret]), (Op.forgetDevice.rawValue, []), (0, []), (31, []), (1000, []), (.max, []),
+            (40, []), (1006, []), (32, [.number(1), .text("https://a.test")]), (33, []), (34, []), (2001, []), (2002, []),
         ]
         for (op, values) in forbidden { await assertThrows(.notAllowed, "\(op)") { _ = try await ask(o.raw, op, values) } }
         XCTAssertEqual(rig.engine.ops.withLock { $0 }, [])
@@ -145,7 +145,6 @@ import XCTest
             ("edit fields", Op.edit.rawValue, edit { $0.fields = [] }, "\(on)を変更（追加の欄）"),
             ("edit name", Op.edit.rawValue, edit { $0.title = "Wi-Fi" }, "\(on)を変更（名前を「Wi-Fi」に）"),
             ("edit user", Op.edit.rawValue, edit { $0.username = "you" }, "\(on)を変更（ユーザー名を「you」に）"),
-            ("edit passkeys", Op.edit.rawValue, edit { $0.removedPasskeys = [0] }, "\(on)を変更（パスキー）"),
             ("edit sites", Op.edit.rawValue, edit { $0.sites = [Site(url: "https://日本.com", wholeSite: true)] },
              "\(on)を変更（使える場所に追加: xn--wgv71a.com（サイト全体）、使える場所から削除: example.test）"),
             ("cancel rotation", Op.cancelRotation.rawValue, [s], "Gluonの画面から、途中で止まった鍵の入れ替えを取り消し"),
@@ -478,7 +477,7 @@ import XCTest
     func testAnotherTeamGetsNothingInEitherDirection() async throws {
         let foreign = "ABCDE12345"
         let guarded = Rig(root.appending(path: "guarded"), team: foreign)
-        for p in [Program.app, .autofill, .chromeHost] {
+        for p in [Program.app, .autofill, .chromeHost, .cli] {
             await assertThrows(.unreachable, "the agent refuses us") { try await background { [t = guarded.transport(as: p)] in try t.greet() } }
         }
         XCTAssertEqual(guarded.engine.ops.withLock { $0 }, [])
@@ -491,6 +490,9 @@ import XCTest
                 _ = try await background { [t = open.transport(as: p, team: foreign)] in try FillClient(t).find(.password, .address("https://a.test")) }
             }
         }
+        await assertThrows(.impostor, "we refuse the agent") {
+            _ = try await background { [t = open.transport(as: .cli, team: foreign)] in try CLIClient(t).read("op://Gluon/a/password") }
+        }
         XCTAssertEqual(open.engine.count(.unlockEnrolling), 0)
     }
 
@@ -501,7 +503,7 @@ import XCTest
     }
 
     func testRequirementsAreValidAndAMissingTeamMeansNoService() {
-        for p in [Program.app, .agent, .autofill, .chromeHost] {
+        for p in [Program.app, .agent, .autofill, .chromeHost, .cli] {
             var r: SecRequirement?
             let text = p.requirement(team: "ABCDE12345")
             XCTAssertEqual(SecRequirementCreateWithString(text as CFString, [], &r), errSecSuccess)
@@ -509,7 +511,7 @@ import XCTest
         }
         let agent = newRig().agent
         var names = [String]()
-        for p in [Program.app, .autofill, .chromeHost] {
+        for p in [Program.app, .autofill, .chromeHost, .cli] {
             XCTAssertNil(Door(agent, for: p).listener(team: nil))
             XCTAssertNotNil(Door(agent, for: p).listener(team: "ABCDE12345") {
                 names.append($0)
@@ -521,7 +523,7 @@ import XCTest
             })
             XCTAssertThrowsError(try XPCTransport.connection(as: p, team: nil)) { XCTAssertEqual($0 as? Failure, .unsigned) }
         }
-        XCTAssertEqual(names, ["admin", "fill", "browser"].map { "ABCDE12345.com.quantum-box.gluon-dev.\($0)" })
+        XCTAssertEqual(names, ["admin", "fill", "browser", "cli"].map { "ABCDE12345.com.quantum-box.gluon-dev.\($0)" })
         XCTAssertNil(Door(agent, for: .agent).listener(team: "ABCDE12345") { _ in .anonymous() })
         XCTAssertNil(Identity.team, "the tests are not signed by a team")
         XCTAssertThrowsError(try XPCTransport().greet()) { XCTAssertEqual($0 as? Failure, .unsigned) }
