@@ -34,14 +34,17 @@ import XCTest
             ("header", { ($0.how, $0.header) = (.header, "X-Api_Key") }), ("no body", { $0.body = 0 }), ("large", { $0.body = 1024 * 1024 }), ("name", { $0.name = String(repeating: "名", count: 60) }),
             ("methods", { $0.methods = Set(Rule.Http.Method.allCases) }), ("long path", { $0.path = "/" + String(repeating: "a", count: 99) }), ("basic", { $0.how = .basic }), ("dots", { $0.path = "/a..b/.c" }),
         ]
-        let bad: [(RuleDraft.Field, Change)] = [
+        var bad: [(RuleDraft.Field, Change)] = [
             (.name, { $0.name = " " }), (.name, { $0.name = String(repeating: "a", count: 61) }), (.name, { $0.name = "a\u{7}b" }),
             (.host, { $0.host = "" }), (.host, { $0.host = "localhost" }), (.host, { $0.host = "a.localhost" }), (.host, { $0.host = "127.0.0.1" }), (.host, { $0.host = "example" }), (.host, { $0.host = "a..test" }),
             (.host, { $0.host = "a.test." }), (.host, { $0.host = "https://a.test/x" }), (.host, { $0.host = "a.test:80" }), (.host, { $0.host = "例え.test" }), (.host, { $0.host = String(repeating: "a", count: 60) + "." + String(repeating: "b", count: 41) }),
             (.path, { $0.path = "" }), (.path, { $0.path = "v1" }), (.path, { $0.path = "/a?b" }), (.path, { $0.path = "/a#b" }), (.path, { $0.path = "/a*" }), (.path, { $0.path = "/*/a" }), (.path, { $0.path = "/a//b" }), (.path, { $0.path = "/a//*" }),
             (.path, { $0.path = "/a/../b" }), (.path, { $0.path = "/./a" }), (.path, { $0.path = "/a b" }), (.path, { $0.path = "/a;b" }), (.path, { $0.path = "/日本" }), (.path, { $0.path = "/a\\b" }), (.path, { $0.path = "/" + String(repeating: "a", count: 100) }),
             (.methods, { $0.methods = [] }), (.port, { $0.port = "0" }), (.port, { $0.port = "65536" }), (.perHour, { $0.perHour = "0" }), (.perHour, { $0.perHour = "1001" }), (.body, { $0.body = 1024 * 1024 + 1 }),
-        ] + ["", "Host", "cookie", "Content-Type", "Accept", "If-Match", "Proxy-X", "User-Agent", "X-Api-Version", "Idempotency-Key", "a b", "é", String(repeating: "x", count: 41)].map { h in (.header, { ($0.how, $0.header) = (.header, h) }) }
+        ]
+        // Apart from the list above: together they take the compiler too long on a slow Mac.
+        let headers: [String] = ["", "Host", "cookie", "Content-Type", "Accept", "If-Match", "Proxy-X", "User-Agent", "X-Api-Version", "Idempotency-Key", "a b", "é", String(repeating: "x", count: 41)]
+        for h in headers { bad.append((.header, { ($0.how, $0.header) = (.header, h) })) }
         for (name, change) in good {
             let i = try item(m, "Token")
             var d = RuleDraft(for: i, among: m.items)
