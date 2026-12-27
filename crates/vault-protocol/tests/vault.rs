@@ -8,7 +8,7 @@ use std::rc::Rc;
 use vault_crypto::{Entropy, Key, OsEntropy, RecoverySecret, random};
 use vault_format::{Field, Freshness, ItemKind, ItemPayload, Passkey, Site, Totp, TotpHash};
 use vault_platform::{Checkpoint, CheckpointStore, FileCheckpoint};
-use vault_protocol::{Credential, Status, Route, Session, create, restore, verify_backup};
+use vault_protocol::{Credential, Status, Route, Session, create, restore, verify_backup, write_aside};
 use vault_store::Store;
 use vault_types::*;
 
@@ -993,4 +993,57 @@ fn a_creation_that_stopped_after_claiming_the_name_can_be_repeated() {
     bed.checkpoint().save(&Checkpoint { established: false, ..note }).unwrap();
     again().unwrap();
     bed.load().unwrap().unlock(Credential::Password(b"dummy")).unwrap();
+}
+
+/// The disk under a backup says that it wrote something, and keeps something else.
+#[test]
+fn a_backup_that_does_not_read_back_is_not_kept_and_the_disk_is_blamed() {
+    let bed = Bed::new();
+    bed.add("dummy");
+    let long = "x".repeat(100_000); // more than is read at a time
+    bed.add(&long);
+    let (v, s) = bed.unlocked().unwrap();
+    let file = bed.db.with_file_name("backup");
+    let partial = bed.db.with_file_name("backup.vlt-partial");
+    for damage in [false, true] {
+        let mut steps = 0;
+        let made = write_aside(&file, &mut |step| {
+            steps += 1;
+            // One for the start and one for each item, then the same again to read it back.
+            if damage && steps == 4 {
+                let mut bytes = fs::read(&partial).unwrap();
+                *bytes.last_mut().unwrap() ^= 1;
+                fs::write(&partial, bytes).unwrap();
+            }
+            step(&v, &s)
+        });
+        assert_eq!(made, if damage { Err(VaultError::Storage) } else { Ok(2) });
+        assert_eq!((file.exists(), partial.exists()), (!damage, false));
+        let _ = fs::remove_file(&file);
+    }
+}
+
+/// The note was made by a version that is used in earnest. Whatever the file says, nobody may be told that
+/// the vault only ever held dummies.
+#[test]
+fn a_vault_with_a_note_is_never_taken_for_a_trial() {
+    let bed = Bed::new();
+    let was = stored_bootstrap(&bed.db, None);
+    assert_eq!(was[1..3], [0, 1]);
+    let mut other = was.clone();
+    other[2] = 0;
+    stored_bootstrap(&bed.db, Some(&other));
+    for password in [PASSWORD, b"wrong"] {
+        assert_eq!(err(bed.load().unwrap().unlock(Credential::Password(password))), VaultError::IntegrityFailure);
+    }
+    stored_bootstrap(&bed.db, Some(&was));
+    // The list of items, under a digest that fits.
+    bed.sql(|c| {
+        let mut list: Vec<u8> = c.query_row("SELECT envelope FROM objects WHERE digest = (SELECT head FROM vault)", [], |r| r.get(0)).unwrap();
+        list[2] = 0;
+        let head = vault_format::digest(vault_format::ObjectKind::Manifest, &list).0;
+        c.execute("INSERT INTO objects VALUES (?1, ?2)", params![head, list]).unwrap();
+        c.execute("UPDATE vault SET head = ?1", [head]).unwrap();
+    });
+    assert_eq!(err(bed.load().unwrap().unlock(BY_PASSWORD)), VaultError::IntegrityFailure);
 }

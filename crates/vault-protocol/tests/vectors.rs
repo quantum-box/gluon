@@ -48,7 +48,7 @@ fn is_what_was_stored(found: &[ItemPayload]) {
 const INSIDE: [&str; 4] = [
     "3a9301affd0e08fcaccefb69b00b53f19aee8aee820cf607d731557ee7113621",
     "d1e02b03d908bbcd5063c5c9ed79a13922a9d56434001c5ba98ba0ec50ecfffc",
-    "e180f49c36b2d4b55b641f0ff4933fffb671442ae6b2e78410225fb948cc88d2",
+    "d5dbccc91f8c35e08413979fb8a2a015d392ecdf13414b75c6ed8b060b3ef6ed",
     "d58885e5ff474fa562ac0b0971281ef10c313b4f99166755befa0a38d7b5689f",
 ];
 
@@ -61,8 +61,8 @@ fn a_vault_of_version_1_opens_by_both_ways_and_goes_on_being_used() {
         let mut v = load(&c);
         let s = v.unlock(by).unwrap();
         assert_eq!(v.status(&s), Ok(Status::Normal));
-        assert_eq!(v.sequence(&s), Ok(7));
-        assert_eq!(v.origin(&s).unwrap().unwrap().freshness, Freshness::Unknown);
+        assert_eq!(v.sequence(&s), Ok(11));
+        assert_eq!(v.origin(&s).unwrap().unwrap().freshness, Freshness::MatchesKnown);
         let all = read_all(&v, &s);
         is_what_was_stored(&all);
         let inside: Vec<String> = all.iter().map(|p| Digest(intent_digest(&p.encode().unwrap())).0.iter().map(|b| format!("{b:02x}")).collect()).collect();
@@ -76,6 +76,29 @@ fn a_vault_of_version_1_opens_by_both_ways_and_goes_on_being_used() {
     let mut v = load(&c);
     let s = v.unlock(BY_PASSWORD).unwrap();
     assert_eq!(v.items(&s).unwrap().len(), 5);
+}
+
+/// What a request asked for is remembered as a hash. After an update, the same one must still be known.
+#[test]
+fn requests_that_version_1_carried_out_are_not_carried_out_again() {
+    let c = Copied::of("v1");
+    let mut v = load(&c);
+    let s = v.unlock(BY_PASSWORD).unwrap();
+    let (gone, again, more) = passing();
+    let first = v.put(&s, RequestId([20; 16]), ItemId([5; 16]), None, &gone).unwrap();
+    let second = v.put(&s, RequestId([21; 16]), ItemId([5; 16]), Some(first.revision), &again).unwrap();
+    assert!(first.revision != second.revision);
+    v.delete(&s, RequestId([22; 16]), ItemId([5; 16]), second.revision).unwrap();
+    assert_eq!(v.add_all(&s, RequestId([23; 16]), &more), Ok(true));
+    assert_eq!(v.add_all(&s, RequestId([23; 16]), &more[..1]), Err(VaultError::RequestIdReused));
+    assert_eq!(v.items(&s).unwrap().len(), 4);
+    assert!(c.is_untouched("v1"));
+}
+
+/// Items that came and went while `vectors/v1` was made, and left only their receipts.
+fn passing() -> (ItemPayload, ItemPayload, [ItemPayload; 2]) {
+    let note = |title| ItemPayload::new(ItemKind::Note, title);
+    (note("gone"), note("gone again"), [note("one of two"), note("two of two")])
 }
 
 #[test]
@@ -145,7 +168,7 @@ fn what_a_later_version_wrote_is_refused_whole_and_left_alone() {
     assert_eq!(err(v.unlock(Credential::Password(b"wrong"))), VaultError::UnlockFailed);
     drop(v);
     assert_eq!(err(examine(&c.at("vault"), BY_PASSWORD)), VaultError::UnsupportedFormat);
-    let (new, shown) = (Copied(tempfile::tempdir().unwrap()), Found { items: 4, lost: vec![], sequence: 8, head: Digest([0; 32]) });
+    let (new, shown) = (Copied(tempfile::tempdir().unwrap()), Found { items: 4, lost: vec![], sequence: 12, head: Digest([0; 32]) });
     let mut note = new.note();
     assert_eq!(err(rescue(&c.at("vault"), BY_PASSWORD, shown, &new.at("vault"), &mut note, b"another", &OsEntropy)), VaultError::UnsupportedFormat);
     assert_eq!(err(verify_backup(&c.at("backup"), BY_PASSWORD, None)), VaultError::UnsupportedFormat);
@@ -170,7 +193,8 @@ fn make() {
 
     // Restored, so that it also remembers where it came from.
     let c = Copied(tempfile::tempdir().unwrap());
-    restore(&first.at("backup"), Credential::Password(b"first"), None, &c.at("vault"), &mut c.note(), PASSWORD, &*rng_from(3)).unwrap();
+    let known = first.note().load().unwrap();
+    restore(&first.at("backup"), Credential::Password(b"first"), known.as_ref(), &c.at("vault"), &mut c.note(), PASSWORD, &*rng_from(3)).unwrap();
     let mut v = Vault::load(&c.at("vault"), c.note(), rng_from(4)).unwrap();
     let s = v.unlock(BY_PASSWORD).unwrap();
     for (n, id) in v.items(&s).unwrap().into_iter().enumerate() {
@@ -178,8 +202,16 @@ fn make() {
         let want = contents().into_iter().find(|w| w.title == p.title).unwrap(); // with its rules again
         v.put(&s, RequestId([10 + n as u8; 16]), id, Some(base), &want).unwrap();
     }
-    let gone = v.put(&s, RequestId([20; 16]), ItemId([5; 16]), None, &ItemPayload::new(ItemKind::Note, "gone")).unwrap();
-    v.delete(&s, RequestId([21; 16]), ItemId([5; 16]), gone.revision).unwrap();
+    let stay = v.items(&s).unwrap();
+    let (gone, again, more) = passing();
+    let first = v.put(&s, RequestId([20; 16]), ItemId([5; 16]), None, &gone).unwrap();
+    let second = v.put(&s, RequestId([21; 16]), ItemId([5; 16]), Some(first.revision), &again).unwrap();
+    v.delete(&s, RequestId([22; 16]), ItemId([5; 16]), second.revision).unwrap();
+    v.add_all(&s, RequestId([23; 16]), &more).unwrap();
+    for (n, id) in v.items(&s).unwrap().into_iter().filter(|id| !stay.contains(id)).enumerate() {
+        let base = v.revision(&s, id).unwrap();
+        v.delete(&s, RequestId([24 + n as u8; 16]), id, base).unwrap();
+    }
     let (new, code) = v.prepare_recovery(&s, BY_PASSWORD).unwrap();
     v.confirm_recovery(&s, &new, &Key::from_code(&code).unwrap()).unwrap();
     v.backup(&s, &to.join("backup"), BY_PASSWORD).unwrap();

@@ -9,10 +9,9 @@ use security_framework::access_control::{ProtectionMode, SecAccessControl};
 use security_framework::base::Error;
 use security_framework::item::{ItemClass, ItemSearchOptions, ItemUpdateOptions, ItemUpdateValue, update_item};
 use security_framework::passwords::{PasswordOptions, generic_password, set_generic_password_options};
+use vault_types::format::keychain::{CURRENT, SERVICE};
 use vault_types::*;
 
-const SERVICE: &str = "gluon-checkpoint";
-const CURRENT: &str = "current";
 /// `errSecItemNotFound`: the only answer that means there is no such note.
 const NOT_FOUND: i32 = -25300;
 
@@ -201,6 +200,21 @@ mod tests {
         assert_eq!((registry.current(), store.load()), (Ok(Some(PLACE)), Ok(Some(note(2)))));
         assert_eq!(registry.checkpoint(PlaceId([8; 16])).load(), Ok(None), "each place has its own");
         assert_eq!(keychain.0.lock().unwrap().notes.len(), 2);
+    }
+
+    /// Written out, because a changed name fails no other test: it would only lose the notes that exist.
+    #[test]
+    fn notes_keep_their_names() {
+        assert_eq!((SERVICE, CURRENT), ("gluon-checkpoint", "current"));
+        let keychain = Memory::default();
+        let mut registry = KeychainRegistry::with(keychain.clone());
+        registry.set_current(PlaceId([0xa7; 16])).unwrap();
+        registry.checkpoint(PlaceId([0xa7; 16])).save(&note(1)).unwrap();
+        let State { notes, .. } = &*keychain.0.lock().unwrap();
+        let place = "a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7";
+        assert_eq!(notes.len(), 2);
+        assert_eq!(notes["current"], place.as_bytes());
+        assert_eq!(notes[place], note(1).encode());
     }
 
     #[test]

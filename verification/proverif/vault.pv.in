@@ -3,7 +3,8 @@
    items, revisions and reads.
 
    Ideal primitives are assumed. Treating a ciphertext as opening under one key and one context
-   only is justified by the commitment added in suite 2; plain XChaCha20-Poly1305 would not be.
+   only is justified by the commitment in suite 1 of format version 1 (suite 2 of the trial
+   versions); plain XChaCha20-Poly1305 would not be.
    run.sh fills in the parts between @ signs to build the real design and weakened copies. *)
 
 free c: channel.

@@ -149,7 +149,7 @@ public struct VaultClient: Sendable {
     public func setRules(_ r: Rules) throws { _ = try Parts(try call(AgentOp.setRules.rawValue, r.values), 0) }
 
     public func backups() throws -> Backups {
-        var p = try Parts(try call(AgentOp.backups.rawValue, []), 6)
+        var p = try Parts(try call(AgentOp.backups.rawValue, []), 7)
         return try Backups(&p)
     }
     /// Nil for the usual folder.

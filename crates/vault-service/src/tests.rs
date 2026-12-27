@@ -1106,10 +1106,38 @@ fn a_vault_of_another_version_is_told_apart_and_stays() {
 /// Otherwise a program without the owner's keychain could have a vault given up that is in use.
 #[test]
 fn a_file_alone_cannot_claim_to_be_a_trial() {
+    // The number in the database, and the one in what the password opens.
+    let inside = "UPDATE vault SET bootstrap = CAST(substr(bootstrap, 1, 2) || x'00' || substr(bootstrap, 4) AS BLOB)";
+    for (claim, open, unlock) in [("PRAGMA user_version = 2", 2, Code::AnchorMissing), (inside, 1, Code::IntegrityFailure)] {
+        let mut bed = Bed::new();
+        let place = bed.place();
+        let id = bed.rescuable()[0].0.clone();
+        bed.close();
+        sql(&place, claim);
+        assert_eq!(bed.open(), open, "{claim}");
+        for password in [PASSWORD, OTHER] {
+            // A vault that needs rescue is not opened at all, and that is all this says.
+            assert_eq!(bed.unlock_with(1, password), Err(unlock), "{claim}");
+            assert_eq!(bed.examine(&id, password), Err(Code::IntegrityFailure), "{claim}");
+        }
+        // Without a note nobody knows, so it is not said either.
+        bed.close();
+        std::fs::remove_file(place.join("checkpoint")).unwrap();
+        assert_eq!(bed.open(), 2);
+        assert_eq!(bed.examine(&id, PASSWORD), Err(Code::IntegrityFailure), "{claim}");
+    }
+}
+
+/// A backup that waits for a disk holds on to the vault for as long as that takes.
+#[test]
+fn a_closed_vault_can_be_opened_again_whoever_still_holds_it() {
     let mut bed = Bed::new();
+    bed.unlock();
+    let held = guard(&bed.service.slots).get(&bed.handle).cloned().unwrap();
     bed.close();
-    sql(&bed.place(), "PRAGMA user_version = 2");
-    assert_eq!(bed.open(), 2);
+    assert_eq!(bed.open(), 1);
+    bed.unlock();
+    assert!(guard(&held).vault.is_none());
 }
 
 fn flip(file: &Path, at: usize) {

@@ -79,7 +79,7 @@ pub(crate) fn seal_manifest(rng: &dyn Entropy, kek: &Key<ManifestWrap>, context:
     Ok(object(ObjectKind::Manifest, ManifestEnvelope { context, key, payload }.encode()))
 }
 
-fn expect_digest(kind: ObjectKind, bytes: &[u8], want: &Digest) -> Result<()> {
+pub(crate) fn expect_digest(kind: ObjectKind, bytes: &[u8], want: &Digest) -> Result<()> {
     if digest(kind, bytes) == *want { Ok(()) } else { Err(VaultError::IntegrityFailure) }
 }
 

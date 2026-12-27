@@ -96,6 +96,32 @@ fn the_row(e: rusqlite::Error) -> VaultError {
     if e == rusqlite::Error::QueryReturnedNoRows { VaultError::IntegrityFailure } else { storage(e) }
 }
 
+fn check_version(version: i64) -> Result<()> {
+    match version {
+        STORE_SCHEMA => Ok(()),
+        1 | 2 => Err(VaultError::TrialFormat),
+        _ if version > STORE_SCHEMA => Err(VaultError::UnsupportedFormat),
+        _ => Err(VaultError::IntegrityFailure),
+    }
+}
+
+/// Stops at a database of another version before SQLite touches it: SQLite would undo a write that was cut
+/// short, and our settings would change how the file is written, both of which are for its own version to do.
+/// Reads the header as SQLite documents it. Must run before our own SQLite holds the file (see `settle`).
+fn check_header(path: &Path) -> Result<()> {
+    let mut head = Vec::new();
+    if !fs::symlink_metadata(path).map_err(io)?.is_file() {
+        return Ok(()); // refused by SQLite, and opening a pipe would never end
+    }
+    File::open(path).map_err(io)?.take(100).read_to_end(&mut head).map_err(io)?;
+    if head.len() < 100 || !head.starts_with(b"SQLite format 3\0") {
+        return Ok(()); // damaged, which SQLite will find
+    }
+    check_version(i32::from_be_bytes([head[60], head[61], head[62], head[63]]).into())?;
+    // 2 stands for a write-ahead log, which we never use. The number that counts may then be in that log.
+    if head[18..20] == [2, 2] { Err(VaultError::UnsupportedFormat) } else { Ok(()) }
+}
+
 fn io(_: std::io::Error) -> VaultError {
     VaultError::Storage
 }
@@ -248,6 +274,7 @@ impl Store {
     }
 
     fn attach(path: &Path, lock: Option<File>) -> Result<Self> {
+        check_header(path)?;
         let store = Self::connect(path, lock)?;
         store.check_schema()?;
         Ok(store)
@@ -297,13 +324,7 @@ impl Store {
 
     /// The file is untrusted: accept exactly our two tables and nothing else.
     fn check_schema(&self) -> Result<()> {
-        let version: i64 = self.db.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(storage)?;
-        match version {
-            STORE_SCHEMA => {}
-            1 | 2 => return Err(VaultError::TrialFormat),
-            _ if version > STORE_SCHEMA => return Err(VaultError::UnsupportedFormat),
-            _ => return Err(VaultError::IntegrityFailure),
-        }
+        check_version(self.db.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(storage)?)?;
         let mut q = self.db.prepare("SELECT sql FROM sqlite_schema ORDER BY name LIMIT 3").map_err(storage)?;
         let found: Vec<Option<String>> =
             q.query_map([], |r| r.get(0)).and_then(Iterator::collect).map_err(storage)?;
@@ -501,6 +522,41 @@ mod tests {
         let (second, _) = partial(&target).unwrap();
         assert_eq!(second.metadata().unwrap().len(), 0);
         assert_eq!(fs::read(&target).unwrap(), b"finished");
+    }
+
+    fn new_store(path: &Path) {
+        let mut new = Staging::begin(path).unwrap();
+        new.finish(b"bootstrap", &Digest([1; 32])).unwrap();
+        new.place(path).unwrap();
+    }
+
+    /// The programs in use now are the ones that will meet a database which a later version keeps differently.
+    #[test]
+    fn a_database_of_a_later_version_is_not_changed_in_any_way() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, copy) = (dir.path().join("vault.db"), dir.path().join("copy.db"));
+        let refused = |path: &Path, why| {
+            let before = fs::read(path).unwrap();
+            assert_eq!(Store::open(path).err(), Some(why));
+            assert!(fs::read(path).unwrap() == before);
+        };
+        new_store(&path);
+        Store::open(&path).unwrap();
+        let c = Connection::open(&path).unwrap();
+        c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA user_version=4; CREATE TABLE more (x);").unwrap();
+        // While its log still holds the number: the file alone says that it is one of ours.
+        for end in ["", "-wal"] {
+            fs::copy(beside(&path, end), beside(&copy, end)).unwrap();
+        }
+        assert_eq!(fs::read(&copy).unwrap()[60..64], [0, 0, 0, 3]);
+        let log = fs::read(beside(&copy, "-wal")).unwrap();
+        refused(&copy, VaultError::UnsupportedFormat);
+        assert!(fs::read(beside(&copy, "-wal")).unwrap() == log);
+        drop(c);
+        refused(&path, VaultError::UnsupportedFormat);
+        assert!(!beside(&path, "-wal").exists() && !beside(&path, "-shm").exists());
+        Connection::open(&path).unwrap().execute_batch("PRAGMA user_version=2").unwrap();
+        refused(&path, VaultError::TrialFormat);
     }
 
     #[test]

@@ -268,3 +268,15 @@ fn an_unknown_kind_of_rule_is_refused() {
     b.extend([1, 1]);
     assert!(matches!(ItemPayload::decode(format::SCHEMA, &b), Err(VaultError::UnsupportedFormat)));
 }
+
+/// Numbers whose meaning no test of reading back what was written would miss.
+#[test]
+fn stored_numbers_keep_their_meaning() {
+    assert_eq!(Http::METHODS, ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]);
+    for (freshness, number) in [(Freshness::Unknown, 0), (Freshness::MatchesKnown, 1), (Freshness::DiffersFromKnown, 2)] {
+        let origin = Some(Origin { vault: VaultId([1; 16]), commit: CommitId([2; 16]), head: Digest([3; 32]), freshness });
+        let b = Manifest { bootstrap: Digest([4; 32]), items: Default::default(), receipts: vec![], origin }.encode().unwrap();
+        assert_eq!(b[b.len() - 2..], [3, number]);
+        assert!(Manifest::decode(&b).unwrap().origin == origin);
+    }
+}

@@ -1,9 +1,14 @@
-//! Every number and label that stored data depends on, in one place.
+//! The numbers that tell one version of stored data from another, and the labels and names around it.
+//!
+//! The rest of the format is where it is written: field numbers, the numbers of kinds and purposes, and the
+//! order of `Http::METHODS` in `vault-format`, the uses of keys in `vault-crypto`, the note in `vault-platform`.
+//! All of that is just as fixed.
 //!
 //! **Fixed for ever.** Vaults, backups and recovery codes made with these must stay readable by every later
 //! version, so nothing here is changed: a later version adds a number and keeps reading the old ones. The
-//! files in `vectors/v1` fail the tests if it happens by accident. How a change is made, and what an older
-//! program does with it, is in docs/adr/0005-lasting-format.md.
+//! files in `vectors/v1`, and tests with bytes written out for what those files do not hold, fail if it happens
+//! by accident. How a change is made, and what an older program does with it, is in
+//! docs/adr/0005-lasting-format.md.
 
 /// The layout of every envelope and note, and the meaning of the labels below. Each one is a map whose
 /// field 0 is this number, whatever else a later version changes, so that any program can tell that
@@ -27,6 +32,13 @@ pub const STORE_SCHEMA: i64 = 3;
 
 /// Written in front of a recovery code, so that a later kind of code can be told apart.
 pub const CODE_PREFIX: &str = "VLT1";
+
+/// Where the notes are in the keychain. Under another name every vault would seem to have lost its note.
+pub mod keychain {
+    pub const SERVICE: &str = "gluon-checkpoint";
+    /// The account of the note that names the vault in use. The others are named after their vault's place.
+    pub const CURRENT: &str = "current";
+}
 
 /// Each use of a key or a hash has a label of its own. `apple/check.sh` looks for `vlt-v1-` to find every
 /// program that can open a vault.

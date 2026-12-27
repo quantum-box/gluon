@@ -88,7 +88,16 @@ pub fn contents() -> Vec<ItemPayload> {
         per_hour: 1000,
         allows: Allows::Http(Http { host: "api.example.test".into(), port: 443, methods: 63, path: path.into(), auth, max_body: 1 << 20 }),
     };
+    // One for each method alone, by its name, or nobody would notice if the bits changed their meaning.
+    let alone = |(n, method): (usize, &str)| {
+        let mut rule = http(10 + n as u8, Auth::Bearer, "/v1/one");
+        let Allows::Http(h) = &mut rule.allows else { unreachable!() };
+        h.methods = 1 << Http::METHODS.iter().position(|m| *m == method).unwrap();
+        rule.name = method.into();
+        rule
+    };
     token.rules = vec![http(1, Auth::Bearer, "/v1/*"), http(2, Auth::Basic, "/v1/me"), http(3, Auth::Header("X-Api-Key".into()), "/")];
+    token.rules.extend(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"].into_iter().enumerate().map(alone));
     let mut key = ItemPayload::new(ItemKind::SshKey, "Git");
     key.secret = "dummy private key".into();
     key.rules = vec![Rule { id: RuleId([4; 16]), name: "Git".into(), per_hour: 120, allows: Allows::SignGit }];

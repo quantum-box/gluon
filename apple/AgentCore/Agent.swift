@@ -835,8 +835,11 @@ extension Listening {
         do {
             result = .success(try await vault(op, m))
             endEnrolment()
-            if op == .rotate { keeper?.startAfresh() }
-        } catch { result = .failure(error) }
+            if op == .rotate { keeper?.startAfresh(sameVault: true) }
+        } catch {
+            result = .failure(error)
+            if op == .rotate, error as? Failure == .indeterminate { keeper?.mayHaveOld() }
+        }
         // Past its first checks a replacement always ends locked, also when it failed.
         if self.open?.session == open.session, (try? await vault(.state, .of(.number(open.session)))) == nil {
             endEnrolment()

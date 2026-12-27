@@ -123,7 +123,7 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
         case .recoveryNotConfigured: "復旧コードは登録されていません"
         case .codeMistyped: "復旧コードの打ち間違いです。何も変えていません"
         case .unsupportedFormat: "新しい版のGluonで作ったものです。このGluonでは開けません。Gluonを新しくしてください。壊れてはいません"
-        case .trialFormat: "試作版のGluonで作った、ダミー用のものです。今のGluonでは開けません。空の保管庫で新しく始めてください"
+        case .trialFormat: "ファイルには、試作版のGluonで作ったと書いてあります。今のGluonでは開けません。試作版で作った覚えがなければ、壊れているか、書き換えられています。消さずに残してください"
         case .integrityFailure: "止めました。保管庫の中身が書き換えられているか、壊れています"
         case .revisionConflict: "ほかの場所で先に変更されました。開き直してください"
         case .rollbackRejected: "止めました。保管庫が、前に見たものより古い状態に戻っています"

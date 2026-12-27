@@ -197,14 +197,23 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
 
 /// Writes a backup of the open vault without asking for its password, and proves it with the keys of this
 /// session. The file holds the same locked root key that this session began with, so whatever opened the
-/// vault also opens the file. Returns how many items are in it.
+/// vault also opens the file. Returns how many items are in it. `IntegrityFailure` is only ever about the open
+/// vault, which holds something damaged: another place for the file would not help.
 pub fn write_aside<S: Storage, C: CheckpointStore>(path: &Path, reach: &mut Reach<'_, S, C>) -> Result<usize> {
     let (mut w, mut partial) = new_file(path)?;
     let (mut head, mut start, mut entries) = (None, vec![], vec![]);
+    let stored = |kind, bytes: Result<Vec<u8>>, want: &Digest| {
+        let bytes = bytes.map_err(|e| if e == VaultError::ResourceLimit { VaultError::IntegrityFailure } else { e })?;
+        expect_digest(kind, &bytes, want).map(|()| bytes)
+    };
     reach(&mut |v, s| {
         let now = &v.check(s)?.snapshot;
         let header = ArchiveHeader { identity: now.context.identity, head: now.head, items: now.manifest.items.len() as u64 };
-        start = vec![header.encode(), v.store.bootstrap()?, v.store.object(&now.head, MANIFEST_MAX)?];
+        start = vec![
+            header.encode(),
+            stored(ObjectKind::Bootstrap, v.store.bootstrap(), &now.manifest.bootstrap)?,
+            stored(ObjectKind::Manifest, v.store.object(&now.head, MANIFEST_MAX), &now.head)?,
+        ];
         entries = now.manifest.items.values().copied().collect();
         head = Some(now.head);
         Ok(())
@@ -217,7 +226,10 @@ pub fn write_aside<S: Storage, C: CheckpointStore>(path: &Path, reach: &mut Reac
         let mut frames = vec![];
         reach(&mut |v, s| {
             v.still(s, head)?;
-            frames = vec![v.store.object(&e.item_key_digest, ITEM_KEY_MAX)?, v.store.object(&e.version_digest, limits::ITEM_ENVELOPE)?];
+            frames = vec![
+                stored(ObjectKind::ItemKey, v.store.object(&e.item_key_digest, ITEM_KEY_MAX), &e.item_key_digest)?,
+                stored(ObjectKind::ItemVersion, v.store.object(&e.version_digest, limits::ITEM_ENVELOPE), &e.version_digest)?,
+            ];
             Ok(())
         })?;
         for frame in &frames {
@@ -225,7 +237,8 @@ pub fn write_aside<S: Storage, C: CheckpointStore>(path: &Path, reach: &mut Reac
         }
     }
     w.finish()?;
-    let items = verify_aside(&partial.path, reach)?;
+    // All that went into the file was whole, so if it is not whole now, the disk it is on is at fault.
+    let items = verify_aside(&partial.path, reach).map_err(|e| if e == VaultError::IntegrityFailure { VaultError::Storage } else { e })?;
     place(&partial.path, path)?;
     partial.placed = true;
     Ok(items)

@@ -137,6 +137,7 @@ pub enum Auth {
 }
 
 impl Http {
+    /// The order is stored: another one would let a rule do what the owner never allowed. New ones go last.
     pub const METHODS: [&str; 6] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"];
 
     fn is_valid(&self) -> bool {

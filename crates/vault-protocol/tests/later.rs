@@ -84,6 +84,33 @@ fn an_old_vault_is_read_and_stays_readable_for_the_old_program_until_something_n
     assert_eq!(needs(&c), 2);
 }
 
+/// The other ways for something new to get in.
+#[test]
+fn an_import_and_a_rescue_raise_the_number_as_well() {
+    let c = Copied::of("v1");
+    let mut v = load(&c);
+    let s = v.unlock(BY_PASSWORD).unwrap();
+    let nothing_new = || ItemPayload::new(ItemKind::Note, "nothing new");
+    v.add_all(&s, RequestId([1; 16]), &[nothing_new(), nothing_new()]).unwrap();
+    drop(v);
+    assert_eq!(needs(&c), 1);
+    let mut v = load(&c);
+    let s = v.unlock(BY_PASSWORD).unwrap();
+    v.add_all(&s, RequestId([2; 16]), &[nothing_new(), new_kind(), nothing_new()]).unwrap();
+    drop(v);
+    assert_eq!(needs(&c), 2);
+
+    let new = Copied(tempfile::tempdir().unwrap());
+    let shown = examine(&c.at("vault"), BY_PASSWORD).unwrap();
+    assert_eq!((shown.items, shown.lost.len()), (9, 0));
+    rescue(&c.at("vault"), BY_PASSWORD, shown, &new.at("vault"), &mut new.note(), PASSWORD, &OsEntropy).unwrap();
+    assert_eq!(needs(&new), 2);
+    let mut v = load(&new);
+    let s = v.unlock(BY_PASSWORD).unwrap();
+    let kept = v.items(&s).unwrap().into_iter().filter(|id| v.read(&s, *id).unwrap().1.later == new_kind().later).count();
+    assert_eq!(kept, 1);
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Cut {
     BeforeCommit,

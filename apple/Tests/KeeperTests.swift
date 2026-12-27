@@ -244,11 +244,53 @@ final class FakeTime: Sendable {
         XCTAssertEqual(report.items, 1)
     }
 
+    /// A disk that was not there when the others went. Whoever has the old password can still open what is on it.
+    func testOldBackupsThatCouldNotGoAreTold() async throws {
+        try FileManager.default.createDirectory(at: chosen, withIntermediateDirectories: true)
+        let away = root.appendingPathExtension("away")
+        defer { try? FileManager.default.removeItem(at: away) }
+        let m = try await filled()
+        try await m.setBackupFolder(chosen)
+        rig.agent.check()
+        await eventually { m.backups?.last != nil }
+        let there = try XCTUnwrap(m.backups?.folder)
+        try await m.setBackupFolder(nil)
+        rig.agent.check()
+        await eventually { m.backups?.last != nil }
+        XCTAssertEqual(m.backups?.old, [], "nothing was replaced yet")
+        let code = try await m.prepareRotation(.password(password))
+        try await m.rotate(typed: code, newPassword: other)
+        time.advance(days: 1) // the time is in the names
+        try FileManager.default.moveItem(at: chosen, to: away)
+        try await m.unlock(.password(other))
+        await m.refreshBackups()
+        XCTAssertEqual(m.backups?.old.count, 2)
+        rig.agent.check()
+        await eventually { m.backups?.last != nil }
+        XCTAssertEqual(m.backups?.old, [there])
+        XCTAssertEqual(files(away).count, 1)
+        // Also known after a restart.
+        let again = await start()
+        try FileManager.default.moveItem(at: away, to: chosen)
+        try await again.unlock(.password(other))
+        await again.refreshBackups()
+        XCTAssertEqual(again.backups?.old, [there])
+        await inTime { again.backups?.old == [] }
+        XCTAssertEqual(files(chosen), [])
+    }
+
+    func testDamageInTheVaultIsNotBlamedOnTheDisk() throws {
+        func problem(_ f: Failure) -> String { Backups(folder: "/a", isUsual: true, last: nil, items: 0, failure: f).problem ?? "" }
+        XCTAssertTrue(problem(.integrityFailure).contains("読めない項目"))
+        XCTAssertFalse(problem(.integrityFailure).contains("保存先"))
+        XCTAssertTrue(problem(.storage).contains("保存先"))
+    }
+
     func testWhatIsStoredCanBeAnything() {
-        let odd = Keeper.Record(["folder": "relative", "former": [1, "/a"], "last": "yesterday", "items": -3, "failure": 4_000_000_000])
+        let odd = Keeper.Record(["folder": "relative", "former": [1, "/a"], "old": "/a", "last": "yesterday", "items": -3, "failure": 4_000_000_000])
         XCTAssertEqual(odd, Keeper.Record([:]))
         var r = Keeper.Record([:])
-        (r.folder, r.former, r.last, r.items, r.failure) = ("/a", ["/b"], time.now, 3, .notFound)
+        (r.folder, r.former, r.old, r.last, r.items, r.failure) = ("/a", ["/b"], ["/b"], time.now, 3, .notFound)
         XCTAssertEqual(Keeper.Record(r.stored), r)
     }
 
@@ -273,6 +315,17 @@ final class FakeTime: Sendable {
         XCTAssertEqual(m.phase, .open)
         XCTAssertNil(m.refused)
         XCTAssertEqual(try Data(contentsOf: file), before)
+    }
+    /// Whoever can write to the file must not get the owner to give up a real vault.
+    func testAFileAloneIsNotBelievedToBeATrial() async throws {
+        let (file, _) = try await lay("v1")
+        var bytes = try Data(contentsOf: file)
+        XCTAssertEqual(Array(bytes[60..<64]), [0, 0, 0, 3])
+        bytes[63] = 2
+        try bytes.write(to: file)
+        let m = await start()
+        XCTAssertEqual(m.phase, .needsRescue)
+        XCTAssertNotEqual(m.refused, .trialFormat)
     }
     func testAVaultOfALaterVersionIsNotTouched() async throws {
         let (file, backup) = try await lay("later")
@@ -318,6 +371,7 @@ final class FakeTime: Sendable {
         try await settle()
         await eventually { says("1件", w) }
         XCTAssertFalse(says("保存先に書けませんでした", w))
+        XCTAssertFalse(says("まだ残っているかもしれません", w))
         XCTAssertFalse(says("自動バックアップを作れていません", main))
     }
 

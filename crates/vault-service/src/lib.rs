@@ -243,12 +243,15 @@ pub enum Op {
     /// `[session, op://Gluon/item/field]` → `[item, revision, part, index]`, only if exactly one item and one
     /// field have these names. Parts as for `Reveal`, and 4 the one-time code, 5 the user name.
     Locate = 47,
-    /// `[session, folder, time, days, old keys may go, [folder...]]` → `[made, items]`: a backup without the
+    /// `[session, folder, time, days, old keys may go, [folder...]]` → `[made, items, [old...]]`: a backup without the
     /// owner, in a file named after the time, `20270131-235959`. Made is 0 if the latest one there already
     /// holds all this. Either way the file has been read back, and only then do others go: all but the latest
     /// of a day, and of days before the last so many. With `old keys may go` also those from before a
     /// replacement of the keys, in the folders of before as well. Only files that this made here for this
     /// vault are ever deleted. The folder must exist. Nothing else waits for this, and a lock ends it.
+    /// Old tells for the folder, and then for each one of before, whether it still holds a backup from before a
+    /// replacement of the keys: 0 none, 1 at least one, 2 unknown, because it could not be looked at.
+    /// `IntegrityFailure` means that the vault itself holds something damaged.
     KeepBackup = 48,
 }
 
@@ -392,7 +395,10 @@ impl Service {
             Op::Close => {
                 r.nothing()?;
                 let slot = guard(&self.slots).remove(&handle).ok_or(Code::SessionExpired)?;
-                guard(&slot).lock();
+                let mut slot = guard(&slot);
+                slot.lock();
+                // A backup that waits for its disk still holds the slot. The file must be free at once.
+                slot.vault = None;
                 return reply(0, 8, |_| ());
             }
             _ => {}
@@ -720,7 +726,7 @@ impl Slot {
                 r.end()?;
                 self.found = None;
                 self.release()?;
-                let found = examine(&self.database(place), secret.credential())?;
+                let found = examine(&self.database(place), secret.credential()).map_err(|e| self.about_refused(place, e))?;
                 let (items, lost, sequence) = (found.items as u64, found.lost.len() as u64, found.sequence);
                 self.found = Some((place, found));
                 return reply(3, 32, |w| _ = w.u64(items).u64(lost).u64(sequence));
@@ -732,7 +738,14 @@ impl Slot {
                 r.end()?;
                 let shown = self.found.clone().filter(|(p, _)| *p == place).ok_or(Code::NotFound)?.1;
                 let refused = self.database(place);
-                self.build(Replacing::Refused, |db, note| Ok(rescue(&refused, secret.credential(), shown, db, note, password, &OsEntropy)?))?;
+                let mut why = None;
+                let done = self.build(Replacing::Refused, |db, note| {
+                    rescue(&refused, secret.credential(), shown, db, note, password, &OsEntropy).map_err(|e| {
+                        why = Some(e);
+                        e.into()
+                    })
+                });
+                done.map_err(|e| why.map_or(e, |why| self.about_refused(place, why)))?;
                 return reply(0, 8, |_| ());
             }
             Op::UnlockDevice => {
@@ -1043,6 +1056,12 @@ impl Slot {
             }
             _ => Err(Code::BadRequest),
         }
+    }
+
+    /// A file alone is not believed when it says that it is from a trial version (see `try_load`).
+    fn about_refused(&self, place: Option<PlaceId>, e: VaultError) -> Code {
+        let says_so = |p| self.registry.checkpoint(p).load() == Err(VaultError::TrialFormat);
+        if e == VaultError::TrialFormat && !place.is_some_and(says_so) { Code::IntegrityFailure } else { e.into() }
     }
 
     /// Lets go of a vault that was refused, so that its file can be read. One that works stays closed to this.

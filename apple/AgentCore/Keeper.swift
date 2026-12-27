@@ -23,19 +23,23 @@ import GluonCore
         var folder: String?
         /// Where backups from before a replacement of the keys may still be.
         var former: [String] = []
+        /// Those of the folders in which there may really be some, since the last replacement.
+        var old: [String] = []
         var last: Date?
         var items = 0
         var failure: Failure?
 
         init(_ stored: [String: Any]) {
             folder = (stored["folder"] as? String).flatMap { $0.hasPrefix("/") ? $0 : nil }
-            former = Array((stored["former"] as? [String] ?? []).filter { $0.hasPrefix("/") }.prefix(formerMax))
+            func folders(_ name: String, _ most: Int) -> [String] { Array((stored[name] as? [String] ?? []).filter { $0.hasPrefix("/") }.prefix(most)) }
+            former = folders("former", formerMax)
+            old = folders("old", formerMax + 1)
             last = stored["last"] as? Date
             items = max(0, stored["items"] as? Int ?? 0)
             failure = (stored["failure"] as? Int).flatMap { Failure(rawValue: Int32(clamping: $0)) }
         }
         var stored: [String: Any] {
-            var all: [String: Any] = ["former": former, "items": items]
+            var all: [String: Any] = ["former": former, "old": old, "items": items]
             all["folder"] = folder
             all["last"] = last
             all["failure"] = failure.map { Int($0.rawValue) }
@@ -75,14 +79,19 @@ import GluonCore
         let old = record.last.map { now.timeIntervalSince($0) > Self.late } ?? missing
         return Backups(
             folder: folder, isUsual: record.folder == nil, last: record.last, items: record.items, failure: record.failure,
-            isLate: old && openFor.map { $0 >= Self.patience } == true)
+            isLate: old && openFor.map { $0 >= Self.patience } == true, old: record.old)
     }
 
-    /// Another vault, or the same with other keys, has no backup yet.
-    func startAfresh() {
-        (record.last, record.items, record.failure) = (nil, 0, nil)
+    /// Another vault, or the same with other keys, has no backup yet. Those of another vault are not looked for.
+    func startAfresh(sameVault: Bool = false) {
+        var new = record
+        (new.last, new.items, new.failure, new.old) = (nil, 0, nil, sameVault ? everywhere : [])
+        record = new
         forget()
     }
+    /// Nobody knows whether the keys were replaced.
+    func mayHaveOld() { record.old = everywhere }
+    private var everywhere: [String] { [folder] + record.former.filter { $0 != folder } }
     private func forget() {
         attempt += 1
         (tried, began, seen, held, missing) = (nil, nil, nil, nil, false)
@@ -123,22 +132,30 @@ import GluonCore
         attempt += 1
         (tried, began) = (now, now)
         let (mine, folder, makes) = (attempt, folder, record.folder == nil)
+        let former = record.former
         let request = Message.of(
-            .number(session), .text(folder), .text(Self.name(time())), .number(UInt64(Backups.days)), .flag(proven), .list(record.former.map(Value.text)))
-        let result: Result<Int, any Error>
+            .number(session), .text(folder), .text(Self.name(time())), .number(UInt64(Backups.days)), .flag(proven), .list(former.map(Value.text)))
+        let result: Result<(items: Int, old: [UInt64]), any Error>
         do {
             result = .success(try await background {
                 if makes { try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) }
-                return Int(clamping: try Message(try direct.call(.keepBackup, request)).number(1))
+                let reply = try Message(try direct.call(.keepBackup, request))
+                let old = try reply.list(2)
+                return (Int(clamping: try reply.number(1)), try (0..<old.count).map { try old.number($0) })
             })
         } catch { result = .failure(error) }
         guard mine == attempt else { return }
         began = nil
         switch result {
-        case .success(let items):
+        case .success(let (items, old)):
             (held, missing) = (change, false)
             var new = record
             (new.last, new.items, new.failure) = (time(), items, nil)
+            // 0: none is left there. 1: there is one. 2: it could not be looked at, so nothing new is known.
+            for (folder, told) in zip([folder] + former, old) where told != 2 {
+                new.old.removeAll { $0 == folder }
+                if told == 1 { new.old.append(folder) }
+            }
             record = new
             changed()
         case .failure(let e):

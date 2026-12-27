@@ -43,27 +43,61 @@ struct Ours {
 /// The files here that this place made, the latest first. A place keeps its number when the keys are
 /// replaced, and the vault in it gets another one.
 fn ours(folder: &Path, place: PlaceId) -> Outcome<Vec<Ours>> {
-    let mut all = vec![];
+    Ok(look(folder, place)?.0)
+}
+
+/// Also whether one of them could not be read just now, so that nobody knows what it is.
+fn look(folder: &Path, place: PlaceId) -> Outcome<(Vec<Ours>, bool)> {
+    let (mut all, mut unread) = (vec![], false);
     for entry in std::fs::read_dir(folder).map_err(missing)? {
         let entry = entry.map_err(|_| Code::Storage)?;
         let Some(name) = entry.file_name().to_str().and_then(Name::read).filter(|n| n.place == place) else { continue };
         // What cannot be read is no backup of ours as far as anybody knows, and stays.
-        let Ok(h) = backup_header(&entry.path()) else { continue };
-        all.push(Ours { name, file: entry.path(), vault: h.identity.vault, head: h.head });
+        match backup_header(&entry.path()) {
+            Ok(h) => all.push(Ours { name, file: entry.path(), vault: h.identity.vault, head: h.head }),
+            Err(e) => unread |= e == VaultError::Storage,
+        }
     }
     all.sort_by(|a, b| b.name.time.cmp(&a.name.time));
-    Ok(all)
+    Ok((all, unread))
 }
 
-/// Goes on where a crash stopped an earlier attempt, which had a name of its own.
-fn clear_unfinished(folder: &Path, place: PlaceId) {
+/// Whether a folder holds backups from before a replacement of the keys.
+#[derive(Clone, Copy)]
+enum Old {
+    None = 0,
+    Some = 1,
+    Unknown = 2,
+}
+
+/// Deletes those from before a replacement of the keys, if they `may_go`, and looks what is there after that.
+fn old_ones(folder: &Path, place: PlaceId, vault: VaultId, may_go: bool) -> Old {
+    // An unfinished one may be whole, and only lack its name.
+    let unfinished = may_go && !clear_unfinished(folder, place);
+    if may_go {
+        for o in ours(folder, place).into_iter().flatten().filter(|o| o.vault != vault) {
+            let _ = std::fs::remove_file(&o.file);
+        }
+    }
+    match look(folder, place) {
+        Ok((all, _)) if all.iter().any(|o| o.vault != vault) => Old::Some,
+        Ok((_, false)) if !unfinished => Old::None,
+        _ => Old::Unknown,
+    }
+}
+
+/// Goes on where a crash stopped an earlier attempt, which had a name of its own. Whether none is left.
+fn clear_unfinished(folder: &Path, place: PlaceId) -> bool {
+    let mut clear = true;
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         let name = entry.file_name();
         let left = name.to_str().and_then(|n| Name::read(n.strip_suffix(PARTIAL)?)).is_some_and(|n| n.place == place);
-        if left && entry.file_type().is_ok_and(|t| t.is_file()) && std::fs::File::open(entry.path()).is_ok_and(|f| f.try_lock().is_ok()) {
-            let _ = std::fs::remove_file(entry.path());
+        if left && entry.file_type().is_ok_and(|t| t.is_file()) {
+            let abandoned = std::fs::File::open(entry.path()).is_ok_and(|f| f.try_lock().is_ok());
+            clear &= abandoned && std::fs::remove_file(entry.path()).is_ok();
         }
     }
+    clear
 }
 
 fn missing(e: std::io::Error) -> Code {
@@ -109,8 +143,8 @@ pub(crate) fn keep(slot: &Mutex<Slot>, mut r: Request<'_>) -> Outcome<Reply> {
         }
     };
 
-    // From here on there is a good one, whatever becomes of the rest. What cannot be deleted now is found
-    // again the next time.
+    // From here on there is a good one, whatever becomes of the rest. What cannot be deleted now is told, and
+    // found again the next time.
     let newest = Name::read(good.file_name().and_then(|n| n.to_str()).unwrap_or_default()).ok_or(Code::Storage)?;
     let mut kept = HashSet::from([newest.day().to_owned()]);
     for o in there.iter().filter(|o| o.vault == vault && o.file != good) {
@@ -121,15 +155,19 @@ pub(crate) fn keep(slot: &Mutex<Slot>, mut r: Request<'_>) -> Outcome<Reply> {
             kept.insert(o.name.day().to_owned());
         }
     }
-    if old_may_go && settled {
-        for o in there.iter().filter(|o| o.vault != vault) {
-            let _ = std::fs::remove_file(&o.file);
-        }
-        for o in before.iter().filter(|f| **f != folder).filter_map(|f| ours(f, place).ok()).flatten().filter(|o| o.vault != vault) {
-            let _ = std::fs::remove_file(&o.file);
-        }
+    let may_go = old_may_go && settled;
+    let here = old_ones(&folder, place, vault, may_go);
+    let mut old = vec![here];
+    for f in &before {
+        // Not looked at as long as nothing there may go: it may be a disk that does not answer.
+        old.push(if *f == folder { here } else if may_go { old_ones(f, place, vault, true) } else { Old::Unknown });
     }
-    reply(2, 16, |w| _ = w.u64(made).u64(items as u64))
+    reply(3, 16 + old.len(), |w| {
+        w.u64(made).u64(items as u64).array(old.len());
+        for o in &old {
+            w.u64(*o as u64);
+        }
+    })
 }
 
 #[cfg(test)]

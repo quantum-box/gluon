@@ -125,6 +125,12 @@ impl UnlockAttempt {
     }
 }
 
+/// The note was made by a version that people store real secrets with, so its vault never came from a trial
+/// version, whatever the file says. Its owner would be told that it only held dummies.
+fn beside_a_note(e: VaultError) -> VaultError {
+    if e == VaultError::TrialFormat { VaultError::IntegrityFailure } else { e }
+}
+
 impl<C: CheckpointStore> Vault<Store, C> {
     pub fn load(path: &Path, checkpoint: C, rng: Box<dyn Entropy>) -> Result<Self> {
         Self::new(Store::open(path)?, checkpoint, rng)
@@ -140,7 +146,7 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
         self.lock()?;
         let note = self.checkpoint.load()?.ok_or(VaultError::AnchorMissing)?;
         let bytes = self.store.bootstrap()?;
-        let bootstrap = Bootstrap::decode(&bytes)?;
+        let bootstrap = Bootstrap::decode(&bytes).map_err(beside_a_note)?;
         let announced = note.next.is_some_and(|n| n.identity == bootstrap.identity);
         if !(bootstrap.identity == note.identity || announced) || bootstrap.root_epoch != ROOT_EPOCH {
             return Err(VaultError::IntegrityFailure);
@@ -155,7 +161,7 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
         let head = self.store.head()?;
         let (route, device) = (r.route, r.device);
         let snapshot =
-            Snapshot::with_keys(r.keys, &r.identity, &r.bytes, head, &self.store.object(&head, MANIFEST_MAX)?)?;
+            Snapshot::with_keys(r.keys, &r.identity, &r.bytes, head, &self.store.object(&head, MANIFEST_MAX)?).map_err(beside_a_note)?;
         for e in snapshot.manifest.items.values() {
             if !self.store.contains(&e.item_key_digest)? || !self.store.contains(&e.version_digest)? {
                 return Err(VaultError::IntegrityFailure);

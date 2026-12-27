@@ -109,6 +109,7 @@ struct BackupSettings: View {
                     }
                     folder(b)
                 } footer: { if asking.outcome != .none { OutcomeLine(outcome: asking.outcome) { asking.stop() } } }
+                if !b.old.isEmpty { Section { left(b.old) } }
                 Section { explanation }
             } else { Section { Text(ready ? "まだ分かりません。" : "Gluonの常駐が動いていないので、作れません。").foregroundStyle(Color.soft) } }
         }
@@ -125,7 +126,15 @@ struct BackupSettings: View {
                 if !b.isUsual { Button("いつもの場所に戻す") { use(nil) }.disabled(asking.waiting) }
                 Button("Finderで表示") { NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: b.folder)]) }.disabled(b.last == nil)
             }
-            Text(b.isUsual ? "このMacの中なので、Macが壊れると一緒になくなります。外付けディスクのフォルダに変えるか、「バックアップを作る…」で別のディスクにも置いてください。" : "変える前の場所にあるバックアップは、そのまま残っています。").help()
+            Text(b.isUsual ? "このMacの中なので、Macが壊れると一緒になくなります。外付けディスクのフォルダに変えるか、「バックアップを作る…」で別のディスクにも置いてください。" : "変える前の場所にあるバックアップは、鍵を入れ替えるまで残ります。").help()
+        }
+    }
+
+    private func left(_ folders: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("昔のパスワードで開けるバックアップが、まだ残っているかもしれません", systemImage: "exclamationmark.triangle").foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true)
+            ForEach(folders, id: \.self) { Stored($0.visible).foregroundStyle(Color.soft) }
+            Text("新しいパスワードで開いている間に、次のバックアップを確かめてから消します。外付けディスクなら、つないでから、ロックして開き直してください。消えないときは、「Gluon-auto-」で始まる古いファイルを、Finderで消してください。").help()
         }
     }
 
@@ -133,7 +142,7 @@ struct BackupSettings: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("保管庫を開いている間に、変わったところがあれば自動で作ります。多くても1時間に1回です。1日に1つ、新しい方から\(Backups.days)日分を残します。作るたびに、読み返して確かめます。").help()
             Text("暗号化したままです。開くには、そのときのマスターパスワードか復旧コードが要ります。消した項目も、前のバックアップには残っています。").help()
-            Text("パスワードと鍵を入れ替えたとき: 新しいパスワードで開いて、新しいバックアップを確かめるまで、前のものを残します。その後、昔のパスワードで開ける自動バックアップを消します。自分で作ったものと、ほかの場所へ写したものは消しません。").help()
+            Text("パスワードと鍵を入れ替えたとき: 新しいパスワードで開いて、新しいバックアップを確かめるまで、前のものを残します。その後、昔のパスワードで開ける自動バックアップを消します。外してあるディスクのものは、つないでから次に作るときに消します。自分で作ったものと、ほかの場所へ写したものは消しません。").help()
         }
     }
 

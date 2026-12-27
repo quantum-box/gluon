@@ -107,3 +107,27 @@ impl<C: CheckpointStore + ?Sized> CheckpointStore for Box<C> {
         (**self).save(checkpoint)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Byte for byte: `vectors/` holds no note of a creation or a replacement that is still going on, and one of
+    /// those must be understood after an update as well.
+    #[test]
+    fn a_note_is_written_as_in_version_1() {
+        let identity = |n| VaultIdentity { owner: OwnerId([n; 16]), vault: VaultId([n + 1; 16]) };
+        let mut note = Checkpoint { identity: identity(1), head: Digest([3; 32]), established: false, next: None };
+        let start = [&[0xa6, 0, 1, 1, 0x50][..], &[1; 16], &[2, 0x50], &[2; 16], &[3, 0x58, 32], &[3; 32]].concat();
+        let same = |note: &Checkpoint, end: &[u8]| {
+            let bytes = [&start[..], end].concat();
+            assert_eq!(note.encode(), bytes);
+            assert_eq!(Checkpoint::decode(&bytes), Ok(*note));
+        };
+        same(&note, &[4, 0, 5, 0x80]);
+        note.established = true;
+        same(&note, &[4, 1, 5, 0x80]);
+        note.next = Some(Successor { identity: identity(4), head: Digest([6; 32]) });
+        same(&note, &[&[4, 1, 5, 0x81, 0xa3, 0, 0x50][..], &[4; 16], &[1, 0x50], &[5; 16], &[2, 0x58, 32], &[6; 32]].concat());
+    }
+}
