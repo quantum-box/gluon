@@ -6,13 +6,24 @@ import SwiftUI
 struct RootView: View {
     @Bindable var model: AppModel
     let setup: AgentSetup
+    var runout: Runout?
     var openSettings: (SettingsTab) -> Void = { _ in }
     @State private var room: CGFloat = 600
     @State private var adding = false
+    /// Closed by the owner, until the next start.
+    @State private var toldRunout = false
+    /// Looked at again when the owner comes back: the window may stay for weeks.
+    @State private var now = Date.now
 
     var body: some View {
         VStack(spacing: 0) {
             DummyNotice()
+            if let runout, runout.isNear(now), !toldRunout {
+                Banner(symbol: "exclamationmark.triangle", text: runout.warning) {
+                    Button("設定を見る…") { openSettings(.general) }
+                    Button("閉じる") { toldRunout = true }
+                }
+            }
             // Every screen that holds something typed or shown is a new one after a lock.
             screen.id(model.locks).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -36,7 +47,10 @@ struct RootView: View {
             if case .unavailable(let why) = new { announce(why) } else { announce("ロックしました") }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in model.left() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.cameBack() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            now = .now
+            model.cameBack()
+        }
     }
 
     @ViewBuilder private var screen: some View {

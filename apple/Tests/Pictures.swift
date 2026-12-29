@@ -649,8 +649,11 @@ struct AlwaysThere: Registration { // stands in for macOS
         func alone(_ name: String, _ w: CGFloat, _ h: CGFloat, _ look: Look = .light, size: TextSize = .normal, _ v: some View) async throws {
             try await shot(name, w, h, look, size: size, tools: false, of: v.tint(nil as Color?).background(Color(nsColor: .windowBackgroundColor)))
         }
+        let far = Runout(Date(timeIntervalSince1970: 4_000_000_000)), over = Runout(Date(timeIntervalSince1970: 1_700_000_000)), near = Runout(.now + 12 * 86400)
         for look in [Look.light, .dark] {
-            try await alone("70-settings-general", 560, 380, look, SettingsPage { GeneralSettings(model: m, setup: setup) })
+            try await alone("70-settings-general", 560, 380, look, SettingsPage { GeneralSettings(model: m, setup: setup, runout: far) })
+            try await alone("70-settings-general-near", 560, 440, look, SettingsPage(height: 440) { GeneralSettings(model: m, setup: setup, runout: near) })
+            try await shot("70-window-near", 960, 620, look, of: RootView(model: m, setup: setup, runout: near))
             try await alone("71-settings-lock", 560, 380, look, SettingsPage { LockSettings(model: m) })
             try await alone("72-settings-browsers", 560, 1200, look, SettingsPage(height: 1200) { BrowserSettings(chrome: page, suggestions: Suggestions(m, NoSuggestions()), placed: true) })
         }
@@ -659,7 +662,8 @@ struct AlwaysThere: Registration { // stands in for macOS
             try await alone("73-settings-phone-\(name)", 560, 420, .light, SettingsPage(height: 420) { PhoneSettings(model: m, showing: phone ?? PhoneState(possible: true, name: nil, opens: false)) })
         }
         try await alone("74-pair", 460, 460, .light, PairSheet(model: m, code: Pair(relay: URL(string: "https://relay.example.workers.dev")!).code))
-        try await alone("70-settings-general-largest", 560 * TextSize.largest.zoom, 380 * TextSize.largest.zoom, size: .largest, SettingsPage { GeneralSettings(model: m, setup: setup) })
+        try await alone("70-settings-general-largest", 560 * TextSize.largest.zoom, 380 * TextSize.largest.zoom, size: .largest, SettingsPage { GeneralSettings(model: m, setup: setup, runout: near) })
+        try await shot("70-window-over-largest", TextSize.largest.least.width, TextSize.largest.least.height, size: .largest, of: RootView(model: m, setup: setup, runout: over))
         try await alone("71-settings-lock-largest", 560 * TextSize.largest.zoom, 380 * TextSize.largest.zoom, size: .largest, SettingsPage { LockSettings(model: m) })
 
         try await alone("72-settings-browsers-largest", 560 * TextSize.largest.zoom, 1300 * TextSize.largest.zoom, size: .largest, SettingsPage(height: 1300) { BrowserSettings(chrome: page, suggestions: Suggestions(m, NoSuggestions()), placed: true) })

@@ -14,11 +14,12 @@ import GluonCore
 @MainActor package final class MenuBar: NSObject, NSMenuDelegate {
     private let agent: Agent
     private let window: any WindowApp
+    private let runout: Runout?
     private var item: NSStatusItem?
     let menu = NSMenu()
 
-    package init(_ agent: Agent, _ window: any WindowApp) {
-        (self.agent, self.window) = (agent, window)
+    package init(_ agent: Agent, _ window: any WindowApp, runout: Runout? = nil) {
+        (self.agent, self.window, self.runout) = (agent, window, runout)
         super.init()
         (menu.delegate, menu.autoenablesItems) = (self, false)
     }
@@ -50,6 +51,8 @@ import GluonCore
         }
         line("ダミー専用")
         line(state)
+        // Who only uses it in the browser or with git may not open the window for months.
+        if let runout, runout.isNear() { line("Gluonの署名の期限が\(runout.isOver() ? "切れました" : "近づいています")…", #selector(settings)) }
         menu.addItem(.separator())
         line("Gluonを開く", #selector(open))
         if agent.isOpen { line("今すぐロック", #selector(lock), "l") }
@@ -79,7 +82,7 @@ import GluonCore
 /// The app that this agent was shipped in, and no other one of the same name.
 package struct OurWindow: WindowApp {
     /// Gluon.app/Contents/Helpers/GluonAgent.app
-    private let place = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    package let place = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     package init() {}
 
     private var app: NSRunningApplication? {

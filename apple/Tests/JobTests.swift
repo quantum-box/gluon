@@ -425,6 +425,7 @@ import XCTest
         return bar.menu.items.filter { !$0.isSeparatorItem }.map(\.title)
     }
     private func press(_ title: String, _ bar: MenuBar) {
+        _ = NSApplication.shared // or a menu does nothing, when no test before this one made it
         bar.menuNeedsUpdate(bar.menu)
         bar.menu.performActionForItem(at: bar.menu.indexOfItem(withTitle: title))
     }
@@ -439,6 +440,16 @@ import XCTest
         XCTAssertEqual(titles(bar), ["ダミー専用", "ロック中", "Gluonを開く", "設定…", "Gluonを終了"])
         window.running = false
         XCTAssertEqual(titles(bar), ["ダミー専用", "ロック中", "Gluonを開く", "設定…"])
+    }
+
+    func testItTellsInTimeThatTheSignatureRunsOut() async throws {
+        let m = try await opened(), window = FakeWindow()
+        func told(_ days: Double) -> [String] { titles(MenuBar(rig.agent, window, runout: Runout(.now + days * 86400))).filter { $0.contains("期限") } }
+        XCTAssertEqual(told(31), [])
+        XCTAssertEqual(told(29), ["Gluonの署名の期限が近づいています…"])
+        XCTAssertEqual(told(-1), ["Gluonの署名の期限が切れました…"])
+        press("Gluonの署名の期限が切れました…", MenuBar(rig.agent, window, runout: Runout(.now)))
+        await eventually { m.wantsSettings }
     }
 
     func testItActsOnTheWindow() async throws {

@@ -32,5 +32,8 @@ xcodegen generate --quiet
 xcodebuild -project Gluon.xcodeproj -scheme Gluon -destination 'platform=macOS,arch=arm64' \
     -configuration "$configuration" -derivedDataPath "$data" -quiet "${@:-build}"
 ./check.sh "$app" "${DEVELOPMENT_TEAM:-}"
-if [ -z "${DEVELOPMENT_TEAM:-}" ]; then ./check-test.sh "$app"; fi
+if [ -z "${DEVELOPMENT_TEAM:-}" ]; then
+    ./check-test.sh "$app"
+    ./install-test.sh
+fi
 echo "$app"
