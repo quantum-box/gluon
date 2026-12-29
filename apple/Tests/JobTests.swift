@@ -54,11 +54,11 @@ import XCTest
         XCTAssertEqual(Job.wrongWord(in: all.replacingOccurrences(of: "orbit", with: "orbti"), of: words), 3)
         XCTAssertEqual(Job.wrongWord(in: all + "x", of: words), 6)
         XCTAssertEqual(Job.wrongWord(in: "dummy-yo", of: words), 2)
-        let code = "VLT0-AAAAA-BBBBB-CC0C1"
-        XCTAssertNil(Job.wrongGroup(in: "vlt0 aaaaa bbbbb ccocl", of: code))
-        XCTAssertEqual(Job.wrongGroup(in: "VLT1-AAAAA-BBBBB-CC0C1", of: code), 0)
-        XCTAssertEqual(Job.wrongGroup(in: "VLT0-AAAAA-BBXBB-CC0C1", of: code), 2)
-        XCTAssertEqual(Job.wrongGroup(in: "VLT0-AAAAA-BBBBB", of: code), 3)
+        let code = "VLT1-AAAAA-BBBBB-CC0C1"
+        XCTAssertNil(Job.wrongGroup(in: "vlt1 aaaaa bbbbb ccocl", of: code))
+        XCTAssertEqual(Job.wrongGroup(in: "VLT2-AAAAA-BBBBB-CC0C1", of: code), 0)
+        XCTAssertEqual(Job.wrongGroup(in: "VLT1-AAAAA-BBXBB-CC0C1", of: code), 2)
+        XCTAssertEqual(Job.wrongGroup(in: "VLT1-AAAAA-BBBBB", of: code), 3)
     }
 
     func testARecoveryCodeIsRegisteredOnlyAfterItWasTyped() async throws {

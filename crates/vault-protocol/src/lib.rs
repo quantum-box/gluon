@@ -8,7 +8,7 @@ mod rotate;
 mod rules;
 mod sealing;
 
-pub use backup::{Report, restore, verify_backup};
+pub use backup::{Reach, Report, backup_header, restore, verify_aside, verify_backup, write_aside};
 pub use create::create;
 pub use rescue::{Found, examine, rescue};
 pub use rotate::NewRotation;
@@ -125,6 +125,12 @@ impl UnlockAttempt {
     }
 }
 
+/// The note was made by a version that people store real secrets with, so its vault never came from a trial
+/// version, whatever the file says. Its owner would be told that it only held dummies.
+fn beside_a_note(e: VaultError) -> VaultError {
+    if e == VaultError::TrialFormat { VaultError::IntegrityFailure } else { e }
+}
+
 impl<C: CheckpointStore> Vault<Store, C> {
     pub fn load(path: &Path, checkpoint: C, rng: Box<dyn Entropy>) -> Result<Self> {
         Self::new(Store::open(path)?, checkpoint, rng)
@@ -140,7 +146,7 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
         self.lock()?;
         let note = self.checkpoint.load()?.ok_or(VaultError::AnchorMissing)?;
         let bytes = self.store.bootstrap()?;
-        let bootstrap = Bootstrap::decode(&bytes)?;
+        let bootstrap = Bootstrap::decode(&bytes).map_err(beside_a_note)?;
         let announced = note.next.is_some_and(|n| n.identity == bootstrap.identity);
         if !(bootstrap.identity == note.identity || announced) || bootstrap.root_epoch != ROOT_EPOCH {
             return Err(VaultError::IntegrityFailure);
@@ -155,7 +161,7 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
         let head = self.store.head()?;
         let (route, device) = (r.route, r.device);
         let snapshot =
-            Snapshot::with_keys(r.keys, &r.identity, &r.bytes, head, &self.store.object(&head, MANIFEST_MAX)?)?;
+            Snapshot::with_keys(r.keys, &r.identity, &r.bytes, head, &self.store.object(&head, MANIFEST_MAX)?).map_err(beside_a_note)?;
         for e in snapshot.manifest.items.values() {
             if !self.store.contains(&e.item_key_digest)? || !self.store.contains(&e.version_digest)? {
                 return Err(VaultError::IntegrityFailure);
@@ -291,6 +297,14 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
         Ok(self.check(s)?.snapshot.context.sequence)
     }
 
+    /// Which vault this is, and which state of it. Neither says anything about what is inside.
+    pub fn identity(&self, s: &Session) -> Result<VaultIdentity> {
+        Ok(self.check(s)?.snapshot.context.identity)
+    }
+    pub fn head(&self, s: &Session) -> Result<Digest> {
+        Ok(self.check(s)?.snapshot.head)
+    }
+
     /// Set when this vault was restored from a backup.
     pub fn origin(&self, s: &Session) -> Result<Option<Origin>> {
         Ok(self.check(s)?.snapshot.manifest.origin)
@@ -350,12 +364,12 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
                 key
             }
         };
-        let (entry, version) = seal_version(&*self.rng, &key, &plain)?;
+        let (entry, version) = seal_version(&*self.rng, &key, payload.schema(), &plain)?;
         add.push(version);
         let mut manifest = manifest.clone();
         manifest.items.insert(item, entry);
         Self::remember(&mut manifest, Receipt { request, intent, item, revision: entry.revision });
-        let anchored = self.publish(manifest, add, drop, None)?;
+        let anchored = self.publish(manifest, payload.schema(), add, drop, None)?;
         Ok(Saved { revision: entry.revision, anchored })
     }
 
@@ -381,17 +395,17 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
         }
         let (mut manifest, mut add) = (manifest.clone(), Vec::with_capacity(payloads.len() * 2 + 1));
         let mut last = None;
-        for plain in &plains {
+        for (payload, plain) in payloads.iter().zip(&plains) {
             let item = ItemId(random(&*self.rng)?);
             let (key, wrapped) = new_item_key(&*self.rng, &keys.items, context.identity, item)?;
-            let (entry, version) = seal_version(&*self.rng, &key, plain)?;
+            let (entry, version) = seal_version(&*self.rng, &key, payload.schema(), plain)?;
             add.extend([wrapped, version]);
             manifest.items.insert(item, entry);
             last = Some((item, entry.revision));
         }
         let Some((item, revision)) = last else { return Ok(!open.pending) };
         Self::remember(&mut manifest, Receipt { request, intent, item, revision });
-        self.publish(manifest, add, vec![], None)
+        self.publish(manifest, payloads.iter().map(ItemPayload::schema).max().unwrap_or(0), add, vec![], None)
     }
 
     /// Removes an item and wipes its stored envelopes. Older backups still contain it.
@@ -414,7 +428,7 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
             return Err(VaultError::RevisionConflict);
         }
         Self::remember(&mut manifest, Receipt { request, intent, item, revision: base });
-        let anchored = self.publish(manifest, vec![], vec![old.item_key_digest, old.version_digest], None)?;
+        let anchored = self.publish(manifest, 0, vec![], vec![old.item_key_digest, old.version_digest], None)?;
         Ok(Saved { revision: base, anchored })
     }
 
@@ -434,7 +448,9 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
     }
 
     /// Moves to a new manifest: database first, checkpoint second. Returns whether both are done.
-    fn publish(&mut self, manifest: Manifest, mut add: Vec<Object>, mut drop: Vec<Digest>, bootstrap: Option<Vec<u8>>) -> Result<bool> {
+    /// `schema` is what the added items need. It goes into the same step as they do, so there is no moment
+    /// at which an older program would accept the vault and then meet an item it cannot read.
+    fn publish(&mut self, manifest: Manifest, schema: u64, mut add: Vec<Object>, mut drop: Vec<Digest>, bootstrap: Option<Vec<u8>>) -> Result<bool> {
         let open = self.open.as_ref().ok_or(VaultError::SessionExpired)?;
         if open.pending {
             return Err(VaultError::AnchorPending);
@@ -447,6 +463,7 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
             commit: CommitId(random(&*self.rng)?),
             sequence: s.context.sequence.checked_add(1).ok_or(VaultError::ResourceLimit)?,
             previous: Some(s.head),
+            schema: s.context.schema.max(schema),
             ..s.context
         };
         let sealed = seal_manifest(&*self.rng, &s.keys.manifest, next, &manifest)?;
@@ -513,7 +530,7 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
         let mut manifest = open.snapshot.manifest.clone();
         manifest.bootstrap = digest(ObjectKind::Bootstrap, &bytes);
         self.device = None;
-        self.publish(manifest, vec![], vec![], Some(bytes))
+        self.publish(manifest, 0, vec![], vec![], Some(bytes))
     }
 
     /// Writes a backup and proves it by opening the finished file with `credential` alone.

@@ -1,6 +1,8 @@
 use super::*;
 use std::time::Instant;
 
+mod kept;
+
 const PASSWORD: &str = "dummy-master-password-for-tests";
 const OTHER: &str = "another-dummy-password-entirely";
 const NO_PATCH: [Option<&str>; 5] = [None; 5];
@@ -977,8 +979,8 @@ fn damaged_requests_are_refused_and_change_nothing() {
             Op::Edit => { head(w, 5); w.bytes(&[3; 16]).bytes(&item).bytes(&base); simple(w, [Some("x"); 5]); }
             Op::Delete => { head(w, 4); w.bytes(&[4; 16]).bytes(&item).bytes(&base); }
             Op::PrepareRecovery | Op::PrepareRotation => { head(w, 3); w.u64(1).text(PASSWORD); }
-            Op::ConfirmRecovery => { head(w, 2); w.text("VLT0"); }
-            Op::Rotate => { head(w, 3); w.text("VLT0").text(OTHER); }
+            Op::ConfirmRecovery => { head(w, 2); w.text("VLT1"); }
+            Op::Rotate => { head(w, 3); w.text("VLT1").text(OTHER); }
             Op::Backup => { head(w, 4); w.text(file).u64(1).text(PASSWORD); }
             Op::VerifyBackup => _ = w.array(3).text(file).u64(1).text(PASSWORD),
             Op::Restore => _ = w.array(5).text(file).u64(1).text(PASSWORD).text(OTHER).u64(1),
@@ -992,6 +994,7 @@ fn damaged_requests_are_refused_and_change_nothing() {
             Op::HttpPrepare => { head(w, 7); w.u64(0).text("r").text("GET").text("/a").array(1).array(2).text("Accept").text("x").u64(0); }
             Op::HttpCheck => { head(w, 3); w.array(1).text("secret").array(1).bytes(b"text"); }
             Op::Locate => { head(w, 2); w.text("op://Gluon/t/password"); }
+            Op::KeepBackup => { head(w, 6); w.text("/nowhere").text("20270101-000000").u64(1).u64(0).array(0); }
             Op::CommitImport => { head(w, 2); w.bytes(&[5; 16]); }
         });
         for n in 0..request.len() {
@@ -1023,7 +1026,7 @@ fn the_app_uses_the_same_numbers() {
             })
             .collect()
     };
-    for (s, r, n) in [("enum Op:", "pub enum Op {", 47), ("enum Failure:", "pub enum Code {", 31)] {
+    for (s, r, n) in [("enum Op:", "pub enum Op {", 48), ("enum Failure:", "pub enum Code {", 32)] {
         let (s, r) = (numbers(swift, s, "case "), numbers(rust, r, ""));
         assert_eq!(s, r);
         assert_eq!(r.len(), n);
@@ -1033,9 +1036,10 @@ fn the_app_uses_the_same_numbers() {
 #[test]
 fn any_damaged_file_still_leaves_the_ways_out() {
     type Damage = fn(&Path, &Path);
-    let cases: [(&str, bool, Damage); 6] = [
+    let cases: [(&str, bool, Damage); 7] = [
         ("database header", false, |place, _| flip(&place.join("vault.db"), 3)),
         ("newer format", false, |place, _| sql(place, "PRAGMA user_version = 99")),
+        ("says it is a trial", false, |place, _| sql(place, "PRAGMA user_version = 2")),
         ("no vault row", false, |place, _| sql(place, "DELETE FROM vault")),
         ("short note", true, |place, _| {
             let note = std::fs::read(place.join("checkpoint")).unwrap();
@@ -1069,6 +1073,71 @@ fn any_damaged_file_still_leaves_the_ways_out() {
             bed.unlock_with(1, OTHER).unwrap();
         }
     }
+}
+
+/// `vectors` holds a vault from before the format was fixed, and one that a later version wrote.
+#[test]
+fn a_vault_of_another_version_is_told_apart_and_stays() {
+    let stored = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors");
+    for (kind, password, situation, why) in [("trial", "dummy trial password", 3, Code::TrialFormat), ("later", "dummy vector password", 1, Code::UnsupportedFormat)] {
+        let mut bed = Bed::new();
+        let place = bed.place();
+        bed.close();
+        for (from, to) in [("vault", "vault.db"), ("checkpoint", "checkpoint")] {
+            std::fs::copy(stored.join(kind).join(from), place.join(to)).unwrap();
+        }
+        let before = std::fs::read(place.join("vault.db")).unwrap();
+        assert_eq!(bed.open(), situation, "{kind}");
+        assert_eq!(bed.unlock_with(1, password), Err(why));
+        let id = bed.rescuable()[0].0.clone();
+        assert_eq!(bed.examine(&id, password), Err(why));
+        let file = stored.join(kind).join("backup");
+        let verify = |w: &mut Writer| _ = w.array(3).text(file.to_str().unwrap()).u64(1).text(password);
+        assert_eq!(bed.call(Op::VerifyBackup, verify).err(), Some(why), "not called damaged");
+        // A new one is made only on request, and the file stays.
+        assert_eq!(bed.call(Op::Create, |w| _ = w.array(2).text(PASSWORD).u64(0)).err(), Some(Code::AlreadyExists));
+        bed.call(Op::Create, |w| _ = w.array(2).text(PASSWORD).u64(1)).unwrap();
+        bed.unlock();
+        assert_ne!(bed.place(), place);
+        assert!(std::fs::read(place.join("vault.db")).unwrap() == before);
+    }
+}
+
+/// Otherwise a program without the owner's keychain could have a vault given up that is in use.
+#[test]
+fn a_file_alone_cannot_claim_to_be_a_trial() {
+    // The number in the database, and the one in what the password opens.
+    let inside = "UPDATE vault SET bootstrap = CAST(substr(bootstrap, 1, 2) || x'00' || substr(bootstrap, 4) AS BLOB)";
+    for (claim, open, unlock) in [("PRAGMA user_version = 2", 2, Code::AnchorMissing), (inside, 1, Code::IntegrityFailure)] {
+        let mut bed = Bed::new();
+        let place = bed.place();
+        let id = bed.rescuable()[0].0.clone();
+        bed.close();
+        sql(&place, claim);
+        assert_eq!(bed.open(), open, "{claim}");
+        for password in [PASSWORD, OTHER] {
+            // A vault that needs rescue is not opened at all, and that is all this says.
+            assert_eq!(bed.unlock_with(1, password), Err(unlock), "{claim}");
+            assert_eq!(bed.examine(&id, password), Err(Code::IntegrityFailure), "{claim}");
+        }
+        // Without a note nobody knows, so it is not said either.
+        bed.close();
+        std::fs::remove_file(place.join("checkpoint")).unwrap();
+        assert_eq!(bed.open(), 2);
+        assert_eq!(bed.examine(&id, PASSWORD), Err(Code::IntegrityFailure), "{claim}");
+    }
+}
+
+/// A backup that waits for a disk holds on to the vault for as long as that takes.
+#[test]
+fn a_closed_vault_can_be_opened_again_whoever_still_holds_it() {
+    let mut bed = Bed::new();
+    bed.unlock();
+    let held = guard(&bed.service.slots).get(&bed.handle).cloned().unwrap();
+    bed.close();
+    assert_eq!(bed.open(), 1);
+    bed.unlock();
+    assert!(guard(&held).vault.is_none());
 }
 
 fn flip(file: &Path, at: usize) {

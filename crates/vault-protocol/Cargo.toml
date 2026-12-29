@@ -7,6 +7,14 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# See vault-format. No program is built with it.
+rehearsal = ["vault-format/rehearsal"]
+
+[[test]]
+name = "later"
+required-features = ["rehearsal"]
+
 [dependencies]
 vault-types.workspace = true
 vault-format.workspace = true

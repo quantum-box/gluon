@@ -26,6 +26,9 @@ extension Listening {
 
     private struct Open {
         let session: UInt64
+        /// By the password, or by Touch ID, which the password had set up. Not by the recovery code.
+        let byPassword: Bool
+        let since: ContinuousClock.Instant
     }
     private struct OpenAlready: Error {}
 
@@ -89,6 +92,8 @@ extension Listening {
     private static let usesKept = 200
     private let started: ContinuousClock.Instant
     private let courier: Courier
+    /// None makes no backups.
+    private let keeper: Keeper?
     /// Requests to servers that are on their way, each with the client that asked.
     private var sending: [UUID: (client: UUID, task: Task<Courier.Trip, Never>?)] = [:]
     static let sendingMax = 8
@@ -101,16 +106,18 @@ extension Listening {
         folder: URL, group: String, build: String, engine: any VaultEngine, touch: any Touch, around: any Surroundings, clipboard: any Clipboard,
         courier: Courier = Courier(), promptLimit: Duration = .seconds(30), clock: @escaping @Sendable () -> ContinuousClock.Instant = { .now }, time: @escaping @Sendable () -> Date = { Date() },
         rules: Rules = Rules(), keep: @escaping @MainActor (Rules) -> Void = { _ in },
+        keeper: Keeper? = nil,
         // Shorter than the two minutes that programs like to wait for a command.
         phone: PhoneLine? = nil, phoneLimit: Duration = .seconds(100)
     ) {
-        (self.rules, self.keep, self.phone, self.phoneLimit) = (rules, keep, phone, phoneLimit)
+        (self.rules, self.keep, self.keeper, self.phone, self.phoneLimit) = (rules, keep, keeper, phone, phoneLimit)
         (self.folder, self.group, self.build, self.engine, self.touch) = (folder, group, build, engine, touch)
         (self.around, self.clipboard, self.courier, self.clock, self.time) = (around, clipboard, courier, clock, time)
         (lastPresence, lastCheck, started) = (clock(), clock(), clock())
         exchange = Exchange(in: folder)
         gate = Gate(touch, limit: promptLimit, clock: clock)
         around.onLeaving { [weak self] in self?.lock(waiting: true) }
+        keeper?.changed = { [weak self] in for c in self?.clients.values.filter({ $0.program == .app }) ?? [] { c.changed() } }
     }
 
     package func joined(_ c: any Listening) { clients[c.id] = c }
@@ -159,6 +166,7 @@ extension Listening {
         let idle = around.idle.map { $0 >= limit } ?? true
         let tooLong = open != nil && now - lastPresence >= Self.openLimit
         if around.screenLocked ?? true || idle || tooLong || slept { lock() }
+        if let open, let handle { keeper?.tend(Direct(engine: engine, handle: handle), open.session, proven: open.byPassword, now: now, time) }
     }
 
     package func watch() async {
@@ -249,6 +257,15 @@ extension Listening {
                 try m.expect(3)
                 let new = try Rules(minutes: try m.number(0), touch: try m.number(1) == 1, menuBar: try m.number(2) == 1)
                 return try await set(new, client)
+            case .backups:
+                try m.expect(0)
+                guard let keeper else { throw Failure.notFound }
+                return Self.reply(keeper.state(openFor: open.map { clock() - $0.since }, time()).value)
+            case .setBackupFolder:
+                try m.expect(1)
+                guard let keeper else { throw Failure.notFound }
+                try await keeper.use(try m.text(0), vault: folder)
+                return Self.reply()
             case .phone:
                 try m.expect(0)
                 return Self.reply(.flag(phone != nil), .maybe(phone?.phone.map { .text($0.name) }), .flag(phoneHalf?.isGood(now: clock()) == true))
@@ -277,7 +294,7 @@ extension Listening {
         guard let op = Op(rawValue: number) else { throw Failure.notAllowed }
         switch op {
         case .open, .close, .unlockEnrolling, .unlockDevice, .forgetDevice, .siteOrigin, .pageOrigin, .match, .fill,
-             .passkeyCheck, .passkeyMatch, .passkeySign, .passkeyPlan, .passkeyCreate, .sshAnswer, .ruleCheck, .httpPrepare, .httpCheck, .locate:
+             .passkeyCheck, .passkeyMatch, .passkeySign, .passkeyPlan, .passkeyCreate, .sshAnswer, .ruleCheck, .httpPrepare, .httpCheck, .locate, .keepBackup:
             throw Failure.notAllowed
         case .checkPassword, .suggestPassword:
             return try await vault(op, m)
@@ -378,7 +395,8 @@ extension Listening {
 
     private nonisolated static func unixTime(_ now: Date) -> UInt64 { UInt64(max(0, now.timeIntervalSince1970)) }
 
-    private nonisolated static func reply(_ values: Value...) -> Data {
+    private nonisolated static func reply(_ values: Value...) -> Data { reply(values) }
+    private nonisolated static func reply(_ values: [Value]) -> Data {
         var out = [UInt8]()
         Value.list(values).write(to: &out)
         return Data(wiping: out)
@@ -455,7 +473,7 @@ extension Listening {
             }
             return Self.reply(.number(try r.number(0)), .number(try r.number(1)))
         case 2:
-            let (reply, _) = try await enter(client) { try $0.call(.unlock, m) }
+            let (reply, _) = try await enter(client, byPassword: false) { try $0.call(.unlock, m) }
             endEnrolment()
             return reply
         default:
@@ -509,7 +527,7 @@ extension Listening {
     }
 
     /// Opens the vault, unless something asked to lock while it was being opened.
-    private func enter(_ client: UUID, afresh: Bool = true, _ work: @escaping @Sendable (Direct) throws -> Data) async throws -> (reply: Data, before: Int) {
+    private func enter(_ client: UUID, afresh: Bool = true, byPassword: Bool = true, _ work: @escaping @Sendable (Direct) throws -> Data) async throws -> (reply: Data, before: Int) {
         // One at a time: the vault would silently end the session of whoever came just before.
         let asked = locks
         let turn = await enteringTurn()
@@ -525,7 +543,7 @@ extension Listening {
         let reply: Data
         do { reply = try await vault(work) } catch let f as Failure {
             // This vault is not to be trusted any more, so neither is what would open it quickly.
-            if [.rollbackRejected, .integrityFailure, .anchorMissing, .unsupportedFormat, .resourceLimit].contains(f) { endEnrolment() }
+            if [.rollbackRejected, .integrityFailure, .anchorMissing, .unsupportedFormat, .trialFormat, .resourceLimit].contains(f) { endEnrolment() }
             throw f
         }
         let r = try Message(reply)
@@ -534,7 +552,7 @@ extension Listening {
             await closing?.value
             throw Failure.sessionExpired
         }
-        (open, examined, news) = (Open(session: try r.number(0)), false, nil)
+        (open, examined, news) = (Open(session: try r.number(0), byPassword: byPassword, since: clock()), false, nil)
         (lastPresence, lastCheck) = (clock(), clock())
         for c in clients.values where c.program == .app && c.id != client { c.opened() }
         return (reply, before)
@@ -887,6 +905,7 @@ extension Listening {
             throw f
         }
         endEnrolment()
+        keeper?.startAfresh()
         (situation, examined, news) = (.ready, false, clients[client] == nil ? (op, .success(true)) : nil)
         return reply
     }
@@ -904,7 +923,11 @@ extension Listening {
         do {
             result = .success(try await vault(op, m))
             endEnrolment()
-        } catch { result = .failure(error) }
+            if op == .rotate { keeper?.startAfresh(sameVault: true) }
+        } catch {
+            result = .failure(error)
+            if op == .rotate, error as? Failure == .indeterminate { keeper?.mayHaveOld() }
+        }
         // Past its first checks a replacement always ends locked, also when it failed.
         if self.open?.session == open.session, (try? await vault(.state, .of(.number(open.session)))) == nil {
             endEnrolment()

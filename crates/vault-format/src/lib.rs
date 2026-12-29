@@ -11,9 +11,13 @@ use cbor::{Reader, Writer};
 pub use padding::{pad, unpad};
 pub use payload::{Allows, Auth, Entry, Field, Freshness, Http, ItemKind, ItemPayload, Manifest, Origin, Passkey, Receipt, Rule, Site, Totp, TotpHash};
 use sha2::{Digest as _, Sha256};
+use vault_types::format::{FORMAT_VERSION, KDF_ARGON2ID, SUITE_ID, check_version, label};
 use vault_types::*;
 
-const LABEL: &str = "vlt-draft";
+/// The highest number for contents that this program knows. `rehearsal` stands in for the next version, so
+/// that the first change is tried out before it is needed. No shipped program is built with it.
+const KNOWN_SCHEMA: u64 = format::SCHEMA + cfg!(feature = "rehearsal") as u64;
+
 const NONCE: usize = 24;
 const TAG: usize = 16;
 
@@ -42,7 +46,7 @@ impl Sealed {
 fn context(purpose: Purpose, fields: u64, id: &VaultIdentity) -> Writer {
     let mut w = Writer::with_capacity(256);
     w.map(6 + fields);
-    w.f(0).text(LABEL).f(1).u64(FORMAT_VERSION).f(2).u64(SUITE_ID).f(3).u64(purpose as u64);
+    w.f(0).text(label::CONTEXT).f(1).u64(FORMAT_VERSION).f(2).u64(SUITE_ID).f(3).u64(purpose as u64);
     w.f(4).bytes(&id.owner.0).f(5).bytes(&id.vault.0);
     w
 }
@@ -52,7 +56,7 @@ fn context(purpose: Purpose, fields: u64, id: &VaultIdentity) -> Writer {
 #[repr(u64)]
 pub enum KdfProfile {
     /// m = 65536 KiB, t = 3, p = 4
-    Argon2idV1 = 1,
+    Argon2idV1 = KDF_ARGON2ID,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -107,6 +111,8 @@ pub struct ContentContext {
     pub key: ItemKeyContext,
     pub revision: RevisionId,
     pub content_key: KeyId,
+    /// How to read the item: `format::SCHEMA` or an older one.
+    pub schema: u64,
 }
 
 impl ContentContext {
@@ -114,7 +120,7 @@ impl ContentContext {
         let k = &self.key;
         let mut w = context(purpose, 6, &k.identity);
         w.f(6).bytes(&k.item.0).f(7).u64(k.item_epoch).f(8).bytes(&k.item_key.0);
-        w.f(9).bytes(&self.revision.0).f(10).bytes(&self.content_key.0).f(11).u64(payload::ITEM_SCHEMA);
+        w.f(9).bytes(&self.revision.0).f(10).bytes(&self.content_key.0).f(11).u64(self.schema);
         w.finish_public()
     }
     pub fn wrap_aad(&self) -> Vec<u8> {
@@ -132,13 +138,15 @@ pub struct ManifestContext {
     pub commit: CommitId,
     pub sequence: u64,
     pub previous: Option<Digest>,
+    /// What a program must know to use this vault. Never goes down.
+    pub schema: u64,
 }
 
 impl ManifestContext {
     fn aad(&self, purpose: Purpose) -> Vec<u8> {
         let mut w = context(purpose, 5, &self.identity);
         self.write_tail(&mut w, 6);
-        w.f(10).u64(payload::MANIFEST_SCHEMA);
+        w.f(10).u64(self.schema);
         w.finish_public()
     }
     fn write_tail(&self, w: &mut Writer, k: u64) {
@@ -153,7 +161,6 @@ impl ManifestContext {
     }
 }
 
-/// Input to key derivation. Separate label, so it can never equal an AEAD context.
 /// The context of keys kept in memory between unlocks. `purpose` tells the two apart.
 pub fn device_aad(purpose: Purpose, identity: &VaultIdentity, root_epoch: u64) -> Vec<u8> {
     let mut w = context(purpose, 1, identity);
@@ -161,9 +168,10 @@ pub fn device_aad(purpose: Purpose, identity: &VaultIdentity, root_epoch: u64) -
     w.finish_public()
 }
 
+/// Input to key derivation. Separate label, so it can never equal an AEAD context.
 pub fn derive_info(usage: &str, identity: &VaultIdentity, root_epoch: u64, slot: Option<SlotId>) -> Vec<u8> {
     let mut w = Writer::with_capacity(128);
-    w.map(8).f(0).text("vlt-draft-derive").f(1).u64(FORMAT_VERSION).f(2).u64(SUITE_ID).f(3).text(usage);
+    w.map(8).f(0).text(label::DERIVE).f(1).u64(FORMAT_VERSION).f(2).u64(SUITE_ID).f(3).text(usage);
     w.f(4).bytes(&identity.owner.0).f(5).bytes(&identity.vault.0).f(6).u64(root_epoch);
     w.f(7).bytes(slot.as_ref().map_or(&[], |s| &s.0));
     w.finish_public()
@@ -182,20 +190,30 @@ pub enum ObjectKind {
 
 pub fn digest(kind: ObjectKind, envelope: &[u8]) -> Digest {
     let mut w = Writer::with_capacity(envelope.len() + 40);
-    w.array(3).text("vlt-draft-digest").u64(kind as u64).bytes(envelope);
+    w.array(3).text(label::DIGEST).u64(kind as u64).bytes(envelope);
     Digest(Sha256::digest(&*w.finish()).into())
 }
 
 fn open_envelope<'a>(bytes: &'a [u8], kind: ObjectKind, fields: u64, max: usize) -> Result<Reader<'a>> {
     let mut r = Reader::new(bytes, max)?;
-    r.map(3 + fields)?;
-    if r.f(0)?.u64()? != FORMAT_VERSION || r.f(1)?.u64()? != SUITE_ID {
+    // The version comes first: a later one may have more fields, and must not look like damage.
+    let found = r.map_len(usize::MAX)? as u64;
+    check_version(r.f(0)?.u64()?)?;
+    if r.f(1)?.u64()? != SUITE_ID {
         return Err(VaultError::UnsupportedFormat);
     }
-    if r.f(2)?.u64()? != kind as u64 {
+    if found != 3 + fields || r.f(2)?.u64()? != kind as u64 {
         return Err(VaultError::IntegrityFailure);
     }
     Ok(r)
+}
+
+fn read_schema(r: &mut Reader<'_>) -> Result<u64> {
+    match r.u64()? {
+        0 => Err(VaultError::IntegrityFailure),
+        n if n > KNOWN_SCHEMA => Err(VaultError::UnsupportedFormat),
+        n => Ok(n),
+    }
 }
 
 fn start_envelope(kind: ObjectKind, fields: u64) -> Writer {
@@ -248,20 +266,18 @@ impl Bootstrap {
         let n = r.f(6)?.array(limits::SLOTS)?;
         let mut slots: Vec<RootSlot> = Vec::with_capacity(n);
         for _ in 0..n {
-            let fields = r.map_len(5)?;
+            let fields = r.map_len(usize::MAX)?; // of a kind that may be from a later version
             let slot = SlotId(r.f(0)?.fixed()?);
             const PASSWORD: u64 = Purpose::PasswordRootSlot as u64;
             const RECOVERY: u64 = Purpose::RecoveryRootSlot as u64;
-            let (kind, sealed_at) = match (r.f(1)?.u64()?, fields) {
-                (PASSWORD, 5) => {
-                    if r.f(2)?.u64()? != KdfProfile::Argon2idV1 as u64 {
-                        return Err(VaultError::UnsupportedFormat);
-                    }
-                    (SlotKind::Password { kdf: KdfProfile::Argon2idV1, salt: r.f(3)?.fixed()? }, 4)
-                }
+            let purpose = r.f(1)?.u64()?;
+            if !matches!(purpose, PASSWORD | RECOVERY) || purpose == PASSWORD && r.f(2)?.u64()? != KDF_ARGON2ID {
+                return Err(VaultError::UnsupportedFormat);
+            }
+            let (kind, sealed_at) = match (purpose, fields) {
+                (PASSWORD, 5) => (SlotKind::Password { kdf: KdfProfile::Argon2idV1, salt: r.f(3)?.fixed()? }, 4),
                 (RECOVERY, 3) => (SlotKind::Recovery, 2),
-                (PASSWORD | RECOVERY, _) => return Err(VaultError::IntegrityFailure),
-                _ => return Err(VaultError::UnsupportedFormat),
+                _ => return Err(VaultError::IntegrityFailure),
             };
             if slots.last().is_some_and(|p| p.context.slot >= slot) {
                 return Err(VaultError::IntegrityFailure);
@@ -320,7 +336,7 @@ impl ItemVersionEnvelope {
         let mut w = start_envelope(ObjectKind::ItemVersion, 10);
         w.f(3).bytes(&k.identity.owner.0).f(4).bytes(&k.identity.vault.0).f(5).bytes(&k.item.0);
         w.f(6).u64(k.item_epoch).f(7).bytes(&k.item_key.0).f(8).bytes(&c.revision.0);
-        w.f(9).bytes(&c.content_key.0).f(10).u64(payload::ITEM_SCHEMA).f(11);
+        w.f(9).bytes(&c.content_key.0).f(10).u64(c.schema).f(11);
         self.key.write(&mut w);
         w.f(12);
         self.payload.write(&mut w);
@@ -339,10 +355,8 @@ impl ItemVersionEnvelope {
             key,
             revision: RevisionId(r.f(8)?.fixed()?),
             content_key: KeyId(r.f(9)?.fixed()?),
+            schema: read_schema(r.f(10)?)?,
         };
-        if r.f(10)?.u64()? != payload::ITEM_SCHEMA {
-            return Err(VaultError::UnsupportedFormat);
-        }
         let key = Sealed::read(r.f(11)?, 32)?;
         let payload = Sealed::read(r.f(12)?, limits::ITEM_PLAIN)?;
         r.end()?;
@@ -362,7 +376,7 @@ impl ManifestEnvelope {
         let mut w = start_envelope(ObjectKind::Manifest, 9);
         w.f(3).bytes(&c.identity.owner.0).f(4).bytes(&c.identity.vault.0);
         c.write_tail(&mut w, 5);
-        w.f(9).u64(payload::MANIFEST_SCHEMA).f(10);
+        w.f(9).u64(c.schema).f(10);
         self.key.write(&mut w);
         w.f(11);
         self.payload.write(&mut w);
@@ -378,13 +392,11 @@ impl ManifestEnvelope {
             [] => None,
             d => Some(Digest(d.try_into().map_err(|_| VaultError::IntegrityFailure)?)),
         };
-        if r.f(9)?.u64()? != payload::MANIFEST_SCHEMA {
-            return Err(VaultError::UnsupportedFormat);
-        }
+        let schema = read_schema(r.f(9)?)?;
         let key = Sealed::read(r.f(10)?, 32)?;
         let payload = Sealed::read(r.f(11)?, limits::MANIFEST)?;
         r.end()?;
-        let context = ManifestContext { identity, root_epoch, commit, sequence, previous };
+        let context = ManifestContext { identity, root_epoch, commit, sequence, previous, schema };
         Ok(Self { context, key, payload })
     }
 }
@@ -398,6 +410,7 @@ pub struct ArchiveHeader {
 }
 
 impl ArchiveHeader {
+    /// Also for every later version: a larger one would look like something else.
     pub const MAX: usize = 256;
 
     pub fn encode(&self) -> Vec<u8> {

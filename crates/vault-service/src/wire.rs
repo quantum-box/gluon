@@ -222,14 +222,15 @@ pub(crate) fn kind(n: u64) -> Outcome<ItemKind> {
 
 /// `[id, revision, kind, title, username, sites, has secret, has notes, has code, fields, passkeys, rules,
 /// SSH public key?]` each.
-/// Kind 0 is an item that cannot be read. It must not keep the owner from all the others.
+/// Kind 0 is a damaged item. It must not keep the owner from all the others. One that a later version wrote
+/// is not damaged: it could be deleted by mistake, so nothing is listed then.
 pub(crate) fn list(vault: &Vault<Store, Checkpoints>, s: &Session) -> Outcome<Reply> {
     let ids = vault.items(s)?;
     let mut w = Writer::with_capacity(16 + ids.len() * 512);
     w.array(ids.len());
     for id in ids {
         let (revision, p) = match vault.read(s, id) {
-            Err(VaultError::IntegrityFailure | VaultError::UnsupportedFormat | VaultError::ResourceLimit) => {
+            Err(VaultError::IntegrityFailure | VaultError::ResourceLimit) => {
                 w.array(13).bytes(&id.0).bytes(&vault.revision(s, id)?.0).u64(0).text("").text("").array(0);
                 w.u64(0).u64(0).u64(0).array(0).array(0).array(0).array(0);
                 continue;
@@ -290,7 +291,7 @@ impl Wanted {
 pub(crate) fn each_item(vault: &Vault<Store, Checkpoints>, s: &Session, mut show: impl FnMut(ItemId, RevisionId, ItemPayload)) -> Outcome<()> {
     for id in vault.items(s)? {
         match vault.read(s, id) {
-            Err(VaultError::IntegrityFailure | VaultError::UnsupportedFormat | VaultError::ResourceLimit) => {}
+            Err(VaultError::IntegrityFailure | VaultError::ResourceLimit) => {}
             other => {
                 let (revision, p) = other?;
                 show(id, revision, p);

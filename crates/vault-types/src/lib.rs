@@ -1,12 +1,8 @@
 //! Identifiers, limits and errors. No cryptography, no I/O.
 
-use core::fmt;
+pub mod format;
 
-/// 0 means draft: the byte layout may still change and no real secret may be stored.
-pub const FORMAT_VERSION: u64 = 0;
-/// Argon2id / HKDF-SHA256 / XChaCha20-Poly1305 with an HMAC-SHA256 context commitment.
-/// New suites get a new number; there is no fallback. Suite 1 was a draft without the commitment.
-pub const SUITE_ID: u64 = 2;
+use core::fmt;
 
 pub mod limits {
     pub const PASSWORD: usize = 1024;
@@ -111,7 +107,11 @@ pub enum VaultError {
     RecoveryNotConfigured,
     /// The recovery code was mistyped: its built-in check does not match.
     CodeMistyped,
+    /// Made by a later version, or asks for something this one does not know. Not damage: nothing may be
+    /// dropped, repaired or written because of it.
     UnsupportedFormat,
+    /// Made by a trial version, from before the format was fixed. It only ever held dummies.
+    TrialFormat,
     IntegrityFailure,
     RevisionConflict,
     RollbackRejected,

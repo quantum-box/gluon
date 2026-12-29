@@ -49,6 +49,7 @@ package enum Op: UInt32, CaseIterable, Sendable {
     case httpPrepare = 45
     case httpCheck = 46
     case locate = 47
+    case keepBackup = 48
 }
 
 public enum Failure: Int32, Error, CaseIterable, Sendable {
@@ -83,6 +84,7 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
     case randomUnavailable = 29
     case storage = 30
     case checkpointUnavailable = 31
+    case trialFormat = 32
 
     // From the agent, or from the way to it. The vault does not know these.
     case notConfirmed = 101
@@ -104,8 +106,9 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
     case notGiven = 116
     case noAnswer = 117
     case answerWithheld = 118
-    case noPhone = 119
-    case phoneUnreachable = 120
+    case badFolder = 119
+    case noPhone = 120
+    case phoneUnreachable = 121
 
     public var message: String {
         switch self {
@@ -121,7 +124,8 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
         case .unlockFailed: "開けません。パスワードか復旧コードが違うか、保管庫が壊れています"
         case .recoveryNotConfigured: "復旧コードは登録されていません"
         case .codeMistyped: "復旧コードの打ち間違いです。何も変えていません"
-        case .unsupportedFormat: "このGluonでは開けない形式です。新しいGluonで開いてください"
+        case .unsupportedFormat: "新しい版のGluonで作ったものです。このGluonでは開けません。Gluonを新しくしてください。壊れてはいません"
+        case .trialFormat: "ファイルには、試作版のGluonで作ったと書いてあります。今のGluonでは開けません。試作版で作った覚えがなければ、壊れているか、書き換えられています。消さずに残してください"
         case .integrityFailure: "止めました。保管庫の中身が書き換えられているか、壊れています"
         case .revisionConflict: "ほかの場所で先に変更されました。開き直してください"
         case .rollbackRejected: "止めました。保管庫が、前に見たものより古い状態に戻っています"
@@ -139,6 +143,7 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
         case .randomUnavailable: "安全な乱数を作れません。何も変えていません。もう一度試してください"
         case .storage: "ディスクを読み書きできません。空きを確かめて、もう一度試してください"
         case .checkpointUnavailable: "今は控えを確かめられません。保管庫が壊れたわけではありません。少し待ってから、もう一度試してください"
+        case .badFolder: "このフォルダには書けません。保管庫のフォルダの中は選べません。ほかのフォルダなら、ディスクがつながっているかと、Macの「プライバシーとセキュリティ」の「ファイルとフォルダ」で許しているかを確かめてください"
         case .notConfirmed: "本人の確認ができなかったので、何もしていません"
         case .promptOpen: "ほかの確認が出ています。先にそちらを終えてください"
         case .tooManyCancels: "確認が続けて取り消されたか、答えがありませんでした。5分たってから、もう一度試してください"
@@ -212,14 +217,18 @@ package enum AgentOp: UInt32, CaseIterable, Sendable {
     case rules = 1012
     /// `[idle minutes, Touch ID, menu bar]` → `[]`. Asks the owner before anything gets looser.
     case setRules = 1013
+    /// `[]` → as `Backups` reads it: `[folder, usual, [seconds]?, items, failure or 0, late]`.
+    case backups = 1014
+    /// `[folder]` → `[]`. Empty for the usual one. Fails if nothing can be written there. macOS may ask first.
+    case setBackupFolder = 1015
     /// `[]` → `[possible, [name]?, opens a locked vault]`. The phone that may answer for `vlt read`.
-    case phone = 1014
+    case phone = 1016
     /// `[]` → `[code]`, to be read by the phone's camera.
-    case startPairing = 1015
+    case startPairing = 1017
     /// `[]` → `[]`. Waits for the phone, and then asks the owner.
-    case finishPairing = 1016
+    case finishPairing = 1018
     /// `[]` → `[]`. Also ends a pairing that is not finished. Asks nothing: stopping must be easy.
-    case removePhone = 1017
+    case removePhone = 1019
 }
 
 /// Asked by the programs that fill in pages, which can ask nothing else but `hello`. `wanted` is a `Wanted`.
@@ -562,6 +571,8 @@ public enum Situation: UInt64, Sendable {
     case nothingYet = 0
     case ready = 1
     case needsRescue = 2
+    case trial = 3
+    case newer = 4
 }
 
 public enum Status: UInt64, Sendable {

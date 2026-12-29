@@ -7,14 +7,15 @@ struct VaultView: View {
     @Bindable var model: AppModel
     /// Asked for on the last page of the first run.
     @Binding var adding: Bool
+    let openSettings: (SettingsTab) -> Void
     @State private var desk: Desk
     /// "The keys were replaced" has been read.
     @State private var read = false
     /// Of the list, at the normal text size.
     @State private var width: CGFloat = 260
 
-    init(model: AppModel, adding: Binding<Bool>) {
-        self.model = model
+    init(model: AppModel, adding: Binding<Bool>, openSettings: @escaping (SettingsTab) -> Void = { _ in }) {
+        (self.model, self.openSettings) = (model, openSettings)
         _adding = adding
         _desk = State(initialValue: Desk(model))
     }
@@ -71,6 +72,9 @@ struct VaultView: View {
         NoticeBanner(model: model)
         if model.openedByCode {
             Banner(symbol: "info.circle", text: "復旧コードで開きました。パスワードを忘れたなら、新しいものに替えてください。", warns: false) { Button("入れ替える…") { desk.begin(.rotation) }.disabled(desk.busy) }
+        }
+        if let b = model.backups, b.needsAttention {
+            Banner(symbol: "externaldrive.badge.exclamationmark", text: "自動バックアップを作れていません。\(b.last.map { "最後に作ったのは\(StoppedPage.day($0))です。" } ?? "まだ1つもありません。")") { Button("設定を見る…") { openSettings(.backups) } }
         }
     }
 

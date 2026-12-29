@@ -38,6 +38,8 @@ public final class AppModel {
     public private(set) var touchID = false
     /// What the owner chose about locking. Nil until the agent has told.
     public private(set) var rules: Rules?
+    /// The backups that the agent makes on its own. Nil until it has told.
+    public private(set) var backups: Backups?
     private var hasTouch = false
     /// Nil until the agent has told.
     public private(set) var phone: PhoneState?
@@ -151,6 +153,7 @@ public final class AppModel {
             let look = try await background { try client.look(again: true) }
             touchID = look.touchID
             await refreshRules()
+            await refreshBackups()
             if let c = look.change { notice = Self.outcome(c.op, c.result) }
             if let session = look.open {
                 try await show(session, unless: before)
@@ -158,7 +161,12 @@ public final class AppModel {
                 phase = switch look.situation {
                 case .nothingYet: .new
                 case .ready: .locked
-                case .needsRescue: .needsRescue
+                case .needsRescue, .trial, .newer: .needsRescue
+                }
+                refused = switch look.situation {
+                case .trial: .trialFormat
+                case .newer: .unsupportedFormat
+                default: nil
                 }
                 if phase == .new {
                     job = waiting ?? Job(.firstRun, self)
@@ -242,7 +250,7 @@ public final class AppModel {
                 close()
                 await closing?.value
             }
-            if let f = error as? Failure, [.rollbackRejected, .integrityFailure, .anchorMissing, .unsupportedFormat, .resourceLimit].contains(f) { refused = f }
+            if let f = error as? Failure, [.rollbackRejected, .integrityFailure, .anchorMissing, .unsupportedFormat, .trialFormat, .resourceLimit].contains(f) { refused = f }
             throw error
         }
     }
@@ -253,6 +261,7 @@ public final class AppModel {
         guard before == locks, ended != session.number else { throw Failure.sessionExpired }
         (self.session, status, origin, self.items) = (session, state.status, state.origin, Self.sorted(items))
         phase = .open
+        Task { await refreshBackups() }
         // It was opened some other way than by this job.
         if job?.committing != true { job = nil }
     }
@@ -310,6 +319,7 @@ public final class AppModel {
             while working || starting { try? await Task.sleep(for: .milliseconds(100)) }
             // Quietly: the owner did not ask for it, so nothing of the owner's may be turned away meanwhile.
             if phase == .open { try? await refresh(quietly: true) }
+            await refreshBackups()
         }
     }
 
@@ -525,6 +535,16 @@ public final class AppModel {
         try await background { try client.setRules(new) }
         rules = new
     }
+    public func refreshBackups() async {
+        let client = client
+        if let b = try? await background({ try client.backups() }) { backups = b }
+    }
+    /// Nil for the usual folder. Also tries again if the last backup failed.
+    public func setBackupFolder(_ f: URL?) async throws {
+        let client = client
+        try await background { try client.setBackupFolder(f) }
+        await refreshBackups()
+    }
     public func refreshPhone() async {
         let client = client
         if let p = try? await background({ try client.phone() }) { phone = p }
@@ -592,7 +612,7 @@ public final class AppModel {
     private static func outcome(_ op: Op, _ result: Result<Bool, any Error>) -> String {
         switch (op, result) {
         case (.rotate, .success(true)):
-            "鍵を入れ替えました。新しいパスワードで開いてください。前に作ったバックアップは、昔のパスワードのままです。新しいバックアップを作り、新しいパスワードで開けることを確かめてから、前のバックアップと古い紙を捨ててください。"
+            "鍵を入れ替えました。新しいパスワードで開いてください。自分で作ったバックアップは、昔のパスワードのままです。新しいバックアップを作り、新しいパスワードで開けることを確かめてから、前のバックアップと古い紙を捨ててください。自動バックアップの方は、新しいものを確かめた後に、昔のパスワードのものが消えます。外してあるディスクのものは、つなぐまで残ります。"
         case (.rotate, .success(false)):
             "鍵は入れ替わりましたが、仕上げが残っています。新しいパスワードで開くと続けます。"
         case (.rotate, .failure(let e)) where isUnclear(op, e):
@@ -602,7 +622,7 @@ public final class AppModel {
         case (.rotate, .failure):
             "鍵は入れ替わっていません。今までのパスワードで開いてください。さっき書いた新しい紙は使えません。"
         case (.confirmRecovery, .success):
-            "新しい復旧コードを登録しました。前のコードは使えません。新しいコードの紙を残してください。"
+            "新しい復旧コードを登録しました。この保管庫に、前のコードは使えません。新しいコードの紙を残してください。前に作ったバックアップは、自動のものも、前のコードで開けます。前の紙を誰かに見られたかもしれないなら、パスワードと鍵を入れ替えてください。"
         case (.confirmRecovery, .failure(let e)) where isUnclear(op, e):
             "新しい復旧コードを登録できたか確認できません。紙は、前のものも新しいものも捨てないでください。使うときは新しいコードから試してください。"
         case (.confirmRecovery, .failure(let e)):

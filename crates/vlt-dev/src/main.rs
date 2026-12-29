@@ -345,6 +345,8 @@ fn main() -> ExitCode {
             VaultError::NotFound => "見つかりません",
             VaultError::Indeterminate => UNKNOWN,
             VaultError::CheckpointUnavailable => "今は控えを読み書きできません。保管庫に問題はありません。少し待ってからやり直してください",
+            VaultError::TrialFormat => "試作版で作った、ダミー用の保管庫です。今の版では開けません。何も変えていません",
+            VaultError::UnsupportedFormat => "新しい版で作ったものです。この版では開けません。何も変えていません",
             VaultError::Busy => "ほかの処理が保管庫を使っています",
             e => {
                 eprintln!("失敗しました: {e}");

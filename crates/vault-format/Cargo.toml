@@ -7,6 +7,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# This program as its next version might be. Only for vault-protocol/tests/later.rs.
+rehearsal = []
+
 [dependencies]
 vault-types.workspace = true
 sha2.workspace = true

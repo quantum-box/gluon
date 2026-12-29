@@ -32,7 +32,8 @@ fn open(refused: &Path, credential: Credential<'_>) -> Result<(Salvage, Snapshot
     for (item, e) in &snapshot.manifest.items {
         match read_item(salvage.store()?, &snapshot.keys.items, id, *item, e) {
             Ok(_) => {}
-            Err(VaultError::IntegrityFailure | VaultError::NotFound | VaultError::ResourceLimit | VaultError::UnsupportedFormat) => lost.push(*item),
+            Err(VaultError::IntegrityFailure | VaultError::NotFound | VaultError::ResourceLimit) => lost.push(*item),
+            // Also what a later version wrote. It is not lost, so it must not be left behind as if it were.
             Err(e) => return Err(e),
         }
     }
@@ -76,4 +77,39 @@ pub fn rescue(
         }
         Ok(Some(Origin { vault: id.vault, commit: old.context.commit, head: old.head, freshness: Freshness::Unknown }))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Vault, create};
+    use vault_platform::FileCheckpoint;
+
+    /// Should a later version ever forget to raise the number of the list, this one still leaves nothing behind.
+    #[test]
+    fn an_item_of_a_later_version_is_not_counted_as_lost() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        let note = |name: &str| FileCheckpoint::new(at(name));
+        let by = Credential::Password(b"dummy");
+        create(&at("vault"), &mut note("note"), b"dummy", &OsEntropy).unwrap();
+        let mut v = Vault::load(&at("vault"), note("note"), Box::new(OsEntropy)).unwrap();
+        let s = v.unlock(by).unwrap();
+        let known = ItemPayload::new(ItemKind::Note, "known");
+        v.put(&s, RequestId([1; 16]), ItemId([1; 16]), None, &known).unwrap();
+
+        let open = v.open.as_ref().unwrap();
+        let (keys, context, mut manifest) = (&open.snapshot.keys, open.snapshot.context, open.snapshot.manifest.clone());
+        let (key, wrapped) = new_item_key(&OsEntropy, &keys.items, context.identity, ItemId([2; 16])).unwrap();
+        let (entry, version) = seal_version(&OsEntropy, &key, 99, &known.encode().unwrap()).unwrap();
+        manifest.items.insert(ItemId([2; 16]), entry);
+        v.publish(manifest, format::SCHEMA, vec![wrapped, version], vec![], None).unwrap();
+        drop(v);
+
+        assert_eq!(examine(&at("vault"), by), Err(VaultError::UnsupportedFormat));
+        let shown = Found { items: 1, lost: vec![ItemId([2; 16])], sequence: 2, head: Digest([0; 32]) };
+        let moved = rescue(&at("vault"), by, shown, &at("new"), &mut note("new-note"), b"dummy", &OsEntropy);
+        assert_eq!(moved, Err(VaultError::UnsupportedFormat));
+        assert!(!at("new").exists());
+    }
 }

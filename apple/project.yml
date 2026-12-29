@@ -121,6 +121,12 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSUIElement: true
+        # Asked by macOS only if the owner chooses such a place for the backups.
+        NSDocumentsFolderUsageDescription: &backups 選んだフォルダに、暗号化したバックアップを保存します。
+        NSDesktopFolderUsageDescription: *backups
+        NSDownloadsFolderUsageDescription: *backups
+        NSRemovableVolumesUsageDescription: *backups
+        NSNetworkVolumesUsageDescription: *backups
         GluonRelay: $(RELAY)
         NSSupportsAutomaticTermination: false
         NSSupportsSuddenTermination: false
