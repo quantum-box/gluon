@@ -55,10 +55,22 @@ enum PromptText {
     /// What is given away comes first. Who asks comes last, because anybody can choose those names.
     static func read(_ i: Item, _ part: UInt64, _ index: UInt64, for c: CallerChain) throws -> String {
         let what = try readable(i, part, index)
+        return "vltコマンドから、\(name(i))の\(what)を、ターミナルのプログラムにそのままの文字で出力（呼び出したのは\(callers(c))。この名前は未確認）"
+    }
+    /// Nobody has looked into the vault yet, so the names are those that were asked for. The vault gives only
+    /// what is named exactly so, and what could look like something else is not asked about.
+    static func readLocked(_ reference: String, for c: CallerChain) throws -> String {
+        let parts = reference.components(separatedBy: "/")
+        guard parts.count == 5, parts[0] == "op:", parts[1].isEmpty, parts[3...].allSatisfy({ !$0.isEmpty && clean($0) == $0 }) else { throw Failure.notFound }
+        return "vltコマンドから、ロック中の保管庫を一度だけ開き、項目「\(parts[3])」の欄「\(parts[4])」を、ターミナルのプログラムにそのままの文字で出力（呼び出したのは\(callers(c))。この名前は未確認）"
+    }
+    static func pair(_ name: String) -> String {
+        "\(from)、「\(clean(name))」を、vltコマンドの確認に答えられるスマホとして登録（Macがロック中でも、1件ずつ許可できます）"
+    }
+    private static func callers(_ c: CallerChain) -> String {
         // The first one is `vlt` itself.
         let names = c.programs.dropFirst().map(clean).map { "「\($0.count > 20 ? $0.prefix(19) + "…" : $0)」" }
-        let from = names.isEmpty ? "不明" : names.joined(separator: "、その親は")
-        return "vltコマンドから、\(name(i))の\(what)を、ターミナルのプログラムにそのままの文字で出力（呼び出したのは\(from)。この名前は未確認）"
+        return names.isEmpty ? "不明" : names.joined(separator: "、その親は")
     }
     private static func readable(_ i: Item, _ part: UInt64, _ index: UInt64) throws -> String { part == 5 ? "ユーザー名" : try value(i, part, index) }
     /// For the record of what was used.

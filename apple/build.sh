@@ -4,6 +4,8 @@
 #   apple/build.sh build test                 without an Apple account; the tests run, the app opens nothing
 #   DEVELOPMENT_TEAM=<team ID> apple/build.sh  signed, the only kind that opens a vault
 #
+#   RELAY=https://<server> DEVELOPMENT_TEAM=<team ID> apple/build.sh   also with the way to the owner's phone
+#
 # Extra arguments go to xcodebuild. The first signed build on a Mac needs -allowProvisioningUpdates,
 # which contacts Apple, so it is never added here.
 set -eu
@@ -16,7 +18,7 @@ if [ -n "${DEVELOPMENT_TEAM:-}" ]; then
     # Seconds since 2026: tells the app that a running agent is from another build.
     set -- DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY="Apple Development" \
         AGENT_ENTITLEMENTS=Agent/Agent.entitlements FILL_ENTITLEMENTS=AutoFill/AutoFill.entitlements \
-        APP_ENTITLEMENTS=AutoFill/App.entitlements CURRENT_PROJECT_VERSION="$(($(date +%s) - 1767225600))" "${@:-build}"
+        RELAY="${RELAY:-}" APP_ENTITLEMENTS=AutoFill/App.entitlements CURRENT_PROJECT_VERSION="$(($(date +%s) - 1767225600))" "${@:-build}"
 else
     configuration=Debug
     # A test of a protection that waits for ever must fail, not hang.

@@ -156,6 +156,16 @@ public struct VaultClient: Sendable {
     public func setBackupFolder(_ f: URL?) throws {
         _ = try Parts(try call(AgentOp.setBackupFolder.rawValue, [.text(f?.path(percentEncoded: false) ?? "")]), 0)
     }
+    public func phone() throws -> PhoneState {
+        var p = try Parts(try call(AgentOp.phone.rawValue, []), 3)
+        return PhoneState(possible: try p.flag(), name: try p.texts().first, opens: try p.flag())
+    }
+    public func startPairing() throws -> String {
+        var p = try Parts(try call(AgentOp.startPairing.rawValue, []), 1)
+        return try p.text()
+    }
+    public func finishPairing() throws { _ = try Parts(try call(AgentOp.finishPairing.rawValue, []), 0) }
+    public func removePhone() throws { _ = try Parts(try call(AgentOp.removePhone.rawValue, []), 0) }
 
     /// Repeating it with the same request saves only once.
     ///

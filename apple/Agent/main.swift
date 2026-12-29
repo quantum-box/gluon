@@ -1,6 +1,7 @@
 import AppKit
 import GluonAgentCore
 import GluonCore
+import GluonPhoneLink
 import OSLog
 
 // The agent: the only program that opens the vault. macOS starts it, and it has no window of its own.
@@ -23,6 +24,9 @@ ProcessInfo.processInfo.disableAutomaticTermination("holds the vault")
 ProcessInfo.processInfo.disableSuddenTermination()
 let awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "watches when to lock")
 
+/// Part of what is signed, so no other program can send the phone's letters elsewhere.
+let relay = (Bundle.main.object(forInfoDictionaryKey: "GluonRelay") as? String).flatMap(Pair.relay)
+
 let agent = Agent(
     folder: .applicationSupportDirectory.appending(path: Program.agent.rawValue, directoryHint: .isDirectory),
     group: group, build: Identity.build, engine: RustVault(), touch: ThisMacTouch(), around: ThisMac(), clipboard: SystemClipboard(),
@@ -30,7 +34,8 @@ let agent = Agent(
     // Beside the vault's folder and not in it. macOS asks nobody about this place.
     keeper: Keeper(
         usual: .applicationSupportDirectory.appending(path: "\(Program.app.rawValue).backups", directoryHint: .isDirectory),
-        stored: UserDefaults.standard.dictionary(forKey: "backups") ?? [:], keep: { UserDefaults.standard.set($0, forKey: "backups") }))
+        stored: UserDefaults.standard.dictionary(forKey: "backups") ?? [:], keep: { UserDefaults.standard.set($0, forKey: "backups") }),
+    phone: relay.map { PhoneLine($0, RelayMailbox($0), PhoneKeychain(group: group)) })
 
 // How launchd ends us, also when a new version takes over.
 signal(SIGTERM, SIG_IGN)

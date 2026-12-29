@@ -107,6 +107,8 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
     case noAnswer = 117
     case answerWithheld = 118
     case badFolder = 119
+    case noPhone = 120
+    case phoneUnreachable = 121
 
     public var message: String {
         switch self {
@@ -158,6 +160,8 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
         case .notGiven: "渡せません。名前が違う、ルールに合わない、回数を超えた、ロック中、許可されなかった、のどれかです。どれなのかは、ここには出しません"
         case .noAnswer: "サーバーの答えを受け取れませんでした。相手には届いているかもしれません"
         case .answerWithheld: "送りましたが、答えは渡せません。秘密が含まれているか、中を確かめられない形です"
+        case .noPhone: "このGluonは、スマホとつなぐ機能なしで作られています"
+        case .phoneUnreachable: "中継サーバーにつながりません。通信を確かめて、もう一度試してください"
         case .unsigned: "このGluonは署名されていないので、保管庫を開けません"
         }
     }
@@ -206,7 +210,7 @@ package enum AgentOp: UInt32, CaseIterable, Sendable {
     case activity = 1005
     /// `[session]` → `[[kind, site, user name, item, [credential, user handle]?]...]`, as `Suggestion` reads it:
     /// what the window may give macOS to suggest. No titles and no secrets.
-    case suggestions = 1016
+    case suggestions = 1020
     /// `[]` → `[]`. Takes back the question that this window caused. It counts as one without a yes.
     case withdraw = 1010
     /// `[on]` → `[]`. This window shows what the owner is copying onto paper, or no longer does. Meanwhile
@@ -220,6 +224,14 @@ package enum AgentOp: UInt32, CaseIterable, Sendable {
     case backups = 1014
     /// `[folder]` → `[]`. Empty for the usual one. Fails if nothing can be written there. macOS may ask first.
     case setBackupFolder = 1015
+    /// `[]` → `[possible, [name]?, opens a locked vault]`. The phone that may answer for `vlt read`.
+    case phone = 1016
+    /// `[]` → `[code]`, to be read by the phone's camera.
+    case startPairing = 1017
+    /// `[]` → `[]`. Waits for the phone, and then asks the owner.
+    case finishPairing = 1018
+    /// `[]` → `[]`. Also ends a pairing that is not finished. Asks nothing: stopping must be easy.
+    case removePhone = 1019
 }
 
 /// Asked by the programs that fill in pages, which can ask nothing else but `hello`. `wanted` is a `Wanted`.
@@ -254,7 +266,8 @@ package enum FillOp: UInt32, CaseIterable, Sendable {
 /// Asked by `vlt`, which can ask nothing else but `hello`. There is no way to ask what there is. Everything
 /// that ends without an answer ends in `notGiven`, whatever the reason.
 package enum CliOp: UInt32, CaseIterable, Sendable {
-    /// `[op://Gluon/item/field]` → `[text]`, after the owner said yes to exactly this. Never opens the vault.
+    /// `[op://Gluon/item/field]` → `[text]`, after the owner said yes to exactly this. Only the
+    /// owner's phone can open a locked vault for it, for this one answer.
     case read = 3001
     /// `[rule name, method, path and query, [[name, value]...], body]` → `[status, [[name, value]...], body]`,
     /// if a rule allows it. Asks nobody. `noAnswer` and `answerWithheld`: it may have been sent.

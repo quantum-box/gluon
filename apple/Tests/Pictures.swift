@@ -4,6 +4,7 @@ import SwiftUI
 import XCTest
 @testable import GluonAgentCore
 @testable import GluonCore
+import GluonPhoneLink
 
 /// Never on the screen, but says that it is in front, so that everything is drawn as in use.
 final class Offscreen: NSWindow {
@@ -653,6 +654,11 @@ struct AlwaysThere: Registration { // stands in for macOS
             try await alone("71-settings-lock", 560, 380, look, SettingsPage { LockSettings(model: m) })
             try await alone("72-settings-browsers", 560, 1200, look, SettingsPage(height: 1200) { BrowserSettings(chrome: page, suggestions: Suggestions(m, NoSuggestions()), placed: true) })
         }
+        // As with a phone, which this vault has not.
+        for (name, phone) in [("none", nil), ("added", PhoneState(possible: true, name: "Pixel 11", opens: true)), ("later", PhoneState(possible: true, name: "Pixel 11", opens: false))] {
+            try await alone("73-settings-phone-\(name)", 560, 420, .light, SettingsPage(height: 420) { PhoneSettings(model: m, showing: phone ?? PhoneState(possible: true, name: nil, opens: false)) })
+        }
+        try await alone("74-pair", 460, 460, .light, PairSheet(model: m, code: Pair(relay: URL(string: "https://relay.example.workers.dev")!).code))
         try await alone("70-settings-general-largest", 560 * TextSize.largest.zoom, 380 * TextSize.largest.zoom, size: .largest, SettingsPage { GeneralSettings(model: m, setup: setup) })
         try await alone("71-settings-lock-largest", 560 * TextSize.largest.zoom, 380 * TextSize.largest.zoom, size: .largest, SettingsPage { LockSettings(model: m) })
 

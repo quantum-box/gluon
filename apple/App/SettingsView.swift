@@ -2,7 +2,7 @@ import AuthenticationServices
 import GluonCore
 import SwiftUI
 
-enum SettingsTab { case general, lock, backups, activity, browsers }
+enum SettingsTab { case general, lock, phone, backups, activity, browsers }
 
 struct SettingsView: View {
     let model: AppModel
@@ -16,6 +16,7 @@ struct SettingsView: View {
             SettingsPage { GeneralSettings(model: model, setup: setup) }.tabItem { Label("一般", systemImage: "gearshape") }.tag(SettingsTab.general)
             // Nothing is shown that does not work now.
             if model.rules != nil, setup.step == .ready { SettingsPage { LockSettings(model: model) }.tabItem { Label("ロック", systemImage: "lock") }.tag(SettingsTab.lock) }
+            if setup.step == .ready { SettingsPage(height: 420) { PhoneSettings(model: model) }.tabItem { Label("スマホ", systemImage: "iphone") }.tag(SettingsTab.phone) }
             SettingsPage(height: 460) { BackupSettings(model: model, ready: setup.step == .ready) }.tabItem { Label("バックアップ", systemImage: "externaldrive") }.tag(SettingsTab.backups)
             // The menu leads here at any time, so it says why there is nothing.
             SettingsPage(height: 480) { ActivitySettings(model: model, ready: setup.step == .ready) }.tabItem { Label("使用の記録", systemImage: "clock.arrow.circlepath") }.tag(SettingsTab.activity)

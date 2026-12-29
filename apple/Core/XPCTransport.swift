@@ -48,7 +48,7 @@ public final class XPCTransport: VaultTransport {
         let limit: Double? = switch op {
         case AgentOp.look.rawValue, FillOp.find.rawValue, FillOp.findPasskeys.rawValue: patience
         case FillOp.fill.rawValue, FillOp.signIn.rawValue, FillOp.createPasskey.rawValue: patience * 4 // up to three questions of half a minute
-        case CliOp.read.rawValue: patience * 2 // one question
+        case CliOp.read.rawValue: patience * 4 // one question, which the phone may take longer to answer
         case CliOp.http.rawValue: patience * 4 // more than the agent waits for the server
         default: nil
         }
