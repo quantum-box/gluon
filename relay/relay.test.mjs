@@ -94,7 +94,11 @@ test("behind the proxy each sender has a limit of its own, and nobody else can c
   try {
     const at = await one.ready;
     const from = async (ip, token) => (await fetch(new URL(`/v1/${place()}`, at), { headers: { "x-txcloud-client-ip": ip, "x-txcloud-origin-token": token } })).status;
-    const refused = async (count, ip, token) => (await Promise.all(Array.from({ length: count }, (_, i) => from(ip(i), token)))).filter((s) => s === 429).length;
+    const refused = async (count, ip, token) => {
+      const all = [];
+      while (all.length < count) all.push(...await Promise.all(Array.from({ length: Math.min(31, count - all.length) }, (_, i) => from(ip(all.length + i), token)))); // more at once, and the computer drops some
+      return all.filter((s) => s === 429).length;
+    };
     assert.equal(await refused(310, () => "a", "proxy"), 10);
     assert.equal(await from("b", "proxy"), 204);
     await new Promise((r) => setTimeout(r, 12_000)); // an object left alone for 10 seconds may be put to sleep, and forgets
