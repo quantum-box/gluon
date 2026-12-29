@@ -34,6 +34,9 @@ final class FillModel {
         /// A site that takes a passkey mostly takes a password too, and macOS asks only once.
         case signIn(FillClient.Login, orAt: FillClient.Page?)
         case create(FillClient.NewPasskey)
+        /// Chosen under the field, from what we gave macOS. So nothing is left to choose here, only the agent's question.
+        case suggested(Wanted, FillClient.Page, item: Data)
+        case suggestedSignIn(FillClient.Login, item: Data, credential: Data)
     }
 
     private(set) var step = Step.looking
@@ -59,8 +62,8 @@ final class FillModel {
     func start(_ request: Ask, done: @escaping @MainActor (Filled) -> Void) {
         leave()
         (wanted, headline) = switch request {
-        case .fill(let w, _): (w, "Gluonから\(w.name)を入力")
-        case .signIn: (nil, "Gluonでログイン")
+        case .fill(let w, _), .suggested(let w, _, _): (w, "Gluonから\(w.name)を入力")
+        case .signIn, .suggestedSignIn: (nil, "Gluonでログイン")
         case .create: (nil, "Gluonにパスキーを保存")
         }
         (self.request, self.done, client) = (request, done, connect())
@@ -88,6 +91,7 @@ final class FillModel {
         case .create(let new):
             (step, note) = (.offer(site: new.site, user: new.userName), why)
             return
+        case .suggested, .suggestedSignIn: return deliver(request, nil, client)
         }
         ask { try find() } then: { [self] r in
             met = true
@@ -108,9 +112,24 @@ final class FillModel {
         case (.choices(let shown), let c?) where shown.contains(c): break
         default: return // a second click
         }
+        deliver(request, choice, client)
+    }
+
+    private func deliver(_ request: Ask, _ choice: FillClient.Choice?, _ client: FillClient) {
         (step, note) = (.asking, nil)
+        let suggested = switch request {
+        case .suggested, .suggestedSignIn: true
+        case .fill, .signIn, .create: false
+        }
         ask {
             switch request {
+            case .suggested(.code, let page, let item):
+                return .code(try client.code(page, item: item).code)
+            case .suggested(.password, let page, let item):
+                let r = try client.password(page, item: item)
+                return .password(user: r.username, password: r.password)
+            case .suggestedSignIn(let login, let item, let credential):
+                return .signedIn(login, try client.signIn(login, item: item, passkey: credential))
             case .fill(.code, let page?):
                 return .code(try client.code(page, item: choice?.item).code)
             case .fill(_, let page?):
@@ -132,6 +151,9 @@ final class FillModel {
             done?(filled)
         } or: { [self] e in
             switch e {
+            // Looking again would ask the owner at once, so that is left to the owner.
+            case .notFound where suggested: stop(.stale)
+            case _ where suggested: stop(Stop(e, wanted, met: met))
             // The list is out of date, or there was none yet. Looking asks the owner nothing.
             case .chooseOne, .sessionExpired: look(because: e.message)
             case .revisionConflict: look(because: "項目が変わりました。もう一度選んでください")
@@ -170,6 +192,8 @@ enum Stop: Equatable {
     /// Nil is a passkey, as everywhere here.
     case nothing(Wanted?)
     case noPage
+    /// What macOS suggested is no longer in the vault like that.
+    case stale
     case refused
     case failure(Failure)
 
@@ -189,6 +213,7 @@ enum Stop: Equatable {
         case .nothing(nil): "このサイトに使えるパスキーもパスワードも、Gluonにありません"
         case .nothing(let wanted?): "このページに合う\(wanted.name)は、Gluonにありません。Gluonで項目の「サイト」にこのページを足すと、ここに出ます"
         case .noPage: "どのページに入力するのかが分からないため、入力できません"
+        case .stale: "Macに出ていた候補が古くなっています。Gluonを開いてロックを解除すると、新しくなります。閉じて、ログイン欄からもう一度選んでください"
         case .refused: "本人の確認ができなかったので、何も入力していません"
         // Its own message speaks of Gluon's window, which also puts it right.
         case .failure(.outdated): "Gluonの更新が終わっていません。Gluonを開いてから、もう一度試してください"
@@ -199,7 +224,7 @@ enum Stop: Equatable {
     /// An impostor is never tried again, and the others would only end the same way.
     var canRetry: Bool {
         switch self {
-        case .noPage, .failure(.impostor), .failure(.unsigned), .failure(.badPage), .failure(.badRequest), .failure(.notAllowed),
+        case .noPage, .stale, .failure(.impostor), .failure(.unsigned), .failure(.badPage), .failure(.badRequest), .failure(.notAllowed),
              .failure(.passkeyNotPossible): false
         default: true
         }

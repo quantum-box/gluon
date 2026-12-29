@@ -1,23 +1,21 @@
-// Permissions: login fields can be on any https page, so this runs there, in the top frame only; no tabs, storage or scripting access.
+// Permissions: login fields can be on any https page, so this runs there; no tabs, storage or scripting access.
 (() => {
+  // A frame counts only if everything around it is the very same site. Another one could place or cover it as it likes.
+  // Not location.origin: that of a sandboxed frame does not tell that it is one.
+  if ([...location.ancestorOrigins].some((origin) => origin !== self.origin)) return;
   const TEXT = ['text', 'email', 'tel'];
-  const PROBLEM = { openGluon: 'Gluon を開いてロックを解除してください', notFound: 'このページに合う項目がありません' };
+  const PROBLEM = { openGluon: 'Gluon を開いてロックを解除してください', notFound: 'このページに合う項目がありません', reload: '拡張機能 Gluon を再読み込みしてください' };
   // A form control named "action" hides form.action, so read it through the prototype.
   const actionOf = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'action').get;
   const STEADY = 500; // milliseconds
+  // For fields that do not say what they are for.
+  // Short words count only whole: "rootPassword", "hotpepper" and many a made-up id contain them by chance.
+  const CODE = /\b((t?otp|mfa)(code|token|input|field)?\d*|([a-z]{4,})?2 ?fa(code|token|input|field)?)\b|\b(two.?factor|one.?time|(verif|auth)[a-z]*.?code)|確認コード|認証コード|ワンタイム|[2二]段階/i;
+  const NAME = /user|log.?in|sign.?in|account|e.?mail|identifier|メール|ユーザー|アカウント|ログイン/i;
+  const LOGIN = /\b(log|sign)[ _-]?(in|on)\b|\b(auth|sso)\b|ログイン|サインイン/i;
   const asked = {};
   let hint = null;
   let busy = false;
-
-  const kindOf = (el) => {
-    if (!(el instanceof HTMLInputElement)) return null;
-    const hints = el.autocomplete.split(' ');
-    if (hints.includes('one-time-code') && [...TEXT, 'number', 'password'].includes(el.type)) {
-      return el.maxLength >= 0 && el.maxLength < 6 ? null : 'otp'; // not one box for each digit
-    }
-    if (el.type === 'password') return hints.some((h) => h === 'new-password' || h.startsWith('cc-')) ? null : 'password';
-    return hints.includes('username') && TEXT.includes(el.type) ? 'password' : null;
-  };
 
   const rendered = (el) => {
     const box = el.getBoundingClientRect();
@@ -60,6 +58,55 @@
   const editable = (el) => !el.matches(':disabled') && !el.readOnly;
   const usable = (el) => editable(el) && visible(el);
 
+  const hintsOf = (el) => el.autocomplete.split(' ').filter((h) => h && h !== 'webauthn');
+  const marked = (el) => hintsOf(el).includes('username');
+  const unmarked = (el) => TEXT.includes(el.type) && hintsOf(el).every((h) => ['on', 'off', 'email', 'tel'].includes(h));
+  // "smsOTPCode_1" becomes "sms OTP Code 1".
+  const words = (el) => [el.name, el.id, el.placeholder, el.ariaLabel].join(' ')
+    .replace(/([a-z0-9])(?=[A-Z])|([A-Z])(?=[A-Z][a-z])/g, '$& ').replaceAll(/[_-]/g, ' ');
+  const groupOf = (el) => [...document.querySelectorAll('input')].filter((f) => f.form === el.form);
+  const CODES = [...TEXT, 'number', 'password'];
+  // "mfa-login-password" is a password on a page about codes. A "one-time password" is a code.
+  const namesCode = (el) => CODE.test(words(el))
+    && !(el.type === 'password' && /pass|pw|パスワード/i.test(words(el)) && !/one.?time|ワンタイム/i.test(words(el)));
+
+  // The boxes of a code with one box for each digit, in their order. Shorter rows are for other things, such as a PIN.
+  const boxesOf = (el) => {
+    const single = (f) => f.maxLength === 1 && CODES.includes(f.type);
+    const row = groupOf(el).filter((f) => f === el || rendered(f));
+    let [from, to] = [row.indexOf(el), row.indexOf(el) + 1];
+    if (!single(el)) return null;
+    while (from > 0 && single(row[from - 1])) from--;
+    while (to < row.length && single(row[to])) to++;
+    return to - from >= 6 && to - from <= 8 ? row.slice(from, to) : null;
+  };
+  // A page that asks for the user name alone, and for the password on the next one. Not a search or a newsletter.
+  const asksForName = (el, fields) => {
+    if (fields.filter((f) => TEXT.includes(f.type)).length !== 1 || !(el.type === 'email' || NAME.test(words(el)))) return false;
+    const { form } = el;
+    const buttons = [...(form ?? document).querySelectorAll('button, input[type=submit]')].map((b) => b.textContent + b.value);
+    const about = form ? [form.id, form.name, form.className, URL.parse(actionOf.call(form))?.pathname] : [];
+    return LOGIN.test([document.title, location.pathname, ...about, ...buttons].join(' '));
+  };
+  const kindOf = (el) => {
+    if (!(el instanceof HTMLInputElement)) return null;
+    const hints = hintsOf(el);
+    if (hints.some((h) => h === 'new-password' || h.startsWith('cc-'))) return null;
+    if (CODES.includes(el.type) && boxesOf(el)) return 'otp';
+    if (CODES.includes(el.type) && (hints.includes('one-time-code') || !hints.includes('current-password') && !marked(el) && namesCode(el))) {
+      return el.maxLength >= 0 && el.maxLength < 6 ? null : 'otp';
+    }
+    if (el.type === 'password') return el.maxLength === 1 ? null : 'password'; // a box for one digit
+    if (TEXT.includes(el.type) && marked(el)) return 'password';
+    if (!unmarked(el)) return null;
+    const fields = groupOf(el).filter((f) => f === el || editable(f) && rendered(f));
+    const secrets = fields.filter((f) => f.type === 'password');
+    if (!secrets.length) return asksForName(el, fields) ? 'password' : null;
+    // With two it is for a new account or a new password.
+    if (secrets.length > 1 || kindOf(secrets[0]) !== 'password' || fields.some(marked)) return null;
+    return fields.slice(0, fields.indexOf(secrets[0])).findLast(unmarked) === el ? 'password' : null;
+  };
+
   // Requires the page's own host, stricter than the design's registrable domain, so no suffix list is bundled.
   const staysHere = (form) => {
     if (!form) return true;
@@ -70,16 +117,14 @@
 
   const choose = (el, kind) => {
     const target = (key, field) => field && { key, el: field, form: field.form, type: field.type };
-    if (kind === 'otp') return [target('code', el)];
-    const group = [...document.querySelectorAll('input')].filter((f) => f.form === el.form);
+    if (kind === 'otp') return (boxesOf(el) ?? [el]).map((field) => target('code', field));
+    const group = groupOf(el);
     const fields = group.filter(usable);
     const isPassword = (f) => f.type === 'password' && kindOf(f) === 'password';
     const password = isPassword(el) ? el : fields.find(isPassword);
-    const marked = (f) => f.autocomplete.split(' ').includes('username');
-    const unmarked = (f) => TEXT.includes(f.type) && !f.value && ['', 'on', 'off', 'email'].includes(f.autocomplete);
     const user = el !== password ? el
       : group.some(marked) ? fields.find((f) => TEXT.includes(f.type) && marked(f))
-        : fields.slice(0, fields.indexOf(el)).findLast(unmarked);
+        : fields.slice(0, fields.indexOf(el)).findLast((f) => unmarked(f) && !f.value);
     return [target('user', user), target('password', password)].filter(Boolean);
   };
   const unchanged = ({ el, form, type }) =>
@@ -97,17 +142,16 @@
       resolve(null); // the extension was reloaded
     }
   });
-  // A page can move the focus in a loop; do not start a host process each time.
-  const available = (kind) => {
-    if (!(asked[kind]?.at > Date.now() - 3000)) asked[kind] = { at: Date.now(), reply: ask('available', kind) };
-    return asked[kind].reply;
-  };
+  // A page can move the focus in a loop: one question at a time. background.js sees to it that few start a host.
+  const available = (kind) => (asked[kind] ??= ask('available', kind).finally(() => { delete asked[kind]; }));
 
   const close = () => { hint?.host.remove(); hint = null; };
 
   const putAt = (host, el) => {
     const box = el.getBoundingClientRect();
-    const top = box.bottom + 48 > innerHeight ? box.top - 46 : box.bottom + 4;
+    const inside = box.bottom > 0 && box.right > 0 && box.top < innerHeight && box.left < innerWidth;
+    const top = !inside ? -100 // it leaves the window with its field
+      : Math.max(0, box.bottom + 48 <= innerHeight ? box.bottom + 4 : Math.min(box.top - 46, innerHeight - 42)); // a frame may be small
     const left = Math.max(0, Math.min(box.left, document.documentElement.clientWidth - host.offsetWidth));
     const style = { all: 'initial', position: 'fixed', left: `${Math.floor(left)}px`, top: `${Math.round(top)}px` };
     for (const [name, value] of Object.entries(style)) host.style.setProperty(name, value, 'important');
@@ -115,14 +159,15 @@
 
   // `onClick` is missing for a notice that goes by itself. The page can measure what is added to it, so
   // every text gets the same size.
-  const show = (el, text, onClick) => {
+  const show = (el, text, onClick, keys = false) => {
     close();
     const host = document.createElement('div');
     hint = { host, el, notice: !onClick };
     host.popover = 'manual'; // drawn above everything in the page
     const button = document.createElement('button');
     button.textContent = text;
-    button.style.cssText = 'font:14px system-ui;padding:10px 14px;border:1px solid #888;border-radius:8px;background:#fff;color:#777;white-space:nowrap;overflow:hidden;box-sizing:border-box;width:310px;height:40px';
+    if (keys) button.append(Object.assign(document.createElement('span'), { textContent: '　⌥↓' }));
+    button.style.cssText = 'font:14px system-ui;padding:10px 14px;border:1px solid #888;border-radius:8px;background:#fff;color:#777;white-space:nowrap;overflow:hidden;box-sizing:border-box;width:310px;max-width:100vw;height:40px';
     let seen = false; // the browser's own check that nothing covers, fades or distorts the button
     const observer = new IntersectionObserver((entries) => { seen = entries.at(-1).isVisible; },
       { threshold: 0.9, trackVisibility: true, delay: 100 });
@@ -130,6 +175,7 @@
     // A page could bring the button under a click that was meant for something else. So a click counts only
     // if the owner could see the button at this place for a while, and pressing too early starts that anew.
     let place = '';
+    let at = '';
     let since = Infinity;
     const steady = () => {
       const { x, y } = button.getBoundingClientRect();
@@ -137,7 +183,13 @@
       return hint?.host === host && performance.now() - since >= STEADY; // not for a button the page has kept
     };
     const watch = () => {
+      if (hint?.host === host && !el.isConnected) close(); // a page that draws itself anew says nothing of it
       if (hint?.host !== host) return observer.disconnect();
+      const { x, y, bottom } = el.getBoundingClientRect();
+      if (at !== `${x},${y},${bottom}`) {
+        at = `${x},${y},${bottom}`;
+        putAt(host, el);
+      }
       button.style.color = steady() ? '#111' : '#777';
       requestAnimationFrame(watch);
     };
@@ -152,6 +204,8 @@
       pressed = false;
       if (meant) onClick?.();
     });
+    // The same rules as for a click.
+    hint.press = () => { if (steady()) onClick?.(); else since = performance.now(); };
     host.attachShadow({ mode: 'closed' }).append(button);
     (el.closest('dialog:modal') ?? document.documentElement).append(host); // outside a modal dialog it could not be clicked
     host.showPopover();
@@ -160,41 +214,74 @@
     if (!onClick) setTimeout(() => { if (hint?.host === host) close(); }, 4000);
   };
 
+  const put = (field, value) => {
+    field.value = value;
+    return () => { for (const name of ['input', 'change']) field.dispatchEvent(new Event(name, { bubbles: true })); };
+  };
+  const pause = (time) => new Promise((resolve) => { setTimeout(resolve, time); });
+  const CHANGED = '画面が変わったため入力しませんでした';
+  const FAILED = '入力できませんでした';
+
+  // Returns what went wrong, if anything did.
+  const fillNow = async (targets, kind) => {
+    const reply = targets.every(unchanged) ? await ask('fill', kind) : null;
+    if (!reply || reply.error) return PROBLEM[reply?.error] ?? FAILED;
+    if (!targets.every(unchanged)) return CHANGED;
+    if (kind === 'otp' && targets.length > 1) {
+      if (reply.code.length !== targets.length) return FAILED;
+      // One after the other: the page moves on by itself, and may need a moment to remember each digit.
+      for (const [i, { el: field }] of targets.entries()) {
+        if (!targets.slice(i).every(unchanged)) return CHANGED;
+        put(field, reply.code[i])();
+        await pause(0);
+      }
+      return null;
+    }
+    // All values first: the events run page code, which could change the form before the next field.
+    const told = targets.filter(({ key }) => reply[key]).map(({ key, el: field }) => put(field, reply[key]));
+    for (const tell of told) tell();
+    return told.length ? null : FAILED;
+  };
   const fill = async (el, kind) => {
     close();
-    const targets = choose(el, kind);
     if (busy) return;
+    const targets = choose(el, kind);
     busy = true;
-    const reply = targets.every(unchanged) ? await ask('fill', kind) : null;
-    busy = false;
-    let problem = null;
-    if (!reply || reply.error) problem = PROBLEM[reply?.error] ?? '入力できませんでした';
-    else if (!targets.every(unchanged)) problem = '画面が変わったため入力しませんでした';
-    if (problem) return rendered(el) && show(el, problem);
-    // All values first: the events run page code, which could change the form before the next field.
-    const filled = targets.filter(({ key }) => reply[key]);
-    for (const { key, el: field } of filled) field.value = reply[key];
-    for (const { el: field } of filled) {
-      for (const name of ['input', 'change']) field.dispatchEvent(new Event(name, { bubbles: true }));
-    }
+    const problem = await fillNow(targets, kind).finally(() => { busy = false; });
+    if (problem && rendered(el)) show(el, problem);
   };
 
-  const offer = async (el) => {
-    const kind = kindOf(el);
-    const possible = () => !busy && document.activeElement === el && editable(el) && rendered(el) && staysHere(el.form);
+  let later;
+  const offer = async (el, tries = 25) => {
+    clearTimeout(later);
     if (hint?.notice && hint.el === el) return; // focus came back, for example from the approval prompt
     close();
-    if (!kind || !possible()) return;
+    if (busy || !(el instanceof HTMLInputElement)) return;
+    const kind = kindOf(el);
+    // Every frame has an active element, but only one of them has the focus.
+    const possible = () => !busy && document.hasFocus() && document.activeElement === el && editable(el) && rendered(el) && staysHere(el.form);
+    if (!kind || !possible()) {
+      // Some pages set the focus while the form is still being faded in or put together.
+      if (tries && document.activeElement === el) later = setTimeout(() => offer(el, tries - 1), 200);
+      return;
+    }
     const state = (await available(kind))?.state;
-    if (!['yes', 'locked', 'openGluon'].includes(state) || !possible()) return;
-    if (state === 'openGluon') return show(el, PROBLEM.openGluon, () => {}); // no notice: the page could tell by how it goes away
+    if (!['yes', 'locked', 'openGluon', 'reload'].includes(state) || !possible()) return;
+    if (PROBLEM[state]) return show(el, PROBLEM[state], () => {}); // no notice: the page could tell by how it goes away
     const label = kind === 'otp' ? 'Gluon で確認コードを入力' : 'Gluon でパスワードを入力';
-    show(el, state === 'locked' ? 'Gluon のロックを解除して入力' : label, () => fill(el, kind));
+    show(el, state === 'locked' ? 'Gluon のロックを解除して入力' : label, () => fill(el, kind), true);
   };
 
   document.addEventListener('focusin', (e) => offer(e.target));
-  document.addEventListener('focusout', () => { if (!hint?.notice) close(); });
+  document.addEventListener('focusout', () => { clearTimeout(later); if (!hint?.notice) close(); });
   for (const name of ['scroll', 'resize']) addEventListener(name, () => hint && putAt(hint.host, hint.el), true);
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+  addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') close();
+    if (e.key !== 'ArrowDown' || !e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || !hint || hint.notice) return;
+    if (!e.isTrusted || document.activeElement !== hint.el) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (!e.repeat) hint.press();
+  }, true);
   if (document.activeElement) offer(document.activeElement);
 })();

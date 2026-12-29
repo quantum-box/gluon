@@ -5,16 +5,20 @@ import GluonCore
 struct Filling: Sendable {
     let wanted: Wanted
     let item: Data?
+    /// macOS found the page for a name it had from us, and does not tell which one it is.
+    let suggested: Bool
     private let page: [Value]
 
     init(_ m: Message, _ op: FillOp, from program: Program) throws {
         try m.expect(op == .fill ? 4 : 3)
         guard let wanted = Wanted(rawValue: try m.number(0)) else { throw BadMessage() }
         self.wanted = wanted
-        page = [.number(try m.number(1)), try m.value(2)]
+        suggested = try m.number(1) == 3
+        page = [.number(suggested ? 1 : try m.number(1)), try m.value(2)]
         let named = op == .fill ? try m.list(3) : nil
         item = try named.flatMap { $0.count == 0 ? nil : try $0.data(0) }
         if let named, named.count > 1 { throw BadMessage() }
+        guard !suggested || item != nil else { throw BadMessage() }
         // Chrome always knows the address. And it has never seen an item that it could name.
         if program == .chromeHost, try m.number(1) != 1 || item != nil { throw BadMessage() }
     }
@@ -24,7 +28,7 @@ struct Filling: Sendable {
         let r = try Message(try RustVault().call(0, .pageOrigin, try Message(list: page)))
         let origin = try r.list(0)
         guard origin.count == 1, case .text(let o) = try origin.value(0) else { throw Failure.badPage }
-        return Page(origin: o, addressKnown: try r.number(1) == 1)
+        return Page(origin: o, addressKnown: try r.number(1) == 1 && !suggested, suggested: suggested)
     }
 
     func request(_ session: UInt64) throws -> Message { try Message(list: [.number(session), .number(wanted.rawValue)] + page) }
@@ -37,6 +41,8 @@ struct Page: Equatable, Sendable {
     let origin: String
     /// If not, only the host is. That it is `https` at the usual port is a guess.
     let addressKnown: Bool
+    /// If so, this is only where the item was saved for.
+    var suggested = false
 }
 
 /// An item that fits the page, without anything secret.

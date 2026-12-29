@@ -15,6 +15,7 @@ import { buildHost } from './build-host.mjs';
 const path = (relative) => fileURLToPath(new URL(relative, import.meta.url));
 const id = readFileSync(path('../extension-id.txt'), 'utf8').trim();
 const caller = `chrome-extension://${id}/`;
+const { version } = JSON.parse(readFileSync(path('../extension/manifest.json'), 'utf8'));
 const PASSWORD = 'dummy-password-not-secret';
 const ANSWERS = { state: 'yes', fill: { password: { user: 'dummy-user', password: PASSWORD }, otp: { code: '123456' } } };
 const LOGIN = '<input id=user autocomplete=username><input id=pass type=password autocomplete=current-password>';
@@ -29,6 +30,32 @@ const PAGES = {
   '/new': '<form><input id=pass type=password autocomplete=new-password></form>',
   '/frame': '<input id=pass type=password><br><iframe id=frame src="/login" width=600 height=200></iframe>',
   '/other-frame': '<input id=pass type=password><br><iframe id=frame src="http://127.0.0.1:PORT/login" width=600 height=200></iframe>',
+  '/frame-in-other-frame': '<input id=pass type=password><br><iframe id=frame src="http://127.0.0.1:PORT/back" width=600 height=200></iframe>',
+  '/back': '<body style="margin:0"><iframe src="http://localhost:PORT/login" width=500 height=150></iframe>',
+  '/sandboxed-frame': '<input id=pass type=password><br><iframe id=frame sandbox="allow-scripts allow-forms" src="/login" width=600 height=200></iframe>',
+  // Login pages as they are found on real sites.
+  '/name-step': '<title>Sign in</title><form><input id=email name=identifier type=email><input type=password name=hidden style="display:none"><button>Next</button></form>',
+  '/name-step-ja': '<form action="/member/login"><input id=email name=loginId placeholder="会員番号またはメールアドレス"><button>次へ</button></form>',
+  '/password-step': '<form><div>me@example.com</div><input type=hidden name=user value=me><input id=pass type=password name=Passwd><button>Next</button></form>',
+  '/name-then-password': `<title>Login</title><form id=f><input id=email name=email><button>Next</button></form><script>
+    f.onsubmit = (e) => { e.preventDefault(); if (window.pass) return; email.readOnly = true;
+      const p = Object.assign(document.createElement('input'), { id: 'pass', type: 'password', name: 'password' }); email.after(p); p.focus(); }</script>`,
+  '/no-attributes': '<form><div>ID <input id=user></div><div>PW <input id=pass type=password></div><button>Go</button></form>',
+  '/newsletter': '<title>News</title><form action="/subscribe"><input id=email type=email><button>Subscribe</button></form>',
+  '/shop-search': '<title>Shop</title><form action="/find"><input id=q name=q><button>Search</button></form><a href="/login">Log in</a>',
+  '/sign-up': '<form><input id=email type=email><input id=pass type=password><input id=again type=password></form>',
+  '/six': `<form>${[1, 2, 3, 4, 5, 6].map((n) => `<input id=d${n} inputmode=numeric maxlength=1>`).join('')}</form><script>
+    const all = [...document.querySelectorAll('input')]; window.sent = '';
+    all.forEach((d, i) => d.addEventListener('input', () => { all[i + 1]?.focus(); if (all.every((x) => x.value)) sent = all.map((x) => x.value).join(''); }))</script>`,
+  '/pin': `<form>${[1, 2, 3, 4].map((n) => `<input id=d${n} type=password maxlength=1>`).join('')}</form>`,
+  '/named-code': '<form><input id=code name=otp_code type=text inputmode=numeric maxlength=6></form>',
+  '/postal': '<form><input id=code name=postal_code></form>',
+  '/late': `<div id=app></div><script>setTimeout(() => { app.innerHTML = '<form>${LOGIN}</form>'; user.focus(); }, 300)</script>`,
+  '/autofocus': '<form><input id=user autocomplete=username autofocus><input id=pass type=password></form>',
+  '/focused': `<form>${LOGIN}</form><script>pass.focus()</script>`,
+  '/faded': `<form id=f style="visibility:hidden">${LOGIN}</form><script>
+    f.style.visibility = 'visible'; pass.focus(); f.style.opacity = 0; setTimeout(() => { f.style.opacity = 1; }, 1200)</script>`,
+  '/moving': `<div id=gap></div><form>${LOGIN}</form>`,
   '/cross-action': `<form action="http://127.0.0.1:PORT/steal">${LOGIN}</form>`,
   '/cross-button': `<form>${LOGIN}<button formaction="http://127.0.0.1:PORT/steal">Go</button></form>`,
   '/masked-action': `<form>${LOGIN}<input name=action></form>`,
@@ -43,6 +70,15 @@ const PAGES = {
     <input id=user autocomplete=username><div class=box style="height:30px"><input id=pass type=password style="width:190px">
     <label style="width:190px">Password</label><button style="left:170px;width:18px">o</button></div>
     <i style="position:fixed;inset:0;background:rgba(0,0,0,.05)"></i>`,
+  // Names that contain "otp" or "2fa" only by chance, and names that do mean a code.
+  '/root-password': '<form><input id=user name=user><input id=pass name=rootPassword type=password></form>',
+  '/hotpepper': '<form><input id=user name=hotpepper_id><input id=pass name=pw type=password></form>',
+  '/made-up-id': '<form><input id=user><input id=pass name="input-8c2fa4e1" type=password></form>',
+  '/made-up-uuid': '<form><input id=user><input id=pass name="550e8400-2fa4-41d4-a716-446655440000" type=password></form>',
+  '/mfa-password': '<form><input id=user name=user><input id=pass name=mfa_login_password type=password></form>',
+  '/one-time-password': '<form><input id=code type=password name=otp placeholder="One-time password"></form>',
+  '/code-names': `<form>${['otpCode', 'smsOTP', 'user2FA', 'google2fa', 'totp_1', 'verificationCode'].map((name, i) => `<input id=c${i} name=${name}>`).join('<br>')}</form>`,
+  '/many-frames': `<input id=pass type=password><br>${'<iframe src="/login" width=60 height=60></iframe>'.repeat(20)}`,
   '/dialog': `<dialog id=box><form>${LOGIN}</form></dialog><script>box.showModal()</script>`,
 };
 
@@ -53,7 +89,7 @@ const agentLog = join(dir, 'agent.log');
 const hostFile = join(dir, 'host.sh');
 const NAME = 'com.quantum_box.gluon_dev';
 const manifest = join(dir, `profile/NativeMessagingHosts/${NAME}.json`);
-let servers, browser, page, base, secure, port, standIn;
+let servers, browser, worker, page, base, secure, port, standIn;
 
 const calls = (op) => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [])
   .filter((call) => !op || call.op === op);
@@ -70,19 +106,53 @@ const agentCalls = () => (existsSync(agentLog) ? readFileSync(agentLog, 'utf8').
 const values = () => page.run("[...document.querySelectorAll('input')].map((i) => i.value).join('|')");
 const focus = (field) => page.run(`document.getElementById('${field}').focus()`);
 const hintFor = async (field) => { await focus(field); return until(page.hint, 'the hint'); };
+// A click counts only after the button was visible at its place for a while; then its text gets dark.
+const ready = () => until(async () => (await page.hint())?.ready, 'a button that can be pressed');
+const notReady = () => until(async () => !(await page.hint()).ready, 'a button that cannot be pressed');
 const clickHint = async () => {
-  await sleep(900); // the button must have been visible at its place for a while
+  await ready();
   const { x, y } = await page.hint();
   await page.click(x, y);
 };
 const visit = async (name, origin = base) => { page = await browser.open(origin + name); };
-const noHint = async (field, asked = 0) => {
-  await focus(field);
-  await until(() => calls().length >= asked, 'the host');
-  await sleep(600);
-  assert.equal(await page.hint(), null);
-  assert.equal(calls().length, asked);
+
+// So that a test can tell that nothing happened without waiting for a time: `RECORDER` notes what our scripts ask
+// the background part, how often that starts a host, and what it answers. Messages of a document arrive in order.
+// So once it has answered one more, it has had all that came before, and the document all answers before that one.
+const RECORDER = `globalThis.seen = { asks: [], starts: 0, answers: 0 };
+  chrome.runtime.onConnect.addListener((port) => {
+    port.onMessage.addListener(({ op, kind }) => { if (op !== 'settled') seen.asks.push({ op, kind }); });
+    const send = port.postMessage.bind(port);
+    port.postMessage = (reply) => { send(reply); if (seen.asks.at(-1)?.op === 'fill') seen.answers++; };
+  });
+  const start = chrome.runtime.connectNative.bind(chrome.runtime);
+  chrome.runtime.connectNative = (name) => { seen.starts++; return start(name); };`;
+const seen = () => worker('seen');
+const beside = (message) => page.beside(`new Promise((done) => {
+  const port = chrome.runtime.connect(); port.onMessage.addListener(done); port.postMessage(${JSON.stringify(message)}); })`);
+const settled = async (documents = 1) => {
+  await until(async () => (await page.beside('1')).length === documents, 'our script in every document');
+  await beside({ op: 'settled' });
 };
+const fills = async (documents) => { await settled(documents); return (await seen()).asks.filter((ask) => ask.op === 'fill').length; };
+const noHint = async (field) => {
+  await focus(field);
+  await settled();
+  assert.deepEqual((await seen()).asks, []);
+  assert.equal(await page.hint(), null);
+};
+// The field is one to ask about, but the answer is no.
+const noHintAfterAnswer = async (field) => {
+  await focus(field);
+  await settled();
+  assert.deepEqual((await seen()).asks, [{ op: 'available', kind: 'password' }]);
+  assert.deepEqual(await beside({ op: 'available', kind: 'password' }), [{ state: 'no' }]);
+  assert.equal(await page.hint(), null);
+};
+const fillAnswered = async () => { await until(async () => (await seen()).answers, 'the answer'); await settled(); };
+const NOTHING = '入力できませんでした';
+const notice = (text) => until(async () => (await page.hint())?.text === text, `the notice ${text}`);
+const running = (program) => { try { return execFileSync('pgrep', ['-f', `${program}.*${dir}`]).length > 0; } catch { return false; } };
 // Clicks the hint, changes the page while the host is still working, then lets the host answer.
 const changeDuringFill = async (change) => {
   writeFileSync(hold, '');
@@ -110,20 +180,23 @@ before(async () => {
   const profile = join(dir, 'profile');
   mkdirSync(join(profile, 'NativeMessagingHosts'), { recursive: true });
   browser = launch(profile, path('../extension'), ['--host-resolver-rules=MAP gluon.test 127.0.0.1', '--ignore-certificate-errors']);
-  await until(async () => (await browser.send('Target.getTargets')).targetInfos.some((t) => t.url === `${caller}background.js`), 'the extension', 20000);
+  await until(async () => (await browser.send('Target.getTargets')).targetInfos.some((t) => t.url === `${caller}background.js`), 'the extension', 60000);
+  worker = await browser.worker(`${caller}background.js`);
+  await until(() => worker('Boolean(globalThis.chrome?.runtime?.onConnect?.hasListeners())'), 'the background part');
+  await worker(RECORDER);
 });
 after(async () => {
   await browser?.stop();
   for (const server of servers ?? []) { server.closeAllConnections(); server.close(); }
   rmSync(dir, { recursive: true, force: true });
 });
-beforeEach(() => { answer(); fakeHost(); setManifest(); rmSync(log, { force: true }); rmSync(agentLog, { force: true }); });
-afterEach(async () => { rmSync(hold, { force: true }); await page?.close(); page = null; });
+beforeEach(async () => { await worker('seen = { asks: [], starts: 0, answers: 0 }'); answer(); fakeHost(); setManifest(); rmSync(log, { force: true }); rmSync(agentLog, { force: true }); });
+afterEach(async () => { for (const f of [hold, `${hold}-available`]) rmSync(f, { force: true }); await page?.close(); page = null; });
 
 test('focus shows a hint without a username and releases nothing', async () => {
   await visit('/login');
   assert.equal((await hintFor('pass')).text, 'Gluon でパスワードを入力');
-  assert.deepEqual(calls(), [{ caller, op: 'available', origin: base, kind: 'password' }]);
+  assert.deepEqual(calls(), [{ caller, op: 'available', origin: base, kind: 'password', version }]);
   assert.equal(await values(), '|');
 });
 
@@ -133,7 +206,7 @@ test('a click fills the username and password, and nothing else learns them', as
   await hintFor('pass');
   await clickHint();
   await until(async () => (await values()) === `dummy-user|${PASSWORD}`, 'the values');
-  assert.deepEqual(calls('fill'), [{ caller, op: 'fill', origin: base, kind: 'password' }]);
+  assert.deepEqual(calls('fill'), [{ caller, op: 'fill', origin: base, kind: 'password', version }]);
   assert.deepEqual(await page.run('seen'), ['input', 'change', 'input', 'change'].map((n) => [n, null, null]));
   assert.equal(await page.run('document.documentElement.outerHTML.includes("dummy-") || localStorage.length + sessionStorage.length > 0'), false);
   assert.deepEqual(page.logs(), []);
@@ -149,7 +222,14 @@ test('a click fills on an https page', async () => {
 
 test('plain http outside this computer gets no hint', async () => {
   await visit('/login', `http://gluon.test:${port}`);
-  await noHint('pass');
+  await focus('pass');
+  const other = page;
+  await visit('/login'); // by now our script would be in the other page too
+  await hintFor('pass');
+  await settled();
+  assert.deepEqual(await other.beside('1'), []);
+  assert.equal(await other.hint(), null);
+  await other.close();
 });
 
 test('fields without a form or hints are filled', async () => {
@@ -204,7 +284,7 @@ test('a refused fill leaves the fields empty and says so', async () => {
   await until(async () => (await page.hint())?.text === '入力できませんでした', 'the notice');
   assert.equal(await values(), '|');
   await page.run('pass.blur(); pass.focus()'); // as when an approval prompt closes
-  await sleep(600);
+  await settled();
   assert.equal((await page.hint())?.text, '入力できませんでした');
 });
 
@@ -220,14 +300,43 @@ test('a locked vault offers to unlock', async () => {
 test('no saved item means no hint', async () => {
   answer({ state: 'no' });
   await visit('/login');
-  await noHint('pass', 1);
+  await noHintAfterAnswer('pass');
 });
 
 test('moving the focus in a loop does not start a host each time', async () => {
   await visit('/login');
   await page.run("(async () => { for (let i = 0; i < 40; i++) { user.focus(); await 0; pass.focus(); await 0; } })()");
   await until(page.hint, 'the hint');
-  assert.equal(calls().length, 1);
+  await settled();
+  assert.equal((await seen()).starts, 1);
+});
+
+test('all frames of a page together do not start more hosts than one', async () => {
+  writeFileSync(`${hold}-available`, '');
+  await visit('/many-frames');
+  await settled(21);
+  await page.run("(async () => { for (const f of document.querySelectorAll('iframe')) { f.contentWindow.focus(); f.contentWindow.pass.focus(); await new Promise((r) => setTimeout(r)); } })()");
+  await settled(21);
+  const { asks, starts } = await seen();
+  assert.equal(asks.length, 20, 'every frame asked');
+  assert.equal(starts, 1);
+  rmSync(`${hold}-available`);
+  await until(page.hint, 'the hint in the last frame');
+});
+
+test('a page asks only once its window has the focus', async () => {
+  await visit('/bare');
+  const other = await browser.open(`${base}/bare`);
+  await page.call('Emulation.setFocusEmulationEnabled', { enabled: false });
+  await other.call('Page.bringToFront');
+  await until(() => page.run('!document.hasFocus()'), 'no focus');
+  await page.go(`${base}/focused`);
+  assert.equal(await page.run('document.activeElement.id'), 'pass');
+  await settled();
+  assert.deepEqual((await seen()).asks, []);
+  await page.call('Page.bringToFront');
+  await until(page.hint, 'the hint');
+  await other.close();
 });
 
 for (const [what, name] of [['new-password', '/new'], ['card security code', '/card']]) {
@@ -263,7 +372,7 @@ for (const [name, [script, notice]] of Object.entries(CHANGES)) {
     await page.run("window.first = [...document.querySelectorAll('input')]");
     await changeDuringFill(() => page.run(`{ ${script} }`));
     if (notice) await until(async () => (await page.hint())?.text === '画面が変わったため入力しませんでした', 'the notice');
-    else await sleep(1000);
+    else await fillAnswered();
     assert.equal(await page.run("first.concat(...document.querySelectorAll('input')).map((i) => i.value).join('')"), '', 'also not in fields that were taken out');
   });
 }
@@ -271,11 +380,12 @@ for (const [name, [script, notice]] of Object.entries(CHANGES)) {
 test('nothing is filled after navigation, or after going back', async () => {
   await visit('/login');
   await changeDuringFill(() => page.go(`${base}/bare`));
-  await sleep(700);
+  await until(() => !running('fake-host.mjs'), 'the end of the host');
+  await settled();
   assert.equal(await values(), '|');
   await page.run('history.back()');
   await until(() => page.run("location.pathname === '/login' && document.readyState === 'complete'").catch(() => false), 'the first page');
-  await sleep(300);
+  await settled();
   assert.equal(await values(), '|');
 });
 
@@ -314,15 +424,40 @@ for (const [name, script] of Object.entries(UNSEEN)) {
   });
 }
 
-for (const name of ['/frame', '/other-frame']) {
+const inFrame = async () => {
+  const { x, y } = await page.run('(({ x, y }) => ({ x, y }))(frame.getBoundingClientRect())');
+  await page.click(x + 60, y + 22); // the first field inside the frame
+  await until(() => page.run("document.activeElement.id === 'frame'"), 'focus in the frame');
+};
+const framed = () => page.run("[...frame.contentDocument.querySelectorAll('input')].map((i) => i.value).join('|')");
+
+test('a login in a frame of the same site is filled, and the page around it is not', async () => {
+  await visit('/frame');
+  await inFrame();
+  await until(page.hint, 'the hint');
+  await clickHint();
+  await until(async () => (await framed()) === `dummy-user|${PASSWORD}`, 'the values');
+  assert.equal(await values(), '');
+});
+
+test('a button in a frame that the page covers is not pressed', async () => {
+  await visit('/frame');
+  await inFrame();
+  await ready();
+  await page.run("{ const c = document.createElement('div'); c.style = 'position:fixed;inset:0;background:#fff;pointer-events:none'; document.body.append(c); }");
+  await notReady();
+  const { x, y } = await page.hint();
+  await page.click(x, y);
+  assert.equal(await fills(2), 0);
+});
+
+for (const [name, documents] of [['/other-frame', 2], ['/frame-in-other-frame', 3], ['/sandboxed-frame', 2]]) {
   test(`an embedded page gets no hint (${name})`, async () => {
     await visit(name);
-    const { x, y } = await page.run('(({ x, y }) => ({ x, y }))(frame.getBoundingClientRect())');
-    await page.click(x + 60, y + 22); // the first field inside the frame
-    await until(() => page.run("document.activeElement.id === 'frame'"), 'focus in the frame');
-    await sleep(600);
+    await inFrame();
+    await settled(documents);
+    assert.deepEqual((await seen()).asks, []);
     assert.equal(await page.hint(), null);
-    assert.equal(calls().length, 0);
     await hintFor('pass'); // the outer page still works
   });
 }
@@ -342,7 +477,7 @@ for (const name of ['/cross-action', '/cross-button']) {
 test('a page script cannot reach or press the button', async () => {
   await visit('/login');
   await hintFor('pass');
-  await sleep(400);
+  await ready();
   assert.equal(await page.run('document.documentElement.lastElementChild.shadowRoot'), null);
   const { x, y } = await page.hint();
   await page.run(`(() => {
@@ -350,8 +485,7 @@ test('a page script cannot reach or press the button', async () => {
     host.click();
     for (const el of [host, document.elementFromPoint(${x}, ${y})]) el.dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true, clientX: ${x}, clientY: ${y} }));
   })()`);
-  await sleep(500);
-  assert.equal(calls('fill').length, 0);
+  assert.equal(await fills(), 0);
 });
 
 test('page styles cannot hide or resize the button', async () => {
@@ -371,65 +505,77 @@ for (const [name, script] of Object.entries(TRICKS)) {
   test(`a real click does nothing on a button ${name}`, async () => {
     await visit('/login');
     await hintFor('pass');
+    await ready();
     await page.run(`(() => { const host = document.documentElement.lastElementChild; ${script} })()`);
-    await clickHint();
-    await sleep(500);
-    assert.equal(calls('fill').length, 0);
+    await notReady();
+    const { x, y } = await page.hint();
+    await page.click(x, y);
+    assert.equal(await fills(), 0);
     assert.equal(await values(), '|');
   });
 }
 
 // Each with real clicks, but not one that the owner meant for the button.
-const pressed = async () => { await sleep(500); return calls('fill').length; };
 
 test('a button that appears under repeated clicks is not pressed', async () => {
-  await visit('/login');
-  const { x, y } = await hintFor('pass');
-  await page.run('pass.blur()');
-  for (let i = 0; i < 12; i++) {
+  await visit('/moving');
+  await settled();
+  // Our script gets a clock that only the test moves, so a slow machine leaves no long pause between two clicks.
+  await page.beside('performance.now = () => globalThis.clock ??= 1');
+  const pass = (time) => page.beside(`globalThis.clock = performance.now() + ${time}`);
+  const { y: before } = await hintFor('pass');
+  await until(async () => { await pass(1000); return (await page.hint()).ready; }, 'a button that the browser calls visible');
+  await page.run("gap.style.height = '60px'"); // under the clicks, and new at this place
+  await until(async () => (await page.hint()).y === before + 60, 'the new place');
+  await notReady();
+  const { x, y } = await page.hint();
+  for (let i = 0; i < 6; i++) { // together far longer than a button must be seen, but every early press starts that anew
+    await pass(400);
     await page.click(x, y);
-    if (i === 1) await focus('pass');
-    await sleep(100);
   }
-  assert.notEqual(await page.hint(), null);
-  assert.equal(await pressed(), 0);
+  assert.equal(await fills(), 0);
+  await pass(500);
   await clickHint(); // and then a click that is meant for it
-  assert.equal(await pressed(), 1);
+  assert.equal(await fills(), 1);
 });
 
 test('a button that the page moves under a click is not pressed', async () => {
   await visit('/login');
   await hintFor('pass');
-  await sleep(900);
-  await page.run("(() => { const host = document.documentElement.lastElementChild; host.style.setProperty('left', '300px', 'important'); host.style.setProperty('top', '200px', 'important'); })()");
-  await page.click(320, 215);
-  assert.equal(await pressed(), 0);
+  await ready();
+  // It never stands still, or a slow test could give it the time that it needs.
+  await page.run(`(() => { const host = document.documentElement.lastElementChild; let n = 0;
+    const move = () => { host.style.setProperty('left', 300 + n++ % 2 + 'px', 'important'); host.style.setProperty('top', '200px', 'important'); requestAnimationFrame(move); };
+    move(); })()`);
+  await until(async () => (await page.hint()).x > 300, 'the new place');
+  for (let i = 0; i < 5; i++) await page.click(320, 215);
+  assert.equal(await fills(), 0);
 });
 
 test('a press that began elsewhere does not count', async () => {
   await visit('/login');
   const { x, y } = await hintFor('pass');
-  await sleep(900);
+  await ready();
   for (const [type, dx] of [['mousePressed', 400], ['mouseMoved', 0], ['mouseReleased', 0]]) {
     await page.call('Input.dispatchMouseEvent', { type, x: x + dx, y, button: 'left', clickCount: 1 });
   }
-  assert.equal(await pressed(), 0);
+  assert.equal(await fills(), 0);
 });
 
 test('a button that the page brings back is dead', async () => {
   await visit('/login');
   await hintFor('pass');
-  await sleep(900);
+  await ready();
   await page.run("(() => { const host = document.documentElement.lastElementChild; window.kept = host; pass.blur(); document.documentElement.append(host); host.showPopover(); })()");
   assert.equal(await page.run('kept.isConnected'), true);
   await clickHint();
-  assert.equal(await pressed(), 0);
+  assert.equal(await fills(), 0);
   assert.equal(await values(), '|');
 });
 
 test('a page cannot tell from the button what Gluon said', async () => {
   const seen = [];
-  for (const state of ['yes', 'locked', 'openGluon']) {
+  for (const state of ['yes', 'locked', 'openGluon', 'reload']) {
     answer({ state });
     await visit('/login');
     await hintFor('pass');
@@ -447,12 +593,183 @@ test('a page cannot tell from the button what Gluon said', async () => {
   assert.equal(new Set(seen).size, 1);
 });
 
-const NOTHING = '入力できませんでした';
-const notice = (text) => until(async () => (await page.hint())?.text === text, `the notice ${text}`);
 
-test('boxes for single digits get no hint', async () => {
-  await visit('/digits');
-  await noHint('d1');
+for (const [name, start] of [['/digits', 'd1'], ['/six', 'd1'], ['/six', 'd4']]) {
+  test(`a code is spread over six boxes (${name}, from ${start})`, async () => {
+    await visit(name);
+    assert.equal((await hintFor(start)).text, 'Gluon で確認コードを入力');
+    await clickHint();
+    await until(async () => (await values()) === '1|2|3|4|5|6', 'the code');
+    if (name === '/six') assert.equal(await page.run('sent'), '123456');
+  });
+}
+
+test('a code of another length is not spread over the boxes', async () => {
+  answer({ fill: { otp: { code: '12345678' } } });
+  await visit('/six');
+  await hintFor('d1');
+  await clickHint();
+  await notice(NOTHING);
+  assert.equal(await values(), '|||||');
+});
+
+test('no more digits go into boxes that the page points elsewhere on the way', async () => {
+  await visit('/six');
+  await page.run("d3.addEventListener('input', () => { document.forms[0].action = 'https://example.com/' })");
+  await hintFor('d1');
+  await clickHint();
+  await until(async () => (await values()).startsWith('1|2|3'), 'the first digits');
+  await notice('画面が変わったため入力しませんでした');
+  assert.equal(await values(), '1|2|3|||');
+});
+
+for (const [what, name, field] of [
+  ['four boxes for a PIN', '/pin', 'd1'], ['a postal code', '/postal', 'code'], ['a newsletter', '/newsletter', 'email'],
+  ['a search on a page with a login link', '/shop-search', 'q'], ['a name for a new account', '/sign-up', 'email'],
+]) {
+  test(`${what} gets no hint`, async () => {
+    await visit(name);
+    await noHint(field);
+  });
+}
+
+for (const [what, name, field, expected] of [
+  ['a page that asks for the name alone', '/name-step', 'email', 'dummy-user|'],
+  ['a Japanese page that asks for the name alone', '/name-step-ja', 'email', 'dummy-user'],
+  ['a page that asks for the password alone', '/password-step', 'pass', `me|${PASSWORD}`],
+  ['a login without any attributes, from the name', '/no-attributes', 'user', `dummy-user|${PASSWORD}`],
+  ['a login without any attributes, from the password', '/no-attributes', 'pass', `dummy-user|${PASSWORD}`],
+  ['a code field that only its name gives away', '/named-code', 'code', '123456'],
+  ['a hidden code field that is called a one-time password', '/one-time-password', 'code', '123456'],
+]) {
+  test(`${what} is filled`, async () => {
+    await visit(name);
+    await hintFor(field);
+    await clickHint();
+    await until(async () => (await values()) === expected, expected);
+  });
+}
+
+for (const name of ['/root-password', '/hotpepper', '/made-up-id', '/made-up-uuid', '/mfa-password']) {
+  test(`a login whose names look like a code by chance is filled as a login (${name})`, async () => {
+    for (const field of ['user', 'pass']) {
+      await visit(name);
+      assert.equal((await hintFor(field)).text, 'Gluon でパスワードを入力');
+      await page.close();
+    }
+    await visit(name);
+    await hintFor('pass');
+    await clickHint();
+    await until(async () => (await values()) === `dummy-user|${PASSWORD}`, 'the values');
+  });
+}
+
+test('names that mean a code are known, however they are written', async () => {
+  await visit('/code-names');
+  for (let i = 0; i < 6; i++) {
+    await hintFor(`c${i}`);
+    assert.equal((await page.hint()).text, 'Gluon で確認コードを入力', `c${i}`);
+    await page.run('document.activeElement.blur()');
+  }
+});
+
+test('a password that a page asks for after the name is filled, and the name stays', async () => {
+  await visit('/name-then-password');
+  await hintFor('email');
+  await clickHint();
+  await until(async () => (await values()) === 'dummy-user', 'the name');
+  await page.run('f.requestSubmit()'); // adds the password field and puts the focus there
+  await until(page.hint, 'the hint');
+  await clickHint();
+  await until(async () => (await values()) === `dummy-user|${PASSWORD}`, 'the password');
+});
+
+for (const [what, name] of [['is added later', '/late'], ['has the focus from the start', '/autofocus'], ['is still being faded in', '/faded']]) {
+  test(`a form that ${what} is filled`, async () => {
+    await visit(name);
+    await until(page.hint, 'the hint');
+    await clickHint();
+    await until(async () => (await values()) === `dummy-user|${PASSWORD}`, 'the values');
+  });
+}
+
+test('the button follows its field, and goes when the page takes the field away', async () => {
+  await visit('/moving');
+  const before = await hintFor('pass');
+  await page.run("gap.style.height = '120px'");
+  await until(async () => (await page.hint())?.y === before.y + 120, 'the new place');
+  await page.run('pass.remove()');
+  await until(async () => !(await page.hint()), 'no button');
+});
+
+test('the button leaves the window with its field, and comes back with it', async () => {
+  await visit('/below');
+  const before = await hintFor('pass');
+  const height = await page.run('innerHeight');
+  for (const by of [2000, -2000]) {
+    await page.run(`scrollBy(0, ${by})`);
+    await until(async () => { const { y } = await page.hint(); return y < -20 || y > height + 20; }, 'no button in the window');
+    await page.run(`scrollBy(0, ${-by})`);
+    await until(async () => (await page.hint()).y === before.y, 'the old place');
+  }
+});
+
+const ALT = 1;
+test('the keyboard reaches the button', async () => {
+  await visit('/login');
+  await page.run("window.keys = []; for (const n of ['keydown', 'keypress']) addEventListener(n, (e) => keys.push(e.key), true)");
+  await hintFor('pass');
+  await ready();
+  await page.key('ArrowDown');
+  assert.equal(await fills(), 0, 'only together with option');
+  await page.key('ArrowDown', ALT);
+  await until(async () => (await values()) === `dummy-user|${PASSWORD}`, 'the values');
+  assert.equal(await page.run("document.activeElement.id + document.documentElement.outerHTML.includes('dummy-')"), 'passfalse');
+});
+
+test('a key counts no more than a click', async () => {
+  await visit('/login');
+  await hintFor('pass');
+  await ready();
+  await page.run("pass.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true, composed: true }))");
+  assert.equal(await fills(), 0, 'a key from the page');
+  await page.run("document.documentElement.lastElementChild.style.setProperty('opacity', '0.01', 'important')");
+  await notReady();
+  await page.key('ArrowDown', ALT);
+  assert.equal(await fills(), 0, 'an invisible button');
+});
+
+test('a key too must wait until the button has stood still for a while', async () => {
+  await visit('/moving');
+  await hintFor('pass');
+  await ready();
+  // Always visible, but in another place with every frame, so it is never long enough at one.
+  await page.run("window.moving = true; { let n = 0; const move = () => { gap.style.height = `${n++ % 40}px`; if (moving) requestAnimationFrame(move); }; move(); }");
+  await notReady();
+  for (const end = Date.now() + 1500; Date.now() < end;) await page.key('ArrowDown', ALT);
+  assert.equal(await fills(), 0);
+  await page.run('moving = false');
+  await ready();
+  await page.key('ArrowDown', ALT);
+  await until(async () => (await values()) === `dummy-user|${PASSWORD}`, 'the values');
+});
+
+test('an extension that is not of this app says so and fills nothing', async () => {
+  answer({ version: '99.0' });
+  await visit('/login');
+  assert.equal((await hintFor('pass')).text, '拡張機能 Gluon を再読み込みしてください');
+  await clickHint();
+  assert.equal(await fills(), 0);
+  assert.equal(await values(), '|');
+});
+
+test('an app that is replaced between the button and the click fills nothing', async () => {
+  await visit('/login');
+  await hintFor('pass');
+  answer({ version: '99.0' });
+  await clickHint();
+  await notice('拡張機能 Gluon を再読み込みしてください');
+  assert.equal(await values(), '|');
 });
 
 test('a code that starts with zero is filled into a number field', async () => {
@@ -474,7 +791,7 @@ for (const [name, script] of Object.entries({
     await until(() => calls('fill').length, 'the fill request');
     await page.run(script);
     rmSync(hold);
-    await sleep(1000);
+    await fillAnswered();
     assert.equal(await values(), '');
   });
 }
@@ -482,7 +799,7 @@ for (const [name, script] of Object.entries({
 test('a missing host means no hint', async () => {
   rmSync(manifest);
   await visit('/login');
-  await noHint('pass');
+  await noHintAfterAnswer('pass');
 });
 
 test('a host that disappears before the click fills nothing and says so', async () => {
@@ -561,21 +878,20 @@ test('a vault that only the master password opens is said, and nothing can be cl
   await visit('/login');
   assert.equal((await hintFor('pass')).text, 'Gluon を開いてロックを解除してください');
   await clickHint();
-  await sleep(500);
+  assert.equal(await fills(), 0);
   assert.equal(agentCalls().length, 1);
 });
 
 test('leaving the page ends the host, and the question with it', async () => {
   swiftHost();
   await visit('/login');
-  const running = () => { try { return execFileSync('pgrep', ['-f', `${standIn} serve`]).length > 0; } catch { return false; } };
   writeFileSync(hold, '');
   await hintFor('pass');
   await clickHint();
   await until(() => agentCalls().length === 2, 'the question');
-  assert.equal(running(), true);
+  assert.equal(running(`${standIn} serve`), true);
   await page.go(`${base}/bare`);
-  await until(() => !running(), 'the end of the host', 1500);
-  await sleep(500);
+  await until(() => !running(`${standIn} serve`), 'the end of the host');
+  await settled();
   assert.equal(await values(), '|');
 });

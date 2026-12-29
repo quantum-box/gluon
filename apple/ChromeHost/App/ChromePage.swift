@@ -11,6 +11,9 @@ final class ChromePage {
     private let setup: ChromeSetup
     var file: String { (setup.file.path(percentEncoded: false) as NSString).abbreviatingWithTildeInPath }
     var contents: String { setup.contents }
+    var extensionFolder: URL { setup.extensionFolder }
+    /// Chrome's own page. Nobody but the owner can open it: Chrome ignores links to it.
+    static let address = "chrome://extensions"
 
     init(_ setup: ChromeSetup) { self.setup = setup }
 

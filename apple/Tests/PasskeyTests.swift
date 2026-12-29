@@ -101,7 +101,7 @@ struct Site256 {
             _ = try RustVault().call(engine.handle.withLock { $0 }, op, m)
         }
     }
-    private let from = "Safariなどの自動入力から、"
+    private let from = "ブラウザなど（Macの自動入力）から、"
 
     func testASiteAcceptsWhatItRegisteredAlsoAfterTheMacStopped() async throws {
         let m = try await opened()
@@ -668,6 +668,15 @@ struct Site256 {
         await eventually { c.context.ends.count == 1 }
         XCTAssertEqual(c.context.ends, [.matchedExcludedCredential])
         XCTAssertEqual(c.context.made.count, 0)
+    }
+
+    /// In WebAuthn an empty list stands for the usual kinds.
+    func testASiteThatNamesNoKindGetsTheUsualOne() async throws {
+        _ = try await opened()
+        let c = controller()
+        c.prepareInterface(forPasskeyRegistration: registration([]))
+        c.model.fill()
+        await eventually { c.context.made.count == 1 }
     }
 
     func testAKindOfPasskeyWeDoNotMakeIsSaid() async throws {

@@ -6,6 +6,7 @@ import SwiftUI
 struct GluonApp: App {
     @State private var model: AppModel
     @State private var setup: AgentSetup
+    @State private var suggestions: Suggestions
     @State private var chrome = ChromePage(ChromeSetup(app: Bundle.main.bundleURL))
     @Environment(\.openSettings) private var openSettings
 
@@ -17,6 +18,7 @@ struct GluonApp: App {
         let model = AppModel(agent)
         model.wantsSettings = CommandLine.arguments.contains(settingsArgument)
         _model = State(initialValue: model)
+        _suggestions = State(initialValue: Suggestions(model))
         _setup = State(initialValue: AgentSetup(
             MacRegistration(), signed: AgentSetup.isSigned, placed: Bundle.main.bundlePath.hasPrefix("/Applications/"),
             worked: UserDefaults.standard.bool(forKey: Self.worked),
@@ -31,6 +33,7 @@ struct GluonApp: App {
                     if model.phase == .open { tellThatItStaysOpen(model) }
                 }
                 .sized(window: true)
+                .task { suggestions.follow() }
                 .task { await setup.reach() }
                 .onChange(of: setup.worked) { UserDefaults.standard.set(setup.worked, forKey: Self.worked) }
         }
@@ -39,7 +42,7 @@ struct GluonApp: App {
         .restorationBehavior(.disabled) // nothing of a vault is kept by macOS for the next start
         .commands { VaultCommands(model: model, setup: setup) { tab = $0; openSettings() } }
 
-        Settings { SettingsView(model: model, setup: setup, chrome: chrome, tab: $tab).guarded().sized() }
+        Settings { SettingsView(model: model, setup: setup, chrome: chrome, suggestions: suggestions, tab: $tab).guarded().sized() }
     }
 }
 

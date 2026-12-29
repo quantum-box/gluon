@@ -28,10 +28,18 @@ class ProviderViewController: ASCredentialProviderViewController {
     override func provideCredentialWithoutUserInteraction(for request: any ASCredentialRequest) { end(.userInteractionRequired) }
     override func performWithoutUserInteractionIfPossible(passkeyRegistration: ASPasskeyCredentialRequest) { end(.userInteractionRequired) }
 
-    /// Follows the silent one. We give macOS no names to suggest, so what it names is not trusted: only
-    /// its page is used, and the owner chooses.
+    /// Follows the silent one. A name that we gave macOS says which item it was. Nothing is taken on trust:
+    /// the agent looks for that item at that site and asks the owner. Without one the owner chooses here.
     override func prepareInterfaceToProvideCredential(for request: any ASCredentialRequest) {
-        if request.type == .password {
+        let item = request.credentialIdentity.recordIdentifier.flatMap(Record.init(text:))?.item
+        let site = request.credentialIdentity.serviceIdentifier.identifier
+        if let item, request.type == .password {
+            start(.suggested(.password, .suggested(site), item: item))
+        } else if let item, request.type == .oneTimeCode {
+            start(.suggested(.code, .suggested(site), item: item))
+        } else if let item, request.type == .passkeyAssertion, let (key, id) = Self.passkey(request) {
+            start(.suggestedSignIn(.init(site: id.relyingPartyIdentifier, hash: key.clientDataHash, allowed: [id.credentialID]), item: item, credential: id.credentialID))
+        } else if request.type == .password {
             start(.fill(.password, .init([request.credentialIdentity.serviceIdentifier])))
         } else if request.type == .oneTimeCode {
             start(.fill(.code, .init([request.credentialIdentity.serviceIdentifier])))
@@ -46,9 +54,11 @@ class ProviderViewController: ASCredentialProviderViewController {
     /// answered, as a site must expect.
     override func prepareInterface(forPasskeyRegistration request: any ASCredentialRequest) {
         guard request.type == .passkeyRegistration, let (key, id) = Self.passkey(request) else { return end(.failed) }
+        // No algorithms at all means, in WebAuthn, that the site takes the usual two.
+        let algorithms = key.supportedAlgorithms.isEmpty ? [.ES256] : key.supportedAlgorithms
         start(.create(.init(
             site: id.relyingPartyIdentifier, userName: id.userName, userHandle: id.userHandle,
-            excluded: (key.excludedCredentials ?? []).map(\.credentialID), algorithms: key.supportedAlgorithms.map(\.rawValue)
+            excluded: (key.excludedCredentials ?? []).map(\.credentialID), algorithms: algorithms.map(\.rawValue)
         )), key.clientDataHash)
     }
 

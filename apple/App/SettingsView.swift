@@ -8,6 +8,7 @@ struct SettingsView: View {
     let model: AppModel
     let setup: AgentSetup
     let chrome: ChromePage
+    let suggestions: Suggestions
     @Binding var tab: SettingsTab
 
     var body: some View {
@@ -19,7 +20,7 @@ struct SettingsView: View {
             SettingsPage(height: 460) { BackupSettings(model: model, ready: setup.step == .ready) }.tabItem { Label("バックアップ", systemImage: "externaldrive") }.tag(SettingsTab.backups)
             // The menu leads here at any time, so it says why there is nothing.
             SettingsPage(height: 480) { ActivitySettings(model: model, ready: setup.step == .ready) }.tabItem { Label("使用の記録", systemImage: "clock.arrow.circlepath") }.tag(SettingsTab.activity)
-            SettingsPage(height: 600) { BrowserSettings(chrome: chrome, placed: setup.step != .misplaced) }.tabItem { Label("ブラウザ", systemImage: "globe") }.tag(SettingsTab.browsers)
+            SettingsPage(height: 600) { BrowserSettings(chrome: chrome, suggestions: suggestions, placed: setup.step != .misplaced) }.tabItem { Label("ブラウザ", systemImage: "globe") }.tag(SettingsTab.browsers)
         }
         .task { await model.refreshRules() }
     }
@@ -186,24 +187,39 @@ struct BackupSettings: View {
 
 struct BrowserSettings: View {
     let chrome: ChromePage
+    let suggestions: Suggestions
     /// Chrome keeps the full path of the app.
     let placed: Bool
     @State private var problem: String?
+    @State private var copied = false
 
     var body: some View {
         Section("Safari") {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Macの「自動入力とパスワード」で、\(nameInSettings)をオンにします。ログイン欄を押すと、Gluonを選べます。パスキーを作るときと、パスキーでログインするときも、同じ設定で使えます。").fixedSize(horizontal: false, vertical: true)
+                Text("Macの「自動入力とパスワード」で、\(nameInSettings)をオンにします。ログイン欄を押すと、Gluonを選べます。パスキーは、SafariでもChromeでも、この設定で使います（Chromeでは、まだ試していません）。").fixedSize(horizontal: false, vertical: true)
                 Button("Macの設定を開く") { ASSettingsHelper.openCredentialProviderAppSettings { e in if e != nil { Task { @MainActor in problem = "開けませんでした。システム設定 → 一般 → 自動入力とパスワード を開いてください" } } } }
                 if let problem { Text(problem).styled(.callout).foregroundStyle(Color.bad) }
             }
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle("ログイン欄の下に、Gluonのユーザー名を候補として出す", isOn: Binding { suggestions.on } set: { suggestions.set($0) })
+                Text("オンの間は、サイトのアドレス、ユーザー名、項目を見分ける番号（パスキーでは、その番号も）をmacOSが保管庫の外に覚えます。Gluonをロックしても残ります。パスワード、コード、項目の名前は渡しません。オフにすると、渡したものをすべて消します。").help()
+                if let n = suggestions.note { Text(n).styled(.callout).fixedSize(horizontal: false, vertical: true) }
+                if let p = suggestions.problem { Text(p).styled(.callout).foregroundStyle(Color.bad).fixedSize(horizontal: false, vertical: true) }
+            }
         }
         Section("Chrome") {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("今は、Gluonのソースを持っている人だけが使えます。拡張機能はまだアプリに入っていません。ソースは github.com/quantum-box/gluon にあります。").fixedSize(horizontal: false, vertical: true)
-                step(1, "Chromeで chrome://extensions を開き、「デベロッパー モード」をオンにします。")
-                step(2, "「パッケージ化されていない拡張機能を読み込む」で、ソースの中の chrome/extension を選びます。")
-                step(3, "下の「登録する」を押して、Chromeを開き直します。")
+            VStack(alignment: .leading, spacing: 10) {
+                step(1, "Chromeのアドレス欄に次の文字を貼り付けて開き、右上の「デベロッパー モード」をオンにします。オフに戻すと拡張機能も止まるので、オンのままにします。") {
+                    Text(verbatim: ChromePage.address).styled(.callout, mono: true).textSelection(.enabled)
+                    Button(copied ? "コピーしました" : "コピー") {
+                        Clip.put(ChromePage.address)
+                        copied = true
+                    }.accessibilityLabel("\(ChromePage.address) をコピー")
+                }
+                step(2, "Gluonの中の拡張機能のフォルダを、Finderから、Chromeのその画面に重ねて放します。") {
+                    Button("Finderで表示") { NSWorkspace.shared.activateFileViewerSelecting([chrome.extensionFolder]) }.disabled(!placed)
+                }
+                step(3, "下の「登録する」を押します。Chromeで開いていたページは、読み込み直してください。") { EmptyView() }
             }
             LabeledContent("今の状態") {
                 switch chrome.state {
@@ -225,11 +241,19 @@ struct BrowserSettings: View {
                     Button("登録を消す") { chrome.remove() }.disabled(chrome.state == .none)
                 }
                 Text("「登録を消す」は、このファイルだけを消します。拡張機能は、Chromeの画面で外してください。").help()
+                Text("Gluonを新しくしたあとは、Chromeの拡張機能の画面で、Gluonの再読み込みボタン（丸い矢印）を押し、開いていたページも読み込み直してください。押すまで、Chromeでは入力できないことがあります。").help()
+                Text("前に、ソースのフォルダから拡張機能を読み込んだときは、再読み込みしても、そのフォルダの古いままです。手順の2をもう一度行うと、Gluonの中のものに替わります。").help()
             }
         }
         .task { chrome.look() }
     }
-    private func step(_ n: Int, _ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) { Text("\(n)").foregroundStyle(Color.soft).monospacedDigit(); Text(text).fixedSize(horizontal: false, vertical: true) }.accessibilityElement(children: .combine)
+    private func step(_ n: Int, _ text: String, @ViewBuilder _ act: () -> some View) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("\(n)").foregroundStyle(Color.soft).monospacedDigit()
+            VStack(alignment: .leading, spacing: 6) {
+                Text(text).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 10) { act() }
+            }
+        }
     }
 }

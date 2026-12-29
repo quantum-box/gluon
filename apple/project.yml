@@ -94,6 +94,12 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.utilities
     postBuildScripts:
+      # For Chrome to load. Whole and unchanged, so that the owner can compare it with the source.
+      - name: ChromeExtension
+        basedOnDependencyAnalysis: false
+        script: |
+          d="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/ChromeExtension"; rm -rf "$d"; mkdir -p "$d"
+          for f in "$SRCROOT"/../chrome/extension/*; do install -m 644 "$f" "$d/"; done
       - name: LaunchAgent
         basedOnDependencyAnalysis: false
         script: |

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Gluon（試作版・ダミー専用）",
+  "name": "Gluon（試作版）",
   "description": "Gluon に保存したパスワードと確認コードを、承認後に入力します。",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "minimum_chrome_version": "126",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxXEcrQaBVMx6vKpqfjOc4Jtqyl2Sw1P28kZNIs9D34kChWUF/Opct+n7XvBqT8z4M2tCsBD4RKKvEGJKgE4dZunRTG7UrRp2+sDr5nsjEdy2/D4/fzadtMcUpXCWKHcH976y9AalMrLnnG1tymzNQSlCm6VAl8g0tdsu4Qr0JDxsxjAukVfsytYUsZLhZMudK0zFIXTnx96I97Pk5it4bYsHBiFp5i7l8sQV7WpJrakDYsUGLIB9ke5HngqY/5fCGlnu/fi+COK1X3VZVD7xNd7ciPQbkgx0NZVyrsT3xzOPR5uskVt3oCbJRp4ebY/NSsc4hAqm8NLcQ5ph0vUy4QIDAQAB",
   "permissions": ["nativeMessaging"],
@@ -11,6 +11,7 @@
     {
       "matches": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*", "http://[::1]/*"],
       "js": ["content.js"],
+      "all_frames": true,
       "run_at": "document_idle"
     }
   ]

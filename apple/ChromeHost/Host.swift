@@ -6,13 +6,17 @@ import Security
 enum ChromeHost {
     /// What Chrome gives as the first argument. The id follows from the key in chrome/extension/manifest.json.
     static let caller = "chrome-extension://pncglncehonaijjdkgdmelnngjejmcgk/"
+    /// Of the extension in the same app, as in its manifest. After an update Chrome goes on with the files it
+    /// has loaded, until the owner has it load them again.
+    static let version = "0.2.0"
     static let messageMax = 4096
 
     /// Answers once. A caller who should not be here learns nothing but `refused`.
     static func serve(_ arguments: [String], startedByChrome: () -> Bool, _ client: FillClient, from input: Int32 = STDIN_FILENO, to output: Int32 = STDOUT_FILENO) {
-        guard arguments.count == 2, arguments[1] == caller, startedByChrome(), let request = Request(from: input) else {
+        guard arguments.count == 2, arguments[1] == caller, startedByChrome(), let asked = Request.read(from: input) else {
             return write(["error": "refused"], to: output)
         }
+        guard case .request(let request) = asked else { return write(["state": "reload", "error": "reload"], to: output) }
         // Chrome closes the pipe when the page has gone. It sends nothing else, so any more ends this too.
         Thread.detachNewThread {
             _ = read(input, 1)
@@ -29,15 +33,22 @@ enum ChromeHost {
         /// Only passed on: the vault alone reads it.
         let origin: String
 
-        init?(from input: Int32) {
-            guard let head = read(input, 4) else { return nil }
-            let size = head.withUnsafeBytes { Int($0.loadUnaligned(as: UInt32.self)) }
-            guard 1...messageMax ~= size, let body = read(input, size) else { return nil }
-            self.init(body)
+        enum Asked: Equatable {
+            case request(Request)
+            /// Whatever it wants, it may mean something else by it.
+            case byAnotherVersion
         }
-        init?(_ body: Data) {
-            guard let m = try? JSONDecoder().decode([String: String].self, from: body), m.count == 3,
-                  let op = m["op"].flatMap(Op.init), let origin = m["origin"] else { return nil }
+
+        static func read(from input: Int32) -> Asked? {
+            guard let head = ChromeHost.read(input, 4) else { return nil }
+            let size = head.withUnsafeBytes { Int($0.loadUnaligned(as: UInt32.self)) }
+            guard 1...messageMax ~= size, let body = ChromeHost.read(input, size),
+                  let m = try? JSONDecoder().decode([String: String].self, from: body) else { return nil }
+            if let v = m["version"], v != version { return .byAnotherVersion }
+            return Request(m).map(Asked.request)
+        }
+        private init?(_ m: [String: String]) {
+            guard m.count == 4, m["version"] != nil, let op = m["op"].flatMap(Op.init), let origin = m["origin"] else { return nil }
             switch m["kind"] {
             case "password": wanted = .password
             case "otp": wanted = .code

@@ -473,7 +473,7 @@ import XCTest
 
     func testWithoutTouchIDTheAnswerIsToOpenGluon() async throws {
         let m = try await ready()
-        m.lock()
+        await locked(m)
         rig.touch.fingers = nil
         for p in [Program.chromeHost, .autofill] {
             let r = try await find(fill(p))

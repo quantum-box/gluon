@@ -83,12 +83,18 @@ enum PromptText {
     static func fill(_ c: Candidate, _ f: Filling, _ page: Page, from program: Program) -> String {
         let saved = c.saved == page.origin ? "" : "\(shown(c.saved))用に保存した"
         let what = f.wanted == .password && c.username.isEmpty ? "パスワード" : wanted(f)
+        if page.suggested {
+            return "\(browser(program))から、Macの候補で選んだ\(shown(c.saved))用の\(named(c.title, c.username))の\(what)を、今のページに入力（どのページかはMacが確かめ、Gluonには分かりません）"
+        }
         return "\(browser(program))から、\(place(page))のページに、\(saved)\(named(c.title, c.username))の\(what)を入力"
     }
     /// The names are still locked away, so only one item, saved for just this page, may follow without
     /// another question. At a page that is not fully known, none may.
     static func unlock(for f: Filling, _ page: Page, from program: Program) -> String {
-        "\(browser(program))から、\(place(page))のページに\(wanted(f))を入力するため、保管庫のロックを解除" + (page.addressKnown ? "（合う項目が1つなら、そのまま入力）" : "")
+        if page.suggested {
+            return "\(browser(program))から、Macの候補で選んだ\(shown(page.origin))用の\(wanted(f))を入力するため、保管庫のロックを解除（この後、もう一度確認します）"
+        }
+        return "\(browser(program))から、\(place(page))のページに\(wanted(f))を入力するため、保管庫のロックを解除" + (page.addressKnown ? "（合う項目が1つなら、そのまま入力）" : "")
     }
     static func choose(_ f: Filling, _ page: Page, from program: Program) -> String {
         "\(browser(program))から、\(place(page))のページに入力する\(wanted(f))を選んでください"
@@ -97,18 +103,18 @@ enum PromptText {
         named(c.title, c.username) + (c.saved == page.origin ? "" : "、\(shown(c.saved))用")
     }
 
-    static func unlock(for l: PasskeyLogin, from program: Program) -> String {
-        "\(browser(program))から、\(shown(l.site))にパスキーでログインするため、保管庫のロックを解除（この後、もう一度確認します）"
+    static func unlock(for l: PasskeyLogin) -> String {
+        "\(passkeyBrowser)から、\(shown(l.site))にパスキーでログインするため、保管庫のロックを解除（この後、もう一度確認します）"
     }
-    static func unlock(for n: PasskeyRegistration, from program: Program) -> String {
-        "\(browser(program))から、\(shown(n.site))のパスキーを作るため、保管庫のロックを解除（この後、もう一度確認します）"
+    static func unlock(for n: PasskeyRegistration) -> String {
+        "\(passkeyBrowser)から、\(shown(n.site))のパスキーを作るため、保管庫のロックを解除（この後、もう一度確認します）"
     }
-    static func signIn(_ k: PasskeyFound, _ l: PasskeyLogin, from program: Program) -> String {
-        "\(browser(program))から、\(shown(l.site))に、\(named(k.title, k.user))のパスキーでログイン"
+    static func signIn(_ k: PasskeyFound, _ l: PasskeyLogin) -> String {
+        "\(passkeyBrowser)から、\(shown(l.site))に、\(named(k.title, k.user))のパスキーでログイン"
     }
-    static func create(_ n: PasskeyRegistration, _ plan: PasskeyPlan, from program: Program) -> String {
+    static func create(_ n: PasskeyRegistration, _ plan: PasskeyPlan) -> String {
         let account = n.userName.isEmpty ? "名前のないアカウント" : "ユーザー名「\(clean(n.userName))」"
-        let start = "\(browser(program))から、\(shown(n.site))の\(account)の"
+        let start = "\(passkeyBrowser)から、\(shown(n.site))の\(account)の"
         return switch plan {
         case .new: "\(start)パスキーを作り、新しい項目として保存"
         case .again(let c): "\(start)パスキーを登録。少し前に\(named(c.title, c.username))に保存したものを、鍵を変えずにもう一度使用"
@@ -118,8 +124,9 @@ enum PromptText {
 
     private static func wanted(_ f: Filling) -> String { f.wanted == .password ? "ユーザー名とパスワード" : "ワンタイムコード" }
     private static func place(_ p: Page) -> String { shown(p.origin) + (p.addressKnown ? "" : "（httpsかどうかと、ポート番号は不明）") }
+    // macOS does not tell the extension which app called it. Chrome too gets its passkeys this way.
+    private static let passkeyBrowser = "ブラウザなど（Macの自動入力）"
     private static func browser(_ p: Program) -> String {
-        // macOS does not tell the extension which app called it.
         p == .chromeHost ? "Chrome" : "Safariなどの自動入力"
     }
 
