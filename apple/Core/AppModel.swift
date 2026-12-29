@@ -425,6 +425,9 @@ public final class AppModel {
     }
     public func refreshActivity() async throws { activity = try await run(quietly: true) { try $0.activity($1) } }
 
+    /// What macOS may suggest.
+    package func suggestions() async throws -> [Suggestion] { try await run(quietly: true) { try $0.suggestions($1) } }
+
     /// Also the status: a change may be saved although the independent note is behind.
     private func refresh(quietly: Bool = false) async throws {
         refreshes += 1

@@ -7,6 +7,8 @@ public struct ChromeSetup: Sendable {
 
     private static let name = "com.quantum_box.gluon_dev"
     private let host: URL
+    /// For the owner to load into Chrome.
+    public let extensionFolder: URL
     private let chrome: URL
     private var folder: URL { chrome.appending(path: "NativeMessagingHosts", directoryHint: .isDirectory) }
     public var file: URL { folder.appending(path: "\(Self.name).json") }
@@ -14,6 +16,7 @@ public struct ChromeSetup: Sendable {
     /// `app` must already be where it stays, because Chrome keeps the full path.
     public init(app: URL, chrome: URL = .applicationSupportDirectory.appending(path: "Google/Chrome", directoryHint: .isDirectory)) {
         (host, self.chrome) = (app.appending(path: "Contents/Helpers/gluon-chrome-host"), chrome)
+        extensionFolder = app.appending(path: "Contents/Resources/ChromeExtension", directoryHint: .isDirectory)
     }
 
     /// What `install` writes, for the owner to read first.

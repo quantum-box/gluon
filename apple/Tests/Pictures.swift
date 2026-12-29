@@ -651,12 +651,12 @@ struct AlwaysThere: Registration { // stands in for macOS
         for look in [Look.light, .dark] {
             try await alone("70-settings-general", 560, 380, look, SettingsPage { GeneralSettings(model: m, setup: setup) })
             try await alone("71-settings-lock", 560, 380, look, SettingsPage { LockSettings(model: m) })
-            try await alone("72-settings-browsers", 560, 600, look, SettingsPage(height: 600) { BrowserSettings(chrome: page, placed: true) })
+            try await alone("72-settings-browsers", 560, 1200, look, SettingsPage(height: 1200) { BrowserSettings(chrome: page, suggestions: Suggestions(m, NoSuggestions()), placed: true) })
         }
         try await alone("70-settings-general-largest", 560 * TextSize.largest.zoom, 380 * TextSize.largest.zoom, size: .largest, SettingsPage { GeneralSettings(model: m, setup: setup) })
         try await alone("71-settings-lock-largest", 560 * TextSize.largest.zoom, 380 * TextSize.largest.zoom, size: .largest, SettingsPage { LockSettings(model: m) })
 
-        try await alone("72-settings-browsers-largest", 560 * TextSize.largest.zoom, 600 * TextSize.largest.zoom, size: .largest, SettingsPage(height: 600) { BrowserSettings(chrome: page, placed: true) })
+        try await alone("72-settings-browsers-largest", 560 * TextSize.largest.zoom, 1300 * TextSize.largest.zoom, size: .largest, SettingsPage(height: 1300) { BrowserSettings(chrome: page, suggestions: Suggestions(m, NoSuggestions()), placed: true) })
 
         let mail = FillClient.Page.address("https://mail.example.com")
         try await m.add(login("Example Mail 2", site: "https://mail.example.com"))

@@ -198,8 +198,8 @@ pub enum Op {
     /// made there. The site is an rp id in its one normal form, the excluded are credential ids, and the
     /// algorithms are COSE numbers without their minus sign. Needs no handle.
     PasskeyCheck = 35,
-    /// `[session, site, allowed]` → `[[item, revision, title, user name, credential]...]`: the passkeys of
-    /// exactly that site, and of these credential ids if any are given.
+    /// `[session, site, allowed]` → `[[item, revision, title, user name, credential, user handle]...]`: the
+    /// passkeys of exactly that site, and of these credential ids if any are given.
     PasskeyMatch = 36,
     /// `[session, site, client data hash, allowed, item, base, credential]` → `[user handle, authenticator
     /// data, signature]`. Compares everything itself, whatever was listed before. The result states that the

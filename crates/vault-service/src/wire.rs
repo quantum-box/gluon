@@ -371,12 +371,12 @@ pub(crate) fn passkeys(vault: &Vault<Store, Checkpoints>, s: &Session, site: &st
     let mut found = Vec::new();
     each_item(vault, s, |id, revision, p| {
         for k in p.passkeys.iter().filter(|k| may_sign(k, site, allowed)) {
-            found.push((id, revision, p.title.clone(), k.user_name.clone(), k.credential_id.clone()));
+            found.push((id, revision, p.title.clone(), k.user_name.clone(), k.credential_id.clone(), k.user_handle.clone()));
         }
     })?;
     reply(found.len(), found.len() * 512, |w| {
-        for (id, revision, title, user, credential) in &found {
-            w.array(5).bytes(&id.0).bytes(&revision.0).text(title).text(user).bytes(credential);
+        for (id, revision, title, user, credential, handle) in &found {
+            w.array(6).bytes(&id.0).bytes(&revision.0).text(title).text(user).bytes(credential).bytes(handle);
         }
     })
 }

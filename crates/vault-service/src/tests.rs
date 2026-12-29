@@ -418,8 +418,10 @@ impl Bed {
         let mut r = Request::new(&b)?;
         (0..r.array(100)?)
             .map(|_| {
-                r.tuple(5)?;
-                Ok((r.id()?, r.id()?, r.text(100)?.into(), r.text(100)?.into(), r.credential()?.into()))
+                r.tuple(6)?;
+                let one = (r.id()?, r.id()?, r.text(100)?.into(), r.text(100)?.into(), r.credential()?.into());
+                assert!(!r.credential()?.is_empty(), "the user handle");
+                Ok(one)
             })
             .collect()
     }

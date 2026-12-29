@@ -125,11 +125,14 @@ package struct FillClient: Sendable {
         case address(String)
         /// Says nothing of `https`, so the owner is told that it is not known.
         case host(String)
+        /// Of a suggestion that macOS showed. Needs its item.
+        case suggested(String)
 
         var values: [Value] {
             switch self {
             case .address(let s): [.number(1), .text(s)]
             case .host(let s): [.number(2), .text(s)]
+            case .suggested(let s): [.number(3), .text(s)]
             }
         }
     }
@@ -195,7 +198,10 @@ package struct FillClient: Sendable {
         })
     }
     package func signIn(_ l: Login, with choice: Choice? = nil) throws -> Signed {
-        let chosen = choice.flatMap { c in c.passkey.map { Value.list([.bytes(c.item), .bytes($0)]) } }
+        try signIn(l, choice.flatMap { c in c.passkey.map { .list([.bytes(c.item), .bytes($0)]) } })
+    }
+    package func signIn(_ l: Login, item: Data, passkey: Data) throws -> Signed { try signIn(l, .list([.bytes(item), .bytes(passkey)])) }
+    private func signIn(_ l: Login, _ chosen: Value?) throws -> Signed {
         var p = try ask(.signIn, [.text(l.site), .bytes(l.hash), Self.list(l.allowed), .maybe(chosen)], 4)
         return Signed(userHandle: try p.bytes(), credential: try p.bytes(), authenticatorData: try p.bytes(), signature: try p.bytes())
     }

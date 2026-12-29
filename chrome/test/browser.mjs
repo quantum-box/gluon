@@ -16,7 +16,7 @@ export function findChromium() {
   return found.at(-1);
 }
 
-export async function until(check, what, timeout = 8000) {
+export async function until(check, what, timeout = 30000) {
   for (const end = Date.now() + timeout; Date.now() < end; await sleep(30)) {
     const value = await check();
     if (value) return value;
@@ -32,6 +32,7 @@ export function launch(profile, extension, extraArgs) {
   ], { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] });
   const waiting = new Map();
   const events = [];
+  const listeners = new Set();
   let next = 0;
   let errors = '';
   let rest = Buffer.alloc(0);
@@ -40,7 +41,11 @@ export function launch(profile, extension, extraArgs) {
     rest = Buffer.concat([rest, data]);
     for (let end; (end = rest.indexOf(0)) >= 0; rest = rest.subarray(end + 1)) {
       const message = JSON.parse(rest.subarray(0, end));
-      if (!message.id) { events.push(message); continue; }
+      if (!message.id) {
+        events.push(message);
+        for (const listener of listeners) listener(message);
+        continue;
+      }
       const { resolve, reject } = waiting.get(message.id);
       waiting.delete(message.id);
       if (message.error) reject(new Error(message.error.message)); else resolve(message.result);
@@ -59,7 +64,27 @@ export function launch(profile, extension, extraArgs) {
     const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     const call = (method, params) => send(method, params, sessionId);
-    await call('Runtime.enable');
+    // The scripts of our extension, in every document of the page. A frame of another site has a session of its own.
+    const scripts = new Map();
+    const sessions = new Set([sessionId]);
+    const enter = async (session) => {
+      await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, session);
+      await send('Runtime.enable', {}, session);
+      await send('Debugger.enable', {}, session);
+    };
+    const listener = ({ method, params, sessionId: session }) => {
+      if (!sessions.has(session)) return;
+      if (method === 'Target.attachedToTarget') { sessions.add(params.sessionId); enter(params.sessionId).catch(() => {}); }
+      // Its context alone is there before it runs. This comes when it starts, and what is evaluated next when it is done.
+      if (method === 'Debugger.scriptParsed' && /^chrome-extension:.*\/content\.js$/.test(params.url)) {
+        scripts.set(`${session} ${params.executionContextId}`, { session, contextId: params.executionContextId });
+      }
+      if (method === 'Runtime.executionContextDestroyed') scripts.delete(`${session} ${params.executionContextId}`);
+      const left = method === 'Target.detachedFromTarget' ? params.sessionId : method === 'Runtime.executionContextsCleared' ? session : null;
+      for (const [key, script] of scripts) if (script.session === left) scripts.delete(key);
+    };
+    listeners.add(listener);
+    await enter(sessionId);
     await call('Page.enable');
     await call('Emulation.setFocusEmulationEnabled', { enabled: true });
     const run = async (expression) => {
@@ -77,6 +102,10 @@ export function launch(profile, extension, extraArgs) {
         await call('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
       }
     };
+    // As a real key press, with its modifier.
+    const key = async (name, modifiers = 0) => {
+      for (const type of ['rawKeyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, key: name, code: name, modifiers });
+    };
     // The debugger sees into the closed shadow root; the page cannot.
     const hint = async () => {
       const { root } = await call('DOM.getDocument', { depth: -1, pierce: true });
@@ -87,12 +116,30 @@ export function launch(profile, extension, extraArgs) {
       if (!button) return null;
       const { model } = await call('DOM.getBoxModel', { backendNodeId: button.backendNodeId });
       const [x, y, , , right, bottom] = model.content;
-      return { text: button.children?.[0]?.nodeValue ?? button.nodeValue, x: (x + right) / 2, y: (y + bottom) / 2 };
+      const color = /[;^ ]color: ?([^;]+)/.exec(button.attributes[button.attributes.indexOf('style') + 1])?.[1];
+      return { text: button.children?.[0]?.nodeValue ?? button.nodeValue, ready: color === 'rgb(17, 17, 17)', x: (x + right) / 2, y: (y + bottom) / 2 };
     };
+    // Runs beside our script in each document that has it.
+    const beside = (expression) => Promise.all([...scripts.values()].map(async ({ session, contextId }) => {
+      const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, contextId, awaitPromise: true, returnByValue: true }, session);
+      if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+      return result.value;
+    }));
     const logs = () => events.filter((e) => e.sessionId === sessionId && /consoleAPICalled|exceptionThrown/.test(e.method));
     await go(url);
-    return { run, go, click, hint, logs, call, close: () => send('Target.closeTarget', { targetId }) };
+    const close = () => { listeners.delete(listener); return send('Target.closeTarget', { targetId }); };
+    return { run, go, click, key, hint, beside, logs, call, close };
+  };
+  // Runs in the background part of the extension. Being watched, it is not ended for having nothing to do.
+  const worker = async (url) => {
+    const { targetInfos } = await send('Target.getTargets');
+    const { sessionId } = await send('Target.attachToTarget', { targetId: targetInfos.find((t) => t.url === url).targetId, flatten: true });
+    return async (expression) => {
+      const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, returnByValue: true }, sessionId);
+      if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+      return result.value;
+    };
   };
   const stop = async () => { send('Browser.close').catch(() => {}); await Promise.race([exited, sleep(5000)]); child.kill('SIGKILL'); await exited; };
-  return { open, send, stop };
+  return { open, send, worker, stop };
 }

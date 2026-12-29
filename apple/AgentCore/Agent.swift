@@ -230,6 +230,9 @@ extension Listening {
                 var out = [UInt8]()
                 Value.list(uses.reversed().map(\.value)).write(to: &out)
                 return Data(wiping: out)
+            case .suggestions:
+                try m.expect(1)
+                return try await opened(m) { Self.reply(.list(try $0.suggestions(try m.number(0)).map(\.value))) }
             case .withdraw:
                 try m.expect(0)
                 gate.withdraw(for: client)
@@ -617,7 +620,7 @@ extension Listening {
         case .signIn:
             let l = try PasskeyLogin(m, op)
             try l.check()
-            let (session, _) = try await session(for: client, PromptText.unlock(for: l, from: .autofill))
+            let (session, _) = try await session(for: client, PromptText.unlock(for: l))
             let found = try await passkeys(l, session)
             let fitting = l.chosen.map { c in found.filter { $0.id == c.item && $0.credential == c.credential } } ?? found
             guard let one = fitting.first else { throw Failure.notFound }
@@ -625,18 +628,18 @@ extension Listening {
             let item = Message.of(.number(session), .bytes(one.id), .bytes(one.revision))
             // Always asked, also right after opening: signing in is all that a site wants, and that question
             // did not say as whom. The vault compares site, item, revision and passkey once more.
-            let r = try Message(try await approved(op.rawValue, item, item: 1, base: 2, client, { _ in PromptText.signIn(one, l, from: .autofill) }) {
+            let r = try Message(try await approved(op.rawValue, item, item: 1, base: 2, client, { _ in PromptText.signIn(one, l) }) {
                 try $0.call(.passkeySign, l.sign(session, one))
             })
             return Self.reply(try r.value(0), .bytes(one.credential), try r.value(1), try r.value(2))
         case .createPasskey:
             let n = try PasskeyRegistration(m)
             try n.check()
-            let (session, _) = try await session(for: client, PromptText.unlock(for: n, from: .autofill))
+            let (session, _) = try await session(for: client, PromptText.unlock(for: n))
             // One time for both: a passkey must not grow too old while the owner reads the question.
             let now = seconds
             let plan = try PasskeyPlan.read(try await opened(.of(.number(session))) { try $0.call(.passkeyPlan, n.plan(session, now)) })
-            let text = PromptText.create(n, plan, from: .autofill)
+            let text = PromptText.create(n, plan)
             let work: @Sendable (Direct) throws -> Data = {
                 // Told to the site only after a yes. Without one it looks like every other no.
                 if case .excluded = plan { throw Failure.alreadyExists }

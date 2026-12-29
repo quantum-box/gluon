@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { hostRequest, pageReply, trustedOrigin } from '../extension/policy.js';
@@ -8,6 +8,7 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const id = read('../extension-id.txt').trim();
 const manifest = JSON.parse(read('../extension/manifest.json'));
 const sender = (change) => ({ id, tab: { id: 1 }, frameId: 0, documentLifecycle: 'active', origin: 'https://example.com', ...change });
+const us = { id, version: manifest.version };
 const refused = { error: 'refused' };
 
 test('the manifest key gives the recorded extension id', () => {
@@ -15,11 +16,12 @@ test('the manifest key gives the recorded extension id', () => {
   assert.equal([...hex].map((c) => 'abcdefghijklmnop'[parseInt(c, 16)]).join(''), id);
 });
 
-test('the extension asks for native messaging only and stays out of frames', () => {
+test('the extension asks for native messaging only', () => {
   assert.deepEqual(manifest.permissions, ['nativeMessaging']);
   assert.equal(manifest.host_permissions, undefined);
   assert.equal(manifest.web_accessible_resources, undefined);
-  assert.equal(manifest.content_scripts[0].all_frames, undefined);
+  assert.equal(manifest.content_scripts[0].match_about_blank, undefined);
+  assert.equal(manifest.content_scripts[0].match_origin_as_fallback, undefined);
 });
 
 for (const origin of ['https://example.com', 'https://example.com:8443', 'http://localhost:8765', 'http://127.0.0.1', 'http://[::1]:3000']) {
@@ -29,7 +31,6 @@ for (const origin of ['https://example.com', 'https://example.com:8443', 'http:/
 const untrusted = {
   'another extension': { id: 'a'.repeat(32) },
   'no tab': { tab: undefined },
-  'an embedded frame': { frameId: 3 },
   'an unknown frame': { frameId: undefined },
   'a page kept for the back button': { documentLifecycle: 'cached' },
   'a preloaded page': { documentLifecycle: 'prerender' },
@@ -44,17 +45,31 @@ const untrusted = {
   'user info': { origin: 'https://user@example.com' },
 };
 for (const [name, change] of Object.entries(untrusted)) {
-  test(`refuses ${name}`, () => assert.equal(hostRequest({ op: 'fill', kind: 'password' }, sender(change), id), null));
+  test(`refuses ${name}`, () => assert.equal(hostRequest({ op: 'fill', kind: 'password' }, sender(change), us), null));
 }
 
 test('the site in a message is ignored', () => {
-  const message = { op: 'fill', kind: 'otp', origin: 'https://bank.example', extra: 1 };
-  assert.deepEqual(hostRequest(message, sender(), id), { op: 'fill', origin: 'https://example.com', kind: 'otp' });
+  const message = { op: 'fill', kind: 'otp', origin: 'https://bank.example', version: '9', extra: 1 };
+  assert.deepEqual(hostRequest(message, sender(), us), { op: 'fill', origin: 'https://example.com', kind: 'otp', version: manifest.version });
+});
+
+test('a frame is named by its own origin', () => {
+  assert.equal(trustedOrigin(sender({ frameId: 3 }), id), 'https://example.com');
+  assert.equal(trustedOrigin(sender({ frameId: 3, origin: 'null' }), id), null);
+});
+
+// The host can tell the owner that Chrome still runs older files only if other files have another version.
+test('the version is the one of these files', () => {
+  const folder = new URL('../extension/', import.meta.url);
+  const hash = createHash('sha256');
+  for (const name of readdirSync(folder).filter((n) => n !== '.DS_Store').sort()) hash.update(`${name}\0`).update(readFileSync(new URL(name, folder))).update('\0');
+  assert.equal(read('../extension-version.txt').trim(), `${manifest.version} ${hash.digest('hex')}`,
+    'the extension changed: raise the version in manifest.json and Host.swift, then write this line to extension-version.txt');
 });
 
 test('unknown requests are refused', () => {
   for (const message of [null, undefined, {}, { op: 'fill' }, { op: 'list', kind: 'otp' }, { op: 'fill', kind: 'toString' }, { op: 'fill', kind: 'all' }]) {
-    assert.equal(hostRequest(message, sender(), id), null);
+    assert.equal(hostRequest(message, sender(), us), null);
   }
 });
 
@@ -77,9 +92,9 @@ test('an incomplete or failed fill releases nothing', () => {
   }
 });
 
-test('only the two reasons that help the owner are passed on', () => {
+test('only the reasons that help the owner are passed on', () => {
   for (const kind of ['password', 'otp']) {
-    for (const error of ['openGluon', 'notFound']) assert.deepEqual(pageReply({ op: 'fill', kind }, { error, code: '1', password: 'p', user: 'u' }), { error });
+    for (const error of ['openGluon', 'notFound', 'reload']) assert.deepEqual(pageReply({ op: 'fill', kind }, { error, code: '1', password: 'p', user: 'u' }), { error });
     for (const error of ['locked', 'toString', 1, {}]) assert.deepEqual(pageReply({ op: 'fill', kind }, { error }), refused);
   }
   assert.deepEqual(pageReply({ op: 'available', kind: 'otp' }, { state: 'openGluon', error: 'x' }), { state: 'openGluon' });

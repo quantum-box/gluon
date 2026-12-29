@@ -107,9 +107,16 @@ more_offers() { plutil -insert NSExtension.NSExtensionAttributes.ASCredentialPro
 fewer_offers() { plutil -remove NSExtension.NSExtensionAttributes.ASCredentialProviderExtensionCapabilities.ProvidesPasskeys "$1/$fill/Contents/Info.plist"; seal "$1/$fill"; seal "$1"; }
 suggesting() {
     printf '#import <AuthenticationServices/AuthenticationServices.h>\nint main(void) { return ASCredentialIdentityStore.sharedStore == nil; }' |
-        cc -x objective-c - -framework AuthenticationServices -framework Foundation -o "$1/$fill/Contents/MacOS/GluonAutoFill"
-    seal "$1/$fill"; seal "$1"
+        cc -x objective-c - -framework AuthenticationServices -framework Foundation -o "$1/$2"
 }
+fill_suggesting() { suggesting "$1" "$fill/Contents/MacOS/GluonAutoFill"; seal "$1/$fill"; seal "$1"; }
+window_not_suggesting() { printf 'int main(void) { return 0; }' | cc -x c - -o "$1/Contents/MacOS/Gluon"; seal "$1"; }
+extension=Contents/Resources/ChromeExtension
+extension_changed() { echo '//' >> "$1/$extension/content.js"; seal "$1"; }
+extension_more() { echo '//' > "$1/$extension/more.js"; seal "$1"; }
+extension_hidden() { echo '//' > "$1/$extension/.DS_Store"; seal "$1"; }
+extension_less() { rm "$1/$extension/policy.js"; seal "$1"; }
+extension_missing() { rm -r "$1/$extension"; seal "$1"; }
 # Every program with the rights it should have, except that one of them gets others.
 entitled() { # app, program, rights
     local p
@@ -189,5 +196,7 @@ refused "extension named like the agent" "AutoFill claims to be another program"
 refused "agent with the extension's rights" "GluonAgent has other entitlements" agent_group ABCDE12345
 refused "passkeys made without the owner" "offers something else" more_offers
 refused "passkeys not offered" "offers something else" fewer_offers
-refused "names given to macOS" "names to suggest" suggesting
+refused "names given to macOS by the extension" "AutoFill can give macOS names to suggest" fill_suggesting
+refused "a window that cannot take names back" "cannot take back the names" window_not_suggesting
+for how in changed more hidden less missing; do refused "Chrome extension: $how" "not the one in the source" "extension_$how"; done
 echo "check-test: every bad app was refused"

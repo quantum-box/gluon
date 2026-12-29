@@ -198,6 +198,11 @@ public struct VaultClient: Sendable {
         return all
     }
 
+    package func suggestions(_ s: Session) throws -> [Suggestion] {
+        var p = try Parts(try call(AgentOp.suggestions.rawValue, [.number(s.number)]), 1)
+        return try p.each(parts: 5) { try Suggestion(&$0) }
+    }
+
     /// The code counts only once it has been typed back.
     public func prepareRecovery(_ s: Session, _ c: Credential) throws -> String {
         var p = try call(.prepareRecovery, s, c.values, 1)

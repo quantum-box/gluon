@@ -130,7 +130,7 @@ struct ItemPage: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: k.site.visible).fixedSize(horizontal: false, vertical: true)
                     Text(verbatim: k.user.isBlank ? "ユーザー名なし" : "ユーザー名: \(k.user.visible)").fixedSize(horizontal: false, vertical: true)
-                    Text("Safariでのログインに使えます。Chromeでは、まだ使えません。").help()
+                    Text("Safariでのログインに使えます。Chromeでは、まだ試していません。").help()
                 }.accessibilityElement(children: .combine)
             }
         case .field(let i):

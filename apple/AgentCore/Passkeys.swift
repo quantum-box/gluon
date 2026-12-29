@@ -104,12 +104,15 @@ struct PasskeyFound: Equatable, Sendable {
     /// What the site called the account.
     let user: String
     let credential: Data
+    /// By which the site knows the account.
+    let userHandle: Data
 
     static func read(_ reply: Data) throws -> [PasskeyFound] {
         guard case .list(let all) = try reply.withUnsafeBytes({ try Value(reading: $0) }) else { throw BadMessage() }
         return try all.map {
-            var p = try Parts($0, 5)
-            return PasskeyFound(id: try p.bytes(), revision: try p.bytes(), title: try p.text(), user: try p.text(), credential: try p.bytes())
+            var p = try Parts($0, 6)
+            return PasskeyFound(
+                id: try p.bytes(), revision: try p.bytes(), title: try p.text(), user: try p.text(), credential: try p.bytes(), userHandle: try p.bytes())
         }
     }
 

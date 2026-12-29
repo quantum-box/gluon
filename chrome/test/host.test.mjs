@@ -15,7 +15,8 @@ const caller = `chrome-extension://${id}/`;
 const PASSWORD = 'dummy-password-not-secret';
 const dir = mkdtempSync(join(tmpdir(), 'gluon-host-'));
 const refused = { error: 'refused' };
-const ask = { op: 'fill', origin: 'https://example.com', kind: 'password' };
+const { version } = JSON.parse(read('../extension/manifest.json'));
+const ask = { op: 'fill', origin: 'https://example.com', kind: 'password', version };
 let host, standIn;
 
 const packed = (body, length) => {
@@ -83,8 +84,9 @@ for (const [name, args] of Object.entries(wrongArguments)) {
 
 const wrongMessages = {
   'broken JSON': ['{'], 'no JSON': ['hello'], 'a list': [['fill']], 'text after the message': [`${JSON.stringify(ask)}{}`], nothing: ['', 0],
-  'an unknown operation': [{ ...ask, op: 'list' }], 'an unknown kind': [{ ...ask, kind: 'all' }], 'no kind': [{ op: 'fill', origin: 'x' }],
-  'no origin': [{ op: 'fill', kind: 'otp' }], 'an extra field': [{ ...ask, item: 'x' }], 'an origin that is no text': [{ ...ask, origin: { a: 1 } }],
+  'an unknown operation': [{ ...ask, op: 'list' }], 'an unknown kind': [{ ...ask, kind: 'all' }], 'no kind': [{ op: 'fill', origin: 'x', version }],
+  'no origin': [{ op: 'fill', kind: 'otp', version }], 'no version': [{ op: 'fill', kind: 'otp', origin: 'x' }],
+  'a version that is no text': [{ ...ask, version: 1 }], 'an extra field': [{ ...ask, item: 'x' }], 'an origin that is no text': [{ ...ask, origin: { a: 1 } }],
   'more than 4096 bytes': [{ ...ask, origin: `https://${'a'.repeat(4096)}` }], 'a huge length': [ask, 0xffffffff],
 };
 for (const [name, [body, length]] of Object.entries(wrongMessages)) {
@@ -104,6 +106,18 @@ test('refuses a message that is cut off, and says nothing', async () => {
   p.child.stdin.end();
   await p.exit;
   assert.deepEqual(reply(p.bytes), refused);
+  assert.deepEqual(asked(), []);
+});
+
+test('knows the version of the extension in the same app', () => {
+  assert.ok(read('../../apple/ChromeHost/Host.swift').includes(`static let version = "${version}"`));
+});
+
+test('has an extension of another version loaded again, whatever it asks', async () => {
+  for (const body of [{ ...ask, version: '0.1.9' }, { ...ask, op: 'available', version: '99.0' }, { version: '99.0', op: 'something new' }]) {
+    assert.deepEqual(await call(body), { state: 'reload', error: 'reload' });
+  }
+  assert.deepEqual(await call({ ...ask, version: '99.0' }, { program: host }), refused, 'only Chrome is told');
   assert.deepEqual(asked(), []);
 });
 

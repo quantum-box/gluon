@@ -77,10 +77,15 @@ offers=$(plutil -extract NSExtension xml1 -o - "$app/${fill%/MacOS/*}/Info.plist
     <key>NSExtensionAttributes</key><dict><key>ASCredentialProviderExtensionCapabilities</key><dict>
         <key>ProvidesPasswords</key><true/><key>ProvidesOneTimeCodes</key><true/><key>ProvidesPasskeys</key><true/>
     </dict></dict></dict></plist>')" ] || fail "the extension offers something else to macOS"
-# Names kept there can be read without asking us.
+# Names kept there can be read without asking us. Only the window gives any, with the owner's switch for it.
 for p in "${all[@]}"; do
-    [ "$(grep -a -c ASCredentialIdentityStore "$app/$p")" = 0 ] || fail "$p can give macOS names to suggest"
+    [ "$p" = "$window" ] || [ "$(grep -a -c ASCredentialIdentityStore "$app/$p")" = 0 ] || fail "$p can give macOS names to suggest"
 done
+grep -a -q ASCredentialIdentityStore "$app/$window" || fail "the window cannot take back the names given to macOS" # or looking for it above would prove nothing
+
+# What the owner loads into Chrome runs beside every page, so it is the source and nothing else.
+extension=$app/Contents/Resources/ChromeExtension source=$(dirname "$0")/../chrome/extension
+[ -z "$(find "$extension" -name '.*')" ] && diff -r -x .DS_Store "$source" "$extension" >&2 || fail "the extension for Chrome is not the one in the source"
 
 plist=Contents/Library/LaunchAgents/$base.agent.plist
 [ "$(cd "$app" && find Contents/Library -type f)" = "$plist" ] || fail "launchd would find more than our agent"

@@ -550,9 +550,23 @@ import XCTest
         await setup.look()
         XCTAssertEqual(setup.step, .misplaced)
         let chrome = ChromePage(ChromeSetup(app: URL(filePath: "/Applications/Gluon.app"), chrome: root))
-        let w = try await show(SettingsView(model: m, setup: setup, chrome: chrome, tab: .constant(.activity)))
+        let w = try await show(SettingsView(model: m, setup: setup, chrome: chrome, suggestions: Suggestions(m, NoSuggestions()), tab: .constant(.activity)))
         XCTAssertTrue(says("今は出せません", w))
         XCTAssertFalse(says("文字の大きさ", w), "not the first page")
+    }
+
+    func testTheBrowserSettingsSayWhatMacOSGetsAndWhatChromeNeeds() async throws {
+        let suite = "gluon-test-\(UUID().uuidString)", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let m = try await opened(), chrome = ChromePage(ChromeSetup(app: URL(filePath: "/Applications/Gluon.app"), chrome: root))
+        let s = Suggestions(m, NoSuggestions(), defaults: defaults)
+        s.set(false)
+        await s.running?.value
+        let w = try await show(SettingsPage(height: 1300) { BrowserSettings(chrome: chrome, suggestions: s, placed: true) }, 1300)
+        for text in [
+            "サイトのアドレス、ユーザー名、項目を見分ける番号", "Chromeでは、まだ試していません", "Macの設定でGluonがオフの間は",
+            "オフに戻すと拡張機能も止まる", "開いていたページは、読み込み直して", "ソースのフォルダから",
+        ] { XCTAssertTrue(says(text, w), text) }
     }
 
     func testEditingSaysBeforeAndAfterThatRulesStop() async throws {
