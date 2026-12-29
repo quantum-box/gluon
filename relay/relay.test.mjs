@@ -97,6 +97,8 @@ test("behind the proxy each sender has a limit of its own, and nobody else can c
     const refused = async (count, ip, token) => (await Promise.all(Array.from({ length: count }, (_, i) => from(ip(i), token)))).filter((s) => s === 429).length;
     assert.equal(await refused(310, () => "a", "proxy"), 10);
     assert.equal(await from("b", "proxy"), 204);
+    await new Promise((r) => setTimeout(r, 12_000)); // an object left alone for 10 seconds may be put to sleep, and forgets
+    assert.equal(await from("a", "proxy"), 429);
     assert.equal(await refused(310, (i) => `made up ${i}`, "guess"), 10);
     assert.equal(await (await fetch(new URL("/healthz", at))).text(), "ok");
   } finally {

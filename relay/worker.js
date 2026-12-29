@@ -76,7 +76,10 @@ function parsePhone(body) {
 export class Place extends DurableObject {
   /** Used under the name of a sender instead. In memory only, so no address is written down. */
   allow() {
-    if (!(Date.now() < this.counted)) [this.counted, this.seen] = [Date.now() + 60_000, 0];
+    if (!(Date.now() < this.counted)) {
+      [this.counted, this.seen] = [Date.now() + 60_000, 0];
+      setTimeout(() => {}, 60_000); // or it is put to sleep after 10 idle seconds, and forgets the count
+    }
     return ++this.seen <= SENDER_MAX;
   }
 
