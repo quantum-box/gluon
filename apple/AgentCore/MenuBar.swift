@@ -49,7 +49,7 @@ import GluonCore
             (i.target, i.isEnabled) = (self, act != nil)
             menu.addItem(i)
         }
-        line("ダミー専用")
+        line("試用版（替えのきく秘密だけ）")
         line(state)
         // Who only uses it in the browser or with git may not open the window for months.
         if let runout, runout.isNear() { line("Gluonの署名の期限が\(runout.isOver() ? "切れました" : "近づいています")…", #selector(settings)) }

@@ -5,18 +5,16 @@ import SwiftUI
 struct VaultView: View {
     @Environment(\.zoom) private var zoom
     @Bindable var model: AppModel
-    /// Asked for on the last page of the first run.
-    @Binding var adding: Bool
     let openSettings: (SettingsTab) -> Void
     @State private var desk: Desk
+    @AppStorage(FirstSteps.key) private var list = FirstSteps()
     /// "The keys were replaced" has been read.
     @State private var read = false
     /// Of the list, at the normal text size.
     @State private var width: CGFloat = 260
 
-    init(model: AppModel, adding: Binding<Bool>, openSettings: @escaping (SettingsTab) -> Void = { _ in }) {
+    init(model: AppModel, openSettings: @escaping (SettingsTab) -> Void = { _ in }) {
         (self.model, self.openSettings) = (model, openSettings)
-        _adding = adding
         _desk = State(initialValue: Desk(model))
     }
 
@@ -24,7 +22,7 @@ struct VaultView: View {
         let wide: CGFloat = zoom > 1 ? 1.15 : 1
         // No sidebar of the system's: that one reaches up behind the notice, and can be hidden.
         HStack(spacing: 0) {
-            ItemList(model: model, desk: desk).frame(width: width * wide)
+            ItemList(model: model, desk: desk, list: list).frame(width: width * wide)
             Rectangle().fill(Color.rule).frame(width: 1)
                 .overlay {
                     Color.clear.frame(width: 9).contentShape(.rect).pointerStyle(.columnResize)
@@ -42,7 +40,6 @@ struct VaultView: View {
         .toolbar { tools }
         .focusedSceneValue(\.desk, desk)
         .sheet(item: $desk.sheet) { sheet($0).guarded() }
-        .task { if adding { adding = false; desk.add() } }
     }
 
     @ToolbarContentBuilder private var tools: some ToolbarContent {
@@ -70,6 +67,12 @@ struct VaultView: View {
     @ViewBuilder private var banners: some View {
         StatusBanner(model: model, desk: desk, read: $read)
         NoticeBanner(model: model)
+        if let file = model.savedCode {
+            Banner(symbol: "doc.badge.ellipsis", text: "復旧コードを「\(file.lastPathComponent.visible)」に保存しました。印刷するかUSBメモリに移してから、このMacのファイルは消してください。", warns: false) {
+                Button("Finderで表示") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+                Button("済みました") { model.savedCode = nil }
+            }
+        }
         if model.openedByCode {
             Banner(symbol: "info.circle", text: "復旧コードで開きました。パスワードを忘れたなら、新しいものに替えてください。", warns: false) { Button("入れ替える…") { desk.begin(.rotation) }.disabled(desk.busy) }
         }
@@ -81,6 +84,8 @@ struct VaultView: View {
     @ViewBuilder private var page: some View {
         if let item = model.selected {
             if item.damaged { DamagedPage(model: model, desk: desk) } else { ItemPage(model: model, desk: desk, item: item).id(item.id) }
+        } else if !list.isHidden, model.search.isEmpty {
+            FirstStepsPage(model: model, desk: desk, list: $list, openSettings: openSettings)
         } else if model.items.isEmpty {
             Nothing("tray", "まだ何もありません", "項目を1つ入れると、ここに出ます") {
                 MainButton("最初の項目を追加", "plus", key: "⌘N") { desk.add() }.disabled(!desk.canSave)
@@ -138,7 +143,7 @@ private struct StatusBanner: View {
                     Task {
                         await asking(refused: "取り消しました。何も変えていません") {
                             try await model.cancelRotation()
-                            model.notice = "取り消しました。今までのパスワードと紙を使います。途中で書いた新しい紙は捨ててください"
+                            model.notice = "取り消しました。今までのパスワードと復旧コードを使います。途中で作った新しい復旧コードは捨ててください"
                             return nil
                         }
                     }
@@ -149,7 +154,7 @@ private struct StatusBanner: View {
         case .unconfirmed:
             Banner(symbol: "exclamationmark.triangle", text: model.readOnly ?? "") { Button("ロックして開き直す") { model.lock() } }
         case .replaced:
-            if !read { Banner(symbol: "checkmark", text: "途中だった鍵の入れ替えを終えました。これからは、新しいパスワードと新しい紙を使います。", warns: false) { Button("閉じる") { read = true } } }
+            if !read { Banner(symbol: "checkmark", text: "途中だった鍵の入れ替えを終えました。これからは、新しいパスワードと新しい復旧コードを使います。", warns: false) { Button("閉じる") { read = true } } }
         }
     }
 }
@@ -162,6 +167,7 @@ private struct ItemList: View {
     @Environment(\.zoom) private var zoom
     @Bindable var model: AppModel
     @Bindable var desk: Desk
+    let list: FirstSteps
     @FocusState private var focused: Bool
     @State private var explaining = false
 
@@ -199,6 +205,8 @@ private struct ItemList: View {
             }
             .overlay { if focused { RoundedRectangle(cornerRadius: 7).strokeBorder(Color.mark, lineWidth: 2).padding(.horizontal, 4).padding(.bottom, 4).allowsHitTesting(false).accessibilityHidden(true) } }
             .accessibilityElement(children: .contain).accessibilityLabel("項目")
+            if !list.isHidden, model.selection != nil || !model.search.isEmpty { toFirstSteps }
+            if model.lacksCode { noCode }
             if let origin = model.origin, origin != .matchesKnown { footer }
         }
         .background(Color.page, ignoresSafeAreaEdges: [])
@@ -232,6 +240,35 @@ private struct ItemList: View {
         }
         .padding(.horizontal, 8).frame(height: 28 * zoom).background(.primary.opacity(0.06), in: .rect(cornerRadius: 7))
         .overlay { if desk.typing { RoundedRectangle(cornerRadius: 7).strokeBorder(Color.mark, lineWidth: 2) } }
+    }
+
+    private var toFirstSteps: some View {
+        VStack(spacing: 0) {
+            Hairline()
+            Button { (model.search, model.selection) = ("", nil) } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "checklist")
+                    Text("はじめにしておくこと")
+                    Spacer()
+                    Text("残り\(list.left(model).count)").monospacedDigit()
+                }
+                .styled(.callout).foregroundStyle(Color.soft).padding(.horizontal, 14).frame(height: 32 * zoom).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    /// Stays until there is one.
+    private var noCode: some View {
+        VStack(spacing: 0) {
+            Hairline()
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("復旧コードがありません。パスワードを忘れると、全部の項目を失います。").styled(.callout).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button("作る…") { desk.begin(.recovery) }.buttonStyle(FittedButton()).disabled(desk.busy).fixedSize()
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+        }
     }
 
     private var footer: some View {

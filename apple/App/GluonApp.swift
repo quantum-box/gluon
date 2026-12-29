@@ -4,6 +4,7 @@ import SwiftUI
 
 @main
 struct GluonApp: App {
+    @NSApplicationDelegateAdaptor private var ending: Ending
     @State private var model: AppModel
     @State private var setup: AgentSetup
     @State private var suggestions: Suggestions
@@ -16,7 +17,8 @@ struct GluonApp: App {
 
     init() {
         let agent = XPCTransport()
-        let model = AppModel(agent)
+        let model = AppModel(agent, store: .standard)
+        Ending.model = model
         model.wantsSettings = CommandLine.arguments.contains(settingsArgument)
         _model = State(initialValue: model)
         _suggestions = State(initialValue: Suggestions(model))
@@ -44,6 +46,22 @@ struct GluonApp: App {
         .commands { VaultCommands(model: model, setup: setup) { tab = $0; openSettings() } }
 
         Settings { SettingsView(model: model, setup: setup, chrome: chrome, suggestions: suggestions, runout: runout, tab: $tab).guarded().sized() }
+    }
+}
+
+/// Every way to quit passes here, also the menu bar's and logging out.
+@MainActor private final class Ending: NSObject, NSApplicationDelegate {
+    static weak var model: AppModel?
+
+    func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
+        guard let model = Self.model, let lost = model.lostByQuitting else { return .terminateNow }
+        let alert = NSAlert()
+        (alert.messageText, alert.informativeText) = ("ここで終了しますか？", lost)
+        alert.addButton(withTitle: "続ける")
+        alert.addButton(withTitle: "終了する").hasDestructiveAction = true
+        guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+        model.quit()
+        return .terminateNow
     }
 }
 

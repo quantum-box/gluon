@@ -18,6 +18,7 @@ use create::Snapshot;
 use device::DeviceBox;
 use rules::Standing;
 use sealing::*;
+use std::borrow::Borrow;
 use std::path::Path;
 use vault_crypto::*;
 use vault_format::*;
@@ -101,7 +102,7 @@ impl UnlockResult {
     }
 }
 
-/// A recovery slot that is not in use yet. It must first be opened with the code as typed back.
+/// A recovery slot that is not in use yet. It must first be opened with the code as the owner has kept it.
 pub struct NewRecovery {
     generation: u64,
     instance: [u8; 16],
@@ -374,13 +375,13 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
     }
 
     /// Adds many new items in one step: after any interruption either all are there or none.
-    pub fn add_all(&mut self, s: &Session, request: RequestId, payloads: &[ItemPayload]) -> Result<bool> {
+    pub fn add_all(&mut self, s: &Session, request: RequestId, payloads: &[impl Borrow<ItemPayload>]) -> Result<bool> {
         self.catch_up(s)?;
         let mut plains = Vec::with_capacity(payloads.len());
         let mut w = cbor::Writer::with_capacity(16 + payloads.len() * 40);
         w.array(1).array(payloads.len());
         for p in payloads {
-            let plain = p.encode()?;
+            let plain = p.borrow().encode()?;
             w.bytes(&intent_digest(&plain));
             plains.push(plain);
         }
@@ -398,14 +399,14 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
         for (payload, plain) in payloads.iter().zip(&plains) {
             let item = ItemId(random(&*self.rng)?);
             let (key, wrapped) = new_item_key(&*self.rng, &keys.items, context.identity, item)?;
-            let (entry, version) = seal_version(&*self.rng, &key, payload.schema(), plain)?;
+            let (entry, version) = seal_version(&*self.rng, &key, payload.borrow().schema(), plain)?;
             add.extend([wrapped, version]);
             manifest.items.insert(item, entry);
             last = Some((item, entry.revision));
         }
         let Some((item, revision)) = last else { return Ok(!open.pending) };
         Self::remember(&mut manifest, Receipt { request, intent, item, revision });
-        self.publish(manifest, payloads.iter().map(ItemPayload::schema).max().unwrap_or(0), add, vec![], None)
+        self.publish(manifest, payloads.iter().map(|p| p.borrow().schema()).max().unwrap_or(0), add, vec![], None)
     }
 
     /// Removes an item and wipes its stored envelopes. Older backups still contain it.
@@ -496,6 +497,11 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
         Bootstrap::decode(&bytes)
     }
 
+    /// Whether a recovery code opens this vault now.
+    pub fn has_recovery(&self, s: &Session) -> Result<bool> {
+        Ok(self.bootstrap(self.check(s)?)?.slots.iter().any(|x| x.context.kind == SlotKind::Recovery))
+    }
+
     /// Makes a recovery code. Asks for a credential again because this adds a second way in.
     /// Nothing is stored until `confirm_recovery`.
     pub fn prepare_recovery(&self, s: &Session, credential: Credential<'_>) -> Result<(NewRecovery, Zeroizing<String>)> {
@@ -507,7 +513,7 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
         Ok((NewRecovery { instance, generation, slot }, secret.to_code()))
     }
 
-    /// Stores the recovery slot only if the code, as the user typed it back, really opens this vault.
+    /// Stores the recovery slot only if the code, as it was read back from where the owner keeps it, really opens this vault.
     /// Replaces an earlier code here, but older backups still open with the code they were made with.
     pub fn confirm_recovery(&mut self, s: &Session, new: &NewRecovery, typed: &Key<RecoverySecret>) -> Result<bool> {
         self.catch_up(s)?;

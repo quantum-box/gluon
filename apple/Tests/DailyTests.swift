@@ -274,8 +274,8 @@ import XCTest
         await eventually { says("ロック中") }
         XCTAssertFalse(says("dummy-secret") || says("site"))
         XCTAssertEqual(w.title, "Gluon")
-        XCTAssertTrue(says("本物のパスワードは入れないでください"))
-        // Whoever holds the paper can type at once.
+        XCTAssertTrue(says("替えのきく秘密だけ"))
+        // Whoever has the code can type at once.
         press("復旧コードで開く", in: w)
         await eventually { says("パスワードで開く") && w.firstResponder is NSTextView }
         w.close()

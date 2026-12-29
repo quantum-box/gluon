@@ -53,7 +53,7 @@ extension Listening {
     private var open: Open? { didSet { if (open == nil) != (oldValue == nil) { changed() } } }
     /// A rescue is one step from being done, so leaving the Mac now matters as much as when open.
     private var examined = false
-    /// The window whose owner is copying something onto paper, which a lock would make worthless.
+    /// The window whose owner is about to keep a new code, which a lock would make worthless.
     private var paper: UUID?
     /// The window that shows the code for the phone.
     private var pairing: UUID?
@@ -349,7 +349,7 @@ extension Listening {
             importing = (importing.number + 1, 0)
             let mine = importing.number
             let reply = try await opened(m) { direct in try Exchange.inPlace(file) { try direct.call(op, try m.with([1: $0])) } }
-            if importing.number == mine { importing.items = Int(clamping: try Message(reply).number(0)) }
+            if importing.number == mine { importing.items = try Message(reply).list(0).count }
             return reply
         case .reveal:
             try m.expect(4)
@@ -379,8 +379,11 @@ extension Listening {
         case .cancelRotation:
             return try await approved(op.rawValue, m, client, PromptText.cancelRotation) { try $0.call(op, m) }
         case .commitImport:
+            try m.expect(3)
+            let chosen = try m.list(2).count
             guard importing.items > 0 else { throw Failure.notFound }
-            return try await approved(op.rawValue, m, client, PromptText.commitImport(importing.items)) { try $0.call(op, m) }
+            guard 1...importing.items ~= chosen else { throw Failure.badRequest }
+            return try await approved(op.rawValue, m, client, PromptText.commitImport(chosen)) { try $0.call(op, m) }
         }
     }
 
@@ -477,6 +480,10 @@ extension Listening {
             return Self.reply(.number(try r.number(0)), .number(try r.number(1)))
         case 2:
             let (reply, _) = try await enter(client, byPassword: false) { try $0.call(.unlock, m) }
+            endEnrolment()
+            return reply
+        case 3: // the password of a vault that was just made: nobody has shown yet that it can be typed again
+            let (reply, _) = try await enter(client, byPassword: false) { try $0.call(.unlock, try m.with([0: .number(1)])) }
             endEnrolment()
             return reply
         default:

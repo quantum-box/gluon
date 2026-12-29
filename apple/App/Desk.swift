@@ -101,6 +101,7 @@ struct VaultCommands: Commands {
     let setup: AgentSetup
     let openSettings: (SettingsTab) -> Void
     @FocusedValue(\.desk) private var desk
+    @AppStorage(FirstSteps.key) private var list = FirstSteps()
 
     var body: some Commands {
         let item = desk?.item
@@ -145,6 +146,7 @@ struct VaultCommands: Commands {
             Divider()
             CareItems(desk: desk)
             Divider()
+            Button("はじめにしておくこと") { showFirstSteps() }.disabled(desk?.busy ?? true)
             Button("自動バックアップ…") { openSettings(.backups) }
             Button("ブラウザで使う…") { openSettings(.browsers) }
             Button("ターミナルとAIで使う…") { desk?.explainTerminal() }.disabled(desk?.busy ?? true)
@@ -152,6 +154,10 @@ struct VaultCommands: Commands {
         }
     }
 
+    private func showFirstSteps() {
+        list.isHidden = false
+        (model.search, model.selection) = ("", nil)
+    }
     private var mainName: String {
         guard let part = model.mainSecret, let item = model.selected else { return "パスワード" }
         return item.name(of: part)

@@ -34,11 +34,8 @@ struct SettingsPage<Content: View>: View {
     /// With room for the title and the tabs. The page scrolls.
     static func height(_ wanted: CGFloat, on screen: CGFloat?) -> CGFloat { min(wanted, max((screen ?? .infinity) - 110, 300)) }
     var body: some View {
-        VStack(spacing: 0) {
-            DummyNotice()
-            Form { content }.formStyle(.grouped)
-        }
-        .styled(.body).buttonStyle(FittedButton()).frame(width: 560 * zoom, height: Self.height(height * zoom, on: NSScreen.main?.visibleFrame.height))
+        Form { content }.formStyle(.grouped)
+            .styled(.body).buttonStyle(FittedButton()).frame(width: 560 * zoom, height: Self.height(height * zoom, on: NSScreen.main?.visibleFrame.height))
     }
 }
 

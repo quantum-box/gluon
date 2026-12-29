@@ -402,7 +402,7 @@ import XCTest
     func testTwoProgramsThatOpenItAtOnceDoNotDisturbEachOther() async throws {
         let m = try await ready()
         await locked(m)
-        let hold = Hold(rig, .unlockDevice)
+        let (hold, before) = (Hold(rig, .unlockDevice), rig.engine.count(.lock))
         let first = Task { try await self.filled(self.fill(.chromeHost)) }
         await fulfillment(of: [hold.reached], timeout: 10)
         let second = Task { try await self.filled(self.fill(.autofill)) }
@@ -415,7 +415,7 @@ import XCTest
         }
         XCTAssertEqual(rig.touch.texts.count, 3)
         XCTAssertTrue(rig.touch.texts[2].contains("「Example」"))
-        XCTAssertEqual(rig.engine.count(.lock), 1, "only the window's")
+        XCTAssertEqual(rig.engine.count(.lock), before, "only the window's")
     }
 
     /// The owner types the password in Gluon while a page's question is open.

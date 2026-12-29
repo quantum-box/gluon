@@ -221,7 +221,7 @@ final class FakeTime: Sendable {
         let own = aside.appending(path: "my own.gluonbackup")
         try FileManager.default.copyItem(at: aside.appending(path: old), to: own)
         let code = try await m.prepareRotation(.password(password))
-        try await m.rotate(typed: code, newPassword: other)
+        try await m.rotate(kept: code, newPassword: other)
         XCTAssertEqual(m.phase, .locked)
         XCTAssertTrue(files().contains(old))
         time.advance(days: 1)
@@ -259,7 +259,7 @@ final class FakeTime: Sendable {
         await eventually { m.backups?.last != nil }
         XCTAssertEqual(m.backups?.old, [], "nothing was replaced yet")
         let code = try await m.prepareRotation(.password(password))
-        try await m.rotate(typed: code, newPassword: other)
+        try await m.rotate(kept: code, newPassword: other)
         time.advance(days: 1) // the time is in the names
         try FileManager.default.moveItem(at: chosen, to: away)
         try await m.unlock(.password(other))
@@ -356,7 +356,7 @@ final class FakeTime: Sendable {
         await eventually { m.backups?.failure == .storage }
 
         var led: [SettingsTab] = []
-        let main = try await show(VaultView(model: m, adding: .constant(false), openSettings: { led.append($0) }))
+        let main = try await show(VaultView(model: m, openSettings: { led.append($0) }))
         XCTAssertTrue(says("自動バックアップを作れていません。まだ1つもありません。", main))
         press("設定を見る…", in: main)
         XCTAssertEqual(led, [.backups])

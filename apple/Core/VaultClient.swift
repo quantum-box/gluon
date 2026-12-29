@@ -83,18 +83,24 @@ public struct VaultClient: Sendable {
         var p = try call(.unlock, c.values, 2)
         return Session(number: try p.number())
     }
+    /// With the password that a new vault was just made with. It was typed once, so this does not set up Touch ID,
+    /// which would hide a slip for two weeks.
+    func unlockNew(_ password: String) throws -> Session {
+        var p = try call(.unlock, [.number(3), .text(password)], 2)
+        return Session(number: try p.number())
+    }
     public func unlockByTouch() throws -> Session {
         var p = try Parts(try call(AgentOp.unlockByTouch.rawValue, []), 2)
         return Session(number: try p.number())
     }
 
-    /// The origin is set if this vault came from a backup.
-    public func state(_ s: Session) throws -> (status: Status, origin: Freshness?) {
-        var p = try call(.state, s, [], 4)
+    /// The origin is set if this vault came from a backup. `lacksCode`: only its password opens it.
+    public func state(_ s: Session) throws -> (status: Status, origin: Freshness?, lacksCode: Bool) {
+        var p = try call(.state, s, [], 5)
         guard let status = Status(rawValue: try p.number()) else { throw BadMessage() }
         for _ in 0..<2 { _ = try p.number() }
         var o = try Parts(try p.next())
-        return (status, o.isEmpty ? nil : try Self.freshness(&o))
+        return (status, o.isEmpty ? nil : try Self.freshness(&o), try p.flag())
     }
 
     public func items(_ s: Session) throws -> [Item] {
@@ -213,13 +219,13 @@ public struct VaultClient: Sendable {
         return try p.each(parts: 5) { try Suggestion(&$0) }
     }
 
-    /// The code counts only once it has been typed back.
+    /// The code counts only once it has been confirmed, with what was read back from where the owner keeps it.
     public func prepareRecovery(_ s: Session, _ c: Credential) throws -> String {
         var p = try call(.prepareRecovery, s, c.values, 1)
         return try p.text()
     }
-    public func confirmRecovery(_ s: Session, typed: String) throws -> Bool {
-        var p = try call(.confirmRecovery, s, [.text(typed)], 1)
+    public func confirmRecovery(_ s: Session, kept: String) throws -> Bool {
+        var p = try call(.confirmRecovery, s, [.text(kept)], 1)
         return try p.flag()
     }
 
@@ -228,8 +234,8 @@ public struct VaultClient: Sendable {
         return try p.text()
     }
     /// Leaves the vault locked. Returns whether the replacement is completely finished.
-    public func rotate(_ s: Session, typed: String, newPassword: String) throws -> Bool {
-        var p = try call(.rotate, s, [.text(typed), .text(newPassword)], 1)
+    public func rotate(_ s: Session, kept: String, newPassword: String) throws -> Bool {
+        var p = try call(.rotate, s, [.text(kept), .text(newPassword)], 1)
         return try p.flag()
     }
     public func cancelRotation(_ s: Session) throws { _ = try call(.cancelRotation, s) }
@@ -278,18 +284,19 @@ public struct VaultClient: Sendable {
 
     public func previewImport(_ s: Session, _ file: URL) throws -> ImportPreview {
         var p = try call(.previewImport, s, [.text("")], 3, .chosen(file))
-        let (items, archived) = (try p.count(), try p.count())
+        let items = try p.each(parts: 3) { ImportPreview.Named(title: try $0.text(), username: try $0.text(), site: try $0.text()) }
+        let archived = try p.count()
         let left = try p.each { ImportPreview.Left(reason: try $0.number(), count: try $0.count()) }
         return ImportPreview(items: items, archived: archived, left: left)
     }
-    public func commitImport(_ s: Session, request: UUID) throws {
-        _ = try call(.commitImport, s, [.bytes(request.data)], 1)
+    /// `chosen` are places in the list that was read last.
+    public func commitImport(_ s: Session, request: UUID, _ chosen: Set<Int>) throws {
+        _ = try call(.commitImport, s, [.bytes(request.data), .list(chosen.sorted().map { .number(UInt64($0)) })], 1)
     }
 
-    public func isStrong(_ password: String) throws -> Bool {
+    public func strength(_ password: String) throws -> Strength {
         var p = try call(.checkPassword, [.text(password)], 2)
-        _ = try p.number()
-        return try p.flag()
+        return Strength(score: try p.count(), isEnough: try p.flag())
     }
     /// To be joined by "-". One by one, because some words have a "-" of their own.
     public func suggestWords() throws -> [String] {
@@ -314,7 +321,7 @@ extension FileHandle {
         try open(file, O_RDONLY)
     }
     /// Never over an existing file.
-    fileprivate static func new(at file: URL) throws -> FileHandle {
+    static func new(at file: URL) throws -> FileHandle {
         try open(file, O_RDWR | O_CREAT | O_EXCL)
     }
     private static func open(_ file: URL, _ flags: Int32) throws -> FileHandle {
@@ -325,7 +332,7 @@ extension FileHandle {
 }
 
 /// Gives a finished file its name, and never replaces another file.
-private func place(_ made: URL, at file: URL) throws {
+func place(_ made: URL, at file: URL) throws {
     let (from, to) = (made.path(percentEncoded: false), file.path(percentEncoded: false))
     if renamex_np(from, to, UInt32(RENAME_EXCL)) != 0 {
         guard errno == ENOTSUP else { throw errno == EEXIST ? Failure.alreadyExists : .storage }

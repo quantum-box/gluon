@@ -53,6 +53,21 @@ public final class AppModel {
     public private(set) var refused: Failure?
     /// Opened with the recovery code: the password may be forgotten.
     public private(set) var openedByCode = false
+    /// The open vault has no recovery code: a forgotten password would lose everything.
+    public private(set) var lacksCode = false
+    /// Where a new recovery code was saved, until the owner has moved it off this Mac.
+    public var savedCode: URL? {
+        didSet { store?.set(savedCode?.path(percentEncoded: false), forKey: Self.savedKey) }
+    }
+    /// What would be left of a new code if the app ended now.
+    @ObservationIgnored var unfinished: Unfinished? {
+        didSet { store?.set(unfinished.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.unfinishedKey) }
+    }
+    /// The same from the last time, until the agent has said what became of it.
+    @ObservationIgnored private var leftOver: Unfinished?
+    /// For these two, which hold only a place and what a file must look like.
+    private let store: UserDefaults?
+    private static let savedKey = "recoveryCodeFile", unfinishedKey = "unfinishedRecoveryCode"
     /// The long job that has the whole window.
     public internal(set) var job: Job?
     /// Something typed in the editor is not saved. A lock drops it, and says so.
@@ -131,8 +146,11 @@ public final class AppModel {
     /// Trying to reach it, before anything is said about it.
     public private(set) var reconnecting = false
 
-    public init(_ transport: any VaultTransport, now: @escaping @MainActor () -> Date = { Date() }) {
-        (client, self.now) = (VaultClient(transport), now)
+    public init(_ transport: any VaultTransport, store: UserDefaults? = nil, now: @escaping @MainActor () -> Date = { Date() }) {
+        (client, self.store, self.now) = (VaultClient(transport), store, now)
+        savedCode = store?.string(forKey: Self.savedKey).map { URL(filePath: $0) }
+        unfinished = store?.data(forKey: Self.unfinishedKey).flatMap { try? JSONDecoder().decode(Unfinished.self, from: $0) }
+        leftOver = unfinished
         transport.onNews { [weak self] news in Task { @MainActor in await self?.hear(news) } }
     }
 
@@ -143,7 +161,6 @@ public final class AppModel {
         guard !starting else { return }
         starting = true
         defer { starting = false }
-        let waiting = job?.page == .allow ? job : nil
         forget(because: why)
         (refused, trouble) = (nil, nil)
         await closing?.value
@@ -155,6 +172,7 @@ public final class AppModel {
             await refreshRules()
             await refreshBackups()
             if let c = look.change { notice = Self.outcome(c.op, c.result) }
+            await clearUp(look.change?.result)
             if let session = look.open {
                 try await show(session, unless: before)
             } else {
@@ -168,10 +186,7 @@ public final class AppModel {
                 case .newer: .unsupportedFormat
                 default: nil
                 }
-                if phase == .new {
-                    job = waiting ?? Job(.firstRun, self)
-                    waiting?.allowed()
-                }
+                if phase == .new { job = Job(.firstRun, self) }
             }
         } catch Failure.sessionExpired {
             phase = .locked // it was closed while we looked
@@ -180,6 +195,30 @@ public final class AppModel {
             trouble = error as? Failure ?? .badRequest
         }
     }
+
+    /// The app ended while a new recovery code was outside. `result` is what the agent knows about it.
+    private func clearUp(_ result: Result<Bool, any Error>?) async {
+        guard let left = leftOver else { return }
+        leftOver = nil
+        if let op = left.asked.flatMap(Op.init(rawValue:)) {
+            var refused = false
+            if case .failure(let e)? = result { refused = !Self.isUnclear(op, e) }
+            if result == nil { notice = Self.outcome(op, .failure(Failure.unreachable)) }
+            guard refused else {
+                savedCode = left.file?.place ?? savedCode // it may count
+                return unfinished = nil
+            }
+        } else {
+            let useless = Unfinished.useless("そのときの", file: left.file != nil, paper: left.onPaper)
+            notice = (notice.map { $0 + "\n" } ?? "") + "前回は、新しい復旧コードを登録する前に終わりました。" + useless
+        }
+        if let file = left.file { _ = try? await background { file.discard() } }
+        if unfinished == left { unfinished = nil }
+    }
+
+    /// What to ask before the app ends: a code is outside that does not open anything.
+    public var lostByQuitting: String? { job.flatMap { $0.leavesCode && !$0.committing ? $0.ifStopped : nil } }
+    public func quit() { job?.quit() }
 
     /// For the locked screen. Does not disturb a vault that was refused. If another program has opened the
     /// vault, the window shows that: it must not say locked, and the owner must be able to lock it here.
@@ -216,7 +255,7 @@ public final class AppModel {
         (phase, refused, examined) = (.locked, nil, false)
         do {
             guard before == locks else { throw Failure.sessionExpired }
-            try await unlock(.password(password))
+            try await open { try $0.unlockNew(password) }
         } catch {
             notice = Self.outcome(op, .success(true))
             throw error
@@ -259,11 +298,22 @@ public final class AppModel {
         let client = client
         let (items, state) = try await background { (try client.items(session), try client.state(session)) }
         guard before == locks, ended != session.number else { throw Failure.sessionExpired }
-        (self.session, status, origin, self.items) = (session, state.status, state.origin, Self.sorted(items))
+        (self.session, status, origin, lacksCode, self.items) = (session, state.status, state.origin, state.lacksCode, Self.sorted(items))
         phase = .open
-        Task { await refreshBackups() }
+        Task {
+            await refreshBackups()
+            await lookForSavedCode()
+        }
         // It was opened some other way than by this job.
         if job?.committing != true { job = nil }
+    }
+
+    /// Whoever has deleted or moved it need not be reminded.
+    private func lookForSavedCode() async {
+        guard let file = savedCode else { return }
+        let path = file.path(percentEncoded: false)
+        let there = try? await background { FileManager.default.fileExists(atPath: path) }
+        if there == false, savedCode == file { savedCode = nil }
     }
 
     /// What is on screen goes first; the agent may be in the middle of something long.
@@ -279,12 +329,12 @@ public final class AppModel {
 
     private func forget(because why: String = "ロックしたので") {
         if phase == .open, saving > 0 { notice = "保存できたか確認できません。開いて中身を見てください" } else if phase == .open, hasUnsaved { notice = "編集中の内容は保存していません" }
-        if let job { notice = job.whatIsLeft(because: why, nothingYet: phase == .new) ?? notice }
+        if let job { notice = job.whatIsLeft(because: why) ?? notice }
         for j in jobs { j.it?.drop() }
         (job, writing) = (nil, false)
         locks += 1
         (session, items, activity, search, selection, examined) = (nil, [], [], "", nil, false)
-        (openedByCode, hasUnsaved, copied) = (false, false, nil)
+        (openedByCode, lacksCode, hasUnsaved, copied) = (false, false, false, nil)
         asking.forget()
         hide()
         if phase == .open { phase = .locked }
@@ -437,7 +487,7 @@ public final class AppModel {
         let (items, state) = try await run(quietly: quietly) { (try $0.items($1), try $0.state($1)) }
         guard mine > refreshed else { return } // a later one was faster
         refreshed = mine
-        (self.items, status, origin) = (Self.sorted(items), state.status, state.origin)
+        (self.items, status, origin, lacksCode) = (Self.sorted(items), state.status, state.origin, state.lacksCode)
     }
 
     private static func sorted(_ items: [Item]) -> [Item] {
@@ -453,11 +503,11 @@ public final class AppModel {
     /// Takes the whole window. Another one goes on, unless it has not begun or is done.
     public func begin(_ kind: Job.Kind) { take(Job(kind, self)) }
     func take(_ new: Job) {
-        guard [nil, .about, .allow, .done].contains(job?.page) else { return }
+        guard job?.canGiveWay != false else { return }
         hide()
         asking.forget()
         job = new
-        paper(new.onPaper)
+        paper(new.holdsNew)
     }
 
     /// Restoring needs a locked vault.
@@ -484,7 +534,9 @@ public final class AppModel {
             case .starting, .unavailable: await start()
             case .new, .locked, .open, .needsRescue: break
             }
-        case .explain, .approval, .misplaced: if !setup.worked, job == nil { job = Job(.firstRun, self) }
+        // macOS allows it on its own nearly always, and shows a note about it. A page of ours would only ask twice.
+        case .explain: if !setup.worked { await Task { await setup.begin() }.value } // goes on when the window changes with it
+        case .approval, .misplaced: if !setup.worked, job == nil { job = Job(.firstRun, self) }
         case .trouble: if phase != .open { job = nil }
         case .looking, .refusedByMac: break
         }
@@ -502,7 +554,7 @@ public final class AppModel {
         if setup.step == .ready, wasReady { await start() } // otherwise `follow` does
     }
 
-    /// Nothing can be lost by locking before there is a vault, except what is being written on paper.
+    /// Nothing can be lost by locking before there is a vault, except a password that is being made up.
     public var canLock: Bool { phase != .new || examined || job?.committing == true }
 
     /// Nobody looks at the window any more, so it shows nothing secret when it comes back. What is still on
@@ -574,16 +626,16 @@ public final class AppModel {
 
     /// Six words, to be joined by "-".
     public func suggestWords() async throws -> [String] { try await run { try $0.suggestWords() } }
-    public func isStrong(_ password: String) async throws -> Bool { try await run(quietly: true) { try $0.isStrong(password) } }
+    public func strength(_ password: String) async throws -> Strength { try await run(quietly: true) { try $0.strength(password) } }
 
     public func prepareRecovery(_ c: Credential) async throws -> String { try await run { try $0.prepareRecovery($1, c) } }
-    public func confirmRecovery(typed: String) async throws {
-        try await changeKeys(.confirmRecovery) { try $0.confirmRecovery($1, typed: typed) }
+    public func confirmRecovery(kept: String) async throws {
+        try await changeKeys(.confirmRecovery) { try $0.confirmRecovery($1, kept: kept) }
     }
 
     public func prepareRotation(_ c: Credential) async throws -> String { try await run { try $0.prepareRotation($1, c) } }
-    public func rotate(typed: String, newPassword: String) async throws {
-        try await changeKeys(.rotate) { try $0.rotate($1, typed: typed, newPassword: newPassword) }
+    public func rotate(kept: String, newPassword: String) async throws {
+        try await changeKeys(.rotate) { try $0.rotate($1, kept: kept, newPassword: newPassword) }
     }
 
     /// Goes on during a lock, so its result is told whatever happened meanwhile.
@@ -602,7 +654,7 @@ public final class AppModel {
     }
 
     /// Whether it may have been done although an error came back.
-    private static func isUnclear(_ op: Op, _ error: any Error) -> Bool {
+    static func isUnclear(_ op: Op, _ error: any Error) -> Bool {
         switch error as? Failure {
         case nil, .indeterminate, .unreachable: true
         // The vault keeps its old keys then, but a new vault may already have its name.
@@ -611,23 +663,23 @@ public final class AppModel {
         }
     }
 
-    /// Tells the owner which password and which paper count now.
+    /// Tells the owner which password and which recovery code count now.
     private static func outcome(_ op: Op, _ result: Result<Bool, any Error>) -> String {
         switch (op, result) {
         case (.rotate, .success(true)):
-            "鍵を入れ替えました。新しいパスワードで開いてください。自分で作ったバックアップは、昔のパスワードのままです。新しいバックアップを作り、新しいパスワードで開けることを確かめてから、前のバックアップと古い紙を捨ててください。自動バックアップの方は、新しいものを確かめた後に、昔のパスワードのものが消えます。外してあるディスクのものは、つなぐまで残ります。"
+            "鍵を入れ替えました。新しいパスワードで開いてください。自分で作ったバックアップは、昔のパスワードのままです。新しいバックアップを作り、新しいパスワードで開けることを確かめてから、前のバックアップと前の復旧コードを捨ててください。自動バックアップの方は、新しいものを確かめた後に、昔のパスワードのものが消えます。外してあるディスクのものは、つなぐまで残ります。"
         case (.rotate, .success(false)):
             "鍵は入れ替わりましたが、仕上げが残っています。新しいパスワードで開くと続けます。"
         case (.rotate, .failure(let e)) where isUnclear(op, e):
-            "鍵が入れ替わったか確認できません。新しいパスワードで開かなければ、今までのパスワードを試してください。紙は、どれも捨てないでください。"
+            "鍵が入れ替わったか確認できません。新しいパスワードで開かなければ、今までのパスワードを試してください。復旧コードは、前のものも新しいものも捨てないでください。"
         case (.rotate, .failure(let e)) where e as? Failure == .passwordReused:
-            "今までと同じパスワードだったので、鍵は入れ替わっていません。今までのパスワードで開いてください。さっき書いた新しい紙は使えません。"
+            "今までと同じパスワードだったので、鍵は入れ替わっていません。今までのパスワードと復旧コードが使えます。さっきの新しい復旧コードは使えません。残っていたら捨ててください。"
         case (.rotate, .failure):
-            "鍵は入れ替わっていません。今までのパスワードで開いてください。さっき書いた新しい紙は使えません。"
+            "鍵は入れ替わっていません。今までのパスワードと復旧コードが使えます。さっきの新しい復旧コードは使えません。残っていたら捨ててください。"
         case (.confirmRecovery, .success):
-            "新しい復旧コードを登録しました。この保管庫に、前のコードは使えません。新しいコードの紙を残してください。前に作ったバックアップは、自動のものも、前のコードで開けます。前の紙を誰かに見られたかもしれないなら、パスワードと鍵を入れ替えてください。"
+            "新しい復旧コードを登録しました。この保管庫に、前のコードは使えません。新しいコードのファイルか紙を残してください。前に作ったバックアップは、自動のものも、前のコードで開けます。前のコードを誰かに見られたかもしれないなら、パスワードと鍵を入れ替えてください。"
         case (.confirmRecovery, .failure(let e)) where isUnclear(op, e):
-            "新しい復旧コードを登録できたか確認できません。紙は、前のものも新しいものも捨てないでください。使うときは新しいコードから試してください。"
+            "新しい復旧コードを登録できたか確認できません。前のものも新しいものも捨てないでください。使うときは新しいコードから試してください。"
         case (.confirmRecovery, .failure(let e)):
             "新しい復旧コードは登録されていません。前のコードがあれば、そのまま使えます。\n理由: \(describe(e))"
         case (_, .success):
@@ -672,9 +724,9 @@ public final class AppModel {
     }
 
     public func previewImport(_ file: URL) async throws -> ImportPreview { try await run { try $0.previewImport($1, file) } }
-    public func commitImport(request: UUID) async throws {
-        try await run { try $0.commitImport($1, request: request) }
-        try await refresh()
+    public func commitImport(request: UUID, _ chosen: Set<Int>) async throws {
+        try await run { try $0.commitImport($1, request: request, chosen) }
+        do { try await refresh() } catch Failure.sessionExpired { throw Failure.sessionExpired } catch { throw Failure.indeterminate } // they are in
     }
 
     // MARK: Running

@@ -691,6 +691,51 @@ fn an_import_read_during_a_lock_is_forgotten() {
 }
 
 #[test]
+fn only_what_was_chosen_is_imported() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let slot = guard(&bed.service.slots).get(&bed.handle).cloned().unwrap();
+    let items = ["a", "b", "c"].map(|t| {
+        let mut p = ItemPayload::new(ItemKind::Login, t);
+        p.username = format!("me@{t}");
+        p.secret.push_str("CANARY-secret");
+        p
+    });
+    let shown = keep_import(&slot, s, Import { items: items.into(), ..Import::default() }).unwrap();
+    assert!(!shown.windows(6).any(|w| w == b"CANARY"), "no secret leaves for the list");
+    let mut r = Request::new(&shown).unwrap();
+    r.tuple(3).unwrap();
+    let names = (0..r.array(10).unwrap()).map(|_| { r.tuple(3).unwrap(); [(); 3].map(|_| r.text(99).unwrap().to_owned()) }).collect::<Vec<_>>();
+    assert_eq!(names.iter().map(|n| &n[0][..]).collect::<Vec<_>>(), ["a", "b", "c"]);
+    assert_eq!(names[1][1..], ["me@b".to_owned(), String::new()]);
+
+    let commit = |request: u8, chosen: &[u64]| {
+        bed.call(Op::CommitImport, |w| { w.array(3).u64(s).bytes(&[request; 16]).array(chosen.len()); chosen.iter().for_each(|n| _ = w.u64(*n)); }).map(|_| ())
+    };
+    for wrong in [&[][..], &[3], &[1, 1], &[2, 0], &[u64::MAX]] {
+        assert_eq!(commit(1, wrong), Err(Code::BadRequest), "{wrong:?}");
+    }
+    commit(1, &[0, 2]).unwrap();
+    let listed = bed.call(Op::List, |w| _ = w.array(1).u64(s)).unwrap();
+    let has = |name: &[u8]| listed.windows(name.len()).any(|w| w == name);
+    assert!(has(b"me@a") && has(b"me@c") && !has(b"me@b"));
+    assert_eq!(commit(2, &[1]), Err(Code::NotFound), "nothing that was read is kept after it");
+}
+
+/// The owner is told that a code is missing, until there is one.
+#[test]
+fn the_state_tells_whether_a_recovery_code_is_missing() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let missing = || *bed.call(Op::State, |w| _ = w.array(1).u64(s)).unwrap().last().unwrap();
+    assert_eq!(missing(), 1);
+    let code = bed.text(Op::PrepareRecovery, |w| _ = w.array(3).u64(s).u64(1).text(PASSWORD)).unwrap();
+    assert_eq!(missing(), 1, "not before it is confirmed");
+    bed.call(Op::ConfirmRecovery, |w| _ = w.array(2).u64(s).text(&code)).unwrap();
+    assert_eq!(missing(), 0);
+}
+
+#[test]
 fn weak_passwords_never_reach_the_vault() {
     let mut bed = Bed { dir: tempfile::tempdir().unwrap(), service: Arc::default(), handle: 0 };
     bed.open();
@@ -728,7 +773,7 @@ fn recovery_backup_and_restore_work_through_messages() {
     restore(&bed).unwrap();
     let s = bed.unlock_with(1, OTHER).unwrap();
     assert_eq!(bed.reveal(s, item, 1, 0), Err(Code::NotFound), "restored items get new numbers");
-    assert!(bed.call(Op::State, |w| _ = w.array(1).u64(s)).unwrap()[..].ends_with(&[1, 0x81, 0]), "one item, of unknown age");
+    assert!(bed.call(Op::State, |w| _ = w.array(1).u64(s)).unwrap()[..].ends_with(&[1, 0x81, 0, 1]), "one item, of unknown age, and no recovery code yet");
 }
 
 #[test]
@@ -776,7 +821,7 @@ fn a_vault_without_its_note_is_rescued_into_a_new_place() {
     assert!(bed.place() != old && std::fs::read(old.join("vault.db")).unwrap() == before);
     assert_eq!(bed.unlock_with(1, PASSWORD), Err(Code::UnlockFailed));
     let s = bed.unlock_with(1, OTHER).unwrap();
-    assert!(bed.call(Op::State, |w| _ = w.array(1).u64(s)).unwrap()[..].ends_with(&[1, 0x81, 0]), "one item, of unknown age");
+    assert!(bed.call(Op::State, |w| _ = w.array(1).u64(s)).unwrap()[..].ends_with(&[1, 0x81, 0, 1]), "one item, of unknown age, and no recovery code yet");
     assert_eq!(bed.rescuable().iter().map(|r| r.1).collect::<Vec<_>>(), [true, false], "the old one is kept");
     bed.close();
     assert_eq!(bed.open(), 1);
@@ -997,7 +1042,7 @@ fn damaged_requests_are_refused_and_change_nothing() {
             Op::HttpCheck => { head(w, 3); w.array(1).text("secret").array(1).bytes(b"text"); }
             Op::Locate => { head(w, 2); w.text("op://Gluon/t/password"); }
             Op::KeepBackup => { head(w, 6); w.text("/nowhere").text("20270101-000000").u64(1).u64(0).array(0); }
-            Op::CommitImport => { head(w, 2); w.bytes(&[5; 16]); }
+            Op::CommitImport => { head(w, 3); w.bytes(&[5; 16]).array(1).u64(0); }
         });
         for n in 0..request.len() {
             assert!(bed.service.call(bed.handle, op as u32, &request[..n]).is_err(), "{op:?} cut to {n}");
