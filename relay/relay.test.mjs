@@ -90,13 +90,20 @@ test("an iPhone is woken, and one that is gone is forgotten", async () => {
 });
 
 test("behind the proxy each sender has a limit of its own, and nobody else can claim an address", async () => {
-  const one = start({ bindings: { TXCLOUD_ORIGIN_TOKEN: "proxy" }, ratelimits: { LIMIT: { namespace_id: "1", simple: { limit: 2, period: 60 } } } });
+  const one = start({ bindings: { TXCLOUD_ORIGIN_TOKEN: "proxy" } });
   try {
     const at = await one.ready;
     const from = async (ip, token) => (await fetch(new URL(`/v1/${place()}`, at), { headers: { "x-txcloud-client-ip": ip, "x-txcloud-origin-token": token } })).status;
-    assert.deepEqual([await from("a", "proxy"), await from("a", "proxy"), await from("a", "proxy")], [204, 204, 429]);
+    const refused = async (count, ip, token) => {
+      const all = [];
+      while (all.length < count) all.push(...await Promise.all(Array.from({ length: Math.min(31, count - all.length) }, (_, i) => from(ip(all.length + i), token)))); // more at once, and the computer drops some
+      return all.filter((s) => s === 429).length;
+    };
+    assert.equal(await refused(310, () => "a", "proxy"), 10);
     assert.equal(await from("b", "proxy"), 204);
-    assert.deepEqual([await from("c", "guess"), await from("d", "guess"), await from("e", "guess")], [204, 204, 429]);
+    await new Promise((r) => setTimeout(r, 12_000)); // an object left alone for 10 seconds may be put to sleep, and forgets
+    assert.equal(await from("a", "proxy"), 429);
+    assert.equal(await refused(310, (i) => `made up ${i}`, "guess"), 10);
     assert.equal(await (await fetch(new URL("/healthz", at))).text(), "ok");
   } finally {
     await one.dispose();

@@ -36,8 +36,9 @@ AIがMacで働いている間、`vlt read`は毎回、持ち主の確認を求�
 
 Tachyon Cloud Appに置く（`tachyon.yml`の`gluon-relay-dev`、`https://gluon-relay-dev.txcloud.app`）。`main`に入ると公開される。
 
-- 設定は`relay/wrangler.jsonc`のものを使う。`tachyon.yml`に`worker`を書いて作らせる形では、回数の制限（`ratelimits`）を書けない。
+- 設定は`relay/wrangler.jsonc`のものを使う。
 - `txcloud.app`の入口を通ると、全員が同じアドレスから来たように見える。入口が教える本当のアドレスを、入口の印（`TXCLOUD_ORIGIN_TOKEN`）が合うときだけ使って、回数を1人ずつ数える。
+- 回数（1分に300回）は、送り手ごとのDurable Objectがメモリの中で数える。Cloudflareの`ratelimits`は数え方がおおまかで、入口を通した1200回（17秒）を1回も止めなかった。
 - 入口も手紙を運ぶので、大きさ、時刻、アドレスは入口にも分かる。封は開けられない。入口のアクセス記録に、置き場所の名前は入らない。
 - この形では、Cloud Appの仕組みで秘密の値を渡せない。通知の鍵を置くときに、方法を決める。
 
