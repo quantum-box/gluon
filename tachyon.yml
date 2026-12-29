@@ -1,0 +1,28 @@
+# The relay between the Mac and the phone, on Tachyon Cloud Apps. Its bindings, its limit on requests and
+# its logs being off come from relay/wrangler.jsonc: a `worker` block here would replace that file.
+apiVersion: apps.tachy.one/v1alpha
+kind: CloudApps
+metadata:
+  name: gluon
+  tenantId: tn_01kxz0ytmhnab5vh53011cwctj
+spec:
+  apps:
+    - name: gluon-relay-dev
+      repository:
+        url: https://github.com/quantum-box/gluon
+        owner: quantum-box
+        name: gluon
+        defaultBranch: main
+      rootDirectory: relay
+      framework: worker
+      deploymentTarget: cloudflare_workers
+      pullRequestPreview: false
+      readinessProof:
+        path: /healthz
+        expectedBody: ok
+      watchPaths:
+        - relay/**
+      build:
+        installCommand: npm ci
+        command: npm test
+        nodeVersion: "24"
