@@ -9,11 +9,12 @@ struct SettingsView: View {
     let setup: AgentSetup
     let chrome: ChromePage
     let suggestions: Suggestions
+    var runout: Runout?
     @Binding var tab: SettingsTab
 
     var body: some View {
         TabView(selection: $tab) {
-            SettingsPage { GeneralSettings(model: model, setup: setup) }.tabItem { Label("一般", systemImage: "gearshape") }.tag(SettingsTab.general)
+            SettingsPage { GeneralSettings(model: model, setup: setup, runout: runout) }.tabItem { Label("一般", systemImage: "gearshape") }.tag(SettingsTab.general)
             // Nothing is shown that does not work now.
             if model.rules != nil, setup.step == .ready { SettingsPage { LockSettings(model: model) }.tabItem { Label("ロック", systemImage: "lock") }.tag(SettingsTab.lock) }
             if setup.step == .ready { SettingsPage(height: 420) { PhoneSettings(model: model) }.tabItem { Label("スマホ", systemImage: "iphone") }.tag(SettingsTab.phone) }
@@ -44,11 +45,12 @@ struct SettingsPage<Content: View>: View {
 struct GeneralSettings: View {
     let model: AppModel
     let setup: AgentSetup
+    let runout: Runout?
     @AppStorage("textSize") private var size = TextSize.normal
     @State private var asking: Asking
 
-    init(model: AppModel, setup: AgentSetup) {
-        (self.model, self.setup) = (model, setup)
+    init(model: AppModel, setup: AgentSetup, runout: Runout? = nil) {
+        (self.model, self.setup, self.runout) = (model, setup, runout)
         _asking = State(initialValue: model.newAsking())
     }
 
@@ -65,6 +67,21 @@ struct GeneralSettings: View {
                 }
             }
         } footer: { if asking.outcome != .none { OutcomeLine(outcome: asking.outcome) { asking.stop() } } }
+        if let runout { Section { life(runout) } }
+    }
+
+    private func life(_ r: Runout) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            LabeledContent("このGluonの署名の期限") { Text(StoppedPage.day(r.day)).foregroundStyle(r.isNear() ? Color.warn : .soft) }
+            if r.isNear() { Label(r.warning, systemImage: "exclamationmark.triangle").foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true) }
+            Text("期限を過ぎると、Gluonは開けなくなります。その前に、ソースの apple/install.sh で入れ直してください。保管庫はそのまま残ります。").help()
+        }
+    }
+}
+
+extension Runout {
+    @MainActor var warning: String {
+        isOver() ? "署名の期限が切れました。終了すると、もう開けません。Gluonを入れ直してください" : "\(StoppedPage.day(day))に期限が切れて、Gluonを開けなくなります。その前に入れ直してください"
     }
 }
 

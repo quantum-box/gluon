@@ -11,6 +11,7 @@ struct GluonApp: App {
     @Environment(\.openSettings) private var openSettings
 
     @State private var tab = SettingsTab.general
+    private let runout = Runout(of: Bundle.main.bundleURL)
     private static let worked = "agentWorked"
 
     init() {
@@ -27,7 +28,7 @@ struct GluonApp: App {
 
     var body: some Scene {
         Window("Gluon", id: "main") {
-            Opening(tab: $tab) { RootView(model: model, setup: setup, openSettings: $0) }
+            Opening(tab: $tab) { RootView(model: model, setup: setup, runout: runout, openSettings: $0) }
                 .guarded {
                     model.windowClosed()
                     if model.phase == .open { tellThatItStaysOpen(model) }
@@ -42,7 +43,7 @@ struct GluonApp: App {
         .restorationBehavior(.disabled) // nothing of a vault is kept by macOS for the next start
         .commands { VaultCommands(model: model, setup: setup) { tab = $0; openSettings() } }
 
-        Settings { SettingsView(model: model, setup: setup, chrome: chrome, suggestions: suggestions, tab: $tab).guarded().sized() }
+        Settings { SettingsView(model: model, setup: setup, chrome: chrome, suggestions: suggestions, runout: runout, tab: $tab).guarded().sized() }
     }
 }
 
