@@ -55,6 +55,8 @@ extension Listening {
     private var examined = false
     /// The window whose owner is copying something onto paper, which a lock would make worthless.
     private var paper: UUID?
+    /// The window that shows the code for the phone.
+    private var pairing: UUID?
     package private(set) var rules: Rules {
         didSet {
             keep(rules)
@@ -62,6 +64,10 @@ extension Listening {
         }
     }
     private let keep: @MainActor (Rules) -> Void
+    /// Nil if this build has no way to a phone.
+    private let phone: PhoneLine?
+    private let phoneLimit: Duration
+    private var phoneHalf: PhoneHalf?
     /// After opening, locking and a change of the rules.
     package var changed: @MainActor () -> Void = {}
     private var enrolment: Enrolment?
@@ -100,9 +106,11 @@ extension Listening {
         folder: URL, group: String, build: String, engine: any VaultEngine, touch: any Touch, around: any Surroundings, clipboard: any Clipboard,
         courier: Courier = Courier(), promptLimit: Duration = .seconds(30), clock: @escaping @Sendable () -> ContinuousClock.Instant = { .now }, time: @escaping @Sendable () -> Date = { Date() },
         rules: Rules = Rules(), keep: @escaping @MainActor (Rules) -> Void = { _ in },
-        keeper: Keeper? = nil
+        keeper: Keeper? = nil,
+        // Shorter than the two minutes that programs like to wait for a command.
+        phone: PhoneLine? = nil, phoneLimit: Duration = .seconds(100)
     ) {
-        (self.rules, self.keep, self.keeper) = (rules, keep, keeper)
+        (self.rules, self.keep, self.keeper, self.phone, self.phoneLimit) = (rules, keep, keeper, phone, phoneLimit)
         (self.folder, self.group, self.build, self.engine, self.touch) = (folder, group, build, engine, touch)
         (self.around, self.clipboard, self.courier, self.clock, self.time) = (around, clipboard, courier, clock, time)
         (lastPresence, lastCheck, started) = (clock(), clock(), clock())
@@ -117,6 +125,7 @@ extension Listening {
     package func left(_ id: UUID) {
         clients[id] = nil
         if paper == id { paper = nil }
+        if pairing == id { phone?.stopPairing() }
         gate.withdraw(for: id)
         for s in sending.values where s.client == id { s.task?.cancel() }
     }
@@ -131,6 +140,7 @@ extension Listening {
     package func lock(waiting: Bool = false) {
         locks += 1
         gate.withdraw()
+        phone?.stopPairing()
         for s in sending.values { s.task?.cancel() }
         let told = open?.session ?? (examined ? 0 : nil)
         (open, examined, paper, importing.items) = (nil, false, nil, 0)
@@ -255,6 +265,28 @@ extension Listening {
                 try m.expect(1)
                 guard let keeper else { throw Failure.notFound }
                 try await keeper.use(try m.text(0), vault: folder)
+                return Self.reply()
+            case .phone:
+                try m.expect(0)
+                return Self.reply(.flag(phone != nil), .maybe(phone?.phone.map { .text($0.name) }), .flag(phoneHalf?.isGood(now: clock()) == true))
+            case .startPairing:
+                try m.expect(0)
+                guard let phone else { throw Failure.noPhone }
+                guard open != nil else { throw Failure.sessionExpired }
+                pairing = client
+                return Self.reply(.text(try await phone.start()))
+            case .finishPairing:
+                try m.expect(0)
+                guard let phone, pairing == client else { throw Failure.noPhone }
+                let new = try await phone.greeting()
+                _ = try await present(client, PromptText.pair(new.name))
+                guard clients[client] != nil, open != nil, phone.isPairing(new) else { throw Failure.notConfirmed }
+                try phone.keep(new)
+                return Self.reply()
+            case .removePhone:
+                try m.expect(0)
+                phoneHalf = nil
+                try phone?.remove()
                 return Self.reply()
             }
         }
@@ -391,7 +423,7 @@ extension Listening {
         }
         let works = touchWorks
         // Opening afresh would also end Touch ID, so a vault that can use it is left alone.
-        if open == nil && (handle == nil || again && enrolment == nil) { try await reopen() } else {
+        if open == nil && (handle == nil || again && enrolment == nil && phoneHalf == nil) { try await reopen() } else {
             try await onQueue {} // if the vault is stuck, the window must find out here, where it does not wait for ever
         }
         let change = news.map { op, result -> Value in
@@ -435,7 +467,10 @@ extension Listening {
             var secret = try r.data(2)
             defer { secret.resetBytes(in: 0..<secret.count) }
             // Without Touch ID the password goes on working, so this is no failure.
-            if before == locks, rules.touch { enrolment = try? Enrolment(secret, touch, now: clock()) }
+            if before == locks {
+                if rules.touch { enrolment = try? Enrolment(secret, touch, now: clock()) }
+                phoneHalf = phone?.phone.flatMap { try? PhoneHalf(secret, $0, now: clock()) }
+            }
             return Self.reply(.number(try r.number(0)), .number(try r.number(1)))
         case 2:
             let (reply, _) = try await enter(client, byPassword: false) { try $0.call(.unlock, m) }
@@ -482,14 +517,21 @@ extension Listening {
         }
     }
 
+    /// Waits for whoever is opening the vault. The next one waits until the turn is finished.
+    private func enteringTurn() async -> AsyncStream<Never>.Continuation {
+        let ahead = entering
+        let (done, finish) = AsyncStream<Never>.makeStream()
+        entering = Task { for await _ in done {} }
+        await ahead?.value
+        return finish
+    }
+
     /// Opens the vault, unless something asked to lock while it was being opened.
     private func enter(_ client: UUID, afresh: Bool = true, byPassword: Bool = true, _ work: @escaping @Sendable (Direct) throws -> Data) async throws -> (reply: Data, before: Int) {
         // One at a time: the vault would silently end the session of whoever came just before.
-        let (ahead, asked) = (entering, locks)
-        let (done, finish) = AsyncStream<Never>.makeStream()
-        entering = Task { for await _ in done {} }
-        defer { finish.finish() }
-        await ahead?.value
+        let asked = locks
+        let turn = await enteringTurn()
+        defer { turn.finish() }
         guard asked == locks else { throw Failure.sessionExpired }
         if !afresh, open != nil { throw OpenAlready() }
         guard canWatch else { throw Failure.cannotWatch }
@@ -517,8 +559,8 @@ extension Listening {
     }
 
     private func endEnrolment() {
-        guard enrolment != nil else { return }
-        enrolment = nil
+        guard enrolment != nil || phoneHalf != nil else { return }
+        (enrolment, phoneHalf) = (nil, nil) // the vault keeps one half for both
         if let handle { queue.async { [engine] in _ = try? engine.call(handle, .forgetDevice, .of()) } }
     }
 
@@ -710,21 +752,19 @@ extension Listening {
         var by = By()
         do {
             try m.expect(1)
-            guard let session = open?.session else { throw Failure.sessionExpired }
+            guard let session = open?.session else {
+                let text = try await readLocked(try m.text(0), client) { by.about = $0 }
+                note(.read, caller, by)
+                return Self.reply(text)
+            }
             let request = Message.of(.number(session), try m.value(0))
             let found = try Message(try await opened(request) { try $0.call(.locate, request) })
             let (id, part, index) = (try found.data(0), try found.number(2), try found.number(3))
             let item = Message.of(.number(session), .bytes(id), try found.value(1))
-            let reply = try await approved(CliOp.read.rawValue, item, item: 1, base: 2, client.id, {
+            let reply = try await approved(CliOp.read.rawValue, item, item: 1, base: 2, client.id, phone: true, {
                 by.about = try PromptText.field($0, part, index)
                 return try PromptText.read($0, part, index, for: caller)
-            }) { [time] direct in
-                switch part {
-                case 4: try direct.call(.oneTimeCode, .of(.number(session), .bytes(id), .number(Self.unixTime(time())))) // of the moment of the yes
-                case 5: Self.reply(.text(try direct.item(session, id).username))
-                default: try direct.call(.reveal, .of(.number(session), .bytes(id), .number(part), .number(index)))
-                }
-            }
+            }) { [time] in try Self.give($0, session, id, part, index, time()) }
             guard clients[client.id] != nil else { throw Failure.notConfirmed }
             let text = try Message(reply).value(0)
             note(.read, caller, by)
@@ -740,6 +780,54 @@ extension Listening {
             throw error
         }
     }
+
+    private nonisolated static func give(_ direct: Direct, _ session: UInt64, _ id: Data, _ part: UInt64, _ index: UInt64, _ now: Date) throws -> Data {
+        switch part {
+        case 4: try direct.call(.oneTimeCode, .of(.number(session), .bytes(id), .number(unixTime(now)))) // of the moment of the yes
+        case 5: reply(.text(try direct.item(session, id).username))
+        default: try direct.call(.reveal, .of(.number(session), .bytes(id), .number(part), .number(index)))
+        }
+    }
+
+    /// The owner is away and the vault is locked. A yes on the phone opens it for this one answer. All of it is
+    /// one turn of the queue, and for everybody else the vault stays locked.
+    private func readLocked(_ reference: String, _ client: any Listening, _ about: (String) -> Void) async throws -> Value {
+        guard let phone, let half = phoneHalf, half.isGood(now: clock()), handle != nil, !examined else { throw Failure.sessionExpired }
+        let (before, text) = (locks, try PromptText.readLocked(reference, for: client.caller))
+        let prompt = PhonePrompt(phone, beside: nil, until: time() + Self.seconds(phoneLimit))
+        var secret: Data
+        let until: ContinuousClock.Instant
+        do { (secret, until) = try await ask(client.id, by: prompt) { _ in try await prompt.open(half, text) } } catch let f as Failure { throw f } catch { throw Failure.notConfirmed }
+        defer { secret.resetBytes(in: 0..<secret.count) }
+        let turn = await enteringTurn()
+        defer { turn.finish() }
+        await closing?.value
+        // If the owner is back and has opened it, this program can ask again.
+        guard before == locks, open == nil, !examined, phoneHalf?.id == half.id, clients[client.id] != nil else { throw Failure.sessionExpired }
+        let opening = Message.of(.bytes(secret))
+        let result: Data
+        do {
+            result = try await vault { [clock, time] direct in
+                guard clock() < until else { throw Failure.notConfirmed }
+                let session: UInt64
+                do { session = try Message(try direct.call(.unlockDevice, opening)).number(0) } catch { throw Refused(why: error) }
+                defer { _ = try? direct.call(.lock, .of()) }
+                let found = try Message(try direct.call(.locate, .of(.number(session), .text(reference))))
+                let (id, part, index) = (try found.data(0), try found.number(2), try found.number(3))
+                let about = try PromptText.field(try direct.item(session, id), part, index)
+                return Self.reply(.text(about), try Message(try Self.give(direct, session, id, part, index, time())).value(0))
+            }
+        } catch let r as Refused {
+            endEnrolment() // forgotten, or not to be trusted any more
+            throw r.why as? Failure == .notFound ? Failure.sessionExpired : r.why
+        }
+        let r = try Message(result)
+        about(try r.text(0))
+        guard clients[client.id] != nil else { throw Failure.notConfirmed }
+        return try r.value(1)
+    }
+    private struct Refused: Error { let why: any Error }
+    private nonisolated static func seconds(_ d: Duration) -> TimeInterval { TimeInterval(d.components.seconds) }
 
     /// Sends a request with the secret in it, if a rule allows it. The vault alone decides, and what it hands
     /// out is sent as it is. Nobody is asked, as for git.
@@ -881,14 +969,16 @@ extension Listening {
 
     // MARK: Asking the owner
 
-    private func ask<T>(_ client: UUID, _ show: @MainActor (any Prompt) async throws -> T) async throws -> (T, until: ContinuousClock.Instant) {
+    private func ask<T>(_ client: UUID, by phone: PhonePrompt? = nil, _ show: @MainActor (any Prompt) async throws -> T) async throws -> (T, until: ContinuousClock.Instant) {
         // It may have left before there was a question to withdraw.
         guard let program = clients[client]?.program else { throw Failure.sessionExpired }
-        return try await gate.ask(client, program, show)
+        return try await gate.ask(client, program, by: phone.map { ($0, phoneLimit) }, show)
     }
 
-    private func present(_ client: UUID, _ text: String) async throws -> (Void, until: ContinuousClock.Instant) {
-        do { return try await ask(client) { try await $0.confirm(text) } } catch let f as Failure { throw f } catch { throw Failure.notConfirmed }
+    /// `phone`: also there, if the owner has added one.
+    private func present(_ client: UUID, _ text: String, phone also: Bool = false) async throws -> (Void, until: ContinuousClock.Instant) {
+        let both = also && phone?.phone != nil ? PhonePrompt(phone!, beside: touch.prompt(), until: time() + Self.seconds(phoneLimit)) : nil
+        do { return try await ask(client, by: both) { try await $0.confirm(text) } } catch let f as Failure { throw f } catch { throw Failure.notConfirmed }
     }
 
     /// What the owner says yes to. The answer counts for exactly this, once.
@@ -902,17 +992,17 @@ extension Listening {
     }
 
     private func approved(
-        _ op: UInt32, _ m: Message, item at: Int? = nil, base: Int? = nil, _ client: UUID,
+        _ op: UInt32, _ m: Message, item at: Int? = nil, base: Int? = nil, _ client: UUID, phone: Bool = false,
         _ text: (Item) throws -> String, _ work: @escaping @Sendable (Direct) throws -> Data
     ) async throws -> Data {
-        try await approved(op, m, item: at, base: base, client, asking: { try text(try $0.orThrow()) }, work)
+        try await approved(op, m, item: at, base: base, client, phone, asking: { try text(try $0.orThrow()) }, work)
     }
     private func approved(_ op: UInt32, _ m: Message, _ client: UUID, _ text: String, _ work: @escaping @Sendable (Direct) throws -> Data) async throws -> Data {
-        try await approved(op, m, item: nil, base: nil, client, asking: { _ in text }, work)
+        try await approved(op, m, item: nil, base: nil, client, false, asking: { _ in text }, work)
     }
 
     private func approved(
-        _ op: UInt32, _ m: Message, item at: Int?, base: Int?, _ client: UUID,
+        _ op: UInt32, _ m: Message, item at: Int?, base: Int?, _ client: UUID, _ phone: Bool,
         asking text: (Item?) throws -> String, _ work: @escaping @Sendable (Direct) throws -> Data
     ) async throws -> Data {
         guard let open, try m.number(0) == open.session, let handle else { throw Failure.sessionExpired }
@@ -927,7 +1017,7 @@ extension Listening {
         guard asked.session == open.session else { throw Failure.sessionExpired }
         let until: ContinuousClock.Instant
         do {
-            until = try await present(client, try text(item)).until
+            until = try await present(client, try text(item), phone: phone).until
             guard clients[client] != nil, now() == asked else { throw Failure.notConfirmed }
         } catch Failure.notConfirmed where now().locks != asked.locks {
             throw Failure.sessionExpired

@@ -60,11 +60,13 @@ package enum PromptEnd: Error {
         (self.touch, self.limit, self.clock) = (touch, limit, clock)
     }
 
-    /// Returns the answer and until when it counts.
-    func ask<T>(_ client: UUID, _ kind: Program, _ show: @MainActor (any Prompt) async throws -> T) async throws -> (T, until: ContinuousClock.Instant) {
+    /// Returns the answer and until when it counts. `other` asks in another way than Touch ID alone.
+    func ask<T>(
+        _ client: UUID, _ kind: Program, by other: (prompt: any Prompt, limit: Duration)? = nil, _ show: @MainActor (any Prompt) async throws -> T
+    ) async throws -> (T, until: ContinuousClock.Instant) {
         if let end = blocked[kind], clock() < end { throw Failure.tooManyCancels }
         guard asking == nil else { throw Failure.promptOpen }
-        let prompt = touch.prompt()
+        let (prompt, limit) = other ?? (touch.prompt(), limit)
         asking = Asking(client: client, prompt: prompt)
         let until = clock() + limit
         var yes = false

@@ -59,7 +59,7 @@ package final class Message: @unchecked Sendable {
         guard case .bytes(let b) = try value(i) else { throw BadMessage() }
         return b
     }
-    func text(_ i: Int) throws -> String {
+    package func text(_ i: Int) throws -> String {
         guard case .text(let t) = try value(i) else { throw BadMessage() }
         return t
     }
