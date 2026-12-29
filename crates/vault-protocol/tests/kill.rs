@@ -69,15 +69,16 @@ fn killed_writers_lose_nothing_they_confirmed() {
             .spawn()
             .unwrap();
         let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
-        let mut acked = None;
-        let mut take = |l: String| if let Some(n) = l.strip_prefix("ack ") { acked = n.parse::<u32>().ok() };
-        take(lines.next().unwrap().unwrap());
+        let ack = |l: &str| l.strip_prefix("ack ")?.parse::<u32>().ok();
+        // Anything else it says first is told if it never gets to work.
+        let mut said = Vec::new();
+        let first = lines.by_ref().map_while(|l| l.ok()).find_map(|l| ack(&l).or_else(|| { said.push(l); None }));
+        let first = first.unwrap_or_else(|| panic!("writer {i} did not start: {said:?}"));
         // Spread the kill over three whole writes.
         std::thread::sleep(cycle * 3 * i as u32 / KILLS as u32);
         child.kill().unwrap();
         child.wait().unwrap();
-        lines.map_while(|l| l.ok()).for_each(take);
-        let acked = acked.expect("the writer started");
+        let acked = lines.map_while(|l| l.ok()).filter_map(|l| ack(&l)).last().unwrap_or(first);
         let mut v = load(dir);
         let s = v.unlock(PASSWORD).unwrap();
         let found: u32 = v.read(&s, ITEM).unwrap().1.secret.parse().unwrap();
