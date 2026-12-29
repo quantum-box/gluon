@@ -51,12 +51,13 @@ import XCTest
         (d.title, d.username, d.secret, d.oneTimeCode) = (title, "me", "dummy-secret", "JBSWY3DPEHPK3PXP")
         return d.patch
     }
-    private func toTypeWords(_ j: Job) async {
-        j.own = other
-        await eventually { j.strong }
-        await j.next()
-        XCTAssertEqual(j.page, .typeWords)
-        j.typed = other
+    private func newPassword(_ j: Job) async {
+        XCTAssertEqual(j.page, .password)
+        j.password = other
+        await eventually { j.ready }
+    }
+    private func save(_ j: Job) async {
+        await j.save(to: root.appending(path: "code.pdf"), draw: { RecoveryPage.make($0) }, read: { RecoveryPage.code(in: $0) })
     }
     /// The agent locks after it has done `op` and before it has answered.
     private func lock(after op: Op) {
@@ -77,8 +78,7 @@ import XCTest
         let m = AppModel(newRig().transport())
         await m.start()
         let j = try XCTUnwrap(m.job)
-        await j.next()
-        await toTypeWords(j)
+        await newPassword(j)
         let hold = Hold(rig, .create)
         let making = Task { await j.next() }
         await fulfillment(of: [hold.reached])
@@ -99,14 +99,13 @@ import XCTest
         let n = AppModel(newRig().transport())
         n.readingTime = .zero
         await n.start()
-        await n.job?.restoreInstead()
+        n.begin(.restore)
         let j = try XCTUnwrap(n.job)
         j.choose(place)
         j.entry.text = password
         await j.next()
         await j.next()
-        await toTypeWords(j)
-        await j.next()
+        await newPassword(j)
         lock(after: .restore)
         await j.next()
         quiet()
@@ -181,13 +180,39 @@ import XCTest
         await adding.value
     }
 
+    /// The vault has the new code by then, and the file may be the only place where it is.
+    func testALockWhileTheVaultTakesACodeKeepsItsFile() async throws {
+        for op in [Op.confirmRecovery, .rotate] {
+            let m = try await opened(), place = root.appending(path: "code.pdf")
+            m.begin(op == .rotate ? .rotation : .recovery)
+            let j = try XCTUnwrap(m.job)
+            j.entry.text = password
+            await j.next()
+            if op == .rotate {
+                await newPassword(j)
+                await j.next()
+            }
+            lock(after: op)
+            await save(j)
+            if op == .rotate { await j.next() }
+            quiet()
+            await eventually { m.phase == .locked && m.unfinished == nil }
+            XCTAssertNotNil(m.notice)
+            let code = try XCTUnwrap(RecoveryPage.code(in: Data(contentsOf: place)), "\(op)")
+            try await m.unlock(.recoveryCode(code))
+            try FileManager.default.removeItem(at: root)
+        }
+    }
+
     func testALockTellsWhatBecameOfAnImport() async throws {
         let m = try await opened(), file = root.appending(path: "x.1pux"), left = "書き出したファイルは、まだ残っています。暗号化されていないので、消してください。"
         try export(1, to: file)
         m.begin(.importing)
         var j = try XCTUnwrap(m.job)
         await j.readExport(file)
-        XCTAssertEqual(j.preview?.items, 1)
+        XCTAssertEqual(j.preview?.items.map(\.title), ["Example 0"])
+        XCTAssertFalse(j.ready, "nothing is chosen for the owner")
+        j.chosen = [0]
         lock(after: .commitImport)
         await j.next()
         quiet()
@@ -199,6 +224,7 @@ import XCTest
         m.begin(.importing)
         j = try XCTUnwrap(m.job)
         await j.readExport(file)
+        j.chosen = [0]
         await j.next()
         XCTAssertEqual(j.page, .done)
         await m.locked()
@@ -221,7 +247,7 @@ import XCTest
     func testOnlyAVaultCanBeLocked() async throws {
         let m = AppModel(newRig().transport())
         await m.start()
-        XCTAssertFalse(m.canLock, "it would only throw the paper away")
+        XCTAssertFalse(m.canLock, "it would only throw away what was typed")
         try await m.create(password: password)
         XCTAssertTrue(m.canLock)
         await m.locked()
@@ -236,14 +262,11 @@ import XCTest
         m.readingTime = .milliseconds(700)
         m.begin(.rotation)
         let j = try XCTUnwrap(m.job)
-        await j.next()
         j.entry.text = password
         await j.next()
+        await newPassword(j)
         await j.next()
-        j.typed = j.code
-        await j.next()
-        await toTypeWords(j)
-        await j.next()
+        await save(j)
         await j.next()
         XCTAssertEqual([j.page == .last, j.ready], [true, false])
         XCTAssertEqual(rig.engine.count(.rotate), 0)
@@ -263,10 +286,8 @@ import XCTest
         j.entry.text = password
         await j.examine(all[0])
         await j.next()
-        await toTypeWords(j)
         await j.next()
-        await j.next()
-        XCTAssertEqual(j.page, .last)
+        XCTAssertEqual(j.page, .password, "which is empty, so a second click finds nothing to do")
         XCTAssertEqual(rig.engine.count(.rescue), 0)
     }
 
@@ -350,7 +371,7 @@ import XCTest
         XCTAssertTrue(m.revealed.isEmpty)
     }
 
-    func testAPaperPageWaitsForSomebodyToLook() async throws {
+    func testACodeWaitsForSomebodyToLook() async throws {
         let m = try await opened()
         m.begin(.recovery)
         let j = try XCTUnwrap(m.job), hold = Hold(rig, .prepareRecovery)
@@ -360,9 +381,10 @@ import XCTest
         m.windowClosed()
         hold.release()
         await preparing.value
-        XCTAssertEqual(j.page, .typeCode)
-        await j.back()
-        XCTAssertEqual(j.page, .code, "shown when it is asked for")
+        XCTAssertEqual(j.page, .save)
+        XCTAssertNil(j.shown, "shown when it is asked for")
+        await j.show()
+        XCTAssertNotNil(j.shown)
     }
 
     // MARK: A file
@@ -384,38 +406,15 @@ import XCTest
         try FileManager.default.removeItem(at: a)
         try FileManager.default.copyItem(at: b, to: a)
         await j.next()
-        await toTypeWords(j)
-        await j.next()
+        await newPassword(j)
         await j.next()
         await eventually { m.phase == .open }
         XCTAssertEqual(m.items.map(\.title), ["one"])
     }
 }
 
-/// What the owner reads: slips that are explained, and names that can be read.
+/// What the owner reads: names that can be read.
 @MainActor final class WordingTests: RigCase {
-    func testWordsThatAreOnlyJoinedWronglyAreNotCalledWrong() async throws {
-        let m = AppModel(newRig().transport())
-        await m.start()
-        let j = try XCTUnwrap(m.job)
-        await j.next()
-        await j.next()
-        let right = j.words.joined(separator: "-")
-        for typed in [j.words.joined(separator: " "), right.capitalized, right + " ", right.uppercased()] {
-            j.typed = typed
-            await j.next()
-            XCTAssertEqual(j.problem?.title, "つなぎ方が違います", typed)
-            XCTAssertEqual(j.page, .typeWords, "the comparison stays exact")
-        }
-        j.typed = right + "x"
-        await j.next()
-        XCTAssertEqual(j.problem?.title, "紙と違います")
-        XCTAssertTrue(j.problem?.detail.contains("6語目") == true)
-        j.typed = right
-        await j.next()
-        XCTAssertEqual(m.phase, .open)
-    }
-
     func testNamesAreShownWithoutWhatNobodySees() async throws {
         let m = try await opened(), long = String(repeating: "長", count: 200)
         let titles = ["\u{200B}\u{200B}", "   ", "a\u{202E}gpj.exe\u{202C}", "one\ntwo", long]

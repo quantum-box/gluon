@@ -160,7 +160,7 @@ fn many_items_are_added_together_or_not_at_all() {
     assert!(v.add_all(&s, request, &many).unwrap());
     assert!(v.add_all(&s, request, &many).unwrap(), "a retry adds nothing");
     assert_eq!(err(v.add_all(&s, request, &many[1..])), VaultError::RequestIdReused);
-    assert!(v.add_all(&s, RequestId(id()), &[]).unwrap());
+    assert!(v.add_all(&s, RequestId(id()), &[] as &[ItemPayload]).unwrap());
     drop(v);
     let (v, s) = bed.unlocked().unwrap();
     let mut got: Vec<_> = v.items(&s).unwrap().iter().filter_map(|i| v.read(&s, *i).unwrap().1.secret.parse::<u32>().ok()).collect();

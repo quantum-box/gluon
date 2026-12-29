@@ -596,12 +596,11 @@ import XCTest
         var w = try await whole(m)
         XCTAssertTrue(says("ルールは、全部外れます", w))
         await j.next()
-        j.own = other
-        await eventually { j.strong }
+        j.password = other
+        await eventually { j.ready }
         await j.next()
-        j.typed = other
-        await j.next()
-        await j.next()
+        XCTAssertEqual(j.page, .save)
+        j.later()
         XCTAssertEqual(j.page, .done)
         w = try await whole(m)
         XCTAssertTrue(says("ルールは、全部外れました", w))

@@ -90,7 +90,7 @@ import XCTest
         try Data("not a zip".utf8).write(to: file)
         await assertThrows(.notAnExport) { _ = try await m.previewImport(file) }
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appending(path: "exchange").path))
-        await assertThrows(.notFound) { try await m.commitImport(request: UUID()) }
+        await assertThrows(.notFound) { try await m.commitImport(request: UUID(), [0]) }
         await assertThrows(.notFound) { _ = try await m.previewImport(root.appending(path: "missing.1pux")) }
         XCTAssertEqual(rig.touch.texts, [])
     }
@@ -112,18 +112,20 @@ import XCTest
         }
         let (two, three) = (try export(2), try export(3))
         let first = try await m.previewImport(two)
-        XCTAssertEqual(first.items, 2)
+        XCTAssertEqual(first.items.count, 2)
         let second = VaultClient(rig.transport())
         rig.touch.meanwhile = {
             _ = try await background { try second.previewImport(try XCTUnwrap(try second.look(again: false).open), three) }
         }
-        await assertThrows(.notConfirmed) { try await m.commitImport(request: UUID()) }
-        XCTAssertEqual(rig.touch.texts, ["Gluonの画面から、1Passwordの2件を取り込み"])
+        for wrong in [[], [0, 1, 2]] as [Set<Int>] { await assertThrows(.badRequest) { try await m.commitImport(request: UUID(), wrong) } }
+        XCTAssertEqual(rig.touch.texts, [], "nothing that cannot be done is asked")
+        await assertThrows(.notConfirmed) { try await m.commitImport(request: UUID(), [0]) }
+        XCTAssertEqual(rig.touch.texts, ["Gluonの画面から、1Passwordの1件を取り込み"])
         XCTAssertEqual(rig.engine.count(.commitImport), 0)
         rig.touch.meanwhile = nil
-        try await m.commitImport(request: UUID())
-        XCTAssertEqual(rig.touch.texts.last, "Gluonの画面から、1Passwordの3件を取り込み")
-        XCTAssertEqual(m.items.count, 3)
+        try await m.commitImport(request: UUID(), [0, 2])
+        XCTAssertEqual(rig.touch.texts.last, "Gluonの画面から、1Passwordの2件を取り込み")
+        XCTAssertEqual(m.items.count, 2)
     }
 
     /// Everything that shows, sends or destroys something, with the question each one asks.
@@ -585,6 +587,26 @@ import XCTest
         try await m.unlockByTouch() // and again, until something ends it
     }
 
+    /// It was typed once, and perhaps hidden. A slip has to show while there is little to lose.
+    func testANewVaultNeedsItsPasswordOnceMore() async throws {
+        let m = AppModel(newRig().transport())
+        await m.start()
+        try await m.create(password: password)
+        XCTAssertEqual(m.phase, .open)
+        let backup = root.appending(path: "backup")
+        _ = try await m.backup(to: backup, .password(password))
+        await assertEnded(m, "made")
+        XCTAssertTrue(m.touchLater)
+        try await m.unlock(.password(password))
+        m.lock()
+        await m.refreshTouchID()
+        XCTAssertTrue(m.touchID)
+        try await m.restore(backup, .password(password), newPassword: other, settingAside: true)
+        XCTAssertEqual(m.phase, .open)
+        await assertEnded(m, "restored")
+        try await m.unlock(.password(other))
+    }
+
     func testARestartedAgentNeedsThePassword() async throws {
         _ = try await locked()
         let m = AppModel(newRig().transport())
@@ -627,7 +649,7 @@ import XCTest
         try await again()
         try await m.unlockByTouch()
         let code = try await m.prepareRecovery(.password(password))
-        try await m.confirmRecovery(typed: code)
+        try await m.confirmRecovery(kept: code)
         await assertEnded(m, "new recovery code")
 
         try await again()
@@ -639,7 +661,7 @@ import XCTest
         let backup = root.appending(path: "backup")
         _ = try await m.backup(to: backup, .password(password))
         let new = try await m.prepareRotation(.password(password))
-        try await m.rotate(typed: new, newPassword: other)
+        try await m.rotate(kept: new, newPassword: other)
         await assertEnded(m, "keys replaced")
 
         // The new vault opens by the password at once, so look at what the agent did before that.
@@ -800,14 +822,16 @@ final class PromptTextTests: XCTestCase {
         XCTAssertEqual(mac.calls, ["register"])
     }
 
-    func testWaitingForApprovalOpensTheSettings() async {
+    func testOnlyTheOwnersButtonOpensTheSettings() async {
         let mac = FakeMac(), s = setup(mac)
         mac.afterRegister = .waiting
         await s.register()
         XCTAssertEqual(s.step, .approval)
-        XCTAssertEqual(mac.calls, ["register", "settings"])
+        XCTAssertEqual(mac.calls, ["register"])
         await s.look()
         XCTAssertEqual(s.step, .approval)
+        await s.allow()
+        XCTAssertEqual(mac.calls, ["register", "settings"])
         mac.status = .yes
         await s.look()
         XCTAssertEqual(s.step, .ready)

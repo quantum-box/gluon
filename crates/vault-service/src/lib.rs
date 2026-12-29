@@ -129,7 +129,7 @@ pub enum Op {
     Unlock = 4,
     /// `[]` → `[]`
     Lock = 5,
-    /// `[session]` → `[status, sequence, items, origin?]`
+    /// `[session]` → `[status, sequence, items, origin?, no recovery code]`. The last one only if that is certain.
     State = 6,
     /// `[session]` → summaries without any secret value.
     List = 7,
@@ -161,9 +161,9 @@ pub enum Op {
     /// `[file, route, secret, new password, set aside]` → `[items, freshness]`, leaving it locked.
     /// Replaces a vault that was refused, or with `set aside` any that is locked. It stays on disk.
     Restore = 20,
-    /// `[session, file]` → `[items, archived, [[reason, count]...]]`
+    /// `[session, file]` → `[[[title, username, website]...], archived, [[reason, count]...]]`, for the owner to choose from
     PreviewImport = 21,
-    /// `[session, request]` → `[confirmed]`
+    /// `[session, request, [number...]]` → `[confirmed]`. The numbers are places in that list, in rising order.
     CommitImport = 22,
     /// `[password]` → `[score, accepted]`. Needs no handle.
     CheckPassword = 23,
@@ -502,12 +502,16 @@ fn preview_import(slot: &Mutex<Slot>, mut r: Request<'_>) -> Outcome<Reply> {
 /// Only for the session that asked: after a lock, nothing that was read may stay.
 fn keep_import(slot: &Mutex<Slot>, claimed: u64, import: Import) -> Outcome<Reply> {
     let Import { items, left, archived } = import;
-    let count = items.len() as u64;
+    let names: usize = items.iter().map(|p| p.title.len() + p.username.len() + p.urls.first().map_or(0, |u| u.url.len()) + 16).sum();
     let mut slot = guard(slot);
     slot.current(claimed)?;
-    slot.import = Some(items);
-    reply(3, 256, |w| {
-        w.u64(count).u64(archived as u64).array(left.len());
+    let items = slot.import.insert(items);
+    reply(3, names + 256, |w| {
+        w.array(items.len());
+        for p in items.iter() {
+            w.array(3).text(&p.title).text(&p.username).text(p.urls.first().map_or("", |u| &u.url));
+        }
+        w.u64(archived as u64).array(left.len());
         for (what, n) in &left {
             w.array(2).u64(left_number(*what)).u64(*n as u64);
         }
@@ -782,11 +786,13 @@ impl Slot {
                 r.end()?;
                 let (status, sequence) = (vault.status(session)?, vault.sequence(session)?);
                 let (items, origin) = (vault.items(session)?.len(), vault.origin(session)?);
-                reply(4, 32, |w| {
+                let without_code = vault.has_recovery(session) == Ok(false);
+                reply(5, 32, |w| {
                     w.u64(status_number(status)).u64(sequence).u64(items as u64).array(origin.iter().len());
                     if let Some(o) = origin {
                         w.u64(freshness_number(o.freshness));
                     }
+                    w.u64(without_code.into());
                 })
             }
             Op::List => {
@@ -1044,11 +1050,16 @@ impl Slot {
                 report(&vault.backup(session, &file, secret.credential())?)
             }
             Op::CommitImport => {
-                expects(2)?;
+                expects(3)?;
                 let request = RequestId(r.id()?);
+                let chosen = (0..r.array(limits::ITEMS)?).map(|_| r.index()).collect::<Outcome<Vec<_>>>()?;
                 r.end()?;
                 let items = self.import.as_ref().ok_or(Code::NotFound)?;
-                let done = vault.add_all(session, request, items)?;
+                if chosen.is_empty() || !chosen.is_sorted_by(|a, b| a < b) {
+                    return Err(Code::BadRequest);
+                }
+                let chosen = chosen.iter().map(|i| items.get(*i)).collect::<Option<Vec<_>>>().ok_or(Code::BadRequest)?;
+                let done = vault.add_all(session, request, &chosen)?;
                 if done {
                     self.import = None; // until then a retry must find it, to be recognised as one
                 }

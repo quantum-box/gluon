@@ -15,8 +15,6 @@ private extension NSColor {
     }
     static let fill = pair(0x17655F, 0x23756D, more: (0x0E4A45, 0x1A5E57))
     static let soft = pair(0x5C6361, 0xA9B0AE, more: (0x2B302E, 0xE0E4E3))
-    static let strip = pair(0xFFF1CC, 0x3D3115, more: (0xFFF1CC, 0x3D3115))
-    static let rule = pair(0xDDE0DF, 0x3A3D3C, more: (0x6B716F, 0x9AA09E))
 }
 
 /// A small window of the agent, where the owner chooses between items that fit the same page. It is ours
@@ -51,37 +49,11 @@ private extension NSColor {
         middle.setCustomSpacing(18, after: note)
         middle.edgeInsets = NSEdgeInsets(top: 20, left: 24, bottom: 18, right: 24)
         for v in [title, names, note, buttons] { v.widthAnchor.constraint(equalToConstant: 420).isActive = true }
-        let all = NSStackView(views: [Self.notice(), middle])
-        (all.orientation, all.alignment, all.spacing) = (.vertical, .leading, 0)
-        all.views[0].widthAnchor.constraint(equalTo: all.widthAnchor).isActive = true
-        (panel.title, panel.contentView, panel.delegate) = ("Gluon", all, self)
+        (panel.title, panel.contentView, panel.delegate) = ("Gluon", middle, self)
         (panel.level, panel.collectionBehavior) = (.modalPanel, [.canJoinAllSpaces, .fullScreenAuxiliary])
         (panel.hidesOnDeactivate, panel.isReleasedWhenClosed) = (false, false) // the agent is never the active app
         panel.sharingType = .none
-        panel.setContentSize(all.fittingSize)
-    }
-
-    /// As in every window until the build that may hold real passwords.
-    private static func notice() -> NSView {
-        let text = NSMutableAttributedString(string: "ダミー専用", attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold)])
-        text.append(NSAttributedString(string: "  本物のパスワードは入れないでください", attributes: [.font: NSFont.systemFont(ofSize: 12)]))
-        text.addAttribute(.foregroundColor, value: NSColor.labelColor, range: NSRange(location: 0, length: text.length))
-        let words = NSTextField(labelWithAttributedString: text)
-        let strip = NSBox()
-        (strip.boxType, strip.borderWidth, strip.fillColor, strip.titlePosition) = (.custom, 0, .strip, .noTitle)
-        let line = NSBox()
-        (line.boxType, line.borderWidth, line.fillColor) = (.custom, 0, .rule)
-        for v in [words, line] {
-            v.translatesAutoresizingMaskIntoConstraints = false
-            strip.addSubview(v)
-        }
-        NSLayoutConstraint.activate([
-            strip.heightAnchor.constraint(equalToConstant: 28), line.heightAnchor.constraint(equalToConstant: 1),
-            words.centerXAnchor.constraint(equalTo: strip.centerXAnchor), words.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
-            line.leadingAnchor.constraint(equalTo: strip.leadingAnchor), line.trailingAnchor.constraint(equalTo: strip.trailingAnchor),
-            line.bottomAnchor.constraint(equalTo: strip.bottomAnchor),
-        ])
-        return strip
+        panel.setContentSize(middle.fittingSize)
     }
 
     func ask(show: Bool = true) async throws -> Int {

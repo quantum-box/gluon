@@ -19,7 +19,7 @@ public enum Registered: Sendable {
 public final class AgentSetup {
     public enum Step: Equatable, Sendable {
         case looking
-        /// Never registered: say what will happen first.
+        /// Not registered. The window does that on its own the first time.
         case explain
         /// Registered programs are found by their place, so it must be the final one.
         case misplaced
@@ -72,11 +72,22 @@ public final class AgentSetup {
 
     /// The owner's button: registers if nobody did, and shows where to allow it.
     public func allow() async {
-        if step == .explain { await register() } else { registration.openSettings() }
+        if step == .explain {
+            await register()
+            guard step == .approval else { return }
+        }
+        registration.openSettings()
+    }
+
+    /// The first time, on its own. One that has just been started needs a moment before it answers.
+    public func begin() async {
+        await register()
+        if step == .trouble(.unreachable) { await reach() }
     }
 
     public static var isSigned: Bool { Identity.team != nil }
 
+    /// Asks macOS to run the agent. It opens the settings only from the owner's button (see `allow`).
     public func register() async {
         await once {
             do { try self.registration.register() } catch {
@@ -84,7 +95,6 @@ public final class AgentSetup {
                 if self.registration.status != .waiting { return self.step = .refusedByMac(error.localizedDescription) }
             }
             await self.connect(replacing: false)
-            if self.step == .approval { self.registration.openSettings() }
         }
     }
 

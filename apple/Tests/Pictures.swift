@@ -93,6 +93,7 @@ struct AlwaysThere: Registration { // stands in for macOS
         _ name: String, _ w: CGFloat = 960, _ h: CGFloat = 620, _ look: Look = .light, size: TextSize = .normal, tools: Bool = true,
         of view: some View, then: (NSWindow) async throws -> Void = { _ in }
     ) async throws {
+        let view = view.defaultAppStorage(store)
         guard let folder, only.isEmpty || only.split(separator: ",").contains(where: { name.hasPrefix($0) }) else { return }
         let sized = tools ? AnyView(view.roomFor(size)) : AnyView(view.environment(\.zoom, size.zoom))
         let root = sized.environment(\.locale, Locale(identifier: "ja_JP")).environment(\.controlActiveState, .key).tint(.fill)
@@ -152,6 +153,8 @@ struct AlwaysThere: Registration { // stands in for macOS
         m.readingTime = .zero
         await m.start()
         try await m.create(password: password)
+        await m.locked() // Touch ID is there from the second opening on
+        try await m.unlock(.password(password))
         var all = [
             patch("Example Mail", "hanako@example.com", code: true, notes: "ダミーのメモ", site: "https://mail.example.com"),
             patch("青空銀行（ダミー）", "hanako", code: true), patch("図書館カード", "0000-1234"),
@@ -166,6 +169,8 @@ struct AlwaysThere: Registration { // stands in for macOS
         await m.start()
         return (m, painted)
     }
+    /// The owner's own settings are left alone.
+    private let store = UserDefaults(suiteName: "gluon-pictures")!
     private func window(_ m: AppModel) async -> some View {
         let setup = AgentSetup(AlwaysThere(), signed: true, placed: true, greet: {})
         await setup.look()
@@ -193,7 +198,7 @@ struct AlwaysThere: Registration { // stands in for macOS
             try await Task.sleep(for: .milliseconds(300))
             type("DUMMY-CODE-AAAA-BBBB", in: w)
         }
-        m.notice = "鍵を入れ替えました。新しいパスワードで開いてください。前に作ったバックアップは、昔のパスワードのままです。新しいバックアップを作り、新しいパスワードで開けることを確かめてから、前のバックアップと古い紙を捨ててください。"
+        m.notice = "鍵を入れ替えました。新しいパスワードで開いてください。前に作ったバックアップは、昔のパスワードのままです。新しいバックアップを作り、新しいパスワードで開けることを確かめてから、前のバックアップと前の復旧コードを捨ててください。"
         try await shot("03-locked-after-replacement", 760, 480, of: v)
     }
 
@@ -443,71 +448,75 @@ struct AlwaysThere: Registration { // stands in for macOS
         func openSettings() {}
     }
 
+    /// Every page in both looks, and where there is the least room for the largest letters.
+    private func looks(_ name: String, _ m: AppModel, then: (NSWindow) async throws -> Void = { _ in }) async throws {
+        for look in [Look.light, .dark] { try await jobShot(name, m, 960, 620, look, then: then) }
+        try await jobShot(name + "-minimum", m, 760, 480, then: then)
+        try await jobShot(name + "-largest", m, 900, 660, size: .largest, then: then)
+    }
+    private func save(_ j: Job, _ name: String) async {
+        await j.save(to: root.appending(path: name), draw: { RecoveryPage.make($0) }, read: { RecoveryPage.code(in: $0) })
+    }
+
     func testFirstRun() async throws {
         let waiting = AgentSetup(Waiting(), signed: true, placed: true, greet: {})
         await waiting.look()
         let before = AppModel(newRig().transport())
         await before.follow(waiting)
-        for look in [Look.light, .dark] { try await jobShot("30-first-start", before, 960, 620, look, setup: waiting) }
-        await before.job!.next()
-        try await jobShot("31-first-allow", before, setup: waiting)
+        for look in [Look.light, .dark] { try await jobShot("31-first-allow", before, 960, 620, look, setup: waiting) }
+        try await jobShot("31-first-allow-largest", before, 900, 660, size: .largest, setup: waiting)
         let m = AppModel(rig.transport())
         m.readingTime = .zero
         await m.start()
         let j = m.job!
+        try await looks("30-first-password", m)
+        j.password = "dummy1234"
+        try await jobShot("32-first-weak", m)
+        j.password = "gravel-cobalt-yodel-spinning-unwed-pancake"
+        await eventually { j.ready }
+        try await looks("33-first-good", m)
         await j.next()
-        for look in [Look.light, .dark] { try await jobShot("32-first-paper", m, 960, 620, look) }
-        try await jobShot("32-first-paper-minimum", m, 760, 480)
-        try await jobShot("93-large-text-paper-minimum", m, 900, 660, size: .largest)
-        try await jobShot("32-first-paper-large", m, 960, 620, size: .large)
-        let words = j.words
-        j.own = "dummy1234"
-        try await jobShot("33-first-own", m)
-        j.own = nil
-        await j.next()
-        j.typed = (words.prefix(2) + ["orbti"] + words.dropFirst(3)).joined(separator: "-")
-        try await jobShot("34-first-type", m) { _ in await j.next() }
-        j.typed = words.joined(separator: "-")
-        await j.next()
-        try await jobShot("36-first-done", m)
+        try await looks("34-first-code", m)
+        await j.show()
+        try await looks("35-first-by-hand", m)
+        j.hide()
+        await save(j, "Gluon復旧コード-2026-12-28-101500.pdf")
+        try await looks("36-first-open", m)
+        m.savedCode = nil
+        try await jobShot("36-first-open-later", m)
+        // As it comes out of the printer. The code is of a vault that is gone in a moment.
+        guard let folder, let page = RecoveryPage.make("VLT1-" + (0..<11).map { "DMY\($0 % 10)A" }.joined(separator: "-") + "-XYZ") else { return }
+        try page.write(to: folder.appending(path: "37-recovery-page.pdf"))
     }
 
     func testJobs() async throws {
         let (m, painted) = try await vault()
         await whole(m, painted)
+        try await looks("19-first-steps", m)
+        try await jobShot("19-no-code", m) { _ in m.selection = m.items[0].id }
         m.begin(.recovery)
         var j = m.job!
         try await jobShot("50-recovery-start", m)
         j.entry.text = password
         await j.next()
-        for look in [Look.light, .dark] { try await jobShot("51-recovery-paper", m, 960, 620, look) }
-        try await jobShot("51-recovery-paper-minimum", m, 760, 480)
-        try await jobShot("51-recovery-paper-largest", m, 900, 660, size: .largest)
-        let code = j.code
-        await j.next()
-        try await jobShot("52-recovery-type", m) { _ in
-            j.typed = code.replacingOccurrences(of: Job.groups(of: code)[4], with: "?????")
-            await j.next()
-        }
-        j.typed = code
-        await j.next()
-        try await jobShot("53-recovery-done", m)
+        try await looks("51-recovery-save", m)
+        await j.print { _ in true }
+        try await jobShot("52-recovery-printed", m)
+        await save(j, "Gluon復旧コード-2026-12-28-101500.pdf")
+        try await looks("53-recovery-done", m)
         j.stop()
 
         m.begin(.rotation)
         j = m.job!
-        try await jobShot("54-replace-start", m)
-        await j.next()
-        try await jobShot("54-replace-password", m)
+        try await looks("54-replace-start", m)
         j.entry.text = password
         await j.next()
-        await j.next()
-        j.typed = j.code
-        await j.next()
         try await jobShot("54-replace-new-minimum", m, 760, 480)
+        j.password = other
+        await eventually { j.ready }
         await j.next()
-        j.typed = j.words.joined(separator: "-")
-        await j.next()
+        try await jobShot("54-replace-save", m)
+        await save(j, "Gluon復旧コード-2026-12-28-102000.pdf")
         try await jobShot("54-replace-last", m)
         j.stop()
         m.begin(.importing)
@@ -516,7 +525,9 @@ struct AlwaysThere: Registration { // stands in for macOS
         try export(file)
         await m.job!.readExport(file)
         XCTAssertNil(m.job?.problem)
-        try await jobShot("59-import-preview", m)
+        try await looks("59-import-choose", m) { _ in m.job!.chosen = [] }
+        m.job!.chosen = [1, 3]
+        try await jobShot("59-import-chosen", m)
         await m.job!.next()
         try await jobShot("59-import-done", m)
         m.job?.stop()
@@ -542,7 +553,7 @@ struct AlwaysThere: Registration { // stands in for macOS
     }
 
     /// A page without the window's own root, which puts the same around it.
-    private func bare(_ v: some View) -> some View { VStack(spacing: 0) { DummyNotice(); v.frame(maxWidth: .infinity, maxHeight: .infinity) }.styled(.body) }
+    private func bare(_ v: some View) -> some View { VStack(spacing: 0) { TrialNotice(); v.frame(maxWidth: .infinity, maxHeight: .infinity) }.styled(.body) }
 
     func testTrouble() async throws {
         let (m, painted) = try await vault()
@@ -562,19 +573,17 @@ struct AlwaysThere: Registration { // stands in for macOS
         await r.next()
         try await jobShot("47-restore-found", m)
         await r.next()
-        r.own = other
-        await eventually { r.strong }
+        r.password = other
+        await eventually { r.ready }
+        try await jobShot("47-restore-password", m)
         await r.next()
-        r.typed = other
-        await r.next()
-        try await jobShot("47-restore-last", m)
-        await r.next()
+        try await jobShot("47-restore-save", m)
+        r.later()
         try await jobShot("47-restore-done", m)
         r.stop()
         await m.locked()
         m.begin(.startOver)
-        m.job!.understood = true
-        try await jobShot("48-start-over", m)
+        try await looks("48-start-over", m)
         m.job!.stop()
         let ready = AgentSetup(AlwaysThere(), signed: true, placed: true, greet: {})
         for (name, why) in [("60-unreachable", Failure.unreachable), ("60-impostor", .impostor), ("60-outdated", .outdated), ("60-unsigned", .unsigned), ("62-disk", .storage), ("62-busy", .busy)] {
@@ -723,12 +732,6 @@ struct AlwaysThere: Registration { // stands in for macOS
         await m.locked()
         m.begin(.startOver)
         try await jobShot("95-start-over-largest", m, 900, 660, .dark, size: .largest)
-        let j = try XCTUnwrap(m.job)
-        j.understood = true
-        await j.next()
-        await j.next()
-        j.typed = j.words.joined(separator: " ")
-        try await jobShot("95-joined-wrongly", m) { _ in await j.next() }
     }
     private func picker(_ look: Look) throws {
         guard let folder else { return }

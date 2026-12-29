@@ -69,7 +69,7 @@ struct LockView: View {
 
     private var hint: String? {
         if useCode { return nil }
-        if visible, text.contains(where: { !$0.isASCII }) { return "全角の文字が入っています" }
+        if visible, text.needsEye { return "日本語か全角などの文字が入っています" }
         return capsLock ? "Caps Lockがオンです" : nil
     }
 
@@ -84,20 +84,20 @@ struct LockView: View {
                 if touch { try await model.unlockByTouch() } else { try await model.unlock(credential) }
                 text = ""
             } catch {
-                problem = Self.trouble(error, touch: touch, code: useCode)
+                problem = Self.trouble(error, touch: touch, code: useCode, hint: typed.needsEye ? "" : .eyeHint)
                 if error as? Failure != .codeMistyped { text = "" } // 74 characters are not typed again for one slip
             }
             opening = false
         }
     }
 
-    private static func trouble(_ error: any Error, touch: Bool, code: Bool) -> Trouble {
+    private static func trouble(_ error: any Error, touch: Bool, code: Bool, hint: String) -> Trouble {
         let title = "開けませんでした"
         switch error as? Failure {
         case .notConfirmed where touch: return .cancelled
         case .unlockFailed:
-            return .failed(title, "\(code ? "復旧コード" : "パスワード")が違うか、保管庫が壊れています。どちらかは、ここでは分かりません。何度間違えても中身は消えません。紙と1文字ずつ見比べてください。")
-        case .codeMistyped: return .failed(title, "復旧コードの打ち間違いです。もう一度、紙と見比べてください")
+            return .failed(title, "\(code ? "復旧コード" : "パスワード")が違うか、保管庫が壊れています。どちらかは、ここでは分かりません。何度間違えても中身は消えません。" + (code ? "" : hint))
+        case .codeMistyped: return .failed(title, "復旧コードの打ち間違いです。もう一度見比べてください")
         default: return .failed(title, AppModel.describe(error))
         }
     }

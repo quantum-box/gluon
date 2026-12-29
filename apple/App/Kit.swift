@@ -25,7 +25,7 @@ extension EnvironmentValues {
     @Entry var room: CGFloat = 600
 }
 
-enum Style: CGFloat { case word = 20, title = 22, code = 18, heading = 17, number = 15, body = 13, callout = 12, small = 11 }
+enum Style: CGFloat { case title = 22, code = 18, heading = 17, number = 15, body = 13, callout = 12, small = 11 }
 private struct Styled: ViewModifier {
     @Environment(\.zoom) private var zoom
     let style: Style, weight: Font.Weight, mono: Bool
@@ -74,20 +74,35 @@ struct Hairline: View { var body: some View { Rectangle().fill(Color.rule).frame
 
 // MARK: Notice
 
-/// Stays until the build that may hold real passwords. No close button, no setting.
-struct DummyNotice: View {
+/// Stays until an expert has checked the encryption. No close button, no setting. Shown where secrets are kept or
+/// put in: the window, the pages for a new or changed item, the import and what Safari shows for a passkey.
+struct TrialNotice: View {
     @Environment(\.zoom) private var zoom
+    @State private var explaining = false
+    static let why = """
+        Gluonの暗号化は、まだ専門家の確認を受けていません。間違いが残っていて、中身がもれたり、開けなくなったりするかもしれません。
+
+        確認が済むまでは、もれても替えられる秘密だけを、少しだけ入れてください。同じものを1Passwordにも残しておいてください。
+
+        銀行、主なメール、1Passwordそのもののパスワードのように、替えにくいものや、ほかの全部につながるものは入れないでください。
+        """
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                Image(systemName: "testtube.2")
-                Text("ダミー専用").fontWeight(.semibold)
-                Text("本物のパスワードは入れないでください")
+            Button { explaining = true } label: {
+                HStack(spacing: 8) {
+                    Text("試用版").fontWeight(.semibold)
+                    Text("替えのきく秘密だけ。1Passwordにも残してください")
+                    HStack(spacing: 3) { Text("理由").underline(); Image(systemName: "chevron.down").imageScale(.small) }.accessibilityHidden(true)
+                }
+                .styled(.small).lineLimit(1).frame(maxWidth: .infinity).frame(height: 24 * zoom).contentShape(.rect)
             }
-            .styled(.callout).lineLimit(1).frame(maxWidth: .infinity).frame(height: 28 * zoom)
+            .buttonStyle(.plain).accessibilityHint("理由を出します")
+            .popover(isPresented: $explaining, arrowEdge: .bottom) {
+                Text(Self.why).styled(.callout).lineSpacing(3).frame(width: 320 * zoom, alignment: .leading).fixedSize(horizontal: false, vertical: true).padding(16)
+            }
             Hairline()
         }
-        .background(Color.strip, ignoresSafeAreaEdges: []).accessibilityElement(children: .combine)
+        .background(Color.strip, ignoresSafeAreaEdges: [])
     }
 }
 
@@ -364,25 +379,6 @@ struct Nothing<Buttons: View>: View {
     focus()
 }
 
-/// The password or the recovery code of today. Either will do wherever one is asked for.
-struct EntryField<Beside: View>: View {
-    let prompt: String; @Binding var entry: Entry; var problem: Trouble?
-    let submit: () -> Void
-    @ViewBuilder var beside: Beside
-    init(_ prompt: String, _ entry: Binding<Entry>, problem: Trouble?, submit: @escaping () -> Void, @ViewBuilder beside: () -> Beside = { EmptyView() }) {
-        (self.prompt, _entry, self.problem, self.submit, self.beside) = (prompt, entry, problem, submit, beside())
-    }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                if entry.usesCode { CodeField(text: $entry.text, first: true, submit: submit) } else { SecretField(prompt: prompt, text: $entry.text, first: true, submit: submit) }
-                beside
-            }
-            if let problem { Problem(problem) }
-            TextButton(entry.usesCode ? "パスワードを使う" : "復旧コードを使う") { entry.usesCode.toggle() }
-        }
-    }
-}
 struct SecretField: View {
     let prompt: String; @Binding var text: String; var mono = false
     /// Read by VoiceOver where the prompt is no name.
@@ -424,48 +420,17 @@ struct SecretField: View {
     guard let editor = NSApplication.shared.keyWindow?.firstResponder as? NSTextView else { return }
     editor.setSelectedRange(.init(location: (editor.string as NSString).length, length: 0))
 }
-/// All 74 characters stay in view, or nobody can compare them with the paper. Shown at first for the same
-/// reason; the eye hides them.
-struct CodeField: View {
-    @Binding var text: String; var first = false; let submit: () -> Void
-    @State private var hidden = false
-    @FocusState private var focused: Bool
-    @Environment(\.isEnabled) private var enabled
-    var body: some View {
-        HStack(alignment: .top, spacing: 6) {
-            Group {
-                if hidden { SecureField("復旧コード", text: $text) } else {
-                    TextField("復旧コード（VLT1-…）", text: $text, axis: .vertical).lineLimit(2...5)
-                        // What is pasted may end with a line break. It means "go" too.
-                        .onChange(of: text) { if text.contains(where: \.isNewline) { text.removeAll(where: \.isNewline); submit() } }
-                }
-            }
-            .textFieldStyle(.roundedBorder).controlSize(.large).styled(.body, mono: true).exact().focused($focused).onSubmit { if !isRepeat { submit() } }.accessibilityLabel("復旧コード")
-            IconButton(hidden ? "eye" : "eye.slash", hidden ? "入力を表示" : "入力を隠す") {
-                hidden.toggle()
-                Task {
-                    await soon { focused = true }
-                    await soon { caretToEnd() }
-                }
-            }.padding(.top, 2)
-        }
-        .task { if first { await soon { focused = true } } }
-        .onChange(of: enabled) { if enabled, first { focused = true } }
-    }
-}
-/// Words or code groups to copy onto paper. Equal cells, read across.
+/// The groups of a code, to copy onto paper. Equal cells, read across.
 struct PaperGrid: View {
     @Environment(\.zoom) private var zoom
-    let parts: [String]; let wide: Int; var style = Style.word; var lead: (String, String)?
+    let parts: [String]; let wide: Int; let lead: (String, String)
     /// Fewer at the largest size, so nothing is cut or shrunk.
     private var columns: Int { zoom >= 1.4 && wide > 3 ? 3 : wide }
-    init(parts: [String], columns: Int, style: Style = .word, lead: (String, String)? = nil) { (self.parts, self.wide, self.style, self.lead) = (parts, columns, style, lead) }
+    init(parts: [String], columns: Int, lead: (String, String)) { (self.parts, self.wide, self.lead) = (parts, columns, lead) }
     var body: some View {
         VStack(spacing: 0) {
-            if let lead {
-                HStack(spacing: 10) { Text(lead.0).styled(style, .medium, mono: true); Text(lead.1).help(); Spacer() }.padding(.horizontal, 14).frame(height: 40 * zoom)
-                Hairline()
-            }
+            HStack(spacing: 10) { Text(lead.0).styled(.number, .medium, mono: true); Text(lead.1).help(); Spacer() }.padding(.horizontal, 14).frame(height: 40 * zoom)
+            Hairline()
             ForEach(0..<(parts.count + columns - 1) / columns, id: \.self) { r in
                 if r > 0 { Hairline() }
                 HStack(spacing: 0) {
@@ -474,11 +439,11 @@ struct PaperGrid: View {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             if i < parts.count {
                                 Text("\(i + 1)").styled(.callout).monospacedDigit().foregroundStyle(Color.soft).frame(width: 16 * zoom, alignment: .trailing)
-                                Text(verbatim: parts[i]).styled(style, .medium, mono: true).lineLimit(1).minimumScaleFactor(0.8)
+                                Text(verbatim: parts[i]).styled(.number, .medium, mono: true).lineLimit(1).minimumScaleFactor(0.8)
                             }
                             Spacer(minLength: 0)
                         }
-                        .padding(.leading, 10).frame(height: (style == .word ? 50 : 42) * zoom).frame(maxWidth: .infinity)
+                        .padding(.leading, 10).frame(height: 42 * zoom).frame(maxWidth: .infinity)
                         .overlay(alignment: .leading) { if c > 0 { Rectangle().fill(Color.rule).frame(width: 1) } }
                     }
                 }
@@ -588,7 +553,7 @@ struct SheetPage<Content: View, Buttons: View, Told: View>: View {
             // As tall as what is in it, but never taller than the window it belongs to.
             .frame(height: min(max(height, 120), max(room - (takesSecrets ? 130 : 100) * zoom - below, 200)))
             Hairline()
-            if takesSecrets { DummyNotice() }
+            if takesSecrets { TrialNotice() }
             VStack(alignment: .leading, spacing: 10) { told }.padding(.horizontal, 24).frame(maxWidth: .infinity, alignment: .leading).padding(.top, below > 0 ? 12 : 0)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { below = $0 }
             HStack(spacing: 10) { Text(note).help(); Spacer(minLength: 8); HStack(spacing: 10) { buttons }.fixedSize() }.padding(.horizontal, 24).padding(.vertical, 14)

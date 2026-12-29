@@ -223,7 +223,10 @@ struct Site256 {
             rig.engine.after.withLock { $0 = { if $0 == .passkeyCreate { DispatchQueue.main.sync { MainActor.assumeIsolated(lose) } } } }
             await assertThrows(n == 0 ? .unreachable : .sessionExpired) { _ = try await self.create(self.new("example.com", user)) }
             rig.engine.after.withLock { $0 = nil }
-            if n == 0 { await m.start() } else {
+            if n == 0 {
+                await eventually { m.losses == 1 } // told later, it would empty the window again
+                await m.start()
+            } else {
                 await eventually { m.phase == .locked }
                 try await m.unlock(.password(password))
             }

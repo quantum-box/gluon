@@ -96,10 +96,11 @@ import XCTest
         await m.locked()
         m.begin(.startOver)
         w = try await whole(m)
-        XCTAssertFalse(try isOn("新しいパスワードを決める", w), "not understood")
-        m.job?.understood = true
+        XCTAssertFalse(try isOn("空の保管庫を作る", w), "no password")
+        m.job?.password = other
+        await eventually { m.job?.ready == true }
         try await settle()
-        XCTAssertTrue(try isOn("新しいパスワードを決める", w))
+        XCTAssertTrue(try isOn("空の保管庫を作る", w))
     }
 
     func testAReplacementThatIsBlockedCannotBegin() async throws {
@@ -108,14 +109,16 @@ import XCTest
         try await m.create(password: password)
         m.begin(.rotation)
         let good = try await whole(m)
-        XCTAssertTrue(try isOn("始める", good))
+        try await type(password, good)
+        XCTAssertTrue(try isOn("次へ", good))
         m.job?.stop()
         painted.extra.withLock { $0 = true }
         await m.start()
         m.begin(.rotation)
         XCTAssertNotNil(m.job?.blocked)
+        m.job?.entry.text = password
         let w = try await whole(m)
-        XCTAssertFalse(try isOn("始める", w))
+        XCTAssertFalse(try isOn("次へ", w))
     }
 
     // MARK: Return
@@ -136,29 +139,29 @@ import XCTest
         }
     }
 
-    func testAHeldReturnDoesNotPassThePaper() async throws {
+    /// Return is too easily pressed twice for what nobody can take back.
+    func testReturnDoesNotSayThatTheCodeIsOnPaper() async throws {
         let m = try await opened()
         m.begin(.recovery)
         let j = try XCTUnwrap(m.job), w = try await whole(m)
         try await type(password, w)
         try await enter(w)
-        await eventually { j.page == .code }
+        await eventually { j.page == .save }
+        await j.show()
         try await settle()
-        try await enter(w, repeated: true)
-        XCTAssertEqual(j.page, .code)
         try await enter(w)
-        XCTAssertEqual(j.page, .typeCode)
-        try await type(j.code, w)
-        try await enter(w)
+        XCTAssertEqual(j.page, .save)
+        XCTAssertEqual(rig.engine.count(.confirmRecovery), 0)
+        press("紙に残したので登録", in: w)
         await eventually { j.page == .done }
 
         await m.locked()
-        XCTAssertEqual(j.code, "", "a lock leaves nothing in the job")
+        XCTAssertNil(j.shown, "a lock leaves nothing in the job")
     }
 
     func testReturnOpensWithARecoveryCode() async throws {
         let m = try await opened(), code = try await m.prepareRecovery(.password(password))
-        try await m.confirmRecovery(typed: code)
+        try await m.confirmRecovery(kept: code)
         await m.locked()
         let w = try await whole(m)
         press("復旧コードで開く", in: w)
@@ -170,28 +173,17 @@ import XCTest
 
     // MARK: Where the keyboard is
 
-    func testTheKeyboardStaysAfterAWrongWordAndBothAreTold() async throws {
+    func testAWeakPasswordIsToldAndTheKeyboardStays() async throws {
         let m = AppModel(newRig().transport())
         await m.start()
         let j = try XCTUnwrap(m.job), w = try await whole(m)
-        await j.next()
-        await j.next()
-        try await settle()
-        heard = []
-        try await type("wrong", w)
+        try await type("password", w)
+        await eventually { j.strength != nil }
         try await enter(w)
-        XCTAssertTrue(heard.contains { $0.contains("1語目") }, "\(heard)")
-        heard = []
+        XCTAssertEqual([j.page == .password, m.phase == .new], [true, true])
         try await type("er", w)
-        XCTAssertTrue(j.typed.hasSuffix("er"), "the keyboard is still there")
-        j.typed = j.words[0] + "-x"
-        await j.next()
-        try await settle()
-        XCTAssertTrue(heard.contains { $0.contains("2語目") }, "\(heard)")
-        heard = []
-        await j.next()
-        try await settle()
-        XCTAssertEqual(heard.filter { $0.contains("2語目") }.count, 1, "the same slip again")
+        XCTAssertTrue(j.password.hasSuffix("er"), "the keyboard is still there")
+        await eventually { spoken(w.contentView).contains { $0.text.contains("12文字以上にしてください") } }
     }
 
     func testChangingAPasswordMovesTheKeyboardToIt() async throws {

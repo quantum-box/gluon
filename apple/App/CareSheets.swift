@@ -29,7 +29,7 @@ struct BackupSheet: View {
                 MainButton("閉じる", key: "↩") { dismiss() }.keyboardShortcut(.defaultAction)
             }
         } else {
-            SheetPage(title: "バックアップを作る", width: 520, takesSecrets: true) {
+            SheetPage(title: "バックアップを作る", width: 520) {
                 Text("暗号化したまま、1つのファイルにします。").foregroundStyle(Color.soft)
                 EntryField("今のマスターパスワード", $job.entry, problem: job.blocked ?? job.problem, submit: choose).disabled(job.busy)
             } buttons: {
@@ -44,8 +44,7 @@ struct BackupSheet: View {
         guard job.ready, !chooser.isOpen else { return }
         Task {
             let panel = NSSavePanel()
-            let time = Date.now.formatted(.verbatim("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits)-\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased))\(minute: .twoDigits)\(second: .twoDigits)", timeZone: .current, calendar: .init(identifier: .gregorian)))
-            panel.nameFieldStringValue = "Gluon-\(time).gluonbackup"
+            panel.nameFieldStringValue = "Gluon-\(fileTime()).gluonbackup"
             if let place = await chooser.ask(panel) { await job.backUp(to: place) } // which does nothing after a lock
         }
     }
@@ -68,7 +67,7 @@ struct VerifySheet: View {
                 if model.items.contains(where: \.damaged) { Text("壊れた項目が入っているかまでは分かりません。").help() }
             } buttons: { MainButton("閉じる", key: "↩") { dismiss() }.keyboardShortcut(.defaultAction) }
         } else {
-            SheetPage(title: "バックアップを確かめる", width: 520, takesSecrets: true) {
+            SheetPage(title: "バックアップを確かめる", width: 520) {
                 Text("全部の項目を読めるか試します。今の保管庫は変わりません。").foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
                 BackupSource(job: job, submit: check)
             } buttons: {

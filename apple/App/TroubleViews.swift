@@ -50,7 +50,7 @@ struct StoppedPage: View {
     /// From before the format was fixed, so there is nothing in it to be saved.
     private var trial: some View {
         TroublePage(symbol: "testtube.2", title: "試作版の保管庫です", facts: [
-            ("起きたこと", "この保管庫は、保存の形が決まる前の試作版で作ったものです。ダミー専用だったので、今のGluonでは開けません。壊れたのではありません。"),
+            ("起きたこと", "この保管庫は、保存の形が決まる前の試作版で作ったものです。ダミーを入れるためのものだったので、今のGluonでは開けません。壊れたのではありません。"),
             ("今の状態", "Gluonは何も書き換えていません。"),
             ("次にすること", "空の保管庫で新しく始めます。古いファイルは消さずに残します。新しい保管庫は、これから先の版でも開けます。"),
         ]) {
@@ -140,7 +140,7 @@ struct CannotOpenPage: View {
     let back: () -> Void
     var body: some View {
         TroublePage(symbol: "questionmark.circle", title: "開けないとき", facts: [
-            ("今の状態", "保管庫は、これからもこのMacに残ります。紙が見つかれば、後からでも開けます。"), ("次にすること", "復旧コードの紙があれば、それで開けます。"),
+            ("今の状態", "保管庫は、これからもこのMacに残ります。パスワードか復旧コードが見つかれば、後からでも開けます。"), ("次にすること", "復旧コードのファイルか紙があれば、それで開けます。開いた後に、新しいパスワードに替えます。"),
             ("知っておくこと", "パスワードも復旧コードもないと、中身を取り出す方法はありません。"),
         ]) {
             HStack(spacing: 10) {

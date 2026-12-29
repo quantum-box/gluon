@@ -146,7 +146,7 @@ impl Kept {
     fn items(&self, s: u64) -> u64 {
         let b = self.bed.call(Op::State, |w| _ = w.array(1).u64(s)).unwrap();
         let mut r = Reader::new(&b, 64).unwrap();
-        r.array(4).unwrap();
+        r.array(5).unwrap();
         [r.u64(), r.u64(), r.u64()][2].unwrap()
     }
 }

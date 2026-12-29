@@ -213,7 +213,7 @@ package enum AgentOp: UInt32, CaseIterable, Sendable {
     case suggestions = 1020
     /// `[]` → `[]`. Takes back the question that this window caused. It counts as one without a yes.
     case withdraw = 1010
-    /// `[on]` → `[]`. This window shows what the owner is copying onto paper, or no longer does. Meanwhile
+    /// `[on]` → `[]`. This window shows a new password or code that the owner is about to keep, or no longer does. Meanwhile
     /// idleness locks only after the agent's own limit, although the owner may have chosen less.
     case paper = 1011
     /// `[]` → `[idle minutes, Touch ID, menu bar, this Mac has Touch ID]`
@@ -572,6 +572,15 @@ public enum Credential: Sendable {
     }
 }
 
+extension String {
+    /// Has letters that need an input method or another alphabet. A field that hides them takes neither.
+    public var needsEye: Bool {
+        unicodeScalars.contains { $0.value >= 0x2E80 || $0.value >= 0x370 && $0.properties.isAlphabetic && !(0x1E00...0x1EFF).contains($0.value) }
+    }
+    /// After a password was wrong. Says nothing about the one that was typed.
+    public static let eyeHint = "日本語などの文字を入れたパスワードは、目のボタンで文字を出すと打てます。"
+}
+
 public enum Situation: UInt64, Sendable {
     case nothingYet = 0
     case ready = 1
@@ -606,12 +615,24 @@ public struct Report: Equatable, Sendable {
     public let freshness: Freshness
 }
 
+/// How hard a password is to guess, from 0 (at once) to 4, and whether it may protect a vault.
+public struct Strength: Equatable, Sendable {
+    public let score: Int
+    public let isEnough: Bool
+}
+
 public struct ImportPreview: Equatable, Sendable {
-    public let items: Int
+    /// What the owner chooses from. Nothing secret is in it.
+    public let items: [Named]
     public let archived: Int
     /// What does not come along as it was.
     public let left: [Left]
 
+    public struct Named: Equatable, Sendable {
+        public let title: String
+        public let username: String
+        public let site: String
+    }
     public struct Left: Equatable, Sendable {
         let reason: UInt64
         public let count: Int

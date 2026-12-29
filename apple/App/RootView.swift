@@ -9,7 +9,6 @@ struct RootView: View {
     var runout: Runout?
     var openSettings: (SettingsTab) -> Void = { _ in }
     @State private var room: CGFloat = 600
-    @State private var adding = false
     /// Closed by the owner, until the next start.
     @State private var toldRunout = false
     /// Looked at again when the owner comes back: the window may stay for weeks.
@@ -17,7 +16,7 @@ struct RootView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            DummyNotice()
+            TrialNotice()
             if let runout, runout.isNear(now), !toldRunout {
                 Banner(symbol: "exclamationmark.triangle", text: runout.warning) {
                     Button("設定を見る…") { openSettings(.general) }
@@ -59,6 +58,7 @@ struct RootView: View {
             case .looking: waiting
             case .refusedByMac: NotAllowedPage(setup: setup)
             case .trouble(let why): unreachable(why)
+            case .explain where !setup.worked: waiting // it is being registered
             case .explain, .misplaced, .approval: if let job = model.job { page(job) } else { NotAllowedPage(setup: setup) }
             case .ready: if let job = model.job { page(job) } else { vault }
             }
@@ -67,7 +67,7 @@ struct RootView: View {
 
     @ViewBuilder private var vault: some View {
         switch model.phase {
-        case .open: VaultView(model: model, adding: $adding, openSettings: openSettings)
+        case .open: VaultView(model: model, openSettings: openSettings)
         case .locked where model.refused == nil: LockView(model: model)
         case .locked, .needsRescue: noticed { StoppedPage(model: model) }
         case .unavailable: unreachable(model.trouble ?? .badRequest)
@@ -76,8 +76,8 @@ struct RootView: View {
     }
 
     private func page(_ job: Job) -> some View {
-        // Beside a job of its own paper, a notice about the last one would seem to speak of this one.
-        noticed(job.kind == .firstRun && !job.onPaper) { JobView(model: model, job: job, setup: setup) { adding = true }.id(ObjectIdentifier(job)) }
+        // Beside a new code, a notice about the last one would seem to speak of this one.
+        noticed(job.kind == .firstRun && job.page != .save) { JobView(model: model, job: job, setup: setup).id(ObjectIdentifier(job)) }
     }
     private func noticed(_ yes: Bool = true, _ content: () -> some View) -> some View {
         VStack(spacing: 0) {

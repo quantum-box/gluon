@@ -239,16 +239,16 @@ private struct Interrupting: VaultTransport {
         let m = try await opened()
         try await m.add(.login, login("Example"), request: UUID())
         let code = try await m.prepareRecovery(.password(password))
-        await assertThrows(.codeMistyped) { try await m.confirmRecovery(typed: code + "A") }
-        try await m.confirmRecovery(typed: code)
+        await assertThrows(.codeMistyped) { try await m.confirmRecovery(kept: code + "A") }
+        try await m.confirmRecovery(kept: code)
         let file = root.appending(path: "backup")
         let report = try await m.backup(to: file, .password(password))
         XCTAssertEqual(report, Report(items: 1, freshness: .matchesKnown))
 
         let new = try await m.prepareRotation(.recoveryCode(code))
-        await assertThrows(.weakPassword) { try await m.rotate(typed: new, newPassword: "password1234") }
+        await assertThrows(.weakPassword) { try await m.rotate(kept: new, newPassword: "password1234") }
         XCTAssertEqual(m.phase, .open, "a refused password can be corrected")
-        try await m.rotate(typed: new, newPassword: other)
+        try await m.rotate(kept: new, newPassword: other)
         XCTAssertEqual(m.phase, .locked)
         XCTAssertNotNil(m.notice)
         await assertThrows(.unlockFailed) { try await m.unlock(.password(password)) }
@@ -273,14 +273,14 @@ private struct Interrupting: VaultTransport {
         await m.start()
         try await m.create(password: password)
         let code = try await m.prepareRotation(.password(password))
-        try await m.rotate(typed: code, newPassword: other)
+        try await m.rotate(kept: code, newPassword: other)
         XCTAssertTrue(try XCTUnwrap(m.notice).contains("鍵を入れ替えました"))
         m.notice = nil
         try await m.unlock(.password(other))
 
         let again = try await m.prepareRotation(.password(other))
-        await assertThrows(.passwordReused) { try await m.rotate(typed: again, newPassword: other) }
-        XCTAssertTrue(try XCTUnwrap(m.notice).contains("今までのパスワードで開いて"))
+        await assertThrows(.passwordReused) { try await m.rotate(kept: again, newPassword: other) }
+        XCTAssertTrue(try XCTUnwrap(m.notice).contains("今までのパスワードと復旧コードが使えます"))
         try await m.unlock(.password(other))
     }
 
@@ -327,7 +327,7 @@ private struct Interrupting: VaultTransport {
         let rig = rig!
         var code = try await m.prepareRotation(.password(password))
         onMain(.rotate) { rig.dropConnections() }
-        await assertThrows(.unreachable) { try await m.rotate(typed: code, newPassword: other) }
+        await assertThrows(.unreachable) { try await m.rotate(kept: code, newPassword: other) }
         says(m, "確認できません")
         rig.engine.after.withLock { $0 = nil }
         await eventually { if case .unavailable = m.phase { true } else { false } }
@@ -344,7 +344,7 @@ private struct Interrupting: VaultTransport {
 
         code = try await next.prepareRecovery(.password(other))
         onMain(.confirmRecovery) { rig.agent.lock() }
-        try await next.confirmRecovery(typed: code)
+        try await next.confirmRecovery(kept: code)
         XCTAssertEqual(next.phase, .locked)
         says(next, "新しい復旧コードを登録しました")
         rig.engine.after.withLock { $0 = nil }
@@ -352,7 +352,7 @@ private struct Interrupting: VaultTransport {
 
         code = try await next.prepareRecovery(.password(other))
         onMain(.confirmRecovery) { rig.dropConnections() }
-        await assertThrows(.unreachable) { try await next.confirmRecovery(typed: code) }
+        await assertThrows(.unreachable) { try await next.confirmRecovery(kept: code) }
         says(next, "捨てないでください")
     }
 
@@ -362,7 +362,7 @@ private struct Interrupting: VaultTransport {
         let code = try await m.prepareRotation(.password(password))
         let hold = Hold(rig, .state)
         onMain(.rotate) { rig.dropConnections() }
-        await assertThrows(.unreachable) { try await m.rotate(typed: code, newPassword: other) }
+        await assertThrows(.unreachable) { try await m.rotate(kept: code, newPassword: other) }
         await fulfillment(of: [hold.reached], timeout: 10)
         let next = AppModel(rig.transport())
         let starting = Task { await next.start() }
@@ -504,8 +504,9 @@ private struct Interrupting: VaultTransport {
         let m = model()
         await m.start()
         let words = try await m.suggestWords().joined(separator: "-")
-        let (good, bad) = (try await m.isStrong(words), try await m.isStrong("password1234"))
-        XCTAssertTrue(good && !bad)
+        let (good, bad) = (try await m.strength(words), try await m.strength("password1234"))
+        XCTAssertTrue(good.isEnough && !bad.isEnough)
+        XCTAssertGreaterThan(good.score, bad.score)
         XCTAssertNotEqual(randomPassword(), randomPassword())
     }
 }

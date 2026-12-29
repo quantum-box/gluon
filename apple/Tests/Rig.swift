@@ -239,6 +239,9 @@ let other = "another-dummy-password-entirely"
         await m.start()
         XCTAssertEqual(m.phase, .new)
         try await m.create(password: password)
+        // As on any later day: Touch ID is there only after the password was typed once more.
+        await m.locked()
+        try await m.unlock(.password(password))
         XCTAssertEqual(m.phase, .open)
         return m
     }
