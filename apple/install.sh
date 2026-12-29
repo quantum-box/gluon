@@ -189,7 +189,12 @@ leave() {
     if [ "$finished" = no ] && replaced; then
         say "うまくいかなかったので、元に戻します。"
         end_window "$target"
-        end_rest "$target"
+        # An agent that goes on still holds the vault, so the old version could not open it. Our folder and the note
+        # stay, and the next run goes on from here.
+        if ! end_rest "$target"; then
+            [ "$first" = yes ] || stop "新しい版の常駐が終わらないので、まだ前の版に戻していません。前のGluonは $work/app に残してあります。Macを再起動してから、もう一度このコマンドを実行してください。動かなければ、前の版に戻します"
+            stop "新しい版の常駐が終わらないので、$target を片づけていません。Macを再起動してから、もう一度このコマンドを実行してください"
+        fi
         if [ "$first" = yes ]; then "$work/tool" place "$target" "$work/app"
         elif [ -e "$target" ]; then "$work/tool" swap "$work/app" "$target"
         else "$work/tool" place "$work/app" "$target"; fi
@@ -198,7 +203,7 @@ leave() {
             [ "$first" = yes ] || stop "元に戻せませんでした。前のGluonは $work/app にあります。$target をゴミ箱に入れて、前のものを $target に移してください"
             warn "新しい版を片づけられませんでした。$target をゴミ箱に入れてください"
         else
-            end_rest "$work/app"
+            end_rest "$work/app" || warn "新しい版の常駐が、まだ動いています。保管庫を開けなければ、Macを再起動してください"
             [ "$first" = yes ] || say "前の版に戻しました。"
         fi
     fi

@@ -418,6 +418,27 @@ open_old
 touch "$built/$agent.dead"
 refused "新しい版の常駐が動きませんでした" old no_agent
 old_is_back
+# It holds the vault, so the old one must not come back beside it.
+begin "new window dies and new agent does not end" old
+open_old
+touch "$built/$window.dead" "$built/$agent.stuck"
+refused "まだ前の版に戻していません" new brief
+[ "$(version "$apps/.Gluon-install/app")" = old ] || fail "the only good one is gone"
+running "$agent" || fail "not stuck"
+[ "$(grep -c "old starts" "$tmp/log")" = 2 ] || fail "the old one runs beside it"
+kill_ours # as a restart of the Mac does
+rm "$app/$agent.stuck"
+refused "前の版に戻しました" old no_window
+old_is_back
+begin "first installation does not run, and its agent does not end" none
+touch "$built/$window.dead" "$built/$agent.stuck"
+refused "片づけていません" new brief
+kill_ours
+rm "$app/$window.dead" "$app/$agent.stuck" "$built/$window.dead" "$built/$agent.stuck"
+make_app "$built" newer "$ours"
+install nothing || fail "not the next time"
+[ "$(version "$app")" = newer ] || fail "not replaced"
+clean
 begin "new app disappears" old
 open_old
 vanishes() { start() { if [ "$(version "$1")" = old ]; then launch "$1"; else rm -rf "${tmp:?}/apps/Gluon.app"; return 1; fi; }; }
