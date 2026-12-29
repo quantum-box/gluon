@@ -13,11 +13,11 @@ const empty = (status) => new Response(null, { status, headers: { "cache-control
 
 export default {
   async fetch(request, env) {
+    if (new URL(request.url).pathname === "/healthz") return new Response("ok", { headers: { "cache-control": "no-store" } });
     // The name of a place comes from the secret in the code on the Mac's screen, so only the two of them know it.
     const found = /^\/v1\/([0-9a-f]{32})(\/phone)?$/.exec(new URL(request.url).pathname);
     if (!found) return empty(404);
-    const from = request.headers.get("cf-connecting-ip") ?? "unknown";
-    if (env.LIMIT && !(await env.LIMIT.limit({ key: from })).success) return empty(429);
+    if (env.LIMIT && !(await env.LIMIT.limit({ key: sender(request, env) })).success) return empty(429);
     const place = env.PLACES.get(env.PLACES.idFromName(found[1]));
     if (request.method === "GET" && !found[2]) {
       const letter = await place.take();
@@ -40,6 +40,13 @@ export default {
     return empty(204);
   },
 };
+
+/** Behind txcloud.app everybody seems to come from its proxy, which tells the real address, and proves itself with a token. */
+function sender(request, env) {
+  const token = env.TXCLOUD_ORIGIN_TOKEN;
+  const told = token && request.headers.get("x-txcloud-origin-token") === token && request.headers.get("x-txcloud-client-ip");
+  return told || (request.headers.get("cf-connecting-ip") ?? "unknown");
+}
 
 /** Null if there is nothing or too much. Stops reading at the limit, whatever the length was said to be. */
 async function read(request, max) {

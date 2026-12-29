@@ -88,3 +88,17 @@ test("an iPhone is woken, and one that is gone is forgotten", async () => {
   await new Promise((r) => setTimeout(r, 200));
   assert.equal(pushed.length, 1);
 });
+
+test("behind the proxy each sender has a limit of its own, and nobody else can claim an address", async () => {
+  const one = start({ bindings: { TXCLOUD_ORIGIN_TOKEN: "proxy" }, ratelimits: { LIMIT: { namespace_id: "1", simple: { limit: 2, period: 60 } } } });
+  try {
+    const at = await one.ready;
+    const from = async (ip, token) => (await fetch(new URL(`/v1/${place()}`, at), { headers: { "x-txcloud-client-ip": ip, "x-txcloud-origin-token": token } })).status;
+    assert.deepEqual([await from("a", "proxy"), await from("a", "proxy"), await from("a", "proxy")], [204, 204, 429]);
+    assert.equal(await from("b", "proxy"), 204);
+    assert.deepEqual([await from("c", "guess"), await from("d", "guess"), await from("e", "guess")], [204, 204, 429]);
+    assert.equal(await (await fetch(new URL("/healthz", at))).text(), "ok");
+  } finally {
+    await one.dispose();
+  }
+});
