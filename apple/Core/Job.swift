@@ -373,9 +373,12 @@ public final class Job {
     /// Hands out the code to be printed. `print` returns whether the owner went on with it.
     public func print(_ print: @MainActor (String) async -> Bool) async {
         guard page == .save, ready, await makeCode() else { return }
-        shown = nil
-        guard await print(code), !over else { return }
-        (kept, onPaper) = (.printed, true)
+        let before = onPaper
+        (shown, onPaper) = (nil, true) // a lock or the end of the app may come before the answer
+        note()
+        let printed = await print(code)
+        guard !over, !counts else { return }
+        if printed { kept = .printed } else { onPaper = before }
         note()
     }
 

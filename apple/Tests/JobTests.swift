@@ -253,6 +253,23 @@ import XCTest
         try await m.unlock(.password(password))
     }
 
+    /// The sheet of paper may come out although the lock was faster than the answer.
+    func testACodeThatIsBeingPrintedIsCalledUselessAfterALock() async throws {
+        let m = try await opened(), j = try await recovering(m)
+        await j.print { _ in false }
+        XCTAssertFalse(j.leavesCode, "nothing was printed")
+        XCTAssertNil(m.unfinished)
+        await j.print { _ in
+            XCTAssertTrue(j.leavesCode)
+            XCTAssertEqual(m.unfinished?.onPaper, true, "if the app ends now")
+            await m.locked()
+            return true
+        }
+        XCTAssertNil(m.job)
+        XCTAssertEqual(m.notice, "ロックしたので、途中の作業をやめました。さっきの復旧コードは使えません。紙に残していたら、捨ててください。")
+        XCTAssertNil(m.unfinished, "it was said")
+    }
+
     /// Whoever only looked at it may have written it down.
     func testACodeThatWasShownIsCalledUselessAfterALock() async throws {
         let m = try await opened()
