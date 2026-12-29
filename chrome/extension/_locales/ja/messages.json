@@ -1,0 +1,12 @@
+{
+  "name": { "message": "Gluon（試作版）" },
+  "description": { "message": "Gluon に保存したパスワードと確認コードを、承認後に入力します。" },
+  "openGluon": { "message": "Gluon を開いてロックを解除してください" },
+  "notFound": { "message": "このページに合う項目がありません" },
+  "reload": { "message": "拡張機能 Gluon を再読み込みしてください" },
+  "changed": { "message": "画面が変わったため入力しませんでした" },
+  "failed": { "message": "入力できませんでした" },
+  "fillPassword": { "message": "Gluon でパスワードを入力" },
+  "fillCode": { "message": "Gluon で確認コードを入力" },
+  "unlockAndFill": { "message": "Gluon のロックを解除して入力" }
+}
