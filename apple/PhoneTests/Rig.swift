@@ -73,7 +73,7 @@ class PhoneCase: XCTestCase {
     }
 
     /// Long enough for the slow work on a password, on a busy Mac.
-    @MainActor func wait(_ what: String, until: () -> Bool) async throws {
+    @nonobjc @MainActor func wait(_ what: String, until: () -> Bool) async throws {
         for _ in 0..<600 {
             if until() { return }
             try await Task.sleep(for: .milliseconds(50))
