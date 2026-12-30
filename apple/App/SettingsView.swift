@@ -10,11 +10,12 @@ struct SettingsView: View {
     let chrome: ChromePage
     let suggestions: Suggestions
     var runout: Runout?
+    var updates: (any Updates)?
     @Binding var tab: SettingsTab
 
     var body: some View {
         TabView(selection: $tab) {
-            SettingsPage { GeneralSettings(model: model, setup: setup, runout: runout) }.tabItem { Label(L("General"), systemImage: "gearshape") }.tag(SettingsTab.general)
+            SettingsPage { GeneralSettings(model: model, setup: setup, runout: runout, updates: updates) }.tabItem { Label(L("General"), systemImage: "gearshape") }.tag(SettingsTab.general)
             // Nothing is shown that does not work now.
             if model.rules != nil, setup.step == .ready { SettingsPage { LockSettings(model: model) }.tabItem { Label(L("Locking"), systemImage: "lock") }.tag(SettingsTab.lock) }
             if setup.step == .ready { SettingsPage(height: 420) { PhoneSettings(model: model) }.tabItem { Label(L("Phone"), systemImage: "iphone") }.tag(SettingsTab.phone) }
@@ -43,11 +44,12 @@ struct GeneralSettings: View {
     let model: AppModel
     let setup: AgentSetup
     let runout: Runout?
+    let updates: (any Updates)?
     @AppStorage("textSize") private var size = TextSize.normal
     @State private var asking: Asking
 
-    init(model: AppModel, setup: AgentSetup, runout: Runout? = nil) {
-        (self.model, self.setup, self.runout) = (model, setup, runout)
+    init(model: AppModel, setup: AgentSetup, runout: Runout? = nil, updates: (any Updates)? = nil) {
+        (self.model, self.setup, self.runout, self.updates) = (model, setup, runout, updates)
         _asking = State(initialValue: model.newAsking())
     }
 
@@ -64,6 +66,7 @@ struct GeneralSettings: View {
                 }
             }
         } footer: { if asking.outcome != .none { OutcomeLine(outcome: asking.outcome) { asking.stop() } } }
+        if let updates { UpdateSettings(updates: updates) }
         if let runout { Section { life(runout) } }
     }
 
@@ -71,7 +74,7 @@ struct GeneralSettings: View {
         VStack(alignment: .leading, spacing: 8) {
             LabeledContent(L("This Gluon’s signature expires on")) { Text(StoppedPage.day(r.day)).foregroundStyle(r.isNear() ? Color.warn : .soft) }
             if r.isNear() { Label(r.warning, systemImage: "exclamationmark.triangle").foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true) }
-            Text(L("After that day Gluon can no longer be opened. Before then, install it again with apple/install.sh from the source. Your vault stays as it is.")).help()
+            Text(Edition.needsDeveloperID ? L("After that day Gluon can no longer be opened. Before then, install a newer version. Your vault stays as it is.") : L("After that day Gluon can no longer be opened. Before then, install it again with apple/install.sh from the source. Your vault stays as it is.")).help()
         }
     }
 }

@@ -4,6 +4,7 @@
   "openGluon": { "message": "Gluon を開いてロックを解除してください" },
   "notFound": { "message": "このページに合う項目がありません" },
   "reload": { "message": "拡張機能 Gluon を再読み込みしてください" },
+  "update": { "message": "Gluon のアプリを更新してください" },
   "changed": { "message": "画面が変わったため入力しませんでした" },
   "failed": { "message": "入力できませんでした" },
   "fillPassword": { "message": "Gluon で入力" },

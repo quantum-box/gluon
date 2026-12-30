@@ -891,6 +891,16 @@
         }
       }
     },
+    "After that day Gluon can no longer be opened. Before then, install a newer version. Your vault stays as it is.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "期限を過ぎると、Gluonは開けなくなります。その前に、新しい版を入れてください。保管庫はそのまま残ります。"
+          }
+        }
+      }
+    },
     "API Token": {
       "localizations": {
         "ja": {
@@ -1687,6 +1697,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "バックアップを確かめる…"
+          }
+        }
+      }
+    },
+    "Check for Updates…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アップデートを確認…"
           }
         }
       }
@@ -2601,6 +2621,16 @@
         }
       }
     },
+    "Finish what you are doing in the window first. Then check for updates again.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先に、画面でしている作業を終えてください。その後で、もう一度アップデートを確認してください。"
+          }
+        }
+      }
+    },
     "First Steps": {
       "localizations": {
         "ja": {
@@ -2737,6 +2767,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "準備しています"
+          }
+        }
+      }
+    },
+    "Gluon asks GitHub for the list of versions, so GitHub sees the network address of your Mac. Nothing from your vault is sent. A new version is installed only after you agree. The vault is locked for that, and it stays as it is.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonは版の一覧をGitHubに聞くので、このMacのネットワークのアドレスがGitHubに伝わります。保管庫の中身は送りません。新しい版を入れるのは、あなたが承認した後だけです。そのときに保管庫をロックしますが、中身はそのまま残ります。"
           }
         }
       }
@@ -2957,6 +2997,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "ロックされました。もう一度開いてください"
+          }
+        }
+      }
+    },
+    "Gluon was not updated": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonを更新しませんでした"
           }
         }
       }
@@ -4323,6 +4373,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "印刷した紙に、コードが最後まで出ているか見てください。出ていれば、下のボタンで登録します。"
+          }
+        }
+      }
+    },
+    "Look for new versions every day": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しい版があるか、毎日調べる"
           }
         }
       }

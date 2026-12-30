@@ -41,6 +41,7 @@ public final class AgentSetup {
     private let placed: Bool
     private let greet: @Sendable () throws -> Void
     private var running = false
+    private var stopped = false
 
     public init(_ registration: any Registration, signed: Bool, placed: Bool, worked: Bool = false, greet: @escaping @Sendable () throws -> Void) {
         (self.registration, self.signed, self.placed, self.worked, self.greet) = (registration, signed, placed, worked, greet)
@@ -100,6 +101,21 @@ public final class AgentSetup {
 
     /// For the owner's button when the agent does not answer as it should.
     public func registerAgain() async { await once { await self.replace() } }
+
+    /// Before the app itself is exchanged: returns when the agent is gone. Until `goOn` nothing starts another one,
+    /// although the window notices the loss.
+    public func stop() async {
+        while running { try? await Task.sleep(for: .milliseconds(50)) }
+        (running, stopped, worked, step) = (true, true, false, .looking)
+        // If macOS refuses, the new app replaces the agent as one of another build.
+        if registration.status != .no { try? await registration.unregister() }
+    }
+    /// The app was not exchanged after all.
+    public func goOn() async {
+        guard stopped else { return }
+        (running, stopped) = (false, false)
+        await begin()
+    }
 
     public func openSettings() { registration.openSettings() }
 

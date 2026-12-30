@@ -4,11 +4,12 @@ import Security
 
 /// One question from our Chrome extension, passed on to the agent.
 enum ChromeHost {
-    /// What Chrome gives as the first argument. The id follows from the key in chrome/extension/manifest.json.
-    static let caller = "chrome-extension://pncglncehonaijjdkgdmelnngjejmcgk/"
-    /// Of the extension in the same app, as in its manifest. After an update Chrome goes on with the files it
-    /// has loaded, until the owner has it load them again.
-    static let version = "0.4.0"
+    /// What Chrome gives as the first argument.
+    static let caller = Edition.chromeExtension
+    /// Of what we and the extension say to each other, as in its policy.js. Either of us can be the newer one: the
+    /// extension comes and is loaded at other times than the app. Raised whenever the other side could take a
+    /// message for something else than it means, or would miss something.
+    static let talk = 1
     static let messageMax = 4096
 
     /// Answers once. A caller who should not be here learns nothing but `refused`.
@@ -16,7 +17,12 @@ enum ChromeHost {
         guard arguments.count == 2, arguments[1] == caller, startedByChrome(), let asked = Request.read(from: input) else {
             return write(["error": "refused"], to: output)
         }
-        guard case .request(let request) = asked else { return write(["state": "reload", "error": "reload"], to: output) }
+        let request: Request
+        switch asked {
+        case .request(let r): request = r
+        case .byAnOlderOne: return write(["state": "reload", "error": "reload"], to: output)
+        case .byANewerOne: return write(["state": "update", "error": "update"], to: output)
+        }
         // Chrome closes the pipe when the page has gone. It sends nothing else, so any more ends this too.
         Thread.detachNewThread {
             _ = read(input, 1)
@@ -35,8 +41,8 @@ enum ChromeHost {
 
         enum Asked: Equatable {
             case request(Request)
-            /// Whatever it wants, it may mean something else by it.
-            case byAnotherVersion
+            /// Whatever it wants, it may mean something else by it. The older one of the two must become newer.
+            case byAnOlderOne, byANewerOne
         }
 
         static func read(from input: Int32) -> Asked? {
@@ -44,11 +50,14 @@ enum ChromeHost {
             let size = head.withUnsafeBytes { Int($0.loadUnaligned(as: UInt32.self)) }
             guard 1...messageMax ~= size, let body = ChromeHost.read(input, size),
                   let m = try? JSONDecoder().decode([String: String].self, from: body) else { return nil }
-            if let v = m["version"], v != version { return .byAnotherVersion }
+            // Until 0.4.0 the extension sent its own version instead.
+            if m["version"] != nil { return .byAnOlderOne }
+            guard let theirs = m["talk"].flatMap(Int.init) else { return nil }
+            if theirs != talk { return theirs < talk ? .byAnOlderOne : .byANewerOne }
             return Request(m).map(Asked.request)
         }
         private init?(_ m: [String: String]) {
-            guard m.count == 4, m["version"] != nil, let op = m["op"].flatMap(Op.init), let origin = m["origin"] else { return nil }
+            guard m.count == 4, let op = m["op"].flatMap(Op.init), let origin = m["origin"] else { return nil }
             switch m["kind"] {
             case "password": wanted = .password
             case "otp": wanted = .code
