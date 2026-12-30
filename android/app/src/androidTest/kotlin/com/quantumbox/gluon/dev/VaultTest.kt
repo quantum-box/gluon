@@ -71,9 +71,13 @@ class VaultTest {
         assertEquals(setOf("GitHub", "Work"), fits.map { it.title }.toSet())
         assertEquals("hanako" to "dummy-Work", vault.fill(Wanted.Password, "https://github.com/login", fits.first { it.title == "Work" }))
         assertEquals(6, vault.fill(Wanted.Code, "https://github.com", fits[0]).second.length)
-        for (page in listOf("https://github.com.example.net", "http://github.com", "https://example.net"))
+        for (page in listOf("https://github.com.example.net", "https://example.net")) {
             assertTrue(page, vault.logins(Wanted.Password, page).isEmpty())
-        refused(Failure.NOT_FOUND) { vault.fill(Wanted.Password, "https://example.net", fits[0]) }
+            refused(Failure.NOT_FOUND) { vault.fill(Wanted.Password, page, fits[0]) }
+        }
+        // Anyone on the way can read and change a page without TLS.
+        refused(Failure.BAD_SITE) { vault.logins(Wanted.Password, "http://github.com") }
+        refused(Failure.BAD_SITE) { vault.fill(Wanted.Password, "http://github.com", fits[0]) }
 
         // A newer backup replaces everything.
         vault.bring(backup("Only one"), onMac, onPhone)
