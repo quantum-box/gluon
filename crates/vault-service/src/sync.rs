@@ -88,13 +88,14 @@ fn differences(a: &ItemPayload, b: &ItemPayload) -> Outcome<u64> {
         |p| p.fields.clear(),
         |p| p.passkeys.clear(),
     ];
+    let shelf = if a.shelf == b.shelf { 0 } else { 1024 };
     let only = |p: &ItemPayload, part: usize| {
         let mut p = ItemPayload::decode(p.schema(), &p.encode()?)?;
-        (p.kind, p.rules) = (ItemKind::Note, vec![]);
+        (p.kind, p.rules, p.shelf) = (ItemKind::Note, vec![], Default::default());
         clear.iter().enumerate().filter(|(i, _)| *i != part).for_each(|(_, clear)| clear(&mut p));
         p.encode()
     };
-    let mut found = if a.kind == b.kind { 0 } else { 256 };
+    let mut found = shelf + if a.kind == b.kind { 0 } else { 256 };
     for part in 0..clear.len() {
         if *only(a, part)? != *only(b, part)? {
             found |= 1 << part;
@@ -361,7 +362,10 @@ impl Slot {
                 let item = ItemId(r.id()?);
                 r.end()?;
                 let mut choices = link.choices(item)?;
-                if let Some(others) = with_someone(&choices, sync.sharing.as_ref(), item) {
+                let others = with_someone(&choices, sync.sharing.as_ref(), item);
+                // Others never see how it is kept here, and choosing a version of theirs changes nothing of it.
+                let ignored = if others.is_some() { 1024 } else { 0 };
+                if let Some(others) = others {
                     choices = others;
                 }
                 let mine = match vault.read(session, item) {
@@ -372,7 +376,7 @@ impl Slot {
                 let mut found = Vec::new();
                 for c in &choices {
                     let (state, [title, username, site], other) = match &c.content {
-                        Ok(Some(p)) => (1, names(p, 160), mine.as_ref().map_or(Ok(512), |m| differences(m, p))?),
+                        Ok(Some(p)) => (1, names(p, 160), mine.as_ref().map_or(Ok(512), |m| differences(m, p))? & !ignored),
                         Ok(None) => (0, [""; 3], 0),
                         Err(_) => (2, [""; 3], 0),
                     };

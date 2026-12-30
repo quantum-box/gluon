@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::io::{Read, Seek};
 use vault_crypto::parse_totp;
-use vault_format::{Field, ItemKind, ItemPayload, Site};
+use vault_format::{Earlier, Field, ItemKind, ItemPayload, Site};
 use vault_types::limits;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -26,7 +26,7 @@ pub enum ImportError {
 pub enum Left {
     /// A stored document or an attached file.
     File,
-    /// An earlier password kept as history.
+    /// An earlier password, beyond the latest ones.
     OldPassword,
     /// A one-time code whose settings are not understood. Kept as a hidden extra field instead.
     CodeAsField,
@@ -34,7 +34,7 @@ pub enum Left {
     ExtraCode,
     /// A field of a kind unknown to this version.
     UnknownField,
-    /// Tags and favourites have no place yet.
+    /// A tag that is too long, or one too many.
     Tag,
     /// An item beyond the size limits, left out as a whole.
     ItemTooLarge,
@@ -145,8 +145,26 @@ impl Import {
             self.leave(Left::File, 1);
         }
         self.leave(Left::File, usize::from(v["file"].is_object()));
-        self.leave(Left::OldPassword, list(&details["passwordHistory"]).count());
-        self.leave(Left::Tag, list(&overview["tags"]).count() + usize::from(v["favIndex"].as_i64().unwrap_or(0) > 0));
+        p.shelf.favorite = v["favIndex"].as_i64().unwrap_or(0) > 0;
+        p.shelf.archived = text(&v["state"]) == "archived";
+        for tag in list(&overview["tags"]).map(|t| text(t).trim()).filter(|t| !t.is_empty()) {
+            if p.shelf.tags.iter().any(|t| t == tag) {
+                continue;
+            }
+            p.shelf.tags.push(tag.into());
+            if !p.shelf.is_valid() {
+                p.shelf.tags.pop();
+                self.leave(Left::Tag, 1);
+            }
+        }
+        let mut earlier: Vec<Earlier> = list(&details["passwordHistory"])
+            .map(|e| Earlier { secret: text(&e["value"]).into(), until: e["time"].as_u64().unwrap_or(0) })
+            .filter(|e| !e.secret.is_empty())
+            .collect();
+        earlier.sort_by_key(|e| std::cmp::Reverse(e.until));
+        self.leave(Left::OldPassword, earlier.len().saturating_sub(limits::EARLIER));
+        earlier.truncate(limits::EARLIER);
+        p.shelf.earlier = earlier;
         if p.encode().is_err() {
             return self.leave(Left::ItemTooLarge, 1);
         }

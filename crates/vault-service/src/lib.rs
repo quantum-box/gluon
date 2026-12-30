@@ -142,7 +142,7 @@ pub enum Op {
     State = 6,
     /// `[session]` → summaries without any secret value.
     List = 7,
-    /// `[session, item, part, index]` → `[text]`. Parts: 1 secret, 2 notes, 3 extra field.
+    /// `[session, item, part, index]` → `[text]`. Parts: 1 secret, 2 notes, 3 extra field, 6 a secret from before.
     Reveal = 8,
     /// `[session, item, unix time]` → `[code, seconds left]`
     OneTimeCode = 9,
@@ -304,7 +304,7 @@ pub enum Op {
     /// `[session, item]` → `[[version, device, state, title, username, site, differences]...]`: what the owner can
     /// choose from. States: 0 deleted, 1 readable, 2 not readable here. Differences from the item in the vault
     /// are the sum of 1 title, 2 user name, 4 secret, 8 one-time code, 16 sites, 32 notes, 64 fields, 128
-    /// passkeys, 256 kind, or 512 if there is none in the vault.
+    /// passkeys, 256 kind, 1024 favorite, archive, tags or earlier passwords, or 512 if there is none in the vault.
     SyncChoices = 63,
     /// `[session, item, [version...], version?]` → `[]`: these were seen, and this one is wanted, or the one
     /// in the vault.
@@ -336,10 +336,20 @@ pub enum Op {
     ShareFollow = 74,
     /// `[session, person]` → `[]`. Not while something is shared with them.
     ShareForget = 75,
+    /// `[session]` → `[[item, favorite, archived, [tag...], [Unix seconds...]]...]`: how the owner keeps the items,
+    /// only of those that have anything of it, and until when each secret from before was in use, the latest first.
+    Shelves = 76,
+    /// `[session, request, item, base, favorite, archived, [tag...], keep earlier]` → `[item, revision, confirmed]`.
+    /// Unlike `Edit` it leaves the rules, because nothing that they rest on changes. Not repeatable either.
+    /// Without `keep earlier` the secrets from before are deleted. `BadRequest` if a tag could not be stored.
+    Arrange = 77,
+    /// `[session]` → `[[item, weak, group]...]`: the logins whose password is easy to guess, or used by several.
+    /// Those with the same one have the same group, and 0 is for one of its own. Not those in the archive.
+    Review = 78,
 }
 
 impl Op {
-    pub const ALL: [Op; 75] = [
+    pub const ALL: [Op; 78] = [
         Op::Open, Op::Close, Op::Create, Op::Unlock, Op::Lock, Op::State, Op::List, Op::Reveal, Op::OneTimeCode, Op::Add, Op::Edit,
         Op::Delete, Op::PrepareRecovery, Op::ConfirmRecovery, Op::PrepareRotation, Op::Rotate, Op::CancelRotation, Op::Backup,
         Op::VerifyBackup, Op::Restore, Op::PreviewImport, Op::CommitImport, Op::CheckPassword, Op::SuggestPassword,
@@ -351,6 +361,7 @@ impl Op {
         Op::SyncApplicant, Op::SyncAdmit, Op::SyncJoin, Op::SyncJoined, Op::SyncConfirm, Op::SyncRemove, Op::SyncChoices,
         Op::SyncChoose, Op::SyncSettle, Op::SyncLeave, Op::ShareState, Op::ShareGreet, Op::ShareGreeted, Op::ShareAnswer,
         Op::ShareAnswered, Op::ShareKeep, Op::ShareItem, Op::ShareFollow, Op::ShareForget,
+        Op::Shelves, Op::Arrange, Op::Review,
     ];
 
     fn from_number(n: u32) -> Option<Self> {
@@ -414,6 +425,10 @@ pub struct Service {
     /// Not of one vault: neither locking nor opening it afresh may start a new count.
     uses: Arc<Mutex<Uses>>,
     fresh: Arc<Mutex<Fresh>>,
+}
+
+fn unix_time() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 /// A panic elsewhere must not make locking impossible.
@@ -904,7 +919,7 @@ impl Slot {
         if *now != claimed {
             return Err(Code::SessionExpired);
         }
-        if op as u32 >= Op::SyncState as u32 {
+        if (Op::SyncState as u32..=Op::ShareForget as u32).contains(&(op as u32)) {
             return self.sync(op, count, r);
         }
         // A rule is what lets programs use an item without a question, and `Locate` what lets them ask.
@@ -940,6 +955,7 @@ impl Slot {
                     1 => &p.secret,
                     2 => &p.notes,
                     3 => &p.fields.get(index).ok_or(Code::NotFound)?.value,
+                    6 => &p.shelf.earlier.get(index).ok_or(Code::NotFound)?.secret,
                     _ => return Err(Code::BadRequest),
                 };
                 reply(1, text.len(), |w| _ = w.text(text))
@@ -1071,10 +1087,44 @@ impl Slot {
                 if current != base {
                     return Err(Code::RevisionConflict);
                 }
+                let before = Zeroizing::new(p.secret.clone());
                 change(&mut r, &mut p)?;
                 r.end()?;
+                if p.secret != *before {
+                    p.shelf.remember(&before, unix_time());
+                    // Never the reason why the new one cannot be saved.
+                    while p.encode().is_err() && p.shelf.earlier.pop().is_some() {}
+                }
                 // The owner allowed them for the item as it was.
                 p.rules.clear();
+                saved(item, vault.put(session, request, item, Some(base), &p)?)
+            }
+            Op::Shelves => {
+                expects(1)?;
+                r.end()?;
+                shelves(vault, session)
+            }
+            Op::Review => {
+                expects(1)?;
+                r.end()?;
+                review(vault, session)
+            }
+            Op::Arrange => {
+                expects(8)?;
+                let (request, item, base) = (RequestId(r.id()?), ItemId(r.id()?), RevisionId(r.id()?));
+                let (current, mut p) = vault.read(session, item)?;
+                if current != base {
+                    return Err(Code::RevisionConflict);
+                }
+                (p.shelf.favorite, p.shelf.archived) = (r.flag()?, r.flag()?);
+                p.shelf.tags = (0..r.array(limits::TAGS)?).map(|_| Ok(r.text(limits::SHORT_FIELD)?.into())).collect::<Outcome<_>>()?;
+                if !r.flag()? {
+                    p.shelf.earlier.clear();
+                }
+                r.end()?;
+                if !p.shelf.is_valid() {
+                    return Err(Code::BadRequest);
+                }
                 saved(item, vault.put(session, request, item, Some(base), &p)?)
             }
             Op::SshAnswer => {

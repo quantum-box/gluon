@@ -77,6 +77,9 @@ package enum Op: UInt32, CaseIterable, Sendable {
     case shareItem = 73
     case shareFollow = 74
     case shareForget = 75
+    case shelves = 76
+    case arrange = 77
+    case review = 78
 }
 
 public enum Failure: Int32, Error, CaseIterable, Sendable {
@@ -571,12 +574,15 @@ public struct Found: Equatable, Sendable {
 public enum SecretPart: Hashable, Sendable {
     case secret, notes
     case field(Int)
+    /// A password from before, the latest first.
+    case earlier(Int)
 
     var values: [Value] {
         switch self {
         case .secret: [.number(1), .number(0)]
         case .notes: [.number(2), .number(0)]
         case .field(let i): [.number(3), .number(UInt64(i))]
+        case .earlier(let i): [.number(6), .number(UInt64(i))]
         }
     }
 }

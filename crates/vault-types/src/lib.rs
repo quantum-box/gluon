@@ -18,6 +18,11 @@ pub mod limits {
     pub const CREDENTIAL_ID: usize = 1023;
     pub const USER_HANDLE: usize = 64;
     pub const RULES: usize = 16;
+    pub const TAGS: usize = 32;
+    /// In characters.
+    pub const TAG_NAME: usize = 60;
+    /// Passwords from before, for each item.
+    pub const EARLIER: usize = 20;
     /// In characters. The owner is shown the whole name before a rule counts, and longer ones are cut there.
     pub const RULE_NAME: usize = 60;
     pub const RULE_PER_HOUR: u64 = 1000;

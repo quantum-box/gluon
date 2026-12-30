@@ -4,6 +4,7 @@ mod common;
 
 use common::*;
 use std::collections::HashMap;
+use vault_format::{Earlier, Shelf};
 use vault_link::*;
 use vault_sync::*;
 use vault_types::*;
@@ -174,6 +175,49 @@ fn a_writer_changes_it_for_both_and_a_reader_only_at_home() {
     settle(&mut servers, &mut [&mut b, &mut a]);
     assert_eq!(b.got().as_deref(), Some("newer"));
     assert!(b.round(&mut servers).kept.is_empty());
+}
+
+/// Neither side gets to see how the other one keeps it, and nobody sends anything because of it.
+#[test]
+fn how_it_is_kept_stays_with_each_owner() {
+    let (mut servers, mut a, mut b, ..) = sharing(Role::Write);
+    let item = b.received()[0].item;
+    let shelf = |tag: &str, favorite| Shelf { favorite, archived: false, tags: vec![tag.into()], earlier: vec![Earlier { secret: format!("before {tag}"), until: 7 }] };
+    let keep = |d: &mut Desk, item, s: Shelf| {
+        let mut p = d.mac.vault.read(&d.mac.s, item).unwrap().1;
+        p.shelf = s;
+        d.mac.set(item, &p);
+    };
+    let kept = |d: &Desk, item| d.mac.vault.read(&d.mac.s, item).unwrap().1.shelf.clone();
+    let sent = |servers: &Servers, group: &Digest| servers.0[&hex(group)].messages.len();
+    let group = b.received()[0].group;
+    let before = sent(&servers, &group);
+    keep(&mut a, A, shelf("of a", true));
+    keep(&mut b, item, shelf("of b", false));
+    settle(&mut servers, &mut [&mut a, &mut b]);
+    assert_eq!(sent(&servers, &group), before, "nothing that concerns the other one has changed");
+    assert!(kept(&a, A) == shelf("of a", true) && kept(&b, item) == shelf("of b", false));
+
+    let mut p = b.mac.vault.read(&b.mac.s, item).unwrap().1;
+    p.secret = "by b".into();
+    b.mac.set(item, &p);
+    settle(&mut servers, &mut [&mut b, &mut a]);
+    assert_eq!(a.mac.secret(A).as_deref(), Some("by b"));
+    assert!(kept(&a, A) == shelf("of a", true) && kept(&b, item) == shelf("of b", false));
+}
+
+/// But all of it goes to the owner's other devices.
+#[test]
+fn how_it_is_kept_reaches_the_owners_other_devices() {
+    let mut servers = Servers::default();
+    let mut a = Desk::first();
+    a.mac.set(A, &login("mine"));
+    let mut other = a.add(&mut servers);
+    let mut p = login("mine");
+    p.shelf = Shelf { favorite: true, archived: true, tags: vec!["t".into()], earlier: vec![Earlier { secret: "old".into(), until: 7 }] };
+    a.mac.set(A, &p);
+    settle(&mut servers, &mut [&mut a, &mut other]);
+    assert!(other.mac.vault.read(&other.mac.s, A).unwrap().1.shelf == p.shelf);
 }
 
 #[test]

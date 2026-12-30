@@ -23,7 +23,7 @@ pub(crate) struct Seeder<'a, T: Stage> {
 
 impl<'a, T: Stage> Seeder<'a, T> {
     pub fn new(stage: T, root: &Key<RootSeed>, identity: VaultIdentity, rng: &'a dyn Entropy) -> Self {
-        Self { stage, keys: root_keys(root, &identity), identity, rng, items: BTreeMap::new(), schema: format::SCHEMA }
+        Self { stage, keys: root_keys(root, &identity), identity, rng, items: BTreeMap::new(), schema: format::FIRST_SCHEMA }
     }
 
     pub fn add(&mut self, item: ItemId, payload: &ItemPayload) -> Result<()> {
