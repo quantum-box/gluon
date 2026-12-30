@@ -46,6 +46,17 @@ class VaultPartsTest {
         assertEquals(mapOf(Use.Password to 0), Fields.choose(listOf(Field(type = 0x81, page = page)), 0))
     }
 
+    @Test fun `of several forms it is the one that was touched`() {
+        val two = listOf(input("email"), input("password"), input("email"), input("password"))
+        for (at in 0..1) assertEquals(mapOf(Use.User to 0, Use.Password to 1), Fields.choose(two, at))
+        for (at in 2..3) assertEquals(mapOf(Use.User to 2, Use.Password to 3), Fields.choose(two, at))
+        val account = listOf(input("email"), input("password", "new-password"), input(), input("password"))
+        for (at in 0..1) assertEquals(emptyMap<Use, Int>(), Fields.choose(account, at))
+        for (at in 2..3) assertEquals(mapOf(Use.User to 2, Use.Password to 3), Fields.choose(account, at))
+        assertEquals("no name of another form", mapOf(Use.Password to 2), Fields.choose(listOf(input("email"), input("password", "new-password"), input("password")), 2))
+        assertEquals("a password asked for alone, then the news", mapOf(Use.User to 1), Fields.choose(listOf(input("password"), input("email")), 1))
+    }
+
     @Test fun `nothing else is`() {
         assertEquals("a search", emptyMap<Use, Int>(), Fields.choose(listOf(input("search"), input(), input("password")), 0))
         assertEquals("a new account", emptyMap<Use, Int>(), Fields.choose(listOf(input(), input("password", "new-password")), 1))

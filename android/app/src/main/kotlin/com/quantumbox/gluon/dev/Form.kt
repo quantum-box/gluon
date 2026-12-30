@@ -27,9 +27,13 @@ object Fields {
         val page = all.getOrNull(at)?.page ?: return emptyMap()
         val here = all.indices.filter { all[it].page == page }
         if (uses[at] == Use.Code) return mapOf(Use.Code to at)
-        val password = here.firstOrNull { uses[it] == Use.Password }
-        val user = here.firstOrNull { uses[it] == Use.User } ?: password?.let { p -> here.lastOrNull { it < p && uses[it] == null && isText(all[it]) } }
-        val found = listOfNotNull(user?.let { Use.User to it }, password?.let { Use.Password to it }).toMap()
+        // A page can have several forms. Each ends with its password, so what belongs together has no other one in between.
+        val end = here.firstOrNull { it >= at && isSecret(all[it]) }
+        if (end != null && uses[end] != Use.Password) return emptyMap()
+        val start = here.lastOrNull { it < at && isSecret(all[it]) } ?: -1
+        val before = here.filter { it > start && it < (end ?: Int.MAX_VALUE) }
+        val user = at.takeIf { uses[it] == Use.User } ?: before.firstOrNull { uses[it] == Use.User } ?: end?.let { before.lastOrNull { uses[it] == null && isText(all[it]) } }
+        val found = listOfNotNull(user?.let { Use.User to it }, end?.let { Use.Password to it }).toMap()
         // A search box beside a login is not part of it.
         return if (at in found.values) found else emptyMap()
     }
@@ -44,6 +48,8 @@ object Fields {
             else -> null
         }
     }
+    /** Also a new one. */
+    private fun isSecret(f: Field) = f.html["type"]?.lowercase() == "password" || isPassword(f.type) || use(f) == Use.Password
     private fun isText(f: Field) = f.html["type"]?.lowercase() in listOf(null, "", "text", "tel") && f.html["autocomplete"]?.contains("new-password") != true
     private fun isPassword(t: Int) = t and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT && t and InputType.TYPE_MASK_VARIATION in
         listOf(InputType.TYPE_TEXT_VARIATION_PASSWORD, InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD, InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)
