@@ -678,6 +678,14 @@ struct AlwaysThere: Registration { // stands in for macOS
             try await alone("73-settings-phone-\(name)", 560, 420, .light, SettingsPage(height: 420) { PhoneSettings(model: m, showing: phone ?? PhoneState(possible: true, name: nil, opens: false)) })
         }
         try await alone("74-pair", 460, 460, .light, PairSheet(model: m, code: Pair(relay: URL(string: "https://relay.example.workers.dev")!).code))
+        let devices = [(1, true), (2, false)].map { SyncState.Device(id: Data(repeating: 0x3A * UInt8($0.0), count: 32), manages: true, isThis: $0.1) }
+        for (name, sync) in [
+            ("off", SyncState(possible: true)), ("waiting", SyncState(possible: true, situation: .waiting)), ("on", SyncState(possible: true, situation: .on, devices: devices, last: .now)),
+            ("trouble", SyncState(possible: true, situation: .on, devices: devices, trouble: .syncUnreachable, conflicts: m.items.prefix(1).map(\.id), left: 1)),
+        ] { try await alone("75-settings-devices-\(name)", 560, 620, .light, SettingsPage(height: 620) { SyncSettings(model: m, showing: sync) }) }
+        try await alone("76-invite", 460, 560, .light, InviteSheet(model: m, code: SyncCode.text(Data(repeating: 7, count: 65))))
+        try await alone("76-digits", 460, 320, .light, InviteSheet(model: m, digits: "123456"))
+        try await alone("77-join", 460, 320, .light, JoinSheet(model: m))
         try await alone("70-settings-general-largest", 560 * TextSize.largest.zoom, 380 * TextSize.largest.zoom, size: .largest, SettingsPage { GeneralSettings(model: m, setup: setup, runout: near) })
         try await shot("70-window-over-largest", TextSize.largest.least.width, TextSize.largest.least.height, size: .largest, of: RootView(model: m, setup: setup, runout: over))
         try await alone("71-settings-lock-largest", 560 * TextSize.largest.zoom, 380 * TextSize.largest.zoom, size: .largest, SettingsPage { LockSettings(model: m) })

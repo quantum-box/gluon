@@ -12,6 +12,7 @@ package protocol Mailbox: Sendable {
 
 package struct Place: Hashable, Sendable {
     package let name: String
+    package init(name: String) { self.name = name }
 }
 
 package enum Letter: String, Sendable { case hello, question, answer }

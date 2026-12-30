@@ -7,6 +7,7 @@
 #   EDITION=release apple/build.sh build         the Gluon for other people, unsigned. release.sh makes the signed one
 #
 #   RELAY=https://<server> DEVELOPMENT_TEAM=<team ID> apple/build.sh   also with the way to the owner's phone
+#   SYNC=https://<server> RELAY=… DEVELOPMENT_TEAM=… apple/build.sh     and with sync, a trial for dummies only
 #
 # Extra arguments go to xcodebuild. The first signed build on a Mac needs -allowProvisioningUpdates,
 # which contacts Apple, so it is never added here.
@@ -28,7 +29,7 @@ if [ -n "${DEVELOPMENT_TEAM:-}" ]; then
     # The number is seconds since 2026: it tells the app that a running agent is from another build.
     set -- DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" \
         AGENT_ENTITLEMENTS=Agent/Agent.entitlements FILL_ENTITLEMENTS=AutoFill/AutoFill.entitlements \
-        RELAY="${RELAY:-}" APP_ENTITLEMENTS=AutoFill/App.entitlements CURRENT_PROJECT_VERSION="$(($(date +%s) - 1767225600))" "$@"
+        RELAY="${RELAY:-}" SYNC="${SYNC:-}" APP_ENTITLEMENTS=AutoFill/App.entitlements CURRENT_PROJECT_VERSION="$(($(date +%s) - 1767225600))" "$@"
 else
     configuration=Debug
     # A test of a protection that waits for ever must fail, not hang. One run shows the errors of every program.

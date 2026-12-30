@@ -166,7 +166,7 @@ export class Group extends DurableObject {
     const messages = [];
     let size = 0;
     for (const { body } of this.sql.exec("SELECT body FROM message WHERE at >= ? ORDER BY at", at)) {
-      size += body.byteLength;
+      size += 4 + body.byteLength;
       if (messages.length && size > ANSWER_MAX) break;
       messages.push(body);
     }

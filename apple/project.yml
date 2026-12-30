@@ -30,6 +30,8 @@ settings:
     TIMESTAMP: ""
     # The server between the Mac and the phone. Without it there is no way to a phone.
     RELAY: ""
+    # The server between the owner's devices, a trial. Without it, or without the one above, nothing is synced.
+    SYNC: ""
     # What the program says to the owner, in every language. Inside it, so that the signature covers it. See Texts.swift.
     TEXTS: -sectcreate __TEXT __texts "$(SRCROOT)/Texts.xcstrings"
     # Otherwise a debugger could read the vault, and each program refuses one that allows it.
@@ -159,6 +161,7 @@ targets:
         NSRemovableVolumesUsageDescription: *backups
         NSNetworkVolumesUsageDescription: *backups
         GluonRelay: $(RELAY)
+        GluonSync: $(SYNC)
         NSSupportsAutomaticTermination: false
         NSSupportsSuddenTermination: false
   # What Safari and other apps show when Gluon is to fill in something. Asks the agent for everything.

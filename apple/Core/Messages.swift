@@ -128,6 +128,11 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
     case badFolder = 119
     case noPhone = 120
     case phoneUnreachable = 121
+    case syncUnreachable = 122
+    case syncUnknown = 123
+    case syncShut = 124
+    case syncFull = 125
+    case badSyncCode = 126
 
     public var message: String {
         switch self {
@@ -184,6 +189,11 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
         case .answerWithheld: L("The request was sent, but the answer cannot be given to you. It contains the secret, or it has a form that cannot be checked")
         case .noPhone: L("This Gluon was built without the feature for connecting a phone")
         case .phoneUnreachable: L("The relay server cannot be reached. Check your connection, and then try again")
+        case .syncUnreachable: L("The sync server cannot be reached. What is on this Mac still works, and Gluon will try again")
+        case .syncUnknown: L("The sync server does not know this vault. What is on this Mac still works. To sync again, stop syncing here and start afresh")
+        case .syncShut: L("The sync server does not let this Mac in any more. It may have been removed on another device. What is on this Mac still works")
+        case .syncFull: L("The sync server has no room for more. What is on this Mac still works")
+        case .badSyncCode: L("This is not a code for adding a device, or it no longer works. Show a new one on the other device, and copy all of it")
         case .unsigned: L("This Gluon is not signed, so it cannot open the vault")
         }
     }
@@ -254,6 +264,20 @@ package enum AgentOp: UInt32, CaseIterable, Sendable {
     case finishPairing = 1018
     /// `[]` → `[]`. Also ends a pairing that is not finished. Asks nothing: stopping must be easy.
     case removePhone = 1019
+    /// `[session]` → `[state]`, as `SyncState` reads it.
+    case sync = 1021
+    /// `[session]` → `[code]`, for the screen only.
+    case syncInvite = 1022
+    /// `[session]` → `[digits]`. Waits until another device has read the code.
+    case syncMeet = 1023
+    /// `[session]` → `[]`. Asks the owner, with the digits, and lets the other device in.
+    case syncAdmit = 1024
+    /// `[session, code]` → `[digits]`, on the new device. Waits for the other one.
+    case syncJoin = 1025
+    /// `[session]` → `[]`. Asks the owner, with the digits, and joins.
+    case syncConfirm = 1026
+    /// `[]` → `[]`. Ends what the four before it have begun.
+    case syncPart = 1027
 }
 
 /// Asked by the programs that fill in pages, which can ask nothing else but `hello`. `wanted` is a `Wanted`.
