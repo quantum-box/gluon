@@ -1,27 +1,27 @@
 import Foundation
 import GluonCore
 
-/// What the owner reads before saying yes. macOS puts it into a sentence like "…しようとしています".
+/// What the owner reads before saying yes. macOS puts it into a sentence, in English "Gluon is trying to …", in
+/// Japanese "…しようとしています".
 /// Names come from items, so whoever wrote the item must not be able to write the question.
 enum PromptText {
-    static let unlock = "保管庫のロックを解除"
-    static let cancelRotation = "\(from)、途中で止まった鍵の入れ替えを取り消し"
-    static let startOver = "\(from)、今の保管庫の使用をやめて、空の保管庫で開始"
-    static let restore = "\(from)、今の保管庫の使用をやめて、バックアップから復元"
-    private static let from = "Gluonの画面から"
+    static var unlock: String { L("unlock the vault") }
+    static var cancelRotation: String { L("undo the change of keys that stopped halfway, asked for in Gluon’s window") }
+    static var startOver: String { L("stop using the current vault and start with an empty one, asked for in Gluon’s window") }
+    static var restore: String { L("stop using the current vault and restore a backup, asked for in Gluon’s window") }
     static func rules(_ old: Rules, _ new: Rules) -> String {
         var what = [String]()
-        if new.idleMinutes > old.idleMinutes { what.append("使わないときのロックを\(old.idleMinutes)分から\(new.idleMinutes)分に変更") }
-        if new.touch, !old.touch { what.append("Touch IDで開くことを許可") }
-        return "\(from)、" + what.joined(separator: "、")
+        if new.idleMinutes > old.idleMinutes { what.append(L("lock after \(new.idleMinutes) minutes without use instead of \(old.idleMinutes)")) }
+        if new.touch, !old.touch { what.append(L("allow opening by Touch ID")) }
+        return L("\(what.listed), asked for in Gluon’s window")
     }
 
-    static func reveal(_ i: Item, _ part: UInt64, _ index: UInt64) throws -> String { "\(from)、\(name(i))の\(try value(i, part, index))を表示" }
-    static func copy(_ i: Item, _ part: UInt64, _ index: UInt64) throws -> String { "\(from)、\(name(i))の\(try value(i, part, index))をコピー" }
+    static func reveal(_ i: Item, _ part: UInt64, _ index: UInt64) throws -> String { L("show \(try value(i, part, index)) of \(name(i)), asked for in Gluon’s window") }
+    static func copy(_ i: Item, _ part: UInt64, _ index: UInt64) throws -> String { L("copy \(try value(i, part, index)) of \(name(i)), asked for in Gluon’s window") }
     static func delete(_ i: Item) -> String {
         // Often the only way into that account.
-        let lost = [(i.passkeys.count, "パスキー"), (i.rules.count, "自動で使うルール")].filter { $0.0 > 0 }.map { "\($0.1)\($0.0)件" }
-        return "\(from)、\(name(i))を削除" + (lost.isEmpty ? "" : "（\(lost.joined(separator: "と"))も消えます）")
+        let lost = [(i.passkeys.count, L("\(i.passkeys.count) passkeys")), (i.rules.count, L("\(i.rules.count) automatic rules"))].filter { $0.0 > 0 }.map { $0.1 }
+        return lost.isEmpty ? L("delete \(name(i)), asked for in Gluon’s window") : L("delete \(name(i)) together with \(lost.joined(separator: L(" and "))), asked for in Gluon’s window")
     }
     /// All of the rule, because nobody is asked again afterwards.
     static func allow(_ i: Item, _ r: Rule) throws -> String {
@@ -29,105 +29,105 @@ enum PromptText {
         switch r.allows {
         case .signGit:
             guard i.publicKey != nil else { throw Failure.badKey }
-            what = "どのプログラムからでも、どのリポジトリにも、Gitのすべての署名（コミット、タグ、署名付きpushなど）"
+            what = L("any program to make every kind of Git signature (commits, tags, signed pushes and more) in any repository")
         case .http(let h):
             guard i.kind == .token || i.kind == .login, i.hasSecret else { throw Failure.badCredential }
-            what = "どのプログラムからでも、\(address(h))への\(methods(h))を、\(auth(i, h))付けて送ること（本文は\(h.maxBody)バイトまで）"
+            what = L("any program to send \(methods(h)) to \(address(h)) with \(auth(i, h)) (at most \(h.maxBody) bytes of content)")
         }
-        return "\(from)、\(name(i))のルール「\(clean(r.name))」を保存し、\(what)を、確認なしで1時間に\(r.perHour)回まで許可"
+        return L("save the rule “\(clean(r.name))” of \(name(i)), which allows \(what), without asking, up to \(r.perHour) times an hour, asked for in Gluon’s window")
     }
     // Never shortened: the vault takes only short ones in plain letters.
     private static func address(_ h: Rule.Http) -> String {
-        let all = "「https://\(h.host)\(h.port == 443 ? "" : ":\(h.port)")\(h.path)」"
-        return all + (h.path.hasSuffix("/*") ? "（その下のすべてのパス）" : "")
+        let all = "https://\(h.host)\(h.port == 443 ? "" : ":\(h.port)")\(h.path)"
+        return h.path.hasSuffix("/*") ? L("“\(all)” (and every path below it)") : L("“\(all)”")
     }
     private static func methods(_ h: Rule.Http) -> String {
-        Rule.Http.Method.allCases.filter(h.methods.contains).map(\.rawValue).joined(separator: "・")
+        Rule.Http.Method.allCases.filter(h.methods.contains).map(\.rawValue).joined(separator: L(" or "))
     }
     private static func auth(_ i: Item, _ h: Rule.Http) -> String {
         switch h.auth {
-        case .bearer: "\(secret(i))をBearerトークンとして"
-        case .basic: "ユーザー名と\(secret(i))をBasic認証として"
-        case .header(let name): "\(secret(i))を「\(name)」ヘッダーとして"
+        case .bearer: L("\(secret(i)) as a Bearer token")
+        case .basic: L("the user name and \(secret(i)) as Basic authentication")
+        case .header(let name): L("\(secret(i)) in the header “\(name)”")
         }
     }
 
     /// What is given away comes first. Who asks comes last, because anybody can choose those names.
     static func read(_ i: Item, _ part: UInt64, _ index: UInt64, for c: CallerChain) throws -> String {
         let what = try readable(i, part, index)
-        return "vltコマンドから、\(name(i))の\(what)を、ターミナルのプログラムにそのままの文字で出力（呼び出したのは\(callers(c))。この名前は未確認）"
+        return L("hand \(what) of \(name(i)) to a program in the terminal as plain text, asked for by the vlt command (started by \(callers(c)); these names are not verified)")
     }
     /// Nobody has looked into the vault yet, so the names are those that were asked for. The vault gives only
     /// what is named exactly so, and what could look like something else is not asked about.
     static func readLocked(_ reference: String, for c: CallerChain) throws -> String {
         let parts = reference.components(separatedBy: "/")
         guard parts.count == 5, parts[0] == "op:", parts[1].isEmpty, parts[3...].allSatisfy({ !$0.isEmpty && clean($0) == $0 }) else { throw Failure.notFound }
-        return "vltコマンドから、ロック中の保管庫を一度だけ開き、項目「\(parts[3])」の欄「\(parts[4])」を、ターミナルのプログラムにそのままの文字で出力（呼び出したのは\(callers(c))。この名前は未確認）"
+        return L("open the locked vault once and hand the field “\(parts[4])” of the item “\(parts[3])” to a program in the terminal as plain text, asked for by the vlt command (started by \(callers(c)); these names are not verified)")
     }
     static func pair(_ name: String) -> String {
-        "\(from)、「\(clean(name))」を、vltコマンドの確認に答えられるスマホとして登録（Macがロック中でも、1件ずつ許可できます）"
+        L("add “\(clean(name))” as the phone that can answer when the vlt command asks (it can allow one request at a time, even while this Mac is locked), asked for in Gluon’s window")
     }
     private static func callers(_ c: CallerChain) -> String {
         // The first one is `vlt` itself.
-        let names = c.programs.dropFirst().map(clean).map { "「\($0.count > 20 ? $0.prefix(19) + "…" : $0)」" }
-        return names.isEmpty ? "不明" : names.joined(separator: "、その親は")
+        let names = c.programs.dropFirst().map(clean).map { L("“\($0.count > 20 ? $0.prefix(19) + "…" : $0)”") }
+        return names.isEmpty ? L("an unknown program") : names.joined(separator: L(", which was started by "))
     }
-    private static func readable(_ i: Item, _ part: UInt64, _ index: UInt64) throws -> String { part == 5 ? "ユーザー名" : try value(i, part, index) }
+    private static func readable(_ i: Item, _ part: UInt64, _ index: UInt64) throws -> String { part == 5 ? L("the user name") : try value(i, part, index) }
     /// For the record of what was used.
-    static func field(_ i: Item, _ part: UInt64, _ index: UInt64) throws -> String { "\(item(i.title))の\(try readable(i, part, index))" }
-    static func item(_ title: String) -> String { "「\(clean(title))」" }
-    static func commitImport(_ n: Int) -> String { "\(from)、1Passwordの\(n)件を取り込み" }
+    static func field(_ i: Item, _ part: UInt64, _ index: UInt64) throws -> String { L("\(try readable(i, part, index)) of \(item(i.title))") }
+    static func item(_ title: String) -> String { L("“\(clean(title))”") }
+    static func commitImport(_ n: Int) -> String { L("bring in \(n) items from 1Password, asked for in Gluon’s window") }
 
     /// The page first: whatever else the text says, the owner must see where this goes. A saved address
     /// that is not the page's own is shown beside it.
     static func fill(_ c: Candidate, _ f: Filling, _ page: Page, from program: Program) -> String {
-        let saved = c.saved == page.origin ? "" : "\(shown(c.saved))用に保存した"
-        let what = f.wanted == .password && c.username.isEmpty ? "パスワード" : wanted(f)
+        let what = f.wanted == .password && c.username.isEmpty ? L("the password") : wanted(f)
         if page.suggested {
-            return "\(browser(program))から、Macの候補で選んだ\(shown(c.saved))用の\(named(c.title, c.username))の\(what)を、今のページに入力（どのページかはMacが確かめ、Gluonには分かりません）"
+            return L("fill in the current page with \(what) of \(named(c.title, c.username)), saved for \(shown(c.saved)) and chosen from the suggestions of macOS in \(browser(program)) (macOS checked which page it is; Gluon does not know it)")
         }
-        return "\(browser(program))から、\(place(page))のページに、\(saved)\(named(c.title, c.username))の\(what)を入力"
+        if c.saved == page.origin { return L("fill in the page \(place(page)) in \(browser(program)) with \(what) of \(named(c.title, c.username))") }
+        return L("fill in the page \(place(page)) in \(browser(program)) with \(what) of \(named(c.title, c.username)), which was saved for \(shown(c.saved))")
     }
     /// The names are still locked away, so only one item, saved for just this page, may follow without
     /// another question. At a page that is not fully known, none may.
     static func unlock(for f: Filling, _ page: Page, from program: Program) -> String {
         if page.suggested {
-            return "\(browser(program))から、Macの候補で選んだ\(shown(page.origin))用の\(wanted(f))を入力するため、保管庫のロックを解除（この後、もう一度確認します）"
+            return L("unlock the vault to fill in \(wanted(f)) for \(shown(page.origin)), chosen from the suggestions of macOS in \(browser(program)) (you will be asked once more)")
         }
-        return "\(browser(program))から、\(place(page))のページに\(wanted(f))を入力するため、保管庫のロックを解除" + (page.addressKnown ? "（合う項目が1つなら、そのまま入力）" : "")
+        return page.addressKnown
+            ? L("unlock the vault to fill in the page \(place(page)) in \(browser(program)) with \(wanted(f)) (if exactly one item fits, it is filled in right away)")
+            : L("unlock the vault to fill in the page \(place(page)) in \(browser(program)) with \(wanted(f))")
     }
     static func choose(_ f: Filling, _ page: Page, from program: Program) -> String {
-        "\(browser(program))から、\(place(page))のページに入力する\(wanted(f))を選んでください"
+        L("Choose \(wanted(f)) to fill in on the page \(place(page)) in \(browser(program))")
     }
     static func choice(_ c: Candidate, _ page: Page) -> String {
-        named(c.title, c.username) + (c.saved == page.origin ? "" : "、\(shown(c.saved))用")
+        c.saved == page.origin ? named(c.title, c.username) : L("\(named(c.title, c.username)), for \(shown(c.saved))")
     }
 
     static func unlock(for l: PasskeyLogin) -> String {
-        "\(passkeyBrowser)から、\(shown(l.site))にパスキーでログインするため、保管庫のロックを解除（この後、もう一度確認します）"
+        L("unlock the vault to sign in to \(shown(l.site)) with a passkey, asked for by a browser or another app through macOS AutoFill (you will be asked once more)")
     }
     static func unlock(for n: PasskeyRegistration) -> String {
-        "\(passkeyBrowser)から、\(shown(n.site))のパスキーを作るため、保管庫のロックを解除（この後、もう一度確認します）"
+        L("unlock the vault to make a passkey for \(shown(n.site)), asked for by a browser or another app through macOS AutoFill (you will be asked once more)")
     }
     static func signIn(_ k: PasskeyFound, _ l: PasskeyLogin) -> String {
-        "\(passkeyBrowser)から、\(shown(l.site))に、\(named(k.title, k.user))のパスキーでログイン"
+        L("sign in to \(shown(l.site)) with the passkey of \(named(k.title, k.user)), asked for by a browser or another app through macOS AutoFill")
     }
+    // macOS does not tell the extension which app called it. Chrome too gets its passkeys this way.
     static func create(_ n: PasskeyRegistration, _ plan: PasskeyPlan) -> String {
-        let account = n.userName.isEmpty ? "名前のないアカウント" : "ユーザー名「\(clean(n.userName))」"
-        let start = "\(passkeyBrowser)から、\(shown(n.site))の\(account)の"
+        let account = n.userName.isEmpty ? L("an account without a name") : L("the user name “\(clean(n.userName))”")
         return switch plan {
-        case .new: "\(start)パスキーを作り、新しい項目として保存"
-        case .again(let c): "\(start)パスキーを登録。少し前に\(named(c.title, c.username))に保存したものを、鍵を変えずにもう一度使用"
-        case .excluded(let c): "\(start)パスキーは作らず、同じサイトのパスキーが\(named(c.title, c.username))にもうあると、サイトに返答"
+        case .new: L("make a passkey at \(shown(n.site)) for \(account) and save it as a new item, asked for by a browser or another app through macOS AutoFill")
+        case .again(let c): L("register a passkey at \(shown(n.site)) for \(account) by using the one that was saved in \(named(c.title, c.username)) a moment ago again, with the same key, asked for by a browser or another app through macOS AutoFill")
+        case .excluded(let c): L("make no passkey at \(shown(n.site)) for \(account) and tell the site that \(named(c.title, c.username)) already has one for it, asked for by a browser or another app through macOS AutoFill")
         }
     }
 
-    private static func wanted(_ f: Filling) -> String { f.wanted == .password ? "ユーザー名とパスワード" : "ワンタイムコード" }
-    private static func place(_ p: Page) -> String { shown(p.origin) + (p.addressKnown ? "" : "（httpsかどうかと、ポート番号は不明）") }
-    // macOS does not tell the extension which app called it. Chrome too gets its passkeys this way.
-    private static let passkeyBrowser = "ブラウザなど（Macの自動入力）"
+    private static func wanted(_ f: Filling) -> String { f.wanted == .password ? L("the user name and password") : L("the one-time code") }
+    private static func place(_ p: Page) -> String { p.addressKnown ? shown(p.origin) : L("\(shown(p.origin)) (whether it is https, and its port, are not known)") }
     private static func browser(_ p: Program) -> String {
-        p == .chromeHost ? "Chrome" : "Safariなどの自動入力"
+        p == .chromeHost ? "Chrome" : L("Safari or another app")
     }
 
     static func edit(_ i: Item, _ patch: Message) throws -> String {
@@ -137,19 +137,19 @@ enum PromptText {
             guard case .text(let t) = try patch.list(at).value(0) else { throw BadMessage() }
             return clean(t)
         }
-        if try given(0) { what.append("名前を「\(try text(0))」に") }
-        if try given(1) { what.append("ユーザー名を「\(try text(1))」に") }
+        if try given(0) { what.append(L("name to “\(try text(0))”")) }
+        if try given(1) { what.append(L("user name to “\(try text(1))”")) }
         if try given(2) { what.append(secret(i)) }
-        if try given(3) { what.append("ワンタイムコードの設定") }
-        if try given(5) { what.append("メモ") }
-        if try given(6) { what.append("追加の欄") }
+        if try given(3) { what.append(L("one-time code setup")) }
+        if try given(5) { what.append(L("the notes")) }
+        if try given(6) { what.append(L("extra fields")) }
         let removed = try patch.list(7)
         if removed.count > 0 {
             let keys = try (0..<removed.count).map { try removed.number($0) }.map { n -> Item.Passkey in
                 guard let at = Int(exactly: n), i.passkeys.indices.contains(at) else { throw Failure.notFound }
                 return i.passkeys[at]
             }
-            what.append("パスキーを削除: \(short(keys.map { "\(shown($0.site))の「\(clean($0.user))」" }, 3))")
+            what.append(L("remove passkeys: \(short(keys.map { L("“\(clean($0.user))” at \(shown($0.site))") }, 3))"))
         }
         if try given(4) {
             var sites = try Parts(try patch.list(4).value(0))
@@ -164,40 +164,41 @@ enum PromptText {
             guard added.count <= 3 else { throw Failure.tooManySites }
             let places = added.compactMap(host)
             guard places.count == added.count else { throw Failure.badSite }
-            if !added.isEmpty { what.append("サイトに追加: \(places.joined(separator: "、"))") }
-            if !gone.isEmpty { what.append("サイトから削除: \(short(gone.map { host($0) ?? "読めないアドレス" }, 3))") }
-            if added.isEmpty && gone.isEmpty { what.append("サイトの順番") }
+            if !added.isEmpty { what.append(L("add sites: \(places.listed)")) }
+            if !gone.isEmpty { what.append(L("remove sites: \(short(gone.map { host($0) ?? L("an unreadable address") }, 3))")) }
+            if added.isEmpty && gone.isEmpty { what.append(L("order of the sites")) }
         }
         guard !what.isEmpty else { throw BadMessage() }
-        if !i.rules.isEmpty { what.append("自動で使うルール\(i.rules.count)件を停止") }
-        return "\(from)、\(name(i))を変更（\(what.joined(separator: "、"))）"
+        if !i.rules.isEmpty { what.append(L("stop \(i.rules.count) automatic rules")) }
+        return L("change \(name(i)) (\(what.listed)), asked for in Gluon’s window")
     }
 
     private static func value(_ i: Item, _ part: UInt64, _ index: UInt64) throws -> String {
         switch part {
         case 1: secret(i)
-        case 2: "メモ"
+        case 2: L("the notes")
         case 3:
             if let at = Int(exactly: index), i.fields.indices.contains(at) {
-                "\(at + 1)番目の追加の欄「\(clean(i.fields[at].name))」" // two may have the same name
+                L("extra field number \(at + 1), “\(clean(i.fields[at].name))”") // two may have the same name
             } else { throw Failure.notFound }
-        case 4: "ワンタイムコード"
+        case 4: L("the one-time code")
         default: throw BadMessage()
         }
     }
-    private static func secret(_ i: Item) -> String { i.kind == .login ? "パスワード" : i.kind == .sshKey ? "SSH鍵" : "秘密の値" }
+    private static func secret(_ i: Item) -> String { i.kind == .login ? L("the password") : i.kind == .sshKey ? L("the SSH key") : L("the secret value") }
 
     private static func name(_ i: Item) -> String {
-        if i.damaged { return "読めない項目" }
+        if i.damaged { return L("an item that cannot be read") }
         let places = i.sites.compactMap(host)
-        return (places.isEmpty ? "" : short(places, 1) + "の") + named(i.title, i.username)
+        return places.isEmpty ? named(i.title, i.username) : L("\(named(i.title, i.username)) at \(short(places, 1))")
     }
     private static func named(_ title: String, _ username: String) -> String {
-        "「\(clean(title))」" + (username.isEmpty ? "" : "（ユーザー名「\(clean(username))」）")
+        username.isEmpty ? L("“\(clean(title))”") : L("“\(clean(title))” (user name “\(clean(username))”)")
     }
 
     private static func short(_ all: [String], _ shown: Int) -> String {
-        all.prefix(shown).joined(separator: "、") + (all.count > shown ? "（ほか\(all.count - shown)件）" : "")
+        let some = Array(all.prefix(shown)).listed
+        return all.count > shown ? L("\(some) (and \(all.count - shown) more)") : some
     }
 
     /// Read by the same code that later compares it with a page, in the form that is sent over the
@@ -205,7 +206,7 @@ enum PromptText {
     static func host(_ s: Site) -> String? {
         guard let reply = try? RustVault().call(0, .siteOrigin, .of(.text(s.url))),
               case .text(let origin)? = try? Message(reply).list(0).value(0) else { return nil }
-        return shown(origin) + (s.wholeSite ? "（サイト全体）" : "")
+        return s.wholeSite ? L("\(shown(origin)) (the whole site)") : shown(origin)
     }
     private static func shown(_ origin: String) -> String {
         let h = origin.hasPrefix("https://") ? String(origin.dropFirst(8)) : origin
@@ -218,7 +219,8 @@ enum PromptText {
         var text = String.UnicodeScalarView()
         for u in title.unicodeScalars where !bad.contains(u.properties.generalCategory) {
             // Quotes of ours inside the name would look like its end.
-            text.append(u == "「" ? "『" : u == "」" ? "』" : u)
+            let safe: Unicode.Scalar = switch u { case "「": "『"; case "」": "』"; case "“": "‘"; case "”": "’"; default: u }
+            text.append(safe)
         }
         return text.count > 60 ? String(String.UnicodeScalarView(text.prefix(59))) + "…" : String(text)
     }

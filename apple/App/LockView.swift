@@ -17,9 +17,9 @@ struct LockView: View {
         case cancelled
         case failed(String, String)
     }
-    private static let cancelled = "取り消しました。もう一度押すか、パスワードを入れてください"
+    private static var cancelled: String { L("Canceled. Press again, or enter your password") }
     private var byTouch: Bool { model.touchID && text.isEmpty && !useCode }
-    private var title: String { opening ? "開いています…" : byTouch ? "Touch IDで開く" : useCode ? "復旧コードで開く" : "パスワードで開く" }
+    private var title: String { opening ? L("Opening…") : byTouch ? L("Open with Touch ID") : useCode ? L("Open with Recovery Code") : L("Open with Password") }
 
     var body: some View {
         if stuck {
@@ -28,39 +28,41 @@ struct LockView: View {
     }
 
     private var page: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                Mark(size: 56)
-                Text("ロック中").styled(.title, .semibold).padding(.top, 14).accessibilityAddTraits(.isHeader)
-                if model.touchLater { Text("今回はマスターパスワードで開いてください。次からはTouch IDも使えます。").help().multilineTextAlignment(.center).padding(.top, 8) }
-                if let notice = model.notice {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Image(systemName: "info.circle").foregroundStyle(Color.mark)
-                        Text(notice).styled(.callout).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+        GeometryReader { g in
+            ScrollView {
+                VStack(spacing: 0) {
+                    Mark(size: 56)
+                    Text(L("Locked")).styled(.title, .semibold).padding(.top, 14).accessibilityAddTraits(.isHeader)
+                    if model.touchLater { Text(L("Please open it with your master password this time. After that, you can also use Touch ID.")).help().multilineTextAlignment(.center).padding(.top, 8) }
+                    if let notice = model.notice {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Image(systemName: "info.circle").foregroundStyle(Color.mark)
+                            Text(notice).styled(.callout).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.top, 14).accessibilityElement(children: .combine)
                     }
-                    .padding(.top, 14).accessibilityElement(children: .combine)
-                }
-                Group {
-                    if useCode { CodeField(text: $text, first: true, submit: open) } else {
-                        SecretField(prompt: "マスターパスワード", text: $text, shown: $visible, first: true, submit: open)
+                    Group {
+                        if useCode { CodeField(text: $text, first: true, submit: open) } else {
+                            SecretField(prompt: L("Master password"), text: $text, shown: $visible, first: true, submit: open)
+                        }
                     }
+                    .padding(.top, 20).disabled(opening)
+                    if let hint { Text(hint).help().frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6) }
+                    MainButton(title, byTouch && !opening ? "touchid" : nil, key: opening ? nil : "↩", wide: true, busy: opening, action: open)
+                        .disabled(text.isEmpty && !byTouch).padding(.top, 10)
+                    switch problem {
+                    case .cancelled: Text(Self.cancelled).help().padding(.top, 14).onAppear { announce(Self.cancelled) }
+                    case .failed(let title, let detail): Problem(title, detail).padding(.top, 14)
+                    case nil: EmptyView()
+                    }
+                    HStack(spacing: 20) {
+                        TextButton(useCode ? L("Open with Password") : L("Open with Recovery Code")) { (useCode, text, problem) = (!useCode, "", nil) }
+                        TextButton(L("If You Cannot Open It…")) { (stuck, text) = (true, "") }
+                    }
+                    .disabled(opening).opacity(opening ? 0.4 : 1).padding(.top, 20)
                 }
-                .padding(.top, 20).disabled(opening)
-                if let hint { Text(hint).help().frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6) }
-                MainButton(title, byTouch && !opening ? "touchid" : nil, key: opening ? nil : "↩", wide: true, busy: opening, action: open)
-                    .disabled(text.isEmpty && !byTouch).padding(.top, 10)
-                switch problem {
-                case .cancelled: Text(Self.cancelled).help().padding(.top, 14).onAppear { announce(Self.cancelled) }
-                case .failed(let title, let detail): Problem(title, detail).padding(.top, 14)
-                case nil: EmptyView()
-                }
-                HStack(spacing: 20) {
-                    TextButton(useCode ? "パスワードで開く" : "復旧コードで開く") { (useCode, text, problem) = (!useCode, "", nil) }
-                    TextButton("開けないとき…") { (stuck, text) = (true, "") }
-                }
-                .disabled(opening).opacity(opening ? 0.4 : 1).padding(.top, 20)
+                .frame(width: 330).padding(.vertical, 24).frame(maxWidth: .infinity, minHeight: g.size.height) // in the middle, and longer texts scroll
             }
-            .frame(width: 330).padding(.vertical, 24).frame(maxWidth: .infinity).containerRelativeFrame(.vertical) { h, _ in h }
         }
         .background(Color.page)
         .task(id: opening) { if !opening { await model.refreshTouchID() } }
@@ -69,8 +71,8 @@ struct LockView: View {
 
     private var hint: String? {
         if useCode { return nil }
-        if visible, text.needsEye { return "日本語か全角などの文字が入っています" }
-        return capsLock ? "Caps Lockがオンです" : nil
+        if visible, text.needsEye { return L("It contains characters such as Japanese ones") }
+        return capsLock ? L("Caps Lock is on") : nil
     }
 
     private func open() {
@@ -92,12 +94,13 @@ struct LockView: View {
     }
 
     private static func trouble(_ error: any Error, touch: Bool, code: Bool, hint: String) -> Trouble {
-        let title = "開けませんでした"
+        let title = L("It could not be opened")
         switch error as? Failure {
         case .notConfirmed where touch: return .cancelled
         case .unlockFailed:
-            return .failed(title, "\(code ? "復旧コード" : "パスワード")が違うか、保管庫が壊れています。どちらかは、ここでは分かりません。何度間違えても中身は消えません。" + (code ? "" : hint))
-        case .codeMistyped: return .failed(title, "復旧コードの打ち間違いです。もう一度見比べてください")
+            return .failed(title, code ? L("The recovery code is wrong, or the vault is damaged. It is not known here which of the two it is. Your data is not deleted, however often you get it wrong.")
+                : sentences(L("The password is wrong, or the vault is damaged. It is not known here which of the two it is. Your data is not deleted, however often you get it wrong."), hint))
+        case .codeMistyped: return .failed(title, L("The recovery code has a typing mistake. Please compare it once more"))
         default: return .failed(title, AppModel.describe(error))
         }
     }

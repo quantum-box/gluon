@@ -92,9 +92,9 @@ public final class Asking {
     private static func end(_ error: any Error, _ refused: String, _ about: String = "") -> Outcome {
         switch error as? Failure {
         case .notConfirmed: .refused(refused)
-        case .tooManyCancels: .failed(about + "続けて3回取り消したので、5分間は受け付けません。5分待ってから、もう一度押してください")
-        case .promptOpen: .failed(about + "ほかの確認が出ています。先にそちらに答えてください")
-        default: .failed(about + AppModel.describe(error))
+        case .tooManyCancels: .failed(sentences(about, L("You canceled three times in a row, so nothing is accepted for 5 minutes. Wait 5 minutes, and then press the button again")))
+        case .promptOpen: .failed(sentences(about, L("Another question is open. Please answer that one first")))
+        default: .failed(sentences(about, AppModel.describe(error)))
         }
     }
 }

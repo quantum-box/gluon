@@ -21,13 +21,14 @@ if [ -n "${DEVELOPMENT_TEAM:-}" ]; then
         RELAY="${RELAY:-}" APP_ENTITLEMENTS=AutoFill/App.entitlements CURRENT_PROJECT_VERSION="$(($(date +%s) - 1767225600))" "${@:-build}"
 else
     configuration=Debug
-    # A test of a protection that waits for ever must fail, not hang.
-    set -- "${@:-build}" -test-timeouts-enabled YES -default-test-execution-time-allowance 60
+    # A test of a protection that waits for ever must fail, not hang. One run shows the errors of every program.
+    set -- "${@:-build}" -IDEBuildingContinueBuildingAfterErrors=YES -test-timeouts-enabled YES -default-test-execution-time-allowance 60
     cargo build --release --locked -p vault-ffi --features file-notes --target-dir ../target/app-tests
     cargo build --release --locked -p vlt-dev --target-dir ../target/app-tests # for check-test.sh
 fi
 app=$data/Build/Products/$configuration/Gluon.app
-rm -rf "$app" # Xcode does not copy a helper again when only its signature changed
+# Xcode does not copy a helper again when only its signature changed, nor link one when only Texts.xcstrings did.
+rm -rf "$data/Build/Products/$configuration"
 xcodegen generate --quiet
 xcodebuild -project Gluon.xcodeproj -scheme Gluon -destination 'platform=macOS,arch=arm64' \
     -configuration "$configuration" -derivedDataPath "$data" -quiet "${@:-build}"

@@ -20,27 +20,27 @@ struct PhoneSettings: View {
         Section {
             if let phone = showing ?? model.phone, phone.possible {
                 if let name = phone.name {
-                    LabeledContent("答えられるスマホ") {
+                    LabeledContent(L("Phone that can answer")) {
                         HStack {
                             Text(verbatim: name).foregroundStyle(Color.soft)
-                            Button("外す") { Task { await asking.quietly { try await model.removePhone() } } }
+                            Button(L("Remove")) { Task { await asking.quietly { try await model.removePhone() } } }
                         }
                     }
-                    LabeledContent("ロック中の確認") {
-                        Text(phone.opens ? "1件ずつ許可できます" : "次にマスターパスワードで開いた後から使えます").foregroundStyle(phone.opens ? Color.soft : Color.warn)
+                    LabeledContent(L("Questions while locked")) {
+                        Text(phone.opens ? L("You can allow one request at a time") : L("Works after you next open the vault with your master password")).foregroundStyle(phone.opens ? Color.soft : Color.warn)
                     }
                 } else {
-                    LabeledContent("答えられるスマホ") {
-                        Button("スマホを追加…") { adding = true }.disabled(model.phase != .open)
+                    LabeledContent(L("Phone that can answer")) {
+                        Button(L("Add a Phone…")) { adding = true }.disabled(model.phase != .open)
                     }
-                    if model.phase != .open { Text("追加するには、先にロックを解除してください。").styled(.callout).foregroundStyle(Color.warn) }
+                    if model.phase != .open { Text(L("To add one, unlock the vault first.")).styled(.callout).foregroundStyle(Color.warn) }
                 }
-            } else { Text("このGluonは、スマホとつなぐ機能なしで作られています。").foregroundStyle(Color.soft) }
+            } else { Text(L("This Gluon was built without the feature for connecting a phone.")).foregroundStyle(Color.soft) }
         } footer: { if asking.outcome != .none { OutcomeLine(outcome: asking.outcome) { asking.stop() } } }
         Section {
-            Text("ターミナルやAIが vlt read で秘密を取り出すとき、Macの確認と同時に、スマホにも出します。顔か指で、先に答えた方が効きます。").help()
-            Text("Macがロック中でも、スマホで許可すると、その1件だけを渡して、すぐに閉じます。ほかのプログラムからは、ロックされたままに見えます。").help()
-            Text("確認は暗号化して、中継サーバーを通します。サーバーには、大きさ、時刻、通信元のアドレスしか分かりません。").help()
+            Text(L("When the terminal or an AI asks for a secret with vlt read, the question appears on your phone as well as on your Mac. You answer with your face or finger, and the first answer counts.")).help()
+            Text(L("Even while your Mac is locked, allowing a request on your phone hands over just that one secret, and then the vault closes at once. To other programs it looks as if it stayed locked.")).help()
+            Text(L("The questions are encrypted and go through a relay server. The server can see only their size, the time, and the address they come from.")).help()
         }
         .task { await model.refreshPhone() }
         .onChange(of: model.phase) { Task { await model.refreshPhone() } }
@@ -62,19 +62,19 @@ struct PairSheet: View {
     }
 
     var body: some View {
-        SheetPage(title: "スマホを追加する", width: 460) {
-            Text("スマホの「Gluon Dev」（AndroidかiPhone）を開き、このQRコードを読み取ってください。その後、このMacで本人を確かめます。").fixedSize(horizontal: false, vertical: true)
+        SheetPage(title: L("Add a phone"), width: 460) {
+            Text(L("Open “Gluon Dev” on your phone (Android or iPhone) and scan this QR code. After that, you confirm on this Mac that it is you.")).fixedSize(horizontal: false, vertical: true)
             if let picture = code.flatMap(Self.picture) {
                 Image(nsImage: picture).interpolation(.none).resizable().frame(width: 220, height: 220).padding(12).background(.white, in: .rect(cornerRadius: 8))
-                    .frame(maxWidth: .infinity).accessibilityLabel("スマホで読み取るQRコード")
+                    .frame(maxWidth: .infinity).accessibilityLabel(L("QR code to scan with your phone"))
             } else { ProgressView().frame(maxWidth: .infinity, minHeight: 244) }
-            Text("5分で無効になります。このQRコードは、ほかの人に見せないでください。").help()
-        } buttons: { SideButton("やめる") { dismiss() }.keyboardShortcut(.cancelAction) } told: {
+            Text(L("It stops working after 5 minutes. Do not show this QR code to anyone else.")).help()
+        } buttons: { SideButton(L("Cancel")) { dismiss() }.keyboardShortcut(.cancelAction) } told: {
             if asking.outcome != .none, !asking.waiting { OutcomeLine(outcome: asking.outcome) }
         }
         .task {
             guard code == nil else { return }
-            await asking(refused: "登録していません。もう一度やり直してください") {
+            await asking(refused: L("Not registered. Please start again")) {
                 code = try await model.startPairing()
                 try await model.finishPairing()
                 dismiss()

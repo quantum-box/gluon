@@ -237,9 +237,11 @@ import XCTest
     }
 
     func testTheReadmeHasTheSameSteps() throws {
-        let readme = try String(contentsOf: URL(filePath: #filePath).appending(path: "../../../README.md").standardized, encoding: .utf8)
-        XCTAssertTrue(readme.contains(Setup.gitProgram + "\n"))
-        XCTAssertTrue(readme.contains(Setup.git(publicKey: "公開鍵") + "\n"))
+        for (name, key) in [("README.md", "YOUR PUBLIC KEY"), ("README.ja.md", "公開鍵")] {
+            let readme = try String(contentsOf: URL(filePath: #filePath).appending(path: "../../../\(name)").standardized, encoding: .utf8)
+            XCTAssertTrue(readme.contains(Setup.gitProgram + "\n"), name)
+            XCTAssertTrue(readme.contains(Setup.git(publicKey: key) + "\n"), name)
+        }
     }
 
     // MARK: References

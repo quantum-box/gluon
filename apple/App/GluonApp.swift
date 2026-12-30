@@ -56,9 +56,9 @@ struct GluonApp: App {
     func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
         guard let model = Self.model, let lost = model.lostByQuitting else { return .terminateNow }
         let alert = NSAlert()
-        (alert.messageText, alert.informativeText) = ("ここで終了しますか？", lost)
-        alert.addButton(withTitle: "続ける")
-        alert.addButton(withTitle: "終了する").hasDestructiveAction = true
+        (alert.messageText, alert.informativeText) = (L("Quit now?"), lost)
+        alert.addButton(withTitle: L("Continue"))
+        alert.addButton(withTitle: L("Quit")).hasDestructiveAction = true
         guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
         model.quit()
         return .terminateNow
@@ -97,9 +97,9 @@ private struct Sized: ViewModifier {
         guard model.phase == .open else { return }
         UserDefaults.standard.set(true, forKey: key)
         let alert = NSAlert()
-        alert.messageText = "画面を閉じても、保管庫は開いたままです。ロックするには ⌘L"
-        alert.addButton(withTitle: "分かりました")
-        alert.addButton(withTitle: "ロックする")
+        alert.messageText = L("The vault stays open when you close the window. Press ⌘L to lock it")
+        alert.addButton(withTitle: L("OK"))
+        alert.addButton(withTitle: L("Lock"))
         if alert.runModal() == .alertSecondButtonReturn { model.lock() }
     }
 }

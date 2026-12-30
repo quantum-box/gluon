@@ -20,7 +20,7 @@ struct ItemPage: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: item.name).styled(.title, .semibold).lineLimit(3).fixedSize(horizontal: false, vertical: true)
                             .help(Text(verbatim: item.name)).accessibilityAddTraits(.isHeader)
-                        Text(item.onlyPasskey ? "ログイン（パスキーだけ）" : item.kind.name).foregroundStyle(Color.soft)
+                        Text(item.onlyPasskey ? L("Login (only a passkey)") : item.kind.name).foregroundStyle(Color.soft)
                     }
                 }
                 ViewThatFits(in: .horizontal) {
@@ -54,22 +54,22 @@ struct ItemPage: View {
     @ViewBuilder private var buttons: some View {
         switch model.main {
         case .copyCode:
-            MainButton("コードをコピー", "clock", key: "↩") { desk.doMain() }
-            if item.hasSecret { SideButton("\(item.kind.secretName)をコピー", copySymbol, key: "⇧⌘C") { desk.copyMainSecret() } }
+            MainButton(L("Copy Code"), "clock", key: "↩") { desk.doMain() }
+            if item.hasSecret { SideButton(L("Copy \(item.kind.secretName)"), copySymbol, key: "⇧⌘C") { desk.copyMainSecret() } }
         case .show(let part):
-            MainButton("\(item.name(of: part))を表示", "eye", key: "↩") { desk.doMain() }
-            SideButton("\(item.name(of: part))をコピー", "doc.on.doc", key: "⇧⌘C") { desk.copy(part) }
+            MainButton(L("Show \(item.name(of: part))"), "eye", key: "↩") { desk.doMain() }
+            SideButton(L("Copy \(item.name(of: part))"), "doc.on.doc", key: "⇧⌘C") { desk.copy(part) }
         case .copyPublicKey:
-            MainButton("公開鍵をコピー", "doc.on.doc", key: "↩") { desk.doMain() }
-            if item.hasSecret { SideButton("\(item.kind.secretName)をコピー", key: "⇧⌘C") { desk.copyMainSecret() } }
+            MainButton(L("Copy Public Key"), "doc.on.doc", key: "↩") { desk.doMain() }
+            if item.hasSecret { SideButton(L("Copy \(item.kind.secretName)"), key: "⇧⌘C") { desk.copyMainSecret() } }
         case .copy(.notes):
-            MainButton("メモをコピー", "doc.on.doc", key: "↩") { desk.doMain() }
-            SideButton("隠す", "eye.slash", key: "⌘R") { desk.toggleMainSecret() }
+            MainButton(L("Copy Notes"), "doc.on.doc", key: "↩") { desk.doMain() }
+            SideButton(L("Hide"), "eye.slash", key: "⌘R") { desk.toggleMainSecret() }
         case .copy(let part):
-            MainButton("\(item.name(of: part))をコピー", copySymbol, key: "↩") { desk.doMain() }
-            if item.hasCode { SideButton("コードをコピー", "clock", key: "⌥⌘C") { desk.copyCode() } }
+            MainButton(L("Copy \(item.name(of: part))"), copySymbol, key: "↩") { desk.doMain() }
+            if item.hasCode { SideButton(L("Copy Code"), "clock", key: "⌥⌘C") { desk.copyCode() } }
         case nil:
-            if item.onlyPasskey { Text("コピーするものはありません。パスキーは取り出せない鍵です。").foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true) }
+            if item.onlyPasskey { Text(L("There is nothing to copy. A passkey is a key that cannot be taken out.")).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true) }
         }
     }
     private var copySymbol: String { item.kind == .login ? "key" : "doc.on.doc" }
@@ -91,7 +91,7 @@ struct ItemPage: View {
         if item.kind == .note, item.hasNotes {
             Hairline()
             Group {
-                if let text = model.revealed[.notes] { Text(verbatim: text).lineSpacing(6).textSelection(.enabled) } else { Text("メモを隠しています").foregroundStyle(Color.soft) }
+                if let text = model.revealed[.notes] { Text(verbatim: text).lineSpacing(6).textSelection(.enabled) } else { Text(L("The notes are hidden")).foregroundStyle(Color.soft) }
             }
             .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 14)
             if !all.isEmpty { Hairline() }
@@ -103,12 +103,12 @@ struct ItemPage: View {
     @ViewBuilder private func row(_ r: Row, last: Bool) -> some View {
         switch r {
         case .username:
-            FieldRow("ユーザー名", last: last) { Stored(item.username.visible) } action: { IconButton("doc.on.doc", "ユーザー名をコピー（⇧⌘U）") { desk.copyUsername() } }
+            FieldRow(L("User Name"), last: last) { Stored(item.username.visible) } action: { IconButton("doc.on.doc", L("Copy User Name (⇧⌘U)")) { desk.copyUsername() } }
         case .publicKey:
-            FieldRow("公開鍵", last: last) {
+            FieldRow(L("Public Key"), last: last) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: item.publicKey ?? "").styled(.callout, mono: true).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                    Text("人に見せてよい方です。GitHubなどに登録します。").help()
+                    Text(L("This one may be seen by others. You register it at GitHub and similar sites.")).help()
                 }
             }
         case .secret:
@@ -117,27 +117,27 @@ struct ItemPage: View {
                     value(.secret)
                     if item.kind == .sshKey { Text(item.whoHoldsTheKey).help() }
                 }
-            } action: { eye(.secret, key: "（⌘R）") }
+            } action: { eye(.secret, key: "⌘R") }
         case .code: CodeRow(model: model, desk: desk, last: last)
         case .site(let i):
             let site = item.sites[i], parts = site.parts
-            FieldRow("サイト", last: last) { SiteText(host: parts.host, path: parts.path, whole: item.kind == .login ? site.wholeSite : nil) } action: {
-                if site.link != nil { IconButton("arrow.up.right", i == 0 ? "サイトを開く（⌘O）" : "サイトを開く") { desk.open(site) } }
+            FieldRow(L("Site"), last: last) { SiteText(host: parts.host, path: parts.path, whole: item.kind == .login ? site.wholeSite : nil) } action: {
+                if site.link != nil { IconButton("arrow.up.right", i == 0 ? L("Open Site (⌘O)") : L("Open Site")) { desk.open(site) } }
             }
         case .passkey(let i):
             let k = item.passkeys[i]
-            FieldRow("パスキー", last: last) {
+            FieldRow(L("Passkey"), last: last) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: k.site.visible).fixedSize(horizontal: false, vertical: true)
-                    Text(verbatim: k.user.isBlank ? "ユーザー名なし" : "ユーザー名: \(k.user.visible)").fixedSize(horizontal: false, vertical: true)
-                    Text("Safariでのログインに使えます。Chromeでは、まだ試していません。").help()
+                    Text(verbatim: k.user.isBlank ? L("No user name") : L("User name: \(k.user.visible)")).fixedSize(horizontal: false, vertical: true)
+                    Text(L("Works for signing in with Safari. It has not been tried with Chrome yet.")).help()
                 }.accessibilityElement(children: .combine)
             }
         case .field(let i):
             // The list says only that it is there, also when it needs no hiding.
             FieldRow(item.name(of: .field(i)), last: last) { value(.field(i)) } action: { eye(.field(i)); copy(.field(i)) }
         case .notes:
-            FieldRow("メモ", last: last) { value(.notes) } action: { eye(.notes); copy(.notes) }
+            FieldRow(L("Notes"), last: last) { value(.notes) } action: { eye(.notes); copy(.notes) }
         }
     }
 
@@ -146,9 +146,10 @@ struct ItemPage: View {
     }
     private func eye(_ part: SecretPart, key: String = "") -> some View {
         let shown = model.revealed[part] != nil
-        return IconButton(shown ? "eye.slash" : "eye", "\(item.name(of: part))を\(shown ? "隠す" : "表示")\(key)") { desk.show(part) }
+        let name = item.name(of: part), does = shown ? L("Hide \(name)") : L("Show \(name)")
+        return IconButton(shown ? "eye.slash" : "eye", key.isEmpty ? does : L("\(does) (\(key))")) { desk.show(part) }
     }
-    private func copy(_ part: SecretPart) -> some View { IconButton("doc.on.doc", "\(item.name(of: part))をコピー") { desk.copy(part) } }
+    private func copy(_ part: SecretPart) -> some View { IconButton("doc.on.doc", L("Copy \(item.name(of: part))")) { desk.copy(part) } }
 }
 
 /// Only this row is drawn again every second.
@@ -158,15 +159,15 @@ private struct CodeRow: View {
     let last: Bool
 
     var body: some View {
-        FieldRow("コード", last: last) {
+        FieldRow(L("Code"), last: last) {
             if let code = model.code {
                 TimelineView(.periodic(from: .now, by: 1)) { t in
                     let left = Int(code.until.timeIntervalSince(t.date).rounded(.up))
-                    if left > 0 { CodeText(code: code.text, left: left, period: left > 30 ? 60 : 30) } else { Hidden(name: "ワンタイムコード") }
+                    if left > 0 { CodeText(code: code.text, left: left, period: left > 30 ? 60 : 30) } else { Hidden(name: L("One-Time Code")) }
                 }
-            } else { Hidden(name: "ワンタイムコード") }
+            } else { Hidden(name: L("One-Time Code")) }
         } action: {
-            IconButton(model.code == nil ? "eye" : "eye.slash", model.code == nil ? "コードを表示" : "コードを隠す") { desk.showCode() }
+            IconButton(model.code == nil ? "eye" : "eye.slash", model.code == nil ? L("Show Code") : L("Hide Code")) { desk.showCode() }
         }
     }
 }
@@ -180,13 +181,13 @@ struct DamagedPage: View {
             VStack(alignment: .leading, spacing: 18) {
                 HStack(spacing: 10) {
                     Image(systemName: "exclamationmark.triangle").foregroundStyle(Color.warn)
-                    Text("この項目は読めません")
+                    Text(L("This item cannot be read"))
                 }
                 .styled(.title, .semibold).accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
                 Facts([
-                    ("起きたこと", "書き換えられているか、壊れています。どの項目だったかは分かりません。"),
-                    ("今の状態", "ほかの項目は使えます。この項目がある間は、新しいバックアップと鍵の入れ替えはできません。"),
-                    ("次にすること", "この項目を削除すると、バックアップと鍵の入れ替えがまた使えます。前のバックアップに残っているかもしれませんが、復元すると、ほかの項目もその時点に戻ります。"),
+                    (L("What happened"), L("It was altered, or it is damaged. It is not known which item it was.")),
+                    (L("State now"), L("Your other items work. While this item is there, no new backup can be made and the keys cannot be replaced.")),
+                    (L("What to do next"), L("After you delete this item, you can make backups and replace the keys again. An earlier backup may still have it, but restoring that takes your other items back to that time too.")),
                 ])
                 VStack(alignment: .leading, spacing: 0) {
                     ViewThatFits(in: .horizontal) {
@@ -201,7 +202,7 @@ struct DamagedPage: View {
         }
     }
     @ViewBuilder private var buttons: some View {
-        MainButton("バックアップを確かめる…") { desk.sheet = .verify }
-        SideButton("この項目を削除…", danger: true) { desk.delete() }.disabled(!desk.canSave)
+        MainButton(L("Check a Backup…")) { desk.sheet = .verify }
+        SideButton(L("Delete This Item…"), danger: true) { desk.delete() }.disabled(!desk.canSave)
     }
 }

@@ -16,25 +16,25 @@ struct BackupSheet: View {
 
     var body: some View {
         if let report = job.report {
-            SheetPage(title: "バックアップを作りました", width: 520) {
+            SheetPage(title: L("The backup was made"), width: 520) {
                 VStack(spacing: 0) {
                     Hairline()
-                    FieldRow("中身") { Text("\(report.items)件。読み返して確かめました") }
-                    FieldRow("ファイル") { Stored(job.file?.lastPathComponent.visible ?? "") }
-                    FieldRow("開くとき", last: true) { Text("今のマスターパスワードが要ります。復旧コードを作ってあれば、それでも開けます").fixedSize(horizontal: false, vertical: true) }
+                    FieldRow(L("Contents")) { Text(L("\(report.items) items. Read back and checked")) }
+                    FieldRow(L("File")) { Stored(job.file?.lastPathComponent.visible ?? "") }
+                    FieldRow(L("To open it"), last: true) { Text(L("You need the master password you have now. If you made a recovery code, that works too")).fixedSize(horizontal: false, vertical: true) }
                 }
-                Text("Macが壊れたときのために、別のディスクにも置いてください。").foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+                Text(L("In case this Mac breaks, also keep a copy on another disk.")).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
             } buttons: {
-                SideButton("Finderで表示") { if let f = job.file { NSWorkspace.shared.activateFileViewerSelecting([f]) } }
-                MainButton("閉じる", key: "↩") { dismiss() }.keyboardShortcut(.defaultAction)
+                SideButton(L("Show in Finder")) { if let f = job.file { NSWorkspace.shared.activateFileViewerSelecting([f]) } }
+                MainButton(L("Close"), key: "↩") { dismiss() }.keyboardShortcut(.defaultAction)
             }
         } else {
-            SheetPage(title: "バックアップを作る", width: 520) {
-                Text("暗号化したまま、1つのファイルにします。").foregroundStyle(Color.soft)
-                EntryField("今のマスターパスワード", $job.entry, problem: job.blocked ?? job.problem, submit: choose).disabled(job.busy)
+            SheetPage(title: L("Make a Backup"), width: 520) {
+                Text(L("Makes one file, which stays encrypted.")).foregroundStyle(Color.soft)
+                EntryField(L("Current master password"), $job.entry, problem: job.blocked ?? job.problem, submit: choose).disabled(job.busy)
             } buttons: {
-                SideButton("やめる", key: "esc") { dismiss() }.keyboardShortcut(.cancelAction).disabled(job.busy)
-                MainButton("保存先を選ぶ…", key: "↩", busy: job.busy, action: choose).disabled(!job.ready || chooser.isOpen)
+                SideButton(L("Cancel"), key: "esc") { dismiss() }.keyboardShortcut(.cancelAction).disabled(job.busy)
+                MainButton(L("Choose Where to Save…"), key: "↩", busy: job.busy, action: choose).disabled(!job.ready || chooser.isOpen)
             }
             .onDisappear { chooser.close() }
         }
@@ -62,17 +62,17 @@ struct VerifySheet: View {
 
     var body: some View {
         if let report = job.report {
-            SheetPage(title: "\(report.items)件を読めました", width: 520) {
+            SheetPage(title: L("\(report.items) items could be read"), width: 520) {
                 Text(report.freshness.message).fixedSize(horizontal: false, vertical: true)
-                if model.items.contains(where: \.damaged) { Text("壊れた項目が入っているかまでは分かりません。").help() }
-            } buttons: { MainButton("閉じる", key: "↩") { dismiss() }.keyboardShortcut(.defaultAction) }
+                if model.items.contains(where: \.damaged) { Text(L("This does not show whether it contains damaged items.")).help() }
+            } buttons: { MainButton(L("Close"), key: "↩") { dismiss() }.keyboardShortcut(.defaultAction) }
         } else {
-            SheetPage(title: "バックアップを確かめる", width: 520) {
-                Text("全部の項目を読めるか試します。今の保管庫は変わりません。").foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+            SheetPage(title: L("Check a Backup"), width: 520) {
+                Text(L("Tries to read every item. Your current vault does not change.")).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
                 BackupSource(job: job, submit: check)
             } buttons: {
-                SideButton("やめる", key: "esc") { dismiss() }.keyboardShortcut(.cancelAction).disabled(job.busy)
-                MainButton("確かめる", key: "↩", busy: job.busy, action: check).disabled(!job.ready)
+                SideButton(L("Cancel"), key: "esc") { dismiss() }.keyboardShortcut(.cancelAction).disabled(job.busy)
+                MainButton(L("Check"), key: "↩", busy: job.busy, action: check).disabled(!job.ready)
             }
         }
     }

@@ -62,9 +62,9 @@ final class Desk {
 
     func copyUsername() {
         guard let name = item?.username, !name.isEmpty else { return }
-        put(name, as: "ユーザー名")
+        put(name, as: L("User Name"))
     }
-    func copyPublicKey() { if let key = item?.publicKey { put(key, as: "公開鍵") } }
+    func copyPublicKey() { if let key = item?.publicKey { put(key, as: L("Public Key")) } }
     /// For what is no secret. The page tells it.
     func put(_ text: String, as name: String) {
         guard !busy else { return }
@@ -108,49 +108,49 @@ struct VaultCommands: Commands {
         CommandGroup(replacing: .newItem) {}
         CommandGroup(replacing: .appTermination) {
             if model.phase == .open {
-                Button("Gluonを終了（ロックしません）") { NSApplication.shared.terminate(nil) }.keyboardShortcut("q")
-                Button("ロックして終了") {
+                Button(L("Quit Gluon (Does Not Lock)")) { NSApplication.shared.terminate(nil) }.keyboardShortcut("q")
+                Button(L("Lock and Quit")) {
                     Task {
                         await model.locked()
                         NSApplication.shared.terminate(nil)
                     }
                 }
             } else {
-                Button("Gluonを終了") { NSApplication.shared.terminate(nil) }.keyboardShortcut("q")
+                Button(L("Quit Gluon")) { NSApplication.shared.terminate(nil) }.keyboardShortcut("q")
             }
         }
-        CommandMenu("項目") {
-            Button("検索") { desk?.search() }.keyboardShortcut("f").disabled(desk == nil || desk?.sheet != nil)
+        CommandMenu(L("Item")) {
+            Button(L("Search")) { desk?.search() }.keyboardShortcut("f").disabled(desk == nil || desk?.sheet != nil)
             Divider()
-            Button("\(mainName)をコピー") { desk?.copyMainSecret() }.keyboardShortcut("c", modifiers: [.command, .shift]).disabled(item == nil || model.mainSecret == nil)
-            Button("コードをコピー") { desk?.copyCode() }.keyboardShortcut("c", modifiers: [.command, .option]).disabled(item?.hasCode != true)
-            Button("ユーザー名をコピー") { desk?.copyUsername() }.keyboardShortcut("u", modifiers: [.command, .shift]).disabled(item?.username.isEmpty != false)
-            Button("公開鍵をコピー") { desk?.copyPublicKey() }.disabled(item?.publicKey == nil)
-            Button("\(mainName)を\(shown ? "隠す" : "表示")") { desk?.toggleMainSecret() }.keyboardShortcut("r").disabled(item == nil || model.mainSecret == nil)
-            Button("サイトを開く") { desk?.open(item?.sites.first) }.keyboardShortcut("o").disabled(item?.sites.first?.link == nil)
+            Button(L("Copy \(mainName)")) { desk?.copyMainSecret() }.keyboardShortcut("c", modifiers: [.command, .shift]).disabled(item == nil || model.mainSecret == nil)
+            Button(L("Copy Code")) { desk?.copyCode() }.keyboardShortcut("c", modifiers: [.command, .option]).disabled(item?.hasCode != true)
+            Button(L("Copy User Name")) { desk?.copyUsername() }.keyboardShortcut("u", modifiers: [.command, .shift]).disabled(item?.username.isEmpty != false)
+            Button(L("Copy Public Key")) { desk?.copyPublicKey() }.disabled(item?.publicKey == nil)
+            Button(shown ? L("Hide \(mainName)") : L("Show \(mainName)")) { desk?.toggleMainSecret() }.keyboardShortcut("r").disabled(item == nil || model.mainSecret == nil)
+            Button(L("Open Site")) { desk?.open(item?.sites.first) }.keyboardShortcut("o").disabled(item?.sites.first?.link == nil)
             Divider()
-            Button("項目を追加…") { desk?.add() }.keyboardShortcut("n").disabled(desk?.canSave != true)
-            Button("編集…") { desk?.edit() }.keyboardShortcut("e").disabled(desk?.canSave != true || item == nil)
+            Button(L("Add Item…")) { desk?.add() }.keyboardShortcut("n").disabled(desk?.canSave != true)
+            Button(L("Edit…")) { desk?.edit() }.keyboardShortcut("e").disabled(desk?.canSave != true || item == nil)
             Divider()
-            Button("Git用のSSH鍵を作る…") { desk?.makeKey() }.disabled(desk?.canSave != true)
-            Button("自動で使うルールを作る…") { desk?.addRule() }.disabled(desk?.canSave != true || item.map { desk?.mayAddRule(to: $0) } != true)
-            Button("Gitの設定の手順…") { desk?.explainGit() }.disabled(item?.publicKey == nil)
+            Button(L("Make an SSH Key for Git…")) { desk?.makeKey() }.disabled(desk?.canSave != true)
+            Button(L("Make an Automatic Rule…")) { desk?.addRule() }.disabled(desk?.canSave != true || item.map { desk?.mayAddRule(to: $0) } != true)
+            Button(L("How to Set Up Git…")) { desk?.explainGit() }.disabled(item?.publicKey == nil)
             Divider()
-            Button("この項目を削除…") { desk?.delete() }.keyboardShortcut(.delete).disabled(desk?.canSave != true || model.selected == nil || desk?.typing == true)
+            Button(L("Delete This Item…")) { desk?.delete() }.keyboardShortcut(.delete).disabled(desk?.canSave != true || model.selected == nil || desk?.typing == true)
         }
-        CommandMenu("保管庫") {
-            Button("今すぐロック") { model.lock() }
+        CommandMenu(L("Vault")) {
+            Button(L("Lock Now")) { model.lock() }
                 .keyboardShortcut("l")
                 // In every phase with a vault: locking twice does no harm, but one that nobody can lock would.
                 .disabled(setup.step != .ready || !model.canLock)
             Divider()
             CareItems(desk: desk)
             Divider()
-            Button("はじめにしておくこと") { showFirstSteps() }.disabled(desk?.busy ?? true)
-            Button("自動バックアップ…") { openSettings(.backups) }
-            Button("ブラウザで使う…") { openSettings(.browsers) }
-            Button("ターミナルとAIで使う…") { desk?.explainTerminal() }.disabled(desk?.busy ?? true)
-            Button("使用の記録…") { openSettings(.activity) }
+            Button(L("First Steps")) { showFirstSteps() }.disabled(desk?.busy ?? true)
+            Button(L("Automatic Backups…")) { openSettings(.backups) }
+            Button(L("Use in Browsers…")) { openSettings(.browsers) }
+            Button(L("Use in the Terminal and with AI…")) { desk?.explainTerminal() }.disabled(desk?.busy ?? true)
+            Button(L("Activity…")) { openSettings(.activity) }
         }
     }
 
@@ -159,7 +159,7 @@ struct VaultCommands: Commands {
         (model.search, model.selection) = ("", nil)
     }
     private var mainName: String {
-        guard let part = model.mainSecret, let item = model.selected else { return "パスワード" }
+        guard let part = model.mainSecret, let item = model.selected else { return L("Password") }
         return item.name(of: part)
     }
     private var shown: Bool { model.mainSecret.map { model.revealed[$0] != nil } ?? false }
@@ -170,12 +170,12 @@ struct CareItems: View {
     let desk: Desk?
     var body: some View {
         Group {
-            Button("1Passwordから取り込む…") { desk?.begin(.importing) }
-            Button("バックアップを作る…") { desk?.sheet = .backup }
-            Button("バックアップを確かめる…") { desk?.sheet = .verify }
-            Button("バックアップから復元…") { desk?.sheet = .restore }
-            Button("復旧コードを作る…") { desk?.begin(.recovery) }
-            Button("パスワードと鍵を入れ替える…") { desk?.begin(.rotation) }
+            Button(L("Import from 1Password…")) { desk?.begin(.importing) }
+            Button(L("Make a Backup…")) { desk?.sheet = .backup }
+            Button(L("Check a Backup…")) { desk?.sheet = .verify }
+            Button(L("Restore from a Backup…")) { desk?.sheet = .restore }
+            Button(L("Make a Recovery Code…")) { desk?.begin(.recovery) }
+            Button(L("Replace Password and Keys…")) { desk?.begin(.rotation) }
         }
         .disabled(desk?.busy ?? true)
     }

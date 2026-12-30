@@ -62,12 +62,12 @@ struct Unfinished: Codable, Equatable, Sendable {
     /// The `Op` that has begun to give it to the vault. From then on it may count.
     var asked: UInt32?
 
-    static func useless(_ which: String = "さっきの", file: Bool, paper: Bool) -> String {
+    static func useless(justNow: Bool = true, file: Bool, paper: Bool) -> String {
         let rest = switch (file, paper) {
-        case (true, false): "保存したファイルは、USBメモリなどに移したものも、残っていたら消してください。"
-        case (true, true): "保存したファイルも紙に残したものも、残っていたら捨ててください。"
-        default: "紙に残していたら、捨ててください。"
+        case (true, false): L("If you still have the file you saved, delete it, also where you moved it, such as a USB drive.")
+        case (true, true): L("If you still have the file you saved or a copy on paper, destroy both.")
+        default: L("If you have it on paper, throw it away.")
         }
-        return "\(which)復旧コードは使えません。" + rest
+        return sentences(justNow ? L("The recovery code from a moment ago does not work.") : L("The recovery code from that time does not work."), rest)
     }
 }

@@ -16,7 +16,7 @@ struct EntryField<Beside: View>: View {
                 beside
             }
             if let problem { Problem(problem) }
-            TextButton(entry.usesCode ? "パスワードを使う" : "復旧コードを使う") { entry.usesCode.toggle() }
+            TextButton(entry.usesCode ? L("Use Password") : L("Use Recovery Code")) { entry.usesCode.toggle() }
         }
     }
 }
@@ -33,14 +33,14 @@ struct CodeField: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 6) {
                 Group {
-                    if hidden { SecureField("復旧コード", text: $text) } else {
-                        TextField("復旧コード（VLT1-…）", text: $text, axis: .vertical).lineLimit(2...5)
+                    if hidden { SecureField(L("Recovery code"), text: $text) } else {
+                        TextField(L("Recovery code (VLT1-…)"), text: $text, axis: .vertical).lineLimit(2...5)
                             // What is pasted may end with a line break. It means "go" too.
                             .onChange(of: text) { if text.contains(where: \.isNewline) { text.removeAll(where: \.isNewline); submit() } }
                     }
                 }
-                .textFieldStyle(.roundedBorder).controlSize(.large).styled(.body, mono: true).exact().focused($focused).onSubmit { if !isRepeat { submit() } }.accessibilityLabel("復旧コード")
-                IconButton(hidden ? "eye" : "eye.slash", hidden ? "入力を表示" : "入力を隠す") {
+                .textFieldStyle(.roundedBorder).controlSize(.large).styled(.body, mono: true).exact().focused($focused).onSubmit { if !isRepeat { submit() } }.accessibilityLabel(L("Recovery code"))
+                IconButton(hidden ? "eye" : "eye.slash", hidden ? L("Show what is typed") : L("Hide what is typed")) {
                     hidden.toggle()
                     Task {
                         await soon { focused = true }
@@ -48,8 +48,8 @@ struct CodeField: View {
                     }
                 }.padding(.top, 2)
             }
-            TextButton("ファイルから読む…", action: read).disabled(chooser.isOpen)
-            if unread { Problem("復旧コードが見つかりません", "Gluonで保存したPDFを選ぶか、上に打ち込んでください。") }
+            TextButton(L("Read from a File…"), action: read).disabled(chooser.isOpen)
+            if unread { Problem(L("No recovery code was found"), L("Choose the PDF that you saved with Gluon, or type the code above.")) }
         }
         .task { if first { await soon { focused = true } } }
         .onChange(of: enabled) { if enabled, first { focused = true } }

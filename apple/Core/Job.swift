@@ -132,16 +132,16 @@ public final class Job {
     /// Why this job cannot end well now. Said before anything is made, not after.
     public var blocked: Trouble? {
         let damaged = model.items.contains(where: \.damaged)
-        let stale = "控えを更新できていません。ロックして開き直してから、もう一度始めてください。"
-        let halfway = "鍵の入れ替えが途中で止まっています。先に、やり直すか取り消してください。"
+        let stale = L("The record of the latest state could not be updated. Lock the vault and open it again before you start.")
+        let halfway = L("The change of keys stopped halfway. First start it again or undo it.")
         switch kind {
         case .rotation:
-            if damaged { return Trouble("今は入れ替えられません", "読めない項目があります。先に、その項目を削除してください。") }
-            return model.status == .unconfirmed ? Trouble("今は入れ替えられません", stale) : nil
+            if damaged { return Trouble(L("The keys cannot be replaced now"), L("There is an item that cannot be read. Delete that item first.")) }
+            return model.status == .unconfirmed ? Trouble(L("The keys cannot be replaced now"), stale) : nil
         case .backup:
-            return damaged ? Trouble("読めない項目があるので、今は作れません", "その項目を削除すると、また作れます。") : nil
+            return damaged ? Trouble(L("No backup can be made now, because of an item that cannot be read"), L("Backups work again after you delete that item.")) : nil
         case .recovery, .importing:
-            let title = kind == .recovery ? "今は登録できません" : "今は取り込めません"
+            let title = kind == .recovery ? L("No code can be registered now") : L("Nothing can be brought in now")
             return model.status == .unconfirmed ? Trouble(title, stale) : model.status == .interrupted ? Trouble(title, halfway) : nil
         case .firstRun, .rescue, .restore, .startOver, .verify:
             return nil
@@ -265,36 +265,36 @@ public final class Job {
 
     /// What the owner has to know if a lock ends this job here.
     func whatIsLeft(because why: String) -> String? {
-        let export = "書き出したファイルは、まだ残っています。暗号化されていないので、消してください。"
+        let export = L("The exported file is still there. It is not encrypted, so please delete it.")
         if kind == .importing {
             switch page {
             case .done: return export
-            case .found where committing || hasTried: return "取り込みが終わったか確認できません。もう一度取り込む前に、開いて中身を見てください。" + export
-            case .found: return "\(why)、取り込みをやめました。何も取り込んでいません。" + export
+            case .found where committing || hasTried: return sentences(L("It is not certain that the items were brought in. Open the vault and check before you bring them in again."), export)
+            case .found: return sentences(L("\(why), so the import was stopped. Nothing was brought in."), export)
             default: return nil
             }
         }
         // What was already under way tells its own end.
         guard !committing, holdsNew, kind == .rotation || leavesCode else { return nil }
-        return "\(why)、途中の作業をやめました。" + (kind == .rotation ? "今までのパスワードと復旧コードが使えます。" : "") + (leavesCode ? uselessCode : "")
+        return sentences(L("\(why), so what you had started was stopped."), kind == .rotation ? L("Your current password and recovery code still work.") : "", leavesCode ? uselessCode : "")
     }
     private var uselessCode: String { Unfinished.useless(file: kept == .file, paper: onPaper) }
     /// What a new code is worth if the owner ends it here, and what is as good as before.
     public var ifStopped: String {
         let stays = switch kind {
-        case _ where isMade: "保管庫はそのまま使えます。"
-        case .recovery: "前の復旧コードがあれば、そのまま使えます。"
-        case .rotation: "今までのパスワードと復旧コードは、そのまま使えます。"
-        default: hadVault ? "今までの保管庫は、そのまま残ります。" : "まだ何も変わっていません。"
+        case _ where isMade: L("You can go on using your vault.")
+        case .recovery: L("If you have an earlier recovery code, it still works.")
+        case .rotation: L("Your current password and recovery code go on working.")
+        default: hadVault ? L("Your current vault stays as it is.") : L("Nothing has changed yet.")
         }
-        return uselessCode + stays
+        return sentences(uselessCode, stays)
     }
 
     // MARK: The new password
 
     /// Only when the owner asks for it.
     public func suggest() async {
-        await attempt({ Trouble("6語の案を作れませんでした", AppModel.describe($0)) }) { [self] in
+        await attempt({ Trouble(L("Six words could not be suggested"), AppModel.describe($0)) }) { [self] in
             let words = try await model.suggestWords()
             guard !over else { return }
             password = words.joined(separator: "-")
@@ -316,7 +316,7 @@ public final class Job {
     private func makeCode() async -> Bool {
         guard code.isEmpty else { return true }
         guard let credential else { return false }
-        await attempt({ Trouble("復旧コードを作れませんでした", AppModel.describe($0)) }) {
+        await attempt({ Trouble(L("The recovery code could not be made"), AppModel.describe($0)) }) {
             let new = kind == .rotation ? try await model.prepareRotation(credential) : try await model.prepareRecovery(credential)
             guard !over else { throw Failure.sessionExpired }
             code = new
@@ -331,15 +331,15 @@ public final class Job {
     ) async {
         guard page == .save, ready else { return }
         guard !isShared(place.deletingLastPathComponent()) else {
-            return fail(Trouble("iCloudに送られる場所です", "写しがほかにも残ります。「ダウンロード」など、このMacだけの場所かUSBメモリを選んでください。"))
+            return fail(Trouble(L("This place is sent to iCloud"), L("Other copies would remain. Choose a place that is only on this Mac, such as Downloads, or a USB drive.")))
         }
         problem = nil
         guard await makeCode() else { return }
         let code = code
         await attempt({
             $0 as? Failure == .alreadyExists
-                ? Trouble("同じ名前のファイルがあります", "上書きはしないので、別の名前にしてください")
-                : Trouble("保存できませんでした", "ディスクの空きを確かめるか、別の場所を選んでください。復旧コードは変わっていません。")
+                ? Trouble(L("There is already a file with this name"), L("It will not be replaced, so please choose another name"))
+                : Trouble(L("It could not be saved"), L("Check that the disk has free space, or choose another place. The recovery code has not changed."))
         }) {
             let page = try await background {
                 guard let page = draw(code) else { throw Failure.storage }
@@ -396,7 +396,7 @@ public final class Job {
         if kind == .rotation { return go(.last) }
         let proved = proved
         (committing, model.notice) = (true, nil)
-        await attempt({ Trouble("登録できませんでした", why($0)) }) {
+        await attempt({ Trouble(L("It could not be registered"), why($0)) }) {
             try await handIn(.confirmRecovery) { try await model.confirmRecovery(kept: proved) }
         }
         committing = false
@@ -425,7 +425,7 @@ public final class Job {
     private func forgetCode() { (saved, kept, code, proved, shown, onPaper) = (nil, nil, "", "", nil, false) }
     private func why(_ error: any Error) -> String {
         let text = AppModel.describe(error)
-        return aftermath.isEmpty ? text : text + (text.hasSuffix("。") ? "" : "。") + aftermath
+        return aftermath.isEmpty ? text : sentences(text.ended, aftermath)
     }
 
     /// Without a code for now. The vault says so until there is one.
@@ -449,18 +449,18 @@ public final class Job {
 
     /// Takes what was typed. A password goes at once if it was wrong. 74 characters are not typed again for
     /// one slip.
-    private func open(_ title: String, _ detail: String, _ work: (Credential) async throws -> Void) async {
+    private func open(_ title: String, _ detail: (_ byCode: Bool) -> String, _ work: (Credential) async throws -> Void) async {
         let (given, code) = (entry.credential, entry.usesCode)
         var more = code || entry.text.needsEye ? "" : String.eyeHint
         // Touch ID may go on opening it for days, and then nothing would.
         if !code, model.lacksCode, [.recovery, .rotation, .backup].contains(kind) {
-            more += "復旧コードもまだないので、思い出せないと、いずれ開けなくなります。開いているうちに、大事な項目をほかに書き写してください。"
+            more = sentences(more, L("There is no recovery code yet either, so if you cannot remember the password, you will lose access sooner or later. While the vault is open, copy your important items to another place."))
         }
         await attempt({ error in
             switch error as? Failure {
-            case .unlockFailed: Trouble(title, (code ? "復旧コード" : "パスワード") + detail + more)
-            case .notFound where file != nil: Trouble(title, "ファイルが見つかりません。もう一度選んでください")
-            case .codeMistyped: Trouble(title, "復旧コードの打ち間違いです。もう一度見比べてください")
+            case .unlockFailed: Trouble(title, sentences(detail(code), more))
+            case .notFound where file != nil: Trouble(title, L("The file was not found. Please choose it again"))
+            case .codeMistyped: Trouble(title, L("The recovery code has a typing mistake. Please compare it once more"))
             default: Trouble(title, AppModel.describe(error))
             }
         }) {
@@ -475,7 +475,7 @@ public final class Job {
     }
 
     private func prepare() async {
-        await open("確かめられませんでした", "が違うか、保管庫が壊れています。何も変わっていません。") {
+        await open(L("It could not be checked"), { $0 ? L("The recovery code is wrong, or the vault is damaged. Nothing has changed.") : L("The password is wrong, or the vault is damaged. Nothing has changed.") }) {
             code = kind == .recovery ? try await model.prepareRecovery($0) : try await model.prepareRotation($0)
         }
         if problem == nil { go(kind == .recovery ? .save : .password) }
@@ -483,7 +483,8 @@ public final class Job {
 
     private func readBackup() async {
         guard let file else { return }
-        await open("ファイルを開けませんでした", "が違うか、ファイルが壊れています。" + (model.phase == .new ? "" : "今の保管庫には影響ありません。")) {
+        let unharmed = model.phase == .new ? "" : L("Your current vault is not affected.")
+        await open(L("The file could not be opened"), { sentences($0 ? L("The recovery code is wrong, or the file is damaged.") : L("The password is wrong, or the file is damaged."), unharmed) }) {
             let open = try FileHandle.chosen(file)
             report = kind == .verify ? try await model.verifyBackup(open, $0) : try await model.checkBackup(open, $0)
             if kind == .restore { checkedFile = open }
@@ -494,7 +495,7 @@ public final class Job {
     /// Reads a vault that was stopped, and changes nothing. Then this job takes the window.
     public func examine(_ v: Rescuable) async {
         guard kind == .rescue, page == .file, ready else { return }
-        await open("中身を調べられませんでした", "が違うか、中身が壊れています。何も変わっていません。" + (entry.usesCode ? "パスワードでも試せます。" : "復旧コードでも試せます。")) {
+        await open(L("The contents could not be examined"), { $0 ? L("The recovery code is wrong, or the contents are damaged. Nothing has changed. You can also try your password.") : L("The password is wrong, or the contents are damaged. Nothing has changed. You can also try your recovery code.") }) {
             found = try await model.examine(v, $0)
         }
         guard problem == nil else { return }
@@ -505,11 +506,11 @@ public final class Job {
     /// Under a name that the owner has just chosen.
     public func backUp(to place: URL) async {
         guard kind == .backup, ready else { return }
-        await open("バックアップを作れませんでした", "が違うか、保管庫が壊れています。ファイルは残していません。") {
+        await open(L("The backup could not be made"), { $0 ? L("The recovery code is wrong, or the vault is damaged. No file was left behind.") : L("The password is wrong, or the vault is damaged. No file was left behind.") }) {
             report = try await model.backup(to: place, $0)
         }
         if problem == nil { file = place; go(.done) } else if FileManager.default.fileExists(atPath: place.path(percentEncoded: false)) {
-            fail(Trouble("同じ名前のファイルがあります", "上書きはしないので、別の名前にしてください"))
+            fail(Trouble(L("There is already a file with this name"), L("It will not be replaced, so please choose another name")))
         }
     }
 
@@ -518,8 +519,8 @@ public final class Job {
         file = chosen
         await attempt({ error in
             error as? Failure == .notAnExport
-                ? Trouble("読めないファイルです", "1Passwordで .1pux を選んで、もう一度書き出してください。何も取り込んでいません。")
-                : Trouble("読めないファイルです", AppModel.describe(error))
+                ? Trouble(L("This file cannot be read"), L("In 1Password, export again and choose .1pux. Nothing was brought in."))
+                : Trouble(L("This file cannot be read"), AppModel.describe(error))
         }) { preview = try await model.previewImport(chosen) }
         if problem == nil { go(.found) }
     }
@@ -536,11 +537,11 @@ public final class Job {
         committing = true
         switch kind {
         case .firstRun:
-            await attempt({ Trouble("保管庫を作れませんでした", AppModel.describe($0)) }) { try await model.create(password: new) }
+            await attempt({ Trouble(L("The vault could not be made"), AppModel.describe($0)) }) { try await model.create(password: new) }
         case .rotation:
-            await attempt({ Trouble("入れ替えていません", why($0)) }) { try await rotate(proved, new) }
+            await attempt({ Trouble(L("The keys were not replaced"), why($0)) }) { try await rotate(proved, new) }
         case .rescue:
-            await attempt({ Trouble("移せませんでした", AppModel.describe($0)) }) {
+            await attempt({ Trouble(L("The items could not be moved"), AppModel.describe($0)) }) {
                 guard let vault, let now else { throw Failure.badRequest }
                 try await model.rescue(vault, now, newPassword: new)
             }
@@ -548,7 +549,7 @@ public final class Job {
             guard let file = checkedFile, let now else { break }
             // Giving up a vault that may still work is for the agent to ask about.
             if model.phase == .new {
-                await attempt({ Trouble("復元できませんでした", AppModel.describe($0)) }) { try await model.restore(file, now, newPassword: new) }
+                await attempt({ Trouble(L("The backup could not be restored"), AppModel.describe($0)) }) { try await model.restore(file, now, newPassword: new) }
             } else {
                 await ask { try await $0.restore(file, now, newPassword: new, settingAside: true) }
             }
@@ -580,7 +581,7 @@ public final class Job {
     }
 
     private func ask(_ work: @escaping @MainActor (AppModel) async throws -> Void) async {
-        await asking(refused: "取り消しました。何も変えていません") { [model] in
+        await asking(refused: L("Canceled. Nothing was changed")) { [model] in
             try await work(model)
             return nil
         }

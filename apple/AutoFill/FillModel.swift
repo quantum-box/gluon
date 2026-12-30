@@ -62,9 +62,9 @@ final class FillModel {
     func start(_ request: Ask, done: @escaping @MainActor (Filled) -> Void) {
         leave()
         (wanted, headline) = switch request {
-        case .fill(let w, _), .suggested(let w, _, _): (w, "Gluonから\(w.name)を入力")
-        case .signIn, .suggestedSignIn: (nil, "Gluonでログイン")
-        case .create: (nil, "Gluonにパスキーを保存")
+        case .fill(let w, _), .suggested(let w, _, _): (w, L("Fill in \(w.name) from Gluon"))
+        case .signIn, .suggestedSignIn: (nil, L("Sign in with Gluon"))
+        case .create: (nil, L("Save a Passkey in Gluon"))
         }
         (self.request, self.done, client) = (request, done, connect())
         look()
@@ -156,7 +156,7 @@ final class FillModel {
             case _ where suggested: stop(Stop(e, wanted, met: met))
             // The list is out of date, or there was none yet. Looking asks the owner nothing.
             case .chooseOne, .sessionExpired: look(because: e.message)
-            case .revisionConflict: look(because: "項目が変わりました。もう一度選んでください")
+            case .revisionConflict: look(because: L("The item has changed. Please choose again"))
             // There is no passkey. Now that the vault is open, there may be a password.
             case .notFound where wanted == nil: look(because: nil)
             default: stop(Stop(e, wanted, met: met))
@@ -208,15 +208,15 @@ enum Stop: Equatable {
 
     var message: String {
         switch self {
-        case .noAgent: "Gluonの常駐が動いていません。Gluonを開いて準備を済ませてから、もう一度試してください"
-        case .lost: "Gluonの常駐との接続が切れました。何も入力していません"
-        case .nothing(nil): "このサイトに使えるパスキーもパスワードも、Gluonにありません"
-        case .nothing(let wanted?): "このページに合う\(wanted.name)は、Gluonにありません。Gluonで項目の「サイト」にこのページを足すと、ここに出ます"
-        case .noPage: "どのページに入力するのかが分からないため、入力できません"
-        case .stale: "Macに出ていた候補が古くなっています。Gluonを開いてロックを解除すると、新しくなります。閉じて、ログイン欄からもう一度選んでください"
-        case .refused: "本人の確認ができなかったので、何も入力していません"
+        case .noAgent: L("Gluon’s background helper is not running. Open Gluon, finish the setup, and then try again")
+        case .lost: L("The connection to Gluon’s background helper was lost. Nothing was filled in")
+        case .nothing(nil): L("Gluon has no passkey and no password for this site")
+        case .nothing(let wanted?): L("Gluon has no \(wanted.name) for this page. If you add this page to the sites of an item in Gluon, it appears here")
+        case .noPage: L("Nothing can be filled in, because it is not clear which page this is for")
+        case .stale: L("The suggestions shown by macOS are out of date. They are renewed when you open Gluon and unlock it. Close this and choose again from the login field")
+        case .refused: L("It could not be confirmed that it is you, so nothing was filled in")
         // Its own message speaks of Gluon's window, which also puts it right.
-        case .failure(.outdated): "Gluonの更新が終わっていません。Gluonを開いてから、もう一度試してください"
+        case .failure(.outdated): L("Gluon’s update is not finished. Open Gluon, and then try again")
         case .failure(let f): f.message
         }
     }
@@ -234,8 +234,8 @@ enum Stop: Equatable {
 extension Wanted {
     var name: String {
         switch self {
-        case .password: "パスワード"
-        case .code: "ワンタイムコード"
+        case .password: L("password")
+        case .code: L("one-time code")
         }
     }
 }

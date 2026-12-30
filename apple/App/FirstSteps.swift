@@ -40,22 +40,22 @@ struct FirstStepsPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text("はじめにしておくこと").styled(.heading, .semibold).accessibilityAddTraits(.isHeader)
-                Text("どれからでも始められます。後回しにしても、Gluonは使えます。").help().padding(.top, 4)
+                Text(L("First Steps")).styled(.heading, .semibold).accessibilityAddTraits(.isHeader)
+                Text(L("Start with any of them. Gluon also works if you leave them for later.")).help().padding(.top, 4)
                 VStack(spacing: 0) {
                     Hairline()
-                    row(.code, "復旧コードを保存する", "パスワードを忘れたときに開けるように、ファイルにします") { desk.begin(.recovery) }
-                    row(.item, "最初の項目を入れる", "⌘N でも追加できます") { desk.add() }
-                    row(.safari, "Safariで使う", "手順は、設定の「ブラウザ」にあります") { openSettings(.browsers) }
-                    row(.chrome, "Chromeで使う", "手順は、設定の「ブラウザ」にあります") { openSettings(.browsers) }
-                    row(.move, "1Passwordから移す", "書き出したファイルから、入れる項目を選びます") { desk.begin(.importing) }
+                    row(.code, L("Save a recovery code"), L("Makes a file that opens the vault if you forget your password")) { desk.begin(.recovery) }
+                    row(.item, L("Add your first item"), L("You can also press ⌘N")) { desk.add() }
+                    row(.safari, L("Use Gluon in Safari"), L("The steps are in Settings, under “Browsers”")) { openSettings(.browsers) }
+                    row(.chrome, L("Use Gluon in Chrome"), L("The steps are in Settings, under “Browsers”")) { openSettings(.browsers) }
+                    row(.move, L("Move from 1Password"), L("Choose items from a file that you exported")) { desk.begin(.importing) }
                 }.padding(.top, 14)
                 HStack {
-                    Text(list.left(model).isEmpty ? "全部済みました。" : "使わないものは、丸を押すと済みになります。").help()
+                    Text(list.left(model).isEmpty ? L("Everything is done.") : L("If you do not need one, click its circle to mark it as done.")).help()
                     Spacer()
-                    TextButton("この一覧を隠す") { list.isHidden = true }
+                    TextButton(L("Hide This List")) { list.isHidden = true }
                 }.padding(.top, 14)
-                Text("隠した後は、メニューの「保管庫」から出せます。").help().padding(.top, 4)
+                Text(L("After that, you can bring it back from the “Vault” menu.")).help().padding(.top, 4)
             }
             .frame(maxWidth: 520 * zoom, alignment: .leading).padding(28).frame(maxWidth: .infinity)
         }
@@ -70,7 +70,7 @@ struct FirstStepsPage: View {
                     Image(systemName: done ? "checkmark.circle.fill" : "circle").font(.system(size: 17 * zoom)).foregroundStyle(done ? Color.mark : .soft)
                         .frame(width: 26 * zoom, height: 32 * zoom).contentShape(.rect)
                 }
-                .buttonStyle(.plain).disabled(!byHand).accessibilityLabel("\(title)、\(done ? "済み" : "まだ")").accessibilityHidden(!byHand)
+                .buttonStyle(.plain).disabled(!byHand).accessibilityLabel(L("\(title), \(done ? L("Done") : L("Not done"))")).accessibilityHidden(!byHand)
                 Button(action: act) {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
@@ -78,7 +78,7 @@ struct FirstStepsPage: View {
                             if !done { Text(detail).help() }
                         }
                         Spacer(minLength: 0)
-                        if done { Text("済み").styled(.callout).foregroundStyle(Color.soft) } else { Image(systemName: "chevron.right").foregroundStyle(Color.soft).accessibilityHidden(true) }
+                        if done { Text(L("Done")).styled(.callout).foregroundStyle(Color.soft) } else { Image(systemName: "chevron.right").foregroundStyle(Color.soft).accessibilityHidden(true) }
                     }.padding(.vertical, 9).contentShape(.rect)
                 }
                 .buttonStyle(.plain).disabled(desk.busy || done && !byHand)

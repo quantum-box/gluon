@@ -8,7 +8,7 @@ Gluon is a prototype password vault that aims to replace 1Password. The name is 
 
 The storage format is now fixed as version 1. Later versions will be able to read the vaults, backups and recovery codes you make from now on ([docs/adr/0005](docs/adr/0005-lasting-format.md)). Anything made with the earlier trial format (version 0) was only meant for dummy data and cannot be opened. The files are not deleted, so start again with an empty vault.
 
-The Mac app and the documents under `docs/` are in Japanese for now. Where this page names something on the app's screen, the Japanese name follows in parentheses.
+The Mac app, `vlt` and the Chrome extension follow the language of your Mac or of Chrome: Japanese, or English for every other language. The documents under `docs/` are in Japanese for now.
 
 ## Try it
 
@@ -51,9 +51,9 @@ This builds and checks the app, puts it in the Applications folder and opens it.
 Getting started takes two pages.
 
 1. Choose a master password. You type it only once. Its strength is shown as you type.
-2. Save your recovery code to a file. You can also go on with **Later** (あとで).
+2. Save your recovery code to a file. You can also go on with **Later**.
 
-An empty vault then opens. Safari, Chrome, your first item and moving from 1Password are in the **First Steps** (はじめにしておくこと) list, and you can do them in any order. You can hide the list. A page about permission comes first only when macOS is blocking Gluon’s background helper.
+An empty vault then opens. Safari, Chrome, your first item and moving from 1Password are in the **First Steps** list, and you can do them in any order. You can hide the list. A page about permission comes first only when macOS is blocking Gluon’s background helper.
 
 Use the same command to update to a new version. (Updating has been tested with a stand-in app, but not yet with the real signed one.)
 
@@ -63,7 +63,7 @@ Use the same command to update to a new version. (Updating has been tested with 
 - It does not touch the vault, the record in the keychain or the login items. After the update, open the vault with your master password.
 - If your current vault is in the trial format (version 0), it tells you and stops before changing anything. To go ahead, add `--leave-trial-vault`. The vault file stays, but the new version cannot open it.
 - If another app, or a Gluon signed by a different team, is in the same place, it does nothing.
-- A development signature expires (after about a year at most). After that, Gluon will not open. The date is in Settings (⌘,) under **General** (一般). From 30 days before, the window and the padlock in the menu bar also remind you. Run the same command to install it again.
+- A development signature expires (after about a year at most). After that, Gluon will not open. The date is in Settings (⌘,) under **General**. From 30 days before, the window and the padlock in the menu bar also remind you. Run the same command to install it again.
 
 The unsigned version is for tests. It opens, but you cannot use a vault with it.
 
@@ -79,7 +79,7 @@ To compare the screens as pictures, have the tests draw them. The app does not o
 TEST_RUNNER_GLUON_PICTURES=/tmp/gluon-pictures apple/build.sh test -only-testing:GluonTests/Pictures
 ```
 
-- The vault stays open when you close the window, and even when you quit Gluon. To close the vault, choose **Lock** (ロック, ⌘L).
+- The vault stays open when you close the window, and even when you quit Gluon. To close the vault, choose **Lock** (⌘L).
 - The padlock in the menu bar shows whether the vault is open. You can also lock it from there. It never shows item names.
 - Select one item and press ↩ to copy its password. Switch to another app and back, then press ↩ again to copy its one-time code.
 - Every time you show, copy, edit or delete a secret, Touch ID or your Mac password confirms that it is you. Read the site and item name in the message before you allow it.
@@ -102,24 +102,24 @@ This has only been checked by automated tests. **It has not been tried in the re
 - Even when the vault is locked, you can open it and fill in if Touch ID is available. The window then also shows the vault as open. It stays open even if you do not fill anything in, so lock it if you do not need it.
 - You can also create passkeys and sign in with them. Safari and Chrome both use the same macOS setting. Chrome asks macOS, and macOS calls Gluon. We have seen Chrome reach a test extension this way, but have not tried it with Gluon itself yet. Gluon shows the site and username and confirms every time. When the vault is locked, it asks twice: once to open it and once to use the passkey.
 - A new passkey always goes into a new item. Existing items are not changed. If you register again on the same site, Gluon makes a new item with a new key. The earlier item stays, so delete it if you do not need it. To tell them apart, the new item's name gets a number, such as `example.com 2`. Only when the reply to a registration did not arrive does Gluon hand over the same passkey again, within 5 minutes and if it has never been used. The item's page shows the site and username.
-- Usernames can be suggested under the login fields in Safari and other apps. To do this, Gluon **gives macOS the site's address, the username and a number that identifies the item (for a passkey, its own number too).** macOS keeps these outside the vault, and they stay when the vault locks. Passwords, codes and item names are not given. This is on at first. If you turn it off in Settings under **Browsers** (ブラウザ), everything that was given is deleted. That cannot be done while Gluon is turned off in the Mac's settings, so it is deleted when you turn Gluon back on there and open it. Gluon’s background helper still confirms every time you choose a suggestion.
+- Usernames can be suggested under the login fields in Safari and other apps. To do this, Gluon **gives macOS the site's address, the username and a number that identifies the item (for a passkey, its own number too).** macOS keeps these outside the vault, and they stay when the vault locks. Passwords, codes and item names are not given. This is on at first. If you turn it off in Settings under **Browsers**, everything that was given is deleted. That cannot be done while Gluon is turned off in the Mac's settings, so it is deleted when you turn Gluon back on there and open it. Gluon’s background helper still confirms every time you choose a suggestion.
 - In Chrome, press the button that appears near the field, or press ⌥↓ (Option and the down arrow) while you are in the field. It also works when the username and password are on separate pages, when a code is split into one box per digit, and in embedded frames from the same site.
 
-To set it up, go to Settings (⌘,) and open **Browsers** (ブラウザ).
+To set it up, go to Settings (⌘,) and open **Browsers**.
 
-- Safari: press **Open macOS Settings** (Macの設定を開く) and turn on Gluon Dev. This covers both passwords and passkeys.
-- Chrome: the extension comes inside Gluon. Follow the three steps on the screen to load it into Chrome, then press **Register** (登録する). Leave Chrome's Developer mode on.
+- Safari: press **Open macOS Settings** and turn on Gluon Dev. This covers both passwords and passkeys.
+- Chrome: the extension comes inside Gluon. Follow the three steps on the screen to load it into Chrome, then press **Register**. Leave Chrome's Developer mode on.
   - After you update Gluon, press reload on Chrome's extensions page, and reload any pages that were open. If the extension's version has changed and you have not done this, a message says so in place of the button. Version 0.1.0 of the extension does not report its version, so with it you see neither the message nor the button.
   - An extension loaded from a source folder keeps using that folder even after a reload, so do step 2 again.
-  - You can see what will be written, and where, before you press the button. Only one file is written, and **Remove Registration** (登録を消す) undoes it. See [chrome/README.md](chrome/README.md) (in Japanese) for details.
+  - You can see what will be written, and where, before you press the button. Only one file is written, and **Remove Registration** undoes it. See [chrome/README.md](chrome/README.md) (in Japanese) for details.
 
 ### Signing Git commits
 
 This marks a commit as made by the owner of a key. Within limits that you allow in advance (an automatic rule), Gluon signs without asking for your finger, so an AI's work does not stop. This has only been checked by automated tests.
 
-1. From the menu at the top right of the window (…), choose **Make an SSH Key for Git…** (Git用のSSH鍵を作る…) and make a key.
-2. On the key's page, press **Allow Git Signatures…** (Gitの署名を許す…).
-3. Press **How to Set Up Git…** (Gitの設定の手順…) to see the same commands as below with your public key filled in. Copy them and run them yourself. Gluon does not change your Git settings.
+1. From the menu at the top right of the window (…), choose **Make an SSH Key for Git…** and make a key.
+2. On the key's page, press **Allow Git Signatures…**.
+3. Press **How to Set Up Git…** to see the same commands as below with your public key filled in. Copy them and run them yourself. Gluon does not change your Git settings.
 
 - A rule has a name and a number of uses per hour (120 is suggested at first). When you create or change one, Gluon shows all of it and confirms that it is you.
 - A key without a rule cannot be used, and Gluon does not reveal that it exists. While the vault is locked, requests are refused at once.
@@ -128,14 +128,14 @@ This marks a commit as made by the owner of a key. Within limits that you allow 
 - Only Ed25519 keys work, and only for Git signatures. They cannot be used to log in to servers.
 - **A rule cannot be limited to one repository.** The data to be signed holds only a short value computed from the contents. Gluon also cannot tell for certain which program asked. Besides commits, a rule can sign tags and signed pushes (`git push --signed`). Use a different key for servers that identify people by signed pushes, and for systems that release automatically on a signed tag.
 
-Try it in one repository first. Your usual SSH settings do not change. In the second command, replace `公開鍵` ("public key") with your own public key, the single line that starts with `ssh-ed25519 …`.
+Try it in one repository first. Your usual SSH settings do not change. In the second command, replace `YOUR PUBLIC KEY` with your own public key, the single line that starts with `ssh-ed25519 …`.
 
 ```bash
 printf '#!/bin/sh\nSSH_AUTH_SOCK="$HOME/.gluon-dev/agent.sock" exec /usr/bin/ssh-keygen "$@"\n' > ~/.gluon-dev/sign && chmod 700 ~/.gluon-dev/sign
 ```
 
 ```bash
-git config gpg.format ssh && git config gpg.ssh.program "$HOME/.gluon-dev/sign" && git config user.signingkey 'key::公開鍵' && git config commit.gpgsign true
+git config gpg.format ssh && git config gpg.ssh.program "$HOME/.gluon-dev/sign" && git config user.signingkey 'key::YOUR PUBLIC KEY' && git config commit.gpgsign true
 ```
 
 On GitHub, add the same public key as a Signing Key.
@@ -144,13 +144,13 @@ On GitHub, add the same public key as a Signing Key.
 
 `vlt` is a command that only asks Gluon’s background helper to do things. It is inside the app at `Contents/Helpers/vlt`, and holds neither the vault nor any keys. This has only been checked by automated tests.
 
-To set it up, open **Use in the Terminal and with AI** (ターミナルとAIで使う) on an item's page.
+To set it up, open **Use in the Terminal and with AI** on an item's page.
 
-1. Under **Set Up vlt…** (vltを使えるようにする…), copy the command that tells your terminal where `vlt` is, and run it yourself. Gluon does not change your settings.
-2. Under **Make a Rule…** (ルールを作る…), choose the destination, the path and the operations to allow.
-3. Copy the **Command to give to an AI** (AIに渡すコマンド) that appears, and give it to your AI.
+1. Under **Set Up vlt…**, copy the command that tells your terminal where `vlt` is, and run it yourself. Gluon does not change your settings.
+2. Under **Make a Rule…**, choose the destination, the path and the operations to allow.
+3. Copy the **Command to give to an AI** that appears, and give it to your AI.
 
-Settings (⌘,) shows what was used under **Activity** (使用の記録). It covers only the last 200 uses, and is kept only in the background helper's memory. It disappears from the screen when the vault locks, and is lost when the background helper stops.
+Settings (⌘,) shows what was used under **Activity**. It covers only the last 200 uses, and is kept only in the background helper's memory. It disappears from the screen when the vault locks, and is lost when the background helper stops.
 
 **1. Use an API without showing the secret.** Gluon’s background helper adds the secret, sends the request and returns only the answer. The AI that asked never sees the secret.
 
@@ -172,7 +172,7 @@ vlt http RULE_NAME GET /v1/me
 vlt read "op://Gluon/ITEM_NAME/password"
 ```
 
-You can copy the `op://…` reference from **How to refer to a field** (欄の指し方) on the item's page.
+You can copy the `op://…` reference from **How to refer to a field** on the item's page.
 
 - Gluon’s background helper asks you every time. A rule cannot skip this.
 - The text stays in your terminal's history and in the program that asked. Have an AI use `vlt http` whenever you can.
@@ -209,7 +209,7 @@ RELAY=https://YOUR_RELAY_SERVER DEVELOPMENT_TEAM=YOUR_TEAM_ID apple/build.sh
 cd android && ./gradlew installDebug
 ```
 
-4. On the Mac, go to Settings (⌘,), open **Phone** (スマホ), press **Add a Phone…** (スマホを追加…) and scan the QR code with your phone. Finally, confirm on the Mac that it is you.
+4. On the Mac, go to Settings (⌘,), open **Phone**, press **Add a Phone…** and scan the QR code with your phone. Finally, confirm on the Mac that it is you.
 
 Notifications need a Firebase or Apple key on the relay server ([docs/adr/0007](docs/adr/0007-phone.md)). Without one, open the phone app yourself when a request comes in.
 
@@ -246,7 +246,7 @@ The recovery code is a second keyhole on the box that holds the root key. It is 
 - You can also print it, or copy it by hand from the screen. You are not asked to type it back in, so **the app cannot notice a mistake you make when writing it by hand.** It also cannot tell whether the paper printed correctly.
 - Until you make a recovery code, forgetting your password means losing everything. The app says so on screen too.
 - Right after a backup is made, every item is opened again from the backup file alone. If that fails, the backup is not kept.
-- The Mac app also makes backups by itself. While the vault is open, it makes one if anything has changed, reads it back to check it, and keeps 30 days' worth. At first they are stored on this Mac, so if the Mac breaks they are lost with it. In Settings (⌘,) under **Backups** (バックアップ), you can change this to a folder on an external disk ([docs/adr/0006](docs/adr/0006-automatic-backups.md)).
+- The Mac app also makes backups by itself. While the vault is open, it makes one if anything has changed, reads it back to check it, and keeps 30 days' worth. At first they are stored on this Mac, so if the Mac breaks they are lost with it. In Settings (⌘,) under **Backups**, you can change this to a folder on an external disk ([docs/adr/0006](docs/adr/0006-automatic-backups.md)).
 - Restoring does not touch the original vault. It makes a separate vault in which every key is new. If even one item is damaged, it makes nothing.
 
 If you lose both the code and your backups, and also forget your password, nobody can open the vault.
@@ -260,7 +260,7 @@ cargo run -p vlt-dev -- --dir ./demo rotate
 ```
 
 - It completes a new vault next to the old one, compares every item, then swaps them at once. If it stops on the way, the old vault is still there.
-- Do not throw away the old recovery code until it says that the replacement is complete (完了しました).
+- Do not throw away the old recovery code until it says that the replacement is complete.
 - If it stops on the way, you are told the next time you open the vault. You cannot save anything until you either run it again or cancel it.
 - Backups you made before still open with the old password. Make a new one, then delete them. Only the app's automatic backups are handled for you: once you have opened the vault with the new password and a new backup has been checked, the earlier ones are deleted.
 - You cannot take back the contents of a copy that was already stolen. Change the passwords inside it on each service too.
@@ -303,7 +303,7 @@ cargo run -p vlt-dev -- --dir ./demo rotate
 - Keys are cleared, but Gluon cannot prevent the OS from leaving a copy of memory on disk.
 - You can hide the padlock in the menu bar in Settings. If you do, nothing shows whether the vault is open once you close the window.
 - A simple master password will be broken sooner or later.
-- If someone steals both your recovery code or password and a copy of the vault from that time, they can also read later secrets and make forgeries. If you notice this, replace the keys with `rotate` (**Replace the keys**, 鍵の入れ替え, in the app). You cannot take back the contents of the stolen copy ([docs/adr/0003](docs/adr/0003-root-rotation.md)).
+- If someone steals both your recovery code or password and a copy of the vault from that time, they can also read later secrets and make forgeries. If you notice this, replace the keys with `rotate` (**Replace the keys** in the app). You cannot take back the contents of the stolen copy ([docs/adr/0003](docs/adr/0003-root-rotation.md)).
 - macOS keeps copies in memory of secrets shown in the app's window or put on the clipboard. Only the memory that the Rust side has finished with and returned can be cleared.
 - A malicious app running on the same Mac can delete the vault or make a copy of it.
 - Power loss during a write was tested with a model built from recorded writes. The power was not cut on a real machine.

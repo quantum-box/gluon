@@ -9,7 +9,7 @@ struct Index {
         self.items = items.map { i in
             let name = plain(i.name)
             // A word that is looked for has no line break in it, so it cannot run from one text into the next.
-            let rest = i.damaged ? ["壊れています"] : [i.username, i.kind.name] + i.sites.map(\.url)
+            let rest = i.damaged ? [L("damaged")] : [i.username, i.kind.name] + i.sites.map(\.url)
             return (i, name, ([name] + rest.map(plain)).joined(separator: "\n"))
         }
     }

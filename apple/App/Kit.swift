@@ -15,7 +15,7 @@ enum TextSize: String, CaseIterable, Identifiable {
     case normal, large, largest
     var id: Self { self }
     var zoom: CGFloat { switch self { case .normal: 1; case .large: 1.2; case .largest: 1.4 } }
-    var name: String { switch self { case .normal: "標準"; case .large: "大"; case .largest: "特大" } }
+    var name: String { switch self { case .normal: L("Standard"); case .large: L("Large"); case .largest: L("Extra Large") } }
     /// Of the whole window. Any smaller, and what is copied onto paper would not fit on one screen.
     var least: CGSize { switch self { case .normal: .init(width: 760, height: 480); case .large: .init(width: 800, height: 560); case .largest: .init(width: 900, height: 660) } }
 }
@@ -79,24 +79,24 @@ struct Hairline: View { var body: some View { Rectangle().fill(Color.rule).frame
 struct TrialNotice: View {
     @Environment(\.zoom) private var zoom
     @State private var explaining = false
-    static let why = """
-        Gluonの暗号化は、まだ専門家の確認を受けていません。間違いが残っていて、中身がもれたり、開けなくなったりするかもしれません。
+    static var why: String { L("""
+        Gluon’s encryption has not been checked by an expert yet. There may still be mistakes, and your data could leak or become impossible to open.
 
-        確認が済むまでは、もれても替えられる秘密だけを、少しだけ入れてください。同じものを1Passwordにも残しておいてください。
+        Until that check is done, put in only a few secrets, and only ones that you could replace if they leaked. Keep them in 1Password too.
 
-        銀行、主なメール、1Passwordそのもののパスワードのように、替えにくいものや、ほかの全部につながるものは入れないでください。
-        """
+        Do not put in anything that is hard to replace or that leads to everything else, such as the passwords of your bank, your main email account, or 1Password itself.
+        """) }
     var body: some View {
         VStack(spacing: 0) {
             Button { explaining = true } label: {
                 HStack(spacing: 8) {
-                    Text("試用版").fontWeight(.semibold)
-                    Text("替えのきく秘密だけ。1Passwordにも残してください")
-                    HStack(spacing: 3) { Text("理由").underline(); Image(systemName: "chevron.down").imageScale(.small) }.accessibilityHidden(true)
+                    Text(L("Trial version")).fontWeight(.semibold)
+                    Text(L("Only secrets you can replace. Keep 1Password too"))
+                    HStack(spacing: 3) { Text(L("Reason")).underline(); Image(systemName: "chevron.down").imageScale(.small) }.accessibilityHidden(true)
                 }
                 .styled(.small).lineLimit(1).frame(maxWidth: .infinity).frame(height: 24 * zoom).contentShape(.rect)
             }
-            .buttonStyle(.plain).accessibilityHint("理由を出します")
+            .buttonStyle(.plain).accessibilityHint(L("Shows the reason"))
             .popover(isPresented: $explaining, arrowEdge: .bottom) {
                 Text(Self.why).styled(.callout).lineSpacing(3).frame(width: 320 * zoom, alignment: .leading).fixedSize(horizontal: false, vertical: true).padding(16)
             }
@@ -206,7 +206,7 @@ struct FieldRow<Value: View, Action: View>: View {
 }
 struct Hidden: View {
     let name: String
-    var body: some View { Text("••••••••••").foregroundStyle(Color.soft).accessibilityLabel("\(name)、隠しています") }
+    var body: some View { Text("••••••••••").foregroundStyle(Color.soft).accessibilityLabel(L("\(name), hidden")) }
 }
 /// Any text the owner stored. Wraps anywhere rather than hide its end, and is never made a link.
 struct Stored: View {
@@ -223,7 +223,7 @@ struct SiteText: View {
         VStack(alignment: .leading, spacing: 3) {
             Text(verbatim: host).fixedSize(horizontal: false, vertical: true)
             if !path.isEmpty { Text(verbatim: path).styled(.callout).foregroundStyle(Color.soft).lineLimit(1).truncationMode(.middle).help(Text(verbatim: path)) }
-            if let whole { Text(whole ? "自動入力は、同じサイト全体" : "自動入力は、このアドレスだけ").help() }
+            if let whole { Text(whole ? L("AutoFill works on the whole site") : L("AutoFill works only at this address")).help() }
         }
         .accessibilityElement(children: .combine)
     }
@@ -237,7 +237,7 @@ struct CodeText: View {
             Circle().stroke(Color.rule, lineWidth: 2.5)
                 .overlay { Circle().trim(from: 0, to: Double(left) / Double(period)).stroke(Color.mark, style: .init(lineWidth: 2.5, lineCap: .round)).rotationEffect(.degrees(-90)) }
                 .frame(width: 14 * zoom, height: 14 * zoom).accessibilityHidden(true)
-            Text(left < 5 ? "まもなく切れます" : "あと\(left)秒").styled(.callout).monospacedDigit().foregroundStyle(Color.soft)
+            Text(left < 5 ? L("Expires very soon") : L("\(left) seconds left")).styled(.callout).monospacedDigit().foregroundStyle(Color.soft)
         }
     }
 }
@@ -256,7 +256,7 @@ struct OutcomeLine: View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             switch outcome {
             case .none: Text(" ").accessibilityHidden(true)
-            case .waiting: Image(systemName: "touchid"); Text("確認を待っています。出てきた画面で答えてください"); TextButton("やめる", action: cancel).keyboardShortcut(again ? nil : .cancelAction).padding(.leading, 6)
+            case .waiting: Image(systemName: "touchid"); Text(L("Waiting for you to confirm. Please answer in the window that appeared")); TextButton(L("Cancel"), action: cancel).keyboardShortcut(again ? nil : .cancelAction).padding(.leading, 6)
             case .done(let s): Group { Image(systemName: "checkmark"); Text(s) }.foregroundStyle(Color.mark)
             case .refused(let s): Group { Image(systemName: "xmark"); Text(s) }.foregroundStyle(Color.soft)
             case .failed(let s): Group { Image(systemName: "exclamationmark.triangle"); Text(s) }.foregroundStyle(Color.bad)
@@ -270,7 +270,7 @@ struct OutcomeLine: View {
     private var spoken: String? {
         switch outcome {
         case .none: nil
-        case .waiting: "確認を待っています"
+        case .waiting: L("Waiting for you to confirm")
         case .done(let s), .refused(let s), .failed(let s): s
         }
     }
@@ -296,7 +296,7 @@ struct Problem: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
-        .onChange(of: [title, detail, "\(attempt)"], initial: true) { announce(title + "。" + detail) }
+        .onChange(of: [title, detail, "\(attempt)"], initial: true) { announce(sentences(title.ended, detail)) }
     }
 }
 /// One line about the whole vault, above the item.
@@ -397,7 +397,7 @@ struct SecretField: View {
             Group { if visible { TextField(prompt, text: $text) } else { SecureField(prompt, text: $text) } }
                 .textFieldStyle(.roundedBorder).controlSize(.large).styled(.body, mono: visible || mono).exact()
                 .focused($focused).onSubmit { if !isRepeat { submit() } }.accessibilityLabel(name ?? prompt)
-            IconButton(visible ? "eye.slash" : "eye", visible ? "入力を隠す" : "入力を表示") {
+            IconButton(visible ? "eye.slash" : "eye", visible ? L("Hide what is typed") : L("Show what is typed")) {
                 let was = focused
                 if let shown { shown.wrappedValue.toggle() } else { own.toggle() }
                 if was, !first { again() }
@@ -467,6 +467,8 @@ struct StepWindow<Content: View, Buttons: View>: View {
     var asking: Asking?
     @ViewBuilder var content: Content
     @ViewBuilder var buttons: Buttons
+    private var ifStopped: Text { Text(L("If you stop here")).bold() }
+
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
@@ -481,7 +483,7 @@ struct StepWindow<Content: View, Buttons: View>: View {
                     .padding(.horizontal, 8).frame(minHeight: 32 * zoom)
                     .background(i == now ? Color.primary.opacity(0.08) : .clear, in: .rect(cornerRadius: 7))
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("手順\(i + 1)、\(s)、\(i < now ? "済み" : i == now ? "今ここ" : "まだ")、全\(steps.count)手順")
+                    .accessibilityLabel(L("Step \(i + 1) of \(steps.count), \(s), \(i < now ? L("Done") : i == now ? L("Current") : L("Not done"))"))
                 }
                 Spacer()
             }
@@ -502,7 +504,7 @@ struct StepWindow<Content: View, Buttons: View>: View {
                     if let stop {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Image(systemName: "pause.circle").foregroundStyle(Color.soft)
-                            Text("**ここでやめたら**　\(stop)").lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+                            Text("\(ifStopped)\(gap)\(stop)").lineSpacing(2).fixedSize(horizontal: false, vertical: true)
                         }.styled(.callout).accessibilityElement(children: .combine)
                     }
                     if let asking, asking.outcome != .none { OutcomeLine(outcome: asking.outcome) { asking.stop() } }

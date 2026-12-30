@@ -138,6 +138,8 @@ cli_name() { entitled "$1" "$cli" cli-name; }
 host_name() { entitled "$1" "$host" host-name; }
 host_group() { entitled "$1" "$host" fill; }
 agent_group() { entitled "$1" "$helper" fill; }
+agent_says_more() { perl -pi -e 's/unlock the vault to sign in/UNLOCK THE VAULT TO SIGN IN/' "$1/$helper/Contents/MacOS/GluonAgent"; seal "$1/$helper"; seal "$1"; }
+cli_silent() { bare "$1/$cli" "$(plutil -extract CFBundleVersion raw "$1/Contents/Info.plist")" cli; seal "$1"; }
 nothing() { :; }
 
 refused "debuggable agent" "other entitlements" debuggable
@@ -198,5 +200,7 @@ refused "passkeys made without the owner" "offers something else" more_offers
 refused "passkeys not offered" "offers something else" fewer_offers
 refused "names given to macOS by the extension" "AutoFill can give macOS names to suggest" fill_suggesting
 refused "a window that cannot take names back" "cannot take back the names" window_not_suggesting
+refused "question of the agent changed" "GluonAgent says something else" agent_says_more
+refused "command without its texts" "vlt says something else" cli_silent
 for how in changed more hidden less missing; do refused "Chrome extension: $how" "not the one in the source" "extension_$how"; done
 echo "check-test: every bad app was refused"

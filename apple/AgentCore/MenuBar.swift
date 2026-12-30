@@ -36,11 +36,11 @@ import GluonCore
         }
         let shown = item ?? NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         (item, shown.menu) = (shown, menu)
-        shown.button?.image = NSImage(systemSymbolName: agent.isOpen ? "lock.open" : "lock", accessibilityDescription: "Gluon、\(state)")
-        shown.button?.toolTip = "Gluon、\(state)"
+        shown.button?.image = NSImage(systemSymbolName: agent.isOpen ? "lock.open" : "lock", accessibilityDescription: L("Gluon, \(state)"))
+        shown.button?.toolTip = L("Gluon, \(state)")
     }
 
-    private var state: String { agent.isOpen ? "開いています" : "ロック中" }
+    private var state: String { agent.isOpen ? L("Unlocked") : L("Locked") }
 
     package func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
@@ -49,20 +49,20 @@ import GluonCore
             (i.target, i.isEnabled) = (self, act != nil)
             menu.addItem(i)
         }
-        line("試用版（替えのきく秘密だけ）")
+        line(L("Trial version (only secrets you can replace)"))
         line(state)
         // Who only uses it in the browser or with git may not open the window for months.
-        if let runout, runout.isNear() { line("Gluonの署名の期限が\(runout.isOver() ? "切れました" : "近づいています")…", #selector(settings)) }
+        if let runout, runout.isNear() { line(runout.isOver() ? L("Gluon’s signature has expired…") : L("Gluon’s signature expires soon…"), #selector(settings)) }
         menu.addItem(.separator())
-        line("Gluonを開く", #selector(open))
-        if agent.isOpen { line("今すぐロック", #selector(lock), "l") }
+        line(L("Open Gluon"), #selector(open))
+        if agent.isOpen { line(L("Lock Now"), #selector(lock), "l") }
         menu.addItem(.separator())
-        line("設定…", #selector(settings), ",")
+        line(L("Settings…"), #selector(settings), ",")
         // Without the window there is nothing to quit: the agent stays.
         guard window.running else { return }
         menu.addItem(.separator())
-        line(agent.isOpen ? "Gluonを終了（ロックしません）" : "Gluonを終了", #selector(quit), "q")
-        if agent.isOpen { line("ロックして終了", #selector(lockAndQuit)) }
+        line(agent.isOpen ? L("Quit Gluon (Does Not Lock)") : L("Quit Gluon"), #selector(quit), "q")
+        if agent.isOpen { line(L("Lock and Quit"), #selector(lockAndQuit)) }
     }
 
     @objc private func open() { window.open(settings: false) }

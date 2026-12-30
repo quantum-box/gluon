@@ -1,4 +1,5 @@
 import AppKit
+import GluonCore
 import SwiftUI
 
 /// Finds items, and moves through them without leaving the keyboard. AppKit's own field, because its commands
@@ -21,8 +22,8 @@ struct SearchField: NSViewRepresentable {
         f.usesSingleLineMode = true
         f.cell?.isScrollable = true
         f.isAutomaticTextCompletionEnabled = false
-        f.placeholderString = "検索"
-        f.setAccessibilityLabel("検索")
+        f.placeholderString = L("Search")
+        f.setAccessibilityLabel(L("Search"))
         f.setContentHuggingPriority(.defaultLow, for: .horizontal)
         f.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return f

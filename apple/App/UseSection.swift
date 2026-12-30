@@ -23,12 +23,12 @@ struct CommandBox: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(verbatim: text).styled(.callout, mono: true).textSelection(.enabled).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading).accessibilityLabel("\(name)、\(text)")
-            IconButton(copied > 0 ? "checkmark" : "doc.on.doc", "\(name)をコピー") {
+                .frame(maxWidth: .infinity, alignment: .leading).accessibilityLabel(L("\(name), \(text)"))
+            IconButton(copied > 0 ? "checkmark" : "doc.on.doc", L("Copy \(name)")) {
                 Clip.put(text)
                 model.plainCopied(told ? name : nil)
                 copied += 1
-                if !told { announce("\(name)をコピーしました") }
+                if !told { announce(L("Copied: \(name)")) }
             }
         }
         .padding(.leading, 12).padding(.trailing, 6).padding(.vertical, 8).background(.primary.opacity(0.06), in: .rect(cornerRadius: 6))
@@ -59,7 +59,7 @@ struct Fold<Content: View>: View {
                     Spacer(minLength: 0)
                 }.contentShape(.rect)
             }
-            .buttonStyle(.plain).accessibilityLabel(title).accessibilityValue(open ? "開いています" : "閉じています。\(says)")
+            .buttonStyle(.plain).accessibilityLabel(title).accessibilityValue(open ? L("Open") : L("Closed. \(says)"))
             if open { content }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -81,7 +81,7 @@ struct UseSection: View {
     private var references: [Reference] { item.references(among: model.items) }
 
     var body: some View {
-        Fold(title: item.kind == .sshKey ? "Git、ターミナル、AIで使う" : "ターミナルとAIで使う", open: $open) {
+        Fold(title: item.kind == .sshKey ? L("Use with Git, in the Terminal and with AI") : L("Use in the Terminal and with AI"), open: $open) {
             VStack(alignment: .leading, spacing: 22) {
                 if item.kind != .note { rules }
                 names
@@ -96,9 +96,9 @@ struct UseSection: View {
 
     private var rules: some View {
         VStack(alignment: .leading, spacing: 12) {
-            title("自動で使うルール")
+            title(L("Automatic rules"))
             if item.rules.isEmpty { Text(noRule).help() } else {
-                Text(Rule.anybody + (item.rules.contains { $0.http != nil } ? Rule.unlimited : "")).help()
+                Text(sentences(Rule.anybody, item.rules.contains { $0.http != nil } ? Rule.unlimited : "")).help()
                 VStack(spacing: 0) {
                     ForEach(item.rules) { r in
                         Hairline()
@@ -112,19 +112,19 @@ struct UseSection: View {
                     HStack(spacing: 10) { ruleButtons }.fixedSize()
                     VStack(alignment: .leading, spacing: 8) { ruleButtons }
                 }
-            } else if item.rules.count >= Rule.most { Text("ルールは、1つの項目に\(Rule.most)個までです。").help() }
+            } else if item.rules.count >= Rule.most { Text(L("An item can have at most \(Rule.most) rules.")).help() }
         }
     }
     @ViewBuilder private var ruleButtons: some View {
-        if desk.mayAddRule(to: item) { SideButton(item.kind == .sshKey ? "Gitの署名を許す…" : "ルールを作る…", "plus") { desk.addRule() }.disabled(!desk.canSave) }
-        if item.publicKey != nil { SideButton("Gitの設定の手順…") { desk.explainGit() }.disabled(desk.busy) }
+        if desk.mayAddRule(to: item) { SideButton(item.kind == .sshKey ? L("Allow Git Signatures…") : L("Make a Rule…"), "plus") { desk.addRule() }.disabled(!desk.canSave) }
+        if item.publicKey != nil { SideButton(L("How to Set Up Git…")) { desk.explainGit() }.disabled(desk.busy) }
     }
     private var noRule: String {
-        let secret = item.kind.secretName
+        let secret = item.kind.secretName.lowercased() // within a sentence
         if item.kind == .sshKey {
-            return item.publicKey == nil ? "この鍵では、Gitの署名はできません。使えるのは、Ed25519の鍵だけです。" : "まだありません。許すまで、この鍵は署名に使えません。許すと、決めた回数の中なら、確認なしでGitに署名できます。"
+            return item.publicKey == nil ? L("This key cannot sign for Git. Only Ed25519 keys work.") : L("None yet. Until you allow it, this key cannot be used for signatures. Once allowed, it signs for Git without asking, up to the limit you set.")
         }
-        return item.hasSecret ? "まだありません。ルールを作ると、決めた送り先にだけ、確認なしで\(secret)を付けて送れます。頼んだAIには、\(secret)を見せません。" : "\(secret)がないので、ルールは作れません。"
+        return item.hasSecret ? L("None yet. With a rule, the \(secret) can be sent without asking, but only to the server you choose. The AI that you ask does not see the \(secret).") : L("A rule cannot be made, because there is no \(secret).")
     }
 
     private func row(_ r: Rule) -> some View {
@@ -132,16 +132,16 @@ struct UseSection: View {
             HStack(alignment: .firstTextBaseline, spacing: 16) {
                 Text(verbatim: r.shortName).fontWeight(.semibold).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
-                TextButton("変える…") { desk.change(r) }.accessibilityLabel("ルール「\(r.shortName)」を変える").fixedSize()
-                TextButton("やめる") { if !isRepeat { desk.stop(r) } }.accessibilityLabel("ルール「\(r.shortName)」をやめる").help("確認なしで、すぐに止めます").fixedSize()
+                TextButton(L("Change…")) { desk.change(r) }.accessibilityLabel(L("Change the rule “\(r.shortName)”")).fixedSize()
+                TextButton(L("Stop")) { if !isRepeat { desk.stop(r) } }.accessibilityLabel(L("Stop the rule “\(r.shortName)”")).help(L("Stops it at once, without asking")).fixedSize()
             }
             .disabled(!desk.canSave || model.settling)
             Facts(r.facts).styled(.callout)
             if let command = r.command {
-                CommandBox("AIに渡すコマンド", command, model, told: true)
-                if r.commandNeedsMore { Text("「続き」の所は、頼む内容に合わせて書き換えます。").help() }
-                if r.commandMayHaveBody { Text("本文を送るときは、最後に --stdin と -H 'Content-Type: application/json' を足して、本文を標準入力から渡します。").help() }
-            } else if r.http != nil { Text("名前に見えない文字があるので、コマンドを出せません。「変える…」で、名前を打ち直してください。").help() }
+                CommandBox(L("Command to give to an AI"), command, model, told: true)
+                if r.commandNeedsMore { Text(L("Replace “REST” with whatever fits the request.")).help() }
+                if r.commandMayHaveBody { Text(L("To send content, add --stdin and -H 'Content-Type: application/json' at the end, and pass the content through standard input.")).help() }
+            } else if r.http != nil { Text(L("The name contains characters that cannot be seen, so no command can be shown. Please type the name again with “Change…”.")).help() }
         }
         .accessibilityElement(children: .contain)
     }
@@ -150,19 +150,19 @@ struct UseSection: View {
 
     private var names: some View {
         VStack(alignment: .leading, spacing: 12) {
-            title("欄の指し方")
-            if let why = item.whyNoReference(among: model.items) { Text(why).help() } else if references.isEmpty { Text("指せる欄はありません。").help() } else {
-                Text("設定ファイルやコマンドに、中身の代わりに書く文字です。vlt read で読むたびに、Gluonが確認を出します。読んだ中身は、頼んだプログラムに見えます。").help()
+            title(L("How to refer to a field"))
+            if let why = item.whyNoReference(among: model.items) { Text(why).help() } else if references.isEmpty { Text(L("There is no field that can be referred to.")).help() } else {
+                Text(L("Text to write in a settings file or a command in place of the secret itself. Gluon asks you every time it is read with vlt read. The program that asked can see what it reads.")).help()
                 VStack(spacing: 0) {
                     ForEach(references) { r in
                         FieldRow(r.label, last: r == references.last) { Text(verbatim: r.text).styled(.callout, mono: true).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) } action: {
-                            IconButton("doc.on.doc", "\(r.label)の指し方をコピー") { desk.put(r.text, as: "\(r.label)の指し方") }
-                            IconButton("terminal", "\(r.label)を読むコマンドをコピー") { desk.put(r.command, as: "\(r.label)を読むコマンド") }
+                            IconButton("doc.on.doc", L("Copy Reference to \(r.label)")) { desk.put(r.text, as: L("Reference to \(r.label)")) }
+                            IconButton("terminal", L("Copy Command That Reads \(r.label)")) { desk.put(r.command, as: L("Command that reads \(r.label)")) }
                         }
                     }
                 }
             }
-            TextButton("vltを使えるようにする…") { desk.explainTerminal() }.disabled(desk.busy)
+            TextButton(L("Set Up vlt…")) { desk.explainTerminal() }.disabled(desk.busy)
         }
     }
     private func title(_ text: String) -> some View { Text(text).fontWeight(.semibold).accessibilityAddTraits(.isHeader) }

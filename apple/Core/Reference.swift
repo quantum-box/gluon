@@ -30,10 +30,10 @@ public extension String {
 public extension Item {
     /// Why nothing in this item can be named, or nil. The vault gives nothing then, whatever is asked.
     func whyNoReference(among items: [Item]) -> String? {
-        if title.isEmpty { return "項目に名前がないので、指せません。" }
-        if title.visible != title { return "項目の名前に見えない文字が入っているので、指せません。名前を打ち直してください。" }
-        if title.contains("/") { return "項目の名前に「/」があるので、指せません。" }
-        if items.contains(where: { $0.id != id && Data($0.title.utf8) == Data(title.utf8) }) { return "同じ名前の項目がほかにあるので、どちらも指せません。名前を変えると指せます。" }
+        if title.isEmpty { return L("The item has no name, so it cannot be referred to.") }
+        if title.visible != title { return L("The name of the item contains characters that cannot be seen, so it cannot be referred to. Please type the name again.") }
+        if title.contains("/") { return L("The name of the item contains “/”, so it cannot be referred to.") }
+        if items.contains(where: { $0.id != id && Data($0.title.utf8) == Data(title.utf8) }) { return L("Another item has the same name, so neither can be referred to. Change one of the names.") }
         return nil
     }
 
@@ -42,11 +42,11 @@ public extension Item {
         guard !damaged, whyNoReference(among: items) == nil else { return [] }
         let secret = switch kind { case .login: "password"; case .token: "credential"; case .sshKey: "private key"; case .note: "" }
         var all = [(String, String)]()
-        if !username.isEmpty { all.append(("ユーザー名", "username")) }
+        if !username.isEmpty { all.append((L("User Name"), "username")) }
         if hasSecret { all.append((kind.secretName, secret)) }
-        if hasCode { all.append(("コード", "one-time password")) }
+        if hasCode { all.append((L("Code"), "one-time password")) }
         all += fields.enumerated().map { (name(of: .field($0.offset)), $0.element.name) }
-        if hasNotes { all.append(("メモ", "notesPlain")) }
+        if hasNotes { all.append((L("Notes"), "notesPlain")) }
         return all.filter { one in
             !one.1.isEmpty && !one.1.contains("/") && one.1.visible == one.1 && all.count { Data($0.1.utf8) == Data(one.1.utf8) } == 1
         }.map { Reference(label: $0.0, text: "op://Gluon/\(title)/\($0.1)") }
@@ -60,8 +60,8 @@ public extension Item {
     func twinsNote(among items: [Item]) -> String? {
         let all = twins(among: items)
         guard !all.isEmpty else { return nil }
-        let names = all.prefix(3).map { "「\($0.name.short(40))」" }.joined() + (all.count > 3 ? "ほか\(all.count - 3)件" : "")
-        return "同じサイトの、同じユーザー名のパスキーが、\(names)にもあります。Gluonが付けた名前のままなら、最後の番号が大きい方が後のものです。消す前に、残す方でログインできるか確かめてください。"
+        let names = sentences(all.prefix(3).map { L("“\($0.name.short(40))”") }) + (all.count > 3 ? L(" and \(all.count - 3) more") : "")
+        return L("Passkeys for the same user name at the same site are also in \(names). If the items still have the names that Gluon gave them, the one with the highest number at the end is the newest. Before you delete one, check that you can sign in with the one you keep.")
     }
 }
 

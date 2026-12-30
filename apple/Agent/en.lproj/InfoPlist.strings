@@ -1,0 +1,5 @@
+"NSDocumentsFolderUsageDescription" = "Gluon saves encrypted backups in the folder you chose.";
+"NSDesktopFolderUsageDescription" = "Gluon saves encrypted backups in the folder you chose.";
+"NSDownloadsFolderUsageDescription" = "Gluon saves encrypted backups in the folder you chose.";
+"NSRemovableVolumesUsageDescription" = "Gluon saves encrypted backups in the folder you chose.";
+"NSNetworkVolumesUsageDescription" = "Gluon saves encrypted backups in the folder you chose.";

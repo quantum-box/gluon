@@ -50,11 +50,11 @@ struct EditorSheet: View {
     }
 
     var body: some View {
-        SheetPage(title: item.map { "「\($0.shortName)」を編集" } ?? "新しい項目", note: conflict ? "" : draft.isComplete ? "保存するまで、何も変わりません" : "名前を入れてください", takesSecrets: true) {
-            if let item, let stops = item.stopsByEditing { Problem("保存すると、自動で使うルール\(item.rules.count)件が止まります", stops, color: .warn) }
+        SheetPage(title: item.map { L("Edit “\($0.shortName)”") } ?? L("New Item"), note: conflict ? "" : draft.isComplete ? L("Nothing changes until you save") : L("Please enter a name"), takesSecrets: true) {
+            if let item, let stops = item.stopsByEditing { Problem(L("Saving stops \(item.rules.count) automatic rules"), stops, color: .warn) }
             VStack(alignment: .leading, spacing: 14) {
                 if item == nil {
-                    EditRow("種類") { Segments(name: "種類", all: Kind.allCases.map { ($0, $0.name) }, value: $draft.kind) }
+                    EditRow(L("Kind")) { Segments(name: L("Kind"), all: Kind.allCases.map { ($0, $0.name) }, value: $draft.kind) }
                 }
                 switch draft.kind {
                 case .login: sites; name; username; secret
@@ -70,10 +70,10 @@ struct EditorSheet: View {
             }
             .disabled(busy)
         } buttons: {
-            SideButton("やめる", key: "esc") { if changed { discarding = true } else { dismiss() } }.keyboardShortcut(.cancelAction).disabled(busy)
-            MainButton("保存", key: "⌘S", busy: saving, action: save).keyboardShortcut("s").disabled(!draft.isComplete || conflict || asking.waiting)
+            SideButton(L("Cancel"), key: "esc") { if changed { discarding = true } else { dismiss() } }.keyboardShortcut(.cancelAction).disabled(busy)
+            MainButton(L("Save"), key: "⌘S", busy: saving, action: save).keyboardShortcut("s").disabled(!draft.isComplete || conflict || asking.waiting)
         } told: {
-            if conflict { Problem("保存していません", "この項目は、ほかの場所で先に変更されました。入力した内容は、まだこの画面にあります。「やめる」を押すと消えます。要るものを控えてから、項目を開き直してください。") }
+            if conflict { Problem(L("Not saved"), L("This item was changed somewhere else first. What you typed is still on this page. It is lost when you press “Cancel”. Write down what you need, and then open the item again.")) }
             if asking.outcome != .none { OutcomeLine(outcome: asking.outcome) { asking.stop() } }
         }
         .interactiveDismissDisabled()
@@ -84,7 +84,7 @@ struct EditorSheet: View {
         .onChange(of: changed) { model.hasUnsaved = changed }
         .onDisappear { model.hasUnsaved = false }
         .sheet(isPresented: $discarding) {
-            AskPage(title: "入力した内容を捨てますか？", text: "まだ保存していません。", danger: "捨てる", safe: "編集に戻る") { dismiss() }.guarded()
+            AskPage(title: L("Discard what you typed?"), text: L("It has not been saved yet."), danger: L("Discard"), safe: L("Keep Editing")) { dismiss() }.guarded()
         }
     }
 
@@ -102,11 +102,11 @@ struct EditorSheet: View {
         if asking.outcome == .none { dismiss() }
     }
     private func change(_ item: Item) async {
-        await asking(refused: "取り消しました。何も変えていません") { [draft] in
+        await asking(refused: L("Canceled. Nothing was changed")) { [draft] in
             do {
                 try await model.edit(item, draft.patch)
                 dismiss()
-                if !item.rules.isEmpty, draft.patch != Patch() { model.asking.say("保存しました。自動で使うルール\(item.rules.count)件が止まりました。続けて使うなら、もう一度許してください") }
+                if !item.rules.isEmpty, draft.patch != Patch() { model.asking.say(L("Saved. \(item.rules.count) automatic rules were stopped. To go on using them, allow them again")) }
             } catch Failure.revisionConflict { conflict = true }
             return nil
         }
@@ -114,11 +114,11 @@ struct EditorSheet: View {
 
     // MARK: Rows
 
-    private var name: some View { EditRow("名前") { Plain("名前", $draft.title).focused($focus, equals: .name) } }
+    private var name: some View { EditRow(L("Name")) { Plain(L("Name"), $draft.title).focused($focus, equals: .name) } }
 
     @ViewBuilder private var username: some View {
         if draft.kind == .login || draft.kind == .sshKey || !draft.username.isEmpty || item?.username.isEmpty == false {
-            EditRow("ユーザー名") { Plain("ユーザー名", $draft.username) }
+            EditRow(L("User Name")) { Plain(L("User Name"), $draft.username) }
         }
     }
 
@@ -126,13 +126,13 @@ struct EditorSheet: View {
         // The empty one that a new login starts with means nothing for the other kinds.
         ForEach($draft.addresses) { $a in
             if draft.kind == .login || !a.site.url.isEmpty || a.id != start.addresses.first?.id || item != nil {
-                EditRow("サイト") {
+                EditRow(L("Site")) {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 6) {
-                            Plain("サイト", $a.site.url, prompt: "https://example.com").focused($focus, equals: .site(a.id))
-                            if draft.addresses.count > 1 || item != nil { IconButton("minus.circle", "サイトを消す") { draft.addresses.removeAll { $0.id == a.id } } }
+                            Plain(L("Site"), $a.site.url, prompt: "https://example.com").focused($focus, equals: .site(a.id))
+                            if draft.addresses.count > 1 || item != nil { IconButton("minus.circle", L("Delete Site")) { draft.addresses.removeAll { $0.id == a.id } } }
                         }
-                        if draft.kind == .login { Toggle("自動入力を、同じサイト全体で使う", isOn: $a.site.wholeSite).toggleStyle(.checkbox).styled(.callout) }
+                        if draft.kind == .login { Toggle(L("Use AutoFill on the whole site"), isOn: $a.site.wholeSite).toggleStyle(.checkbox).styled(.callout) }
                     }
                 }
             }
@@ -148,11 +148,11 @@ struct EditorSheet: View {
                 } else if draft.kind == .sshKey {
                     VStack(alignment: .leading, spacing: 6) {
                         LongText(title, $draft.secret, mono: true).focused($focus, equals: .key)
-                        Text("秘密の方の鍵を貼り付けます。ファイルの名前の最後に .pub が付かない方です。").help()
-                        if let makeKey, onlyNamed { TextButton("貼り付けずに、Git用の鍵を新しく作る…") { makeKey(draft.title) } }
+                        Text(L("Paste the private key. It is in the file whose name does not end in .pub.")).help()
+                        if let makeKey, onlyNamed { TextButton(L("Make a New Key for Git Instead…")) { makeKey(draft.title) } }
                     }
                 } else {
-                    NewSecret(text: $draft.secret, prompt: draft.kind == .login ? "サイトで使うパスワード" : title, makes: draft.kind == .login, focus: $focus)
+                    NewSecret(text: $draft.secret, prompt: draft.kind == .login ? L("Site password") : title, makes: draft.kind == .login, focus: $focus)
                 }
             }
         }
@@ -160,9 +160,9 @@ struct EditorSheet: View {
 
     @ViewBuilder private var code: some View {
         if item?.hasCode == true, !opened.contains(.code) || draft.removesCode {
-            EditRow("コード") { Kept(title: "コード", removed: draft.removesCode) { open(.code, .code) } remove: { (draft.removesCode, draft.oneTimeCode) = (true, "") } back: { draft.removesCode = false } }
+            EditRow(L("Code")) { Kept(title: L("Code"), removed: draft.removesCode) { open(.code, .code) } remove: { (draft.removesCode, draft.oneTimeCode) = (true, "") } back: { draft.removesCode = false } }
         } else if opened.contains(.code) || !draft.oneTimeCode.isEmpty {
-            EditRow("コード") { SecretField(prompt: "設定キー、またはotpauth://…", text: $draft.oneTimeCode, mono: true).focused($focus, equals: .code) }
+            EditRow(L("Code")) { SecretField(prompt: L("Setup key, or otpauth://…"), text: $draft.oneTimeCode, mono: true).focused($focus, equals: .code) }
         }
     }
 
@@ -170,10 +170,10 @@ struct EditorSheet: View {
         if let item {
             ForEach(Array(item.passkeys.enumerated()), id: \.offset) { i, k in
                 let removed = draft.removedPasskeys.contains(i)
-                EditRow("パスキー") {
+                EditRow(L("Passkey")) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Kept(title: "パスキー", says: k.spoken, more: "消す…", removed: removed, remove: { draft.removedPasskeys.insert(i) }, back: { draft.removedPasskeys.remove(i) })
-                        if removed { Text(verbatim: "\(k.spoken)のパスキーが消えます。ほかに入る方法がなければ、アカウントに入れなくなります").styled(.callout).foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true) }
+                        Kept(title: L("Passkey"), says: k.spoken, more: L("Delete…"), removed: removed, remove: { draft.removedPasskeys.insert(i) }, back: { draft.removedPasskeys.remove(i) })
+                        if removed { Text(verbatim: L("The passkey for \(k.spoken) will be deleted. If you have no other way to sign in, you will lose access to that account")).styled(.callout).foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true) }
                     }
                 }
             }
@@ -182,13 +182,13 @@ struct EditorSheet: View {
 
     @ViewBuilder private var fields: some View {
         ForEach($draft.fields) { $f in
-            EditRow("ほかの欄") {
+            EditRow(L("Extra Field")) {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
-                        Plain("欄の名前", $f.name, prompt: "欄の名前").focused($focus, equals: .field(f.id))
-                        IconButton("minus.circle", "\(f.name.isEmpty ? "ほかの欄" : f.name)を消す") { draft.fields.removeAll { $0.id == f.id } }
+                        Plain(L("Name of the field"), $f.name, prompt: L("Name of the field")).focused($focus, equals: .field(f.id))
+                        IconButton("minus.circle", L("Delete \(f.name.isEmpty ? L("Extra Field") : f.name)")) { draft.fields.removeAll { $0.id == f.id } }
                     }
-                    SecretField(prompt: f.saved == nil ? "中身" : "変えません", text: $f.value, name: "\(f.name.isEmpty ? "ほかの欄" : f.name)の中身")
+                    SecretField(prompt: f.saved == nil ? L("Contents") : L("Not changed"), text: $f.value, name: L("Contents of \(f.name.isEmpty ? L("Extra Field") : f.name)"))
                 }
             }
         }
@@ -196,17 +196,17 @@ struct EditorSheet: View {
 
     @ViewBuilder private var notes: some View {
         if item?.hasNotes == true, draft.notesAreHidden || draft.removesNotes {
-            EditRow("メモ") {
-                Kept(title: "メモ", removed: draft.removesNotes) { showNotes() } remove: { draft.removesNotes = true } back: { draft.removesNotes = false }
+            EditRow(L("Notes")) {
+                Kept(title: L("Notes"), removed: draft.removesNotes) { showNotes() } remove: { draft.removesNotes = true } back: { draft.removesNotes = false }
             }
         } else if draft.kind == .note || item?.hasNotes == true || opened.contains(.notes) || !draft.notes.isEmpty {
-            EditRow("メモ") { LongText("メモ", $draft.notes).focused($focus, equals: .notes) }
+            EditRow(L("Notes")) { LongText(L("Notes"), $draft.notes).focused($focus, equals: .notes) }
         }
     }
     private func showNotes() {
         guard let item else { return }
         Task {
-            await asking(refused: "取り消しました。何も表示していません") {
+            await asking(refused: L("Canceled. Nothing was shown")) {
                 draft.show(notes: try await model.notes(of: item))
                 move(.notes)
                 return nil
@@ -217,10 +217,10 @@ struct EditorSheet: View {
     private var more: some View {
         EditRow("") {
             HStack(spacing: 18) {
-                if draft.kind == .login, item?.hasCode != true, !opened.contains(.code) { TextButton("＋ ワンタイムコード") { open(.code, .code) } }
-                if draft.kind != .login || draft.addresses.last?.site.url.isEmpty != true { TextButton("＋ サイト") { addSite() } }
-                if draft.kind != .note, item?.hasNotes != true, !opened.contains(.notes) { TextButton("＋ メモ") { open(.notes, .notes) } }
-                TextButton("＋ ほかの欄") {
+                if draft.kind == .login, item?.hasCode != true, !opened.contains(.code) { TextButton(L("+ One-Time Code")) { open(.code, .code) } }
+                if draft.kind != .login || draft.addresses.last?.site.url.isEmpty != true { TextButton(L("+ Site")) { addSite() } }
+                if draft.kind != .note, item?.hasNotes != true, !opened.contains(.notes) { TextButton(L("+ Notes")) { open(.notes, .notes) } }
+                TextButton(L("+ Extra Field")) {
                     let new = Draft.Field()
                     draft.fields.append(new)
                     move(.field(new.id))
@@ -281,27 +281,27 @@ private struct LongText: View {
 /// Something saved that nobody has read here.
 private struct Kept: View {
     let title: String
-    var says = "変えません"
-    var more = "消す"
+    var says = L("Not changed")
+    var more = L("Delete")
     let removed: Bool
     var change: (() -> Void)?
     let remove: () -> Void
     let back: () -> Void
 
-    init(title: String, says: String? = nil, more: String = "消す", removed: Bool, change: (() -> Void)? = nil, remove: @escaping () -> Void, back: @escaping () -> Void) {
-        (self.title, self.says, self.more, self.removed, self.change, self.remove, self.back) = (title, says ?? "変えません", more, removed, change, remove, back)
+    init(title: String, says: String? = nil, more: String = L("Delete"), removed: Bool, change: (() -> Void)? = nil, remove: @escaping () -> Void, back: @escaping () -> Void) {
+        (self.title, self.says, self.more, self.removed, self.change, self.remove, self.back) = (title, says ?? L("Not changed"), more, removed, change, remove, back)
     }
     var body: some View {
         HStack(spacing: 16) {
             if removed {
-                Label("保存すると消えます", systemImage: "trash").foregroundStyle(Color.bad)
+                Label(L("Deleted when you save"), systemImage: "trash").foregroundStyle(Color.bad)
                 Spacer(minLength: 0)
-                TextButton("元に戻す", action: back).accessibilityLabel("\(title)を消すのをやめる")
+                TextButton(L("Undo"), action: back).accessibilityLabel(L("Do not delete \(title)"))
             } else {
                 Text(verbatim: says).foregroundStyle(change == nil ? Color.primary : .soft).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
-                if let change { TextButton("変える…", action: change).accessibilityLabel("\(title)を変える") }
-                TextButton(more, action: remove).accessibilityLabel("\(title)を消す")
+                if let change { TextButton(L("Change…"), action: change).accessibilityLabel(L("Change \(title)")) }
+                TextButton(more, action: remove).accessibilityLabel(L("Delete \(title)"))
             }
         }
     }
@@ -323,18 +323,18 @@ private struct NewSecret: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 SecretField(prompt: prompt, text: $text, mono: made != nil, shown: $visible).focused(focus, equals: .secret)
-                if makes { SideButton(made == nil ? "新しく作る" : "別の案", action: make).fixedSize() }
+                if makes { SideButton(made == nil ? L("Make a New One") : L("Another One"), action: make).fixedSize() }
             }
             if made != nil {
                 HStack(spacing: 10) {
-                    Text("長さ")
-                    Slider(value: $length, in: 12...40) { Text("長さ") }.labelsHidden().accessibilityValue("\(Int(length))文字").tint(.fill).frame(width: 120)
-                    Text("\(Int(length))文字").monospacedDigit()
+                    Text(L("Length"))
+                    Slider(value: $length, in: 12...40) { Text(L("Length")) }.labelsHidden().accessibilityValue(L("\(Int(length)) characters")).tint(.fill).frame(width: 120)
+                    Text(L("\(Int(length)) characters")).monospacedDigit()
                     Spacer(minLength: 0)
-                    Toggle("記号を入れる", isOn: $symbols).toggleStyle(.checkbox)
+                    Toggle(L("Use symbols"), isOn: $symbols).toggleStyle(.checkbox)
                 }
                 .styled(.callout)
-                Text("覚えなくて大丈夫です。サイトの方も、このパスワードにしてください。").help()
+                Text(L("You do not need to remember it. Change the password at the site to this one too.")).help()
             }
         }
         .onChange(of: Int(length)) { make() }

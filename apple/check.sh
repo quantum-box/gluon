@@ -83,6 +83,13 @@ for p in "${all[@]}"; do
 done
 grep -a -q ASCredentialIdentityStore "$app/$window" || fail "the window cannot take back the names given to macOS" # or looking for it above would prove nothing
 
+# The words of its questions are inside each program, and they are those of the source.
+said=$(mktemp)
+trap 'rm -f "$said"' EXIT
+for p in "$window" "$agent" "$cli" "$fill"; do
+    segedit "$app/$p" -extract __TEXT __texts "$said" 2>/dev/null && cmp -s "$said" "$(dirname "$0")/Texts.xcstrings" || fail "$p says something else than the source"
+done
+
 # What the owner loads into Chrome runs beside every page, so it is the source and nothing else.
 extension=$app/Contents/Resources/ChromeExtension source=$(dirname "$0")/../chrome/extension
 [ -z "$(find "$extension" -name '.*')" ] && diff -r -x .DS_Store "$source" "$extension" >&2 || fail "the extension for Chrome is not the one in the source"

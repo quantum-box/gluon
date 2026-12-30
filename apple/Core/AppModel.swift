@@ -157,7 +157,7 @@ public final class AppModel {
     // MARK: Opening and locking
 
     /// Shows what the agent has now. It may still be open from before this window was.
-    public func start(because why: String = "ロックしたので") async {
+    public func start(because why: String = L("Gluon was locked")) async {
         guard !starting else { return }
         starting = true
         defer { starting = false }
@@ -209,8 +209,8 @@ public final class AppModel {
                 return unfinished = nil
             }
         } else {
-            let useless = Unfinished.useless("そのときの", file: left.file != nil, paper: left.onPaper)
-            notice = (notice.map { $0 + "\n" } ?? "") + "前回は、新しい復旧コードを登録する前に終わりました。" + useless
+            let useless = Unfinished.useless(justNow: false, file: left.file != nil, paper: left.onPaper)
+            notice = (notice.map { $0 + "\n" } ?? "") + sentences(L("Last time, Gluon ended before the new recovery code was registered."), useless)
         }
         if let file = left.file { _ = try? await background { file.discard() } }
         if unfinished == left { unfinished = nil }
@@ -228,7 +228,7 @@ public final class AppModel {
         let look = try? await background { try client.look(again: false) }
         touchID = look?.touchID ?? false
         await refreshRules()
-        if look?.open != nil, phase == .locked, !working { await start(because: "保管庫が開いたので") }
+        if look?.open != nil, phase == .locked, !working { await start(because: L("The vault was opened")) }
     }
 
     public func create(password: String, startingOver: Bool = false) async throws {
@@ -327,8 +327,8 @@ public final class AppModel {
         await closing?.value
     }
 
-    private func forget(because why: String = "ロックしたので") {
-        if phase == .open, saving > 0 { notice = "保存できたか確認できません。開いて中身を見てください" } else if phase == .open, hasUnsaved { notice = "編集中の内容は保存していません" }
+    private func forget(because why: String = L("Gluon was locked")) {
+        if phase == .open, saving > 0 { notice = L("It is not certain that your changes were saved. Open the vault and check") } else if phase == .open, hasUnsaved { notice = L("What you were editing was not saved") }
         if let job { notice = job.whatIsLeft(because: why) ?? notice }
         for j in jobs { j.it?.drop() }
         (job, writing) = (nil, false)
@@ -352,8 +352,8 @@ public final class AppModel {
     private func hear(_ news: AgentNews) async {
         switch news {
         case .lost:
-            forget(because: "Gluonの常駐との接続が切れたので")
-            phase = .unavailable("Gluonの常駐との接続が切れました。保管庫はロックされています")
+            forget(because: L("The connection to Gluon’s background helper was lost"))
+            phase = .unavailable(L("The connection to Gluon’s background helper was lost. The vault is locked"))
             trouble = .unreachable
             losses += 1
         case .settings:
@@ -664,30 +664,30 @@ public final class AppModel {
     }
 
     /// Tells the owner which password and which recovery code count now.
-    private static func outcome(_ op: Op, _ result: Result<Bool, any Error>) -> String {
+    static func outcome(_ op: Op, _ result: Result<Bool, any Error>) -> String {
         switch (op, result) {
         case (.rotate, .success(true)):
-            "鍵を入れ替えました。新しいパスワードで開いてください。自分で作ったバックアップは、昔のパスワードのままです。新しいバックアップを作り、新しいパスワードで開けることを確かめてから、前のバックアップと前の復旧コードを捨ててください。自動バックアップの方は、新しいものを確かめた後に、昔のパスワードのものが消えます。外してあるディスクのものは、つなぐまで残ります。"
+            L("The keys were replaced. Open the vault with your new password. Backups that you made yourself still have the old password. Make a new backup and check that it opens with the new password. Only then throw away the old backups and the old recovery code. Automatic backups with the old password are deleted once a new one has been checked. Those on a disk that is not connected stay until you connect it.")
         case (.rotate, .success(false)):
-            "鍵は入れ替わりましたが、仕上げが残っています。新しいパスワードで開くと続けます。"
+            L("The keys were replaced, but the last step remains. It continues when you open the vault with your new password.")
         case (.rotate, .failure(let e)) where isUnclear(op, e):
-            "鍵が入れ替わったか確認できません。新しいパスワードで開かなければ、今までのパスワードを試してください。復旧コードは、前のものも新しいものも捨てないでください。"
+            L("It is not certain that the keys were replaced. If the new password does not open the vault, try the old one. Do not throw away either recovery code, old or new.")
         case (.rotate, .failure(let e)) where e as? Failure == .passwordReused:
-            "今までと同じパスワードだったので、鍵は入れ替わっていません。今までのパスワードと復旧コードが使えます。さっきの新しい復旧コードは使えません。残っていたら捨ててください。"
+            L("This was the password you already had, so the keys were not replaced. Your current password and recovery code still work. The new recovery code from a moment ago does not work. If you still have it, throw it away.")
         case (.rotate, .failure):
-            "鍵は入れ替わっていません。今までのパスワードと復旧コードが使えます。さっきの新しい復旧コードは使えません。残っていたら捨ててください。"
+            L("The keys were not replaced. Your current password and recovery code still work. The new recovery code from a moment ago does not work. If you still have it, throw it away.")
         case (.confirmRecovery, .success):
-            "新しい復旧コードを登録しました。この保管庫に、前のコードは使えません。新しいコードのファイルか紙を残してください。前に作ったバックアップは、自動のものも、前のコードで開けます。前のコードを誰かに見られたかもしれないなら、パスワードと鍵を入れ替えてください。"
+            L("The new recovery code is registered. The old code no longer opens this vault. Keep the file or the paper with the new code. Backups made earlier, automatic ones too, still open with the old code. If somebody may have seen the old code, replace your password and keys.")
         case (.confirmRecovery, .failure(let e)) where isUnclear(op, e):
-            "新しい復旧コードを登録できたか確認できません。前のものも新しいものも捨てないでください。使うときは新しいコードから試してください。"
+            L("It is not certain that the new recovery code was registered. Do not throw away either code, old or new. When you need one, try the new code first.")
         case (.confirmRecovery, .failure(let e)):
-            "新しい復旧コードは登録されていません。前のコードがあれば、そのまま使えます。\n理由: \(describe(e))"
+            L("The new recovery code was not registered. If you have an earlier code, it still works.\nReason: \(describe(e))")
         case (_, .success):
-            "新しい保管庫ができました。新しいパスワードで開いてください。"
+            L("The new vault is ready. Open it with your new password.")
         case (_, .failure(let e)) where isUnclear(op, e):
-            "新しい保管庫に替わったか確認できません。新しいパスワードで開かなければ、今までのパスワードを試してください。どちらも捨てないでください。"
+            L("It is not certain that the new vault is in place. If the new password does not open it, try the old one. Do not throw away either of them.")
         case (_, .failure(let e)):
-            "新しい保管庫は作られていません。\n理由: \(describe(e))"
+            L("The new vault was not made.\nReason: \(describe(e))")
         }
     }
 
