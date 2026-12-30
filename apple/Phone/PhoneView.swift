@@ -12,39 +12,39 @@ struct PhoneView: View {
         NavigationStack {
             ScrollView { VStack(alignment: .leading, spacing: 20) { content; result }.padding(20).frame(maxWidth: 560, alignment: .leading).frame(maxWidth: .infinity) }
                 .safeAreaInset(edge: .bottom) { if let a = model.asked { buttons(a) } }
-                .navigationTitle("Gluon Dev")
-                .toolbar { if model.isPaired { Menu("設定", systemImage: "ellipsis.circle") { Button("Macとのつながりを消す", systemImage: "trash", role: .destructive) { leaving = true } } } }
+                .navigationTitle(Text(verbatim: "Gluon Dev"))
+                .toolbar { if model.isPaired { Menu("Settings", systemImage: "ellipsis.circle") { Button("Disconnect from Mac", systemImage: "trash", role: .destructive) { leaving = true } } } }
         }
         // What is asked is nobody else's business.
         .overlay { if phase != .active { Rectangle().fill(.background).ignoresSafeArea() } }
         .task(id: phase) { if phase == .active { await model.watch() } }
         .task { if model.isPaired { await model.askToNotify() } }
         .sheet(isPresented: $scanning) { scanner }
-        .confirmationDialog("つながりを消しますか？", isPresented: $leaving, titleVisibility: .visible) {
-            Button("消す", role: .destructive) { model.unpair() }
-        } message: { Text("このiPhoneでは許可できなくなります。Macの設定でも「外す」を押してください。") }
+        .confirmationDialog("Disconnect from your Mac?", isPresented: $leaving, titleVisibility: .visible) {
+            Button("Disconnect", role: .destructive) { model.unpair() }
+        } message: { Text("You won’t be able to allow anything from this iPhone. Also click “Remove” in Settings on your Mac.") }
     }
 
     @ViewBuilder private var content: some View {
         if let a = model.asked {
-            Label("Macからの確認", systemImage: "desktopcomputer").font(.headline).foregroundStyle(.secondary)
-            Text("次のことを許可しますか？").font(.title2.bold())
+            Label("Question from your Mac", systemImage: "desktopcomputer").font(.headline).foregroundStyle(.secondary)
+            Text("Allow this?").font(.title2.bold())
             Text(verbatim: a.question.text).font(.body).lineSpacing(4).textSelection(.disabled)
                 .padding(16).frame(maxWidth: .infinity, alignment: .leading).background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 12))
-            Text("自分かAIが今、頼んだものですか？ 心当たりがなければ断ってください。").foregroundStyle(.secondary)
-            HStack(spacing: 4) { Text("残り"); Text(timerInterval: Date()...max(a.question.until, Date()), countsDown: true).monospacedDigit() }.foregroundStyle(.secondary)
+            Text("Did you or your AI just ask for this? If you don’t recognize it, decline.").foregroundStyle(.secondary)
+            HStack(spacing: 4) { Text("Time left"); Text(timerInterval: Date()...max(a.question.until, Date()), countsDown: true).monospacedDigit() }.foregroundStyle(.secondary)
         } else if model.isPaired {
-            Label("Macとつながっています", systemImage: "checkmark.circle.fill").font(.title2.bold())
-            Text("今、待っている確認はありません。AIが秘密を文字で取り出そうとすると、ここに出ます。").foregroundStyle(.secondary)
-            if !model.canNotify { Text("通知を使えません。確認が来たときは、自分でこのアプリを開いてください。").foregroundStyle(.orange) }
+            Label("Connected to your Mac", systemImage: "checkmark.circle.fill").font(.title2.bold())
+            Text("No questions are waiting. When an AI tries to read a secret as text, it appears here.").foregroundStyle(.secondary)
+            if !model.canNotify { Text("Notifications aren’t available. When your Mac asks something, open this app yourself.").foregroundStyle(.orange) }
         } else {
-            Text("Macの確認に、このiPhoneで答える").font(.title2.bold())
+            Text("Answer your Mac’s questions on this iPhone").font(.title2.bold())
             VStack(alignment: .leading, spacing: 12) {
-                Text("1. MacのGluonを開き、ロックを解除します")
-                Text("2. 設定（⌘,）の「スマホ」で「スマホを追加」を押します")
-                Text("3. 下のボタンで、Macに出たQRコードを読み取ります")
+                Text("1. Open Gluon on your Mac and unlock it")
+                Text("2. In Settings (⌘,), under “Phone”, click “Add a Phone”")
+                Text("3. Use the button below to scan the QR code on your Mac")
             }
-            Button { scanning = true } label: { Label("QRコードを読み取る", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity) }
+            Button { scanning = true } label: { Label("Scan QR code", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity) }
                 .buttonStyle(.borderedProminent).controlSize(.large).disabled(model.working)
         }
     }
@@ -59,8 +59,8 @@ struct PhoneView: View {
 
     private func buttons(_ a: Asked) -> some View {
         HStack(spacing: 12) {
-            Button { Task { await model.answer(false, a) } } label: { Text("断る").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
-            Button { Task { await model.answer(true, a) } } label: { Label("許可", systemImage: "faceid").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
+            Button { Task { await model.answer(false, a) } } label: { Text("Decline").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
+            Button { Task { await model.answer(true, a) } } label: { Label("Allow", systemImage: "faceid").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
         }
         .controlSize(.large).disabled(model.working).padding(20).background(.bar)
     }
@@ -71,7 +71,7 @@ struct PhoneView: View {
                 scanning = false
                 Task { await model.pair(code) }
             }.ignoresSafeArea()
-        } else { ContentUnavailableView("このiPhoneでは読み取れません", systemImage: "camera") }
+        } else { ContentUnavailableView("This iPhone can’t scan codes", systemImage: "camera") }
     }
 }
 

@@ -44,7 +44,7 @@ Tachyon Cloud Appに置く（`tachyon.yml`の`gluon-relay-dev`、`https://gluon-
 
 ## 通知
 
-手紙が届くと、サーバーがスマホを起こす。文面はいつも「Macから確認が来ています」だけで、項目の名前は入れない。GoogleとAppleには、その時刻が分かる。
+手紙が届くと、サーバーがスマホを起こす。文面はいつも「Macから確認が来ています」（英語なら“Your Mac has a question for you”）だけで、項目の名前は入れない。サーバーはどの文かだけを伝え、スマホがその言語で出す。GoogleとAppleには、その時刻が分かる。
 
 サーバーに置くもの（どれも`npx wrangler secret put 名前`）:
 

@@ -66,6 +66,9 @@ test("Android is woken, and told nothing", async () => {
   assert.equal(pushed[1].to.pathname, "/v1/projects/p/messages:send");
   assert.equal(pushed[1].auth, "Bearer access");
   assert.equal(pushed[1].body.message.token, token);
+  // Text sent along would win over the one in the language of the phone.
+  assert.equal(pushed[1].body.message.notification.body, undefined);
+  assert.equal(pushed[1].body.message.android.notification.body_loc_key, "push");
   assert.ok(!JSON.stringify(pushed[1].body).includes("sealed"));
   await call(a, "PUT", "again"); // at once
   await call(`${a}/phone`, "DELETE");

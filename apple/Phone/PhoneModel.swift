@@ -23,7 +23,7 @@ import UserNotifications
     /// Whatever was read by the camera.
     func pair(_ code: String) async {
         guard !working else { return }
-        guard let pair = Pair(code: code) else { return told = .bad("GluonのQRコードではありません。Macの「スマホを追加」の画面のものを読み取ってください") }
+        guard let pair = Pair(code: code) else { return told = .bad(String(localized: "This isn’t a Gluon QR code. Scan the one shown under “Add a Phone” on your Mac.")) }
         (working, told) = (true, .nothing)
         defer { working = false }
         do {
@@ -34,7 +34,7 @@ import UserNotifications
                 Bond.remove()
                 throw error
             }
-            (self.bond, approver, isPaired, told) = (bond, new, true, .good("Macに送りました。Macの画面で、登録を許可してください"))
+            (self.bond, approver, isPaired, told) = (bond, new, true, .good(String(localized: "Sent to your Mac. Now approve this phone on your Mac’s screen.")))
             await askToNotify()
         } catch { told = .bad(Self.why(error)) }
     }
@@ -80,23 +80,23 @@ import UserNotifications
 
     func answer(_ yes: Bool, _ a: Asked) async {
         guard let approver, !working, asked == a else { return }
-        guard a.question.until > Date() else { return (asked, told) = (nil, .bad("時間切れです。何も渡していません")) }
+        guard a.question.until > Date() else { return (asked, told) = (nil, .bad(String(localized: "Time ran out. Nothing was handed over."))) }
         working = true
         defer { working = false }
         do {
             if yes { try await approver.allow(a) } else { try await approver.refuse(a) }
             answered.insert(a.question.id)
-            (asked, told) = (nil, .good(yes ? "「許可」を送りました。結果はMacの「使用の記録」で見られます" : "断りました"))
+            (asked, told) = (nil, .good(yes ? String(localized: "Sent your approval. You can see the result on your Mac under “Activity”.") : String(localized: "Declined.")))
         } catch { told = .bad(Self.why(error)) }
     }
 
     private static func why(_ error: any Error) -> String {
         switch error {
-        case let e as LAError where [.userCancel, .appCancel, .systemCancel].contains(e.code): "取り消しました。まだ答えていません"
-        case let e as LAError where [.biometryNotEnrolled, .biometryNotAvailable, .passcodeNotSet].contains(e.code): "Face IDかTouch IDを使えるようにしてください"
-        case is LAError: "本人を確かめられませんでした。まだ答えていません"
-        case is URLError: "中継サーバーにつながりません。通信を確かめてください"
-        default: "できませんでした。Face IDの登録を変えたときは、つなぎ直してください"
+        case let e as LAError where [.userCancel, .appCancel, .systemCancel].contains(e.code): String(localized: "Canceled. You haven’t answered yet.")
+        case let e as LAError where [.biometryNotEnrolled, .biometryNotAvailable, .passcodeNotSet].contains(e.code): String(localized: "Set up Face ID or Touch ID on this iPhone.")
+        case is LAError: String(localized: "Couldn’t confirm it’s you. You haven’t answered yet.")
+        case is URLError: String(localized: "Can’t reach the relay server. Check your connection.")
+        default: String(localized: "That didn’t work. If you changed Face ID on this iPhone, disconnect and connect again.")
         }
     }
 
@@ -111,7 +111,7 @@ import UserNotifications
         approver = Approver(pair, key, box)
         Task {
             let q = Question(
-                id: Data([1]), text: "vltコマンドから、ロック中の保管庫を一度だけ開き、項目「GitHub」の欄「credential」を、ターミナルのプログラムにそのままの文字で出力（呼び出したのは「node」、その親は「claude」。この名前は未確認）",
+                id: Data([1]), text: String(localized: "From the vlt command: open the locked vault once and output the field “credential” of the item “GitHub” as plain text to a program in the terminal (called by “node”, whose parent is “claude”; these names are unverified)"),
                 until: Date() + 100, lock: key.publicKey.x963Representation, half: nil)
             try? await box.put(pair.seal(try JSONEncoder().encode(q), as: .question), at: pair.place(.question))
         }
