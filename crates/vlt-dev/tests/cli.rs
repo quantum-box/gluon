@@ -220,8 +220,10 @@ fn a_1password_export_is_brought_in() {
     let (dir, file) = (tmp.path().join("v"), tmp.path().join("export.1pux"));
     let mut z = zip::ZipWriter::new(std::fs::File::create(&file).unwrap());
     z.start_file("export.data", zip::write::SimpleFileOptions::default()).unwrap();
+    // One more than an item keeps, so one is left behind and said.
+    let history = vec![format!(r#"{{"value":"{USER}"}}"#); vault_types::limits::EARLIER + 1].join(",");
     write!(z, r#"{{"accounts":[{{"vaults":[{{"items":[{{"categoryUuid":"001","overview":{{"title":"{TITLE}"}},
-        "details":{{"loginFields":[{{"value":"{SECRET}","designation":"password"}}],"passwordHistory":[{{"value":"{USER}"}}]}}}}]}}]}}]}}"#).unwrap();
+        "details":{{"loginFields":[{{"value":"{SECRET}","designation":"password"}}],"passwordHistory":[{history}]}}}}]}}]}}]}}"#).unwrap();
     z.finish().unwrap();
     assert!(vlt(&dir, &["init"], &[PASSWORD]).status.success());
     let o = vlt(&dir, &["import", file.to_str().unwrap()], &[PASSWORD]);
