@@ -48,7 +48,7 @@ targets:
   GluonPhone:
     type: application
     platform: iOS
-    sources: [Phone]
+    sources: [{path: Phone, excludes: [words.py]}]
     dependencies: [{target: GluonPhoneLink}]
     settings:
       base:
@@ -59,13 +59,17 @@ targets:
       path: Phone/Info.plist
       properties:
         CFBundleDisplayName: Gluon Dev
-        CFBundleDevelopmentRegion: ja
+        CFBundleDevelopmentRegion: en # for whoever has neither language
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
-        NSCameraUsageDescription: Macに出たQRコードを読み取ります
-        NSFaceIDUsageDescription: Macからの確認に、本人が答えたことを確かめます
+        NSCameraUsageDescription: Scans the QR code shown on your Mac
+        NSFaceIDUsageDescription: Confirms that it’s you answering your Mac’s questions
+    preBuildScripts:
+      - name: Words
+        basedOnDependencyAnalysis: false
+        script: python3 -I "$SRCROOT/Phone/words.py"
   Gluon:
     type: application
     platform: macOS

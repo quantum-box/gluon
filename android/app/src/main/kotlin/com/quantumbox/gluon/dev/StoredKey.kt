@@ -73,9 +73,9 @@ object StoredKey {
         val stop = CancellationSignal()
         c.invokeOnCancellation { stop.cancel() }
         BiometricPrompt.Builder(activity)
-            .setTitle("Macからの確認を許可")
+            .setTitle(activity.getString(R.string.prompt_title))
             .setAllowedAuthenticators(BIOMETRIC_STRONG)
-            .setNegativeButton("やめる", activity.mainExecutor) { _, _ -> if (c.isActive) c.resumeWithException(NotAnswered(BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED)) }
+            .setNegativeButton(activity.getString(R.string.prompt_cancel), activity.mainExecutor) { _, _ -> if (c.isActive) c.resumeWithException(NotAnswered(BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED)) }
             .build()
             .authenticate(BiometricPrompt.CryptoObject(guard), stop, activity.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(r: BiometricPrompt.AuthenticationResult) { if (c.isActive) c.resume(guard) }

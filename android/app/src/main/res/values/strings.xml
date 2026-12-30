@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="channel">Questions from your Mac</string>
+    <!-- Named by relay/worker.js, for the notification. -->
+    <string name="push">Your Mac has a question for you</string>
+    <string name="asked_from">Question from your Mac</string>
+    <string name="asked_title">Allow this?</string>
+    <string name="asked_care">Did you or your AI just ask for this? If you don’t recognize it, decline.</string>
+    <string name="asked_left">Time left: %1$d:%2$02d</string>
+    <string name="decline">Decline</string>
+    <string name="allow">Allow</string>
+    <string name="paired_title">Connected to your Mac</string>
+    <string name="paired_text">No questions are waiting. When an AI tries to read a secret as text, it appears here.</string>
+    <string name="paired_no_push">Notifications aren’t available. When your Mac asks something, open this app yourself.</string>
+    <string name="start_title">Answer your Mac’s questions on this phone</string>
+    <string name="start_1">1. Open Gluon on your Mac and unlock it</string>
+    <string name="start_2">2. In Settings (⌘,), under “Phone”, click “Add a Phone”</string>
+    <string name="start_3">3. Use the button below to scan the QR code on your Mac</string>
+    <string name="scan">Scan QR code</string>
+    <string name="unpair">Disconnect</string>
+    <string name="unpair_title">Disconnect from your Mac?</string>
+    <string name="unpair_text">You won’t be able to allow anything from this phone. Also click “Remove” in Settings on your Mac.</string>
+    <string name="unpair_yes">Disconnect</string>
+    <string name="cancel">Cancel</string>
+    <string name="prompt_title">Allow your Mac’s request</string>
+    <string name="prompt_cancel">Cancel</string>
+    <string name="told_no_scanner">Can’t start scanning. Update Google Play services, then try again.</string>
+    <string name="told_wrong_code">This isn’t a Gluon QR code. Scan the one shown under “Add a Phone” on your Mac.</string>
+    <string name="told_no_biometrics">Set up a fingerprint or face on this phone (Android Settings → Security). On some phones, face can’t be used.</string>
+    <string name="told_paired">Sent to your Mac. Now approve this phone on your Mac’s screen.</string>
+    <string name="told_too_late">Time ran out. Nothing was handed over.</string>
+    <string name="told_allowed">Sent your approval. You can see the result on your Mac under “Activity”.</string>
+    <string name="told_declined">Declined.</string>
+    <string name="told_key_lost">The fingerprints or faces on this phone changed, so its key no longer works. Disconnect, then connect to your Mac again.</string>
+    <string name="told_canceled">Canceled. You haven’t answered yet.</string>
+    <string name="told_locked_out">Biometrics are off after too many failed tries. Lock your phone and unlock it again.</string>
+    <string name="told_not_owner">Couldn’t confirm it’s you. You haven’t answered yet.</string>
+    <string name="told_failed">That didn’t work. You haven’t answered yet.</string>
+    <string name="told_no_server">Can’t reach the relay server. Check your connection.</string>
+    <string name="example_question">From the vlt command: open the locked vault once and output the field “credential” of the item “GitHub” as plain text to a program in the terminal (called by “node”, whose parent is “claude”; these names are unverified)</string>
+</resources>

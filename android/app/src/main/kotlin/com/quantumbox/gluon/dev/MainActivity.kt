@@ -47,6 +47,6 @@ class MainActivity : ComponentActivity() {
         val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).enableAutoZoom().build()
         GmsBarcodeScanning.getClient(this, options).startScan()
             .addOnSuccessListener { model.pair(it.rawValue.orEmpty()) }
-            .addOnFailureListener { model.tell(Told.Bad("読み取りを始められません。Google Play開発者サービスを新しくしてから、もう一度試してください")) }
+            .addOnFailureListener { model.tell(Told.Bad(R.string.told_no_scanner)) }
     }
 }

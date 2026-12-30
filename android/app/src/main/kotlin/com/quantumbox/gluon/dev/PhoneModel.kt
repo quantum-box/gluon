@@ -4,11 +4,13 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.content.res.Configuration
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.security.keystore.KeyPermanentlyInvalidatedException
+import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -30,19 +32,27 @@ import kotlinx.coroutines.withContext
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
-        getSystemService(NotificationManager::class.java)
-            .createNotificationChannel(NotificationChannel("questions", "Macからの確認", NotificationManager.IMPORTANCE_HIGH))
+        nameChannel()
         if (BuildConfig.fcmProject.isNotEmpty()) FirebaseApp.initializeApp(
             this,
             FirebaseOptions.Builder().setProjectId(BuildConfig.fcmProject).setApplicationId(BuildConfig.fcmApp)
                 .setApiKey(BuildConfig.fcmKey).setGcmSenderId(BuildConfig.fcmSender).build())
     }
+
+    /** The language may have changed. */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        nameChannel()
+    }
+
+    private fun nameChannel() = getSystemService(NotificationManager::class.java)
+        .createNotificationChannel(NotificationChannel("questions", getString(R.string.channel), NotificationManager.IMPORTANCE_HIGH))
 }
 
 sealed interface Told {
     data object Nothing : Told
-    data class Good(val text: String) : Told
-    data class Bad(val text: String) : Told
+    data class Good(@param:StringRes val text: Int) : Told
+    data class Bad(@param:StringRes val text: Int) : Told
 }
 
 class PhoneModel(app: Application) : AndroidViewModel(app) {
@@ -60,9 +70,9 @@ class PhoneModel(app: Application) : AndroidViewModel(app) {
     /** Whatever was read by the camera. */
     fun pair(code: String) {
         if (working) return
-        val new = Pair.read(code) ?: return tell(Told.Bad("GluonのQRコードではありません。Macの「スマホを追加」の画面のものを読み取ってください"))
+        val new = Pair.read(code) ?: return tell(Told.Bad(R.string.told_wrong_code))
         if (getApplication<App>().getSystemService(BiometricManager::class.java).canAuthenticate(BIOMETRIC_STRONG) != BiometricManager.BIOMETRIC_SUCCESS)
-            return tell(Told.Bad("このスマホに、指紋か顔を登録してください（Androidの設定 → セキュリティ）。顔は、機種によっては使えません"))
+            return tell(Told.Bad(R.string.told_no_biometrics))
         work {
             withContext(Dispatchers.IO) {
                 StoredKey.make()
@@ -76,7 +86,7 @@ class PhoneModel(app: Application) : AndroidViewModel(app) {
             }
             kept.edit { putString("code", new.code) }
             pair = new
-            told = Told.Good("Macに送りました。Macの画面で、登録を許可してください")
+            told = Told.Good(R.string.told_paired)
         }
     }
 
@@ -129,7 +139,7 @@ class PhoneModel(app: Application) : AndroidViewModel(app) {
         if (working || asked != q) return
         if (q.until <= System.currentTimeMillis() / 1000.0) {
             asked = null
-            return tell(Told.Bad("時間切れです。何も渡していません"))
+            return tell(Told.Bad(R.string.told_too_late))
         }
         work {
             val a = Approver(now, StoredKey.on(activity), Relay(now.relay))
@@ -137,7 +147,7 @@ class PhoneModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) { a.answer(j) }
             answered += q.id
             asked = null
-            told = Told.Good(if (yes) "「許可」を送りました。結果はMacの「使用の記録」で見られます" else "断りました")
+            told = Told.Good(if (yes) R.string.told_allowed else R.string.told_declined)
         }
     }
 
@@ -153,11 +163,11 @@ class PhoneModel(app: Application) : AndroidViewModel(app) {
 
     private fun why(e: Exception): Told = when {
         e is IOException -> NO_SERVER
-        e is KeyPermanentlyInvalidatedException -> Told.Bad("指紋か顔の登録が変わったので、鍵が無効になりました。つながりを消して、もう一度Macとつないでください")
-        e is NotAnswered && e.code in listOf(BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED, BiometricPrompt.BIOMETRIC_ERROR_CANCELED) -> Told.Bad("取り消しました。まだ答えていません")
-        e is NotAnswered && e.code in listOf(BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT, BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT) -> Told.Bad("何度も失敗したので、生体認証が止まっています。スマホのロックを解除し直してください")
-        e is NotAnswered -> Told.Bad("本人を確かめられませんでした。まだ答えていません")
-        else -> Told.Bad("できませんでした。まだ答えていません")
+        e is KeyPermanentlyInvalidatedException -> Told.Bad(R.string.told_key_lost)
+        e is NotAnswered && e.code in listOf(BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED, BiometricPrompt.BIOMETRIC_ERROR_CANCELED) -> Told.Bad(R.string.told_canceled)
+        e is NotAnswered && e.code in listOf(BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT, BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT) -> Told.Bad(R.string.told_locked_out)
+        e is NotAnswered -> Told.Bad(R.string.told_not_owner)
+        else -> Told.Bad(R.string.told_failed)
     }
 
     /** Only for looking at the screens, and only called in a debug build. */
@@ -166,11 +176,11 @@ class PhoneModel(app: Application) : AndroidViewModel(app) {
         if (example == "start") return
         pair = Pair.read("gluon-phone:1:${"A".repeat(43)}=:https://relay.invalid")
         if (example == "question") {
-            val text = "vltコマンドから、ロック中の保管庫を一度だけ開き、項目「GitHub」の欄「credential」を、ターミナルのプログラムにそのままの文字で出力（呼び出したのは「node」、その親は「claude」。この名前は未確認）"
+            val text = getApplication<App>().getString(R.string.example_question)
             val j = org.json.JSONObject().put("id", "AQ==").put("text", text).put("until", System.currentTimeMillis() / 1000.0 + 100).put("lock", "AQ==")
             asked = Question.read(j.toString().toByteArray())
         }
     }
 
-    private companion object { val NO_SERVER = Told.Bad("中継サーバーにつながりません。通信を確かめてください") }
+    private companion object { val NO_SERVER = Told.Bad(R.string.told_no_server) }
 }
