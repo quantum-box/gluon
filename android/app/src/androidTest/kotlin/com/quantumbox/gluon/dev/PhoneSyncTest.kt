@@ -1,0 +1,178 @@
+package com.quantumbox.gluon.dev
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.security.MessageDigest
+import java.util.Base64
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** This phone, and another device of the owner that does what a Mac does. The real vault, and servers in memory. Every secret is made up. */
+@RunWith(AndroidJUnit4::class)
+class PhoneSyncTest {
+    private val places = File(ApplicationProvider.getApplicationContext<Context>().noBackupFilesDir, "test-${UUID.randomUUID()}")
+    private val password = "correct horse battery staple"
+    /** As the one of the screens. */
+    private val thread = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+    private val scope = CoroutineScope(thread)
+    private val server = FakeServer()
+    private val box = object : Mailbox {
+        val letters = ConcurrentHashMap<String, ByteArray>()
+        override fun put(letter: ByteArray, place: String) { letters[place] = letter }
+        override fun take(place: String) = letters[place]
+        override fun remove(place: String) { letters.remove(place) }
+    }
+
+    @After fun clean() {
+        thread.close()
+        places.deleteRecursively()
+    }
+
+    /** Behaves like sync/worker.js. */
+    private class FakeServer : SyncServing {
+        private class Group(val messages: MutableList<ByteArray> = mutableListOf(), var access: Set<String> = emptySet())
+        private val groups = mutableMapOf<String, Group>()
+        @Volatile var down = false
+
+        @Synchronized override fun ask(q: SyncQuestion): kotlin.Pair<Int, ByteArray> {
+            if (down) throw IOException()
+            val g = groups.getOrPut(q.group) { Group() }
+            val pass = MessageDigest.getInstance("SHA-256").digest(q.pass.chunked(2).map { it.toInt(16).toByte() }.toByteArray()).joinToString("") { "%02x".format(it) }
+            if (g.access.isNotEmpty() && pass !in g.access) return 403 to ByteArray(0)
+            val send = q.send ?: return 200 to ByteArrayOutputStream().also { all ->
+                for (m in g.messages.drop(q.at.toInt())) { all.write(ByteBuffer.allocate(4).putInt(m.size).array()); all.write(m) }
+            }.toByteArray()
+            if (q.at.toInt() != g.messages.size) return 409 to ByteArray(0)
+            val rest = ByteBuffer.wrap(send.body)
+            while (rest.hasRemaining()) g.messages += ByteArray(rest.getInt()).also { rest.get(it) }
+            send.access?.let { list -> g.access = list.split(",").map { it.drop(2) }.toSet() }
+            return 200 to ByteArray(0)
+        }
+    }
+
+    private inner class Device(name: String) {
+        val vault = PhoneVault(File(places, name))
+        val sync = PhoneSync(scope, server, box, 5)
+        var session = 0L
+        suspend fun open() {
+            vault.look()
+            vault.startEmpty(password)
+            vault.unlock(password)
+            session = vault.current()
+            withContext(thread) { sync.begin(vault, session) }
+        }
+        suspend fun ask(op: Int, vararg v: Any) = vault.pass(session, op, *v)
+        suspend fun add(title: String) {
+            val none = emptyList<Any>()
+            ask(10, ByteBuffer.allocate(16).putLong(System.nanoTime()).array(), Item.LOGIN, listOf(listOf(title), listOf("hanako"), listOf("dummy-$title"), none, none, none, none, none))
+        }
+        suspend fun titles() = vault.items().map { it.title }.sorted()
+    }
+
+    private suspend fun eventually(what: String, vararg all: Device, yes: suspend () -> Boolean) = try {
+        withTimeout(60_000) {
+            while (!yes()) {
+                all.forEach { it.sync.hurry() }
+                delay(25)
+            }
+        }
+    } catch (e: kotlinx.coroutines.TimeoutCancellationException) { throw AssertionError("still not: $what", e) }
+
+    /** What the Mac's agent does, up to the owner's yes there. Returns the code, and then the digits. */
+    private suspend fun invite(mac: Device): kotlin.Pair<String, suspend () -> String> {
+        val p = Parts(mac.ask(56), 3)
+        val code = "gluon-sync:1:" + Base64.getEncoder().encodeToString(p.bytes())
+        val (request, reply) = p.text() to p.text()
+        return code to suspend {
+            eventually("a letter") { box.take(request) != null }
+            val a = Parts(mac.ask(57, box.take(request)!!), 2)
+            a.text().also { box.put(a.bytes(), reply) }
+        }
+    }
+
+    @Test fun theMacsItemsComeByThemselves() = runBlocking {
+        val (mac, phone) = Device("mac") to Device("phone")
+        mac.open()
+        mac.ask(52)
+        mac.add("GitHub")
+        phone.open()
+        var arrivals = 0
+        phone.sync.arrived = { arrivals++ }
+        eventually("a look") { phone.sync.state?.situation == SyncState.Situation.Off }
+
+        withContext(thread) { phone.sync.join("something else") }
+        eventually("a refusal") { !phone.sync.working }
+        assertEquals(R.string.sync_wrong_code, phone.sync.problem)
+
+        eventually("the group", mac) { mac.sync.last != null }
+        val (code, digits) = invite(mac)
+        withContext(thread) { phone.sync.join(code) }
+        val there = digits()
+        eventually("the digits") { phone.sync.digits != null }
+        assertEquals(there, phone.sync.digits)
+        assertEquals(6, there.length)
+        withContext(thread) { phone.sync.confirm() }
+        eventually("the wait") { phone.sync.state?.situation == SyncState.Situation.Waiting && !phone.sync.working }
+        assertNull(phone.sync.digits)
+        assertTrue("the Mac has not said yes", phone.titles().isEmpty())
+        mac.ask(58, 3)
+
+        eventually("the item", mac, phone) { phone.titles() == listOf("GitHub") }
+        assertEquals("dummy-GitHub", phone.vault.reveal(phone.vault.items()[0].id, Part.secret))
+        assertEquals(SyncState.Situation.On, phone.sync.state?.situation)
+        assertEquals(2, phone.sync.state?.devices?.size)
+        eventually("the news") { arrivals > 0 }
+
+        mac.add("Work")
+        eventually("the next item", mac, phone) { phone.titles() == listOf("GitHub", "Work") }
+
+        server.down = true
+        eventually("trouble", phone) { phone.sync.trouble == R.string.sync_unreachable }
+        assertEquals(listOf("GitHub", "Work"), phone.titles())
+        server.down = false
+        eventually("no trouble", phone) { phone.sync.trouble == null }
+
+        withContext(thread) { phone.sync.leave() }
+        eventually("the end") { phone.sync.state?.situation == SyncState.Situation.Off }
+        assertEquals(listOf("GitHub", "Work"), phone.titles())
+        for (d in listOf(mac, phone)) { withContext(thread) { d.sync.stop() }; d.vault.close() }
+    }
+
+    /** The camera is another app, and the vault locks behind it. */
+    @Test fun aCodeThatWasScannedWhileLockedIsUsedAfterOpening() = runBlocking {
+        val (mac, phone) = Device("mac") to Device("phone")
+        mac.open()
+        mac.ask(52)
+        eventually("the group", mac) { mac.sync.last != null }
+        val (code, digits) = invite(mac)
+        withContext(thread) { phone.sync.join(code) }
+        assertFalse(phone.sync.working)
+        phone.open()
+        val there = digits()
+        eventually("the digits") { phone.sync.digits != null }
+        assertEquals(there, phone.sync.digits)
+        withContext(thread) { phone.sync.cancel() }
+        assertNull(phone.sync.digits)
+        for (d in listOf(mac, phone)) { withContext(thread) { d.sync.stop() }; d.vault.close() }
+        assertNull(phone.sync.state)
+    }
+}

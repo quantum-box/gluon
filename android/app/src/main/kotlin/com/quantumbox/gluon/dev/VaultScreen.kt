@@ -93,7 +93,7 @@ fun Look(inside: @Composable () -> Unit) {
 
 /** The owner's items, and the questions of the Mac. */
 @Composable
-fun RootScreen(vault: VaultModel, phone: PhoneModel, startAt: Int, scan: () -> Unit, answer: (Boolean, Question) -> Unit) = Look {
+fun RootScreen(vault: VaultModel, phone: PhoneModel, startAt: Int, scan: () -> Unit, scanSync: () -> Unit, answer: (Boolean, Question) -> Unit) = Look {
     var tab by remember { mutableIntStateOf(startAt) }
     // Somebody waits for the answer.
     LaunchedEffect(phone.asked) { if (phone.asked != null) tab = 1 }
@@ -107,13 +107,13 @@ fun RootScreen(vault: VaultModel, phone: PhoneModel, startAt: Int, scan: () -> U
         }
     }) { inner ->
         val below = PaddingValues(bottom = inner.calculateBottomPadding())
-        Box(Modifier.padding(below).consumeWindowInsets(below)) { if (tab == 0) VaultScreen(vault) else PhoneScreen(phone, scan, answer) }
+        Box(Modifier.padding(below).consumeWindowInsets(below)) { if (tab == 0) VaultScreen(vault, scanSync) else PhoneScreen(phone, scan, answer) }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun VaultScreen(model: VaultModel) {
+fun VaultScreen(model: VaultModel, scanSync: () -> Unit) {
     val context = LocalContext.current
     val said = remember { SnackbarHostState() }
     var menu by remember { mutableStateOf(false) }
@@ -122,19 +122,25 @@ fun VaultScreen(model: VaultModel) {
     val pick = { model.startChoosing(); choose.launch(arrayOf("*/*")) }
     val copied = stringResource(R.string.copied)
     LaunchedEffect(model.copies) { if (model.copies > 0) said.showSnackbar(copied) }
+    // Not over the lock: the camera is another app, so the vault may have to be opened again after it.
+    val sync = model.sync?.takeIf { model.connecting && model.backup == null && model.step in listOf(VaultModel.Step.Open, VaultModel.Step.Empty) }
+    val leave = { model.connecting = false; sync?.cancel(); Unit }
     BackHandler(model.shown != null) { model.shown = null }
+    BackHandler(sync != null) { if (!model.working) leave() }
     Scaffold(
         snackbarHost = { SnackbarHost(said) },
         topBar = {
             TopAppBar(
-                { Text(model.shown?.name() ?: stringResource(R.string.tab_items), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = { if (model.shown != null) TextButton({ model.shown = null }) { Text(stringResource(R.string.back)) } },
+                { Text(if (sync != null) stringResource(R.string.sync_title) else model.shown?.name() ?: stringResource(R.string.tab_items), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                navigationIcon = { if (sync != null) TextButton(leave, enabled = !model.working) { Text(stringResource(R.string.back)) } else if (model.shown != null) TextButton({ model.shown = null }) { Text(stringResource(R.string.back)) } },
                 actions = {
-                    if (model.shown == null && model.step in listOf(VaultModel.Step.Open, VaultModel.Step.Locked)) {
+                    if (sync == null && model.shown == null && model.step in listOf(VaultModel.Step.Open, VaultModel.Step.Locked)) {
                         TextButton({ menu = true }) { Text(stringResource(R.string.menu)) }
                         DropdownMenu(menu, { menu = false }) {
                             if (model.step == VaultModel.Step.Open) DropdownMenuItem({ Text(stringResource(R.string.lock)) }, { menu = false; model.lockHere() })
-                            DropdownMenuItem({ Text(stringResource(R.string.update)) }, { menu = false; pick() })
+                            if (model.sync != null && model.step == VaultModel.Step.Open) DropdownMenuItem({ Text(stringResource(R.string.sync_title)) }, { menu = false; model.connecting = true })
+                            // It would replace what is kept in step with the Mac.
+                            if (model.sync?.isOn != true) DropdownMenuItem({ Text(stringResource(R.string.update)) }, { menu = false; pick() })
                             DropdownMenuItem({ Text(stringResource(R.string.autofill_on)) }, {
                                 menu = false
                                 if (context.getSystemService(AutofillManager::class.java)?.hasEnabledAutofillServices() != true)
@@ -150,9 +156,15 @@ fun VaultScreen(model: VaultModel) {
             val b = model.backup
             when {
                 b != null -> Bring(model, b)
+                sync != null -> SyncPage(model, sync, scanSync)
                 model.step == VaultModel.Step.Looking -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 model.step == VaultModel.Step.Empty -> Page {
                     Title(stringResource(R.string.empty_title))
+                    if (model.sync != null) {
+                        Text(stringResource(R.string.sync_why))
+                        Big(stringResource(R.string.sync_title), true) { model.connecting = true }
+                        Text(stringResource(R.string.sync_or), fontWeight = FontWeight.Bold)
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(stringResource(R.string.empty_1))
                         Text(stringResource(R.string.empty_2))
@@ -181,21 +193,21 @@ fun VaultScreen(model: VaultModel) {
 }
 
 @Composable
-private fun Page(inside: @Composable ColumnScope.() -> Unit) =
+fun Page(inside: @Composable ColumnScope.() -> Unit) =
     Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp).widthIn(max = 560.dp), verticalArrangement = Arrangement.spacedBy(20.dp), content = inside)
 @Composable
-private fun Title(text: String) = Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+fun Title(text: String) = Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
 @Composable
 fun Quiet(text: String, more: Modifier = Modifier) = Text(text, more, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
 @Composable
-private fun Big(text: String, ready: Boolean, act: () -> Unit) = Button(act, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = ready) { Text(text) }
+fun Big(text: String, ready: Boolean, act: () -> Unit) = Button(act, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = ready) { Text(text) }
 @Composable
 fun Problem(text: Int?) {
     if (text != null) Text(stringResource(text), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
 }
 
 @Composable
-private fun Secret(label: String, text: TextFieldState, done: () -> Unit = {}) {
+fun Secret(label: String, text: TextFieldState, done: () -> Unit = {}) {
     var shown by remember { mutableStateOf(false) }
     OutlinedSecureTextField(
         text, Modifier.fillMaxWidth(), label = { Text(label) },

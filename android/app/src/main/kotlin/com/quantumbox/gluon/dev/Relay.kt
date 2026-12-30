@@ -1,5 +1,6 @@
 package com.quantumbox.gluon.dev
 
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
@@ -10,6 +11,7 @@ import org.json.JSONObject
 class Relay(private val at: URI) : Mailbox {
     override fun put(letter: ByteArray, place: String) { ask("PUT", place, letter) }
     override fun take(place: String): ByteArray? = ask("GET", place)
+    override fun remove(place: String) { ask("DELETE", place) }
 
     /** Which phone to wake when a letter comes to this place. */
     fun wake(token: String, place: String) { ask("PUT", "$place/phone", JSONObject().put("kind", "fcm").put("token", token).toString().toByteArray()) }
@@ -30,18 +32,22 @@ class Relay(private val at: URI) : Mailbox {
             }
             return when (c.responseCode) {
                 204 -> null
-                200 -> c.inputStream.use(::read)
+                200 -> c.inputStream.use { it.readUpTo(MAX) }
                 else -> throw IOException("refused")
             }
         } finally { c.disconnect() }
     }
 
-    private fun read(from: InputStream): ByteArray {
-        val all = ByteArray(MAX + 1)
-        var size = 0
-        while (size <= MAX) size += from.read(all, size, all.size - size).also { if (it < 0) return all.copyOf(size) }
-        throw IOException("too long")
-    }
-
     private companion object { const val MAX = 16 * 1024 }
+}
+
+fun InputStream.readUpTo(max: Int): ByteArray {
+    val all = ByteArrayOutputStream()
+    val some = ByteArray(16 * 1024)
+    while (true) {
+        val n = read(some)
+        if (n < 0) return all.toByteArray()
+        if (all.size() + n > max) throw IOException("too long")
+        all.write(some, 0, n)
+    }
 }

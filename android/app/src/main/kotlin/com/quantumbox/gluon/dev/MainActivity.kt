@@ -34,7 +34,7 @@ class MainActivity : ComponentActivity() {
         val items = example == null || vault.show(example)
         if (example != null && !items) model.show(example)
         setContent {
-            RootScreen(vault, model, if (items) 0 else 1, ::scan) { yes, q -> model.answer(yes, q, this) }
+            RootScreen(vault, model, if (items) 0 else 1, { scan({ model.pair(it) }) { model.tell(Told.Bad(R.string.told_no_scanner)) } }, { scan({ vault.sync?.join(it) }) { vault.sync?.fail(R.string.told_no_scanner) } }) { yes, q -> model.answer(yes, q, this) }
             LaunchedEffect(model.isPaired) { if (example == null && model.isPaired) askToNotify() }
         }
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.RESUMED) { model.watch() } }
@@ -56,10 +56,10 @@ class MainActivity : ComponentActivity() {
         else permission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
-    private fun scan() {
+    private fun scan(found: (String) -> Unit, failed: () -> Unit) {
         val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).enableAutoZoom().build()
         GmsBarcodeScanning.getClient(this, options).startScan()
-            .addOnSuccessListener { model.pair(it.rawValue.orEmpty()) }
-            .addOnFailureListener { model.tell(Told.Bad(R.string.told_no_scanner)) }
+            .addOnSuccessListener { found(it.rawValue.orEmpty()) }
+            .addOnFailureListener { failed() }
     }
 }

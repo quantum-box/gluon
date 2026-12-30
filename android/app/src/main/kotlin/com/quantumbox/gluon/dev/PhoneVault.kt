@@ -33,6 +33,8 @@ class Failure(val code: Int) : Exception("$code") {
         const val BUSY = 28
         const val STORAGE = 30
         const val TRIAL_FORMAT = 32
+        const val SYNC_REFUSED = 33
+        const val SYNC_CONFLICTING = 34
     }
 }
 
@@ -103,6 +105,15 @@ class PhoneVault(private val folder: File) {
         dropOthers()
         items
     }
+    /**
+     * An empty vault, for one that is filled by sync. A backup would not do: its items get new numbers, and then
+     * every one would be there twice.
+     */
+    suspend fun startEmpty(password: String): Unit = alone {
+        ask(LOCK)
+        ask(CREATE, password, true)
+        dropOthers()
+    }
     /** A Mac keeps a vault that was replaced. Here it is only an older copy, and one more thing to steal. */
     private fun dropOthers() = try {
         for (r in (ask(LIST_RESCUABLE) as List<*>).map { Parts(it!!, 3) }) {
@@ -124,6 +135,14 @@ class PhoneVault(private val folder: File) {
         Kept(p.bytes(), p.bytes())
     }
     suspend fun unlock(k: Kept): Unit = alone { session = Parts(ask(UNLOCK_KEPT, k.secret, k.box), 2).number() }
+
+    /** 0 while it is locked. */
+    suspend fun current(): Long = alone { session }
+    /** For what goes on beside the screens. Only in the session that it began in. */
+    suspend fun pass(s: Long, op: Int, vararg values: Any): Any = alone {
+        if (s == 0L || s != session) throw Failure(Failure.SESSION_EXPIRED)
+        ask(op, s, *values)
+    }
 
     suspend fun items(): List<Item> = alone {
         (ask(LIST, session) as List<*>).map { one ->
@@ -162,7 +181,9 @@ class PhoneVault(private val folder: File) {
 
         const val OPEN = 1
         const val CLOSE = 2
+        const val CREATE = 3
         const val LOCK = 5
+        const val STATE = 6
         const val LIST = 7
         const val REVEAL = 8
         const val ONE_TIME_CODE = 9
