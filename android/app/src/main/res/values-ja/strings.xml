@@ -106,4 +106,6 @@
     <string name="fill_nothing">このページで使える項目がありません。Macで項目のサイトにこのページを足し、新しいバックアップを取り込んでください</string>
     <string name="fill_not_owner">本人を確かめられなかったので、何も入力していません</string>
     <string name="again">もう一度</string>
+    <string name="passkey_choose">Gluonで選ぶ</string>
+    <string name="passkey_nothing">このサイトのパスキーは、Gluonにありません。パスキーはMacで作ります。もう作ってあれば、新しいバックアップを取り込んでください</string>
 </resources>

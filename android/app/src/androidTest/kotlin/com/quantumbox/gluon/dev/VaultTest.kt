@@ -6,6 +6,15 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import java.math.BigInteger
+import java.security.AlgorithmParameters
+import java.security.KeyFactory
+import java.security.MessageDigest
+import java.security.Signature
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECParameterSpec
+import java.security.spec.ECPoint
+import java.security.spec.ECPublicKeySpec
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -14,6 +23,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -37,7 +47,7 @@ class VaultTest {
 
     private fun call(handle: Long, op: Int, vararg v: Any) = PhoneVault.call(handle, op, v.asList())
 
-    private fun backup(vararg titles: String): File {
+    private fun backup(vararg titles: String, more: (mac: Long, session: Long) -> Unit = { _, _ -> }): File {
         val folder = File(places, UUID.randomUUID().toString()).apply { mkdirs() }
         val mac = Parts(call(0, PhoneVault.OPEN, folder.path, ""), 2).number()
         try {
@@ -48,6 +58,7 @@ class VaultTest {
                 call(mac, 10, session, UUID.randomUUID().toString().replace("-", "").chunked(2).map { it.toInt(16).toByte() }.toByteArray(), Item.LOGIN, listOf(
                     listOf(t), listOf("hanako"), listOf("dummy-$t"), listOf("JBSWY3DPEHPK3PXP"), listOf(listOf(listOf("https://github.com", false))), none, none, none))
             }
+            more(mac, session)
             return File(places, "${UUID.randomUUID()}.gluonbackup").also { call(mac, 18, session, it.path, 1, onMac) }
         } finally { call(mac, PhoneVault.CLOSE) }
     }
@@ -90,6 +101,39 @@ class VaultTest {
         assertEquals(1, File(places, "phone/vaults").list()!!.size)
         vault.close()
         refused(Failure.SESSION_EXPIRED) { vault.items() }
+    }
+
+    @Test fun aPasskeyFromTheMacSignsInOnlyAtItsSite() = runBlocking {
+        val vault = PhoneVault(File(places, "phone"))
+        vault.look()
+        val none = emptyList<Any>()
+        var made = ByteArray(0)
+        val file = backup { mac, session -> // 39 makes a passkey, 7 is ES256
+            made = Parts(call(mac, 39, session, 0, "example.com", "hanako", "handle".toByteArray(), none, listOf(7), none), 2).run { bytes(); bytes() }
+        }
+        vault.bring(file, onMac, onPhone)
+        vault.unlock(onPhone)
+        val hash = ByteArray(32) { 7 }
+        val here = SignIn("example.com", hash, emptyList())
+        val key = vault.passkeys(here).single()
+        assertEquals("hanako", key.user)
+        assertEquals(listOf(key), vault.passkeys(SignIn("example.com", hash, listOf(ByteArray(16), key.credential.b))))
+        assertTrue(vault.passkeys(SignIn("example.com", hash, listOf(ByteArray(16)))).isEmpty())
+        assertTrue(vault.passkeys(SignIn("login.example.com", hash, emptyList())).isEmpty())
+        refused(Failure.NOT_FOUND) { vault.sign(SignIn("example.net", hash, emptyList()), key) }
+
+        val signed = vault.sign(here, key)
+        assertEquals("handle", String(signed.user))
+        assertArrayEquals(MessageDigest.getInstance("SHA-256").digest("example.com".toByteArray()), signed.authenticator.copyOf(32))
+        // The two halves of the public key, after their names in what the site was given.
+        fun half(name: Int): BigInteger {
+            val at = (0..made.size - 35).last { made[it] == name.toByte() && made[it + 1] == 0x58.toByte() && made[it + 2] == 32.toByte() }
+            return BigInteger(1, made.copyOfRange(at + 3, at + 35))
+        }
+        val curve = AlgorithmParameters.getInstance("EC").run { init(ECGenParameterSpec("secp256r1")); getParameterSpec(ECParameterSpec::class.java) }
+        val public = KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(ECPoint(half(0x21), half(0x22)), curve))
+        assertTrue(Signature.getInstance("SHA256withECDSA").run { initVerify(public); update(signed.authenticator); update(hash); verify(signed.signature) })
+        vault.close()
     }
 
     /** As when Android ends a screen while the slow work on a password still goes on. */
