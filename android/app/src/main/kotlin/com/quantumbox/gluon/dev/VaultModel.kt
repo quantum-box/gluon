@@ -1,0 +1,285 @@
+package com.quantumbox.gluon.dev
+
+import android.app.Application
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
+import android.hardware.biometrics.BiometricPrompt
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.PersistableBundle
+import androidx.annotation.StringRes
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import java.io.File
+import java.io.IOException
+import java.security.GeneralSecurityException
+import java.text.Collator
+import java.text.Normalizer
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** The vault on this phone, for the screens. Open only while the app is on the screen. As apple/Phone/VaultModel.swift. */
+class VaultModel(private val app: Application, private val vault: PhoneVault) : AndroidViewModel(app) {
+    constructor(app: Application) : this(app, PhoneVault(app))
+
+    enum class Step { Looking, Empty, Locked, Open, Stuck }
+
+    var step by mutableStateOf(Step.Looking); private set
+    var items by mutableStateOf(emptyList<Item>()); private set
+    var hasLatch by mutableStateOf(false); private set
+    var working by mutableStateOf(false); private set
+    /** A text to show, or null. */
+    var problem by mutableStateOf<Int?>(null); private set
+    /** The page that is open, so that locking also leaves it. */
+    var shown by mutableStateOf<Item?>(null)
+    /** A backup that the owner chose, copied here because the place it came from may go away. */
+    var backup by mutableStateOf<File?>(null); private set
+    /** Counts copies, to say so each time. */
+    var copies by mutableIntStateOf(0); private set
+
+    private var used = 0L
+    /** Counts openings and closings. What was asked for before the last one no longer matters. */
+    private var turn = 0
+    /** The owner said no to the face or the finger, so it is not asked again without a tap. */
+    private var declined = false
+    private var example = false
+    private var onScreen = false
+    /** The list of files is in front of the app. */
+    private var choosing = false
+
+    fun appear(activity: Context) {
+        onScreen = true
+        if (example || step == Step.Open || working) return
+        viewModelScope.launch {
+            look()
+            if (step == Step.Locked && hasLatch && !declined && !choosing && backup == null) unlockByFace(activity)
+        }
+    }
+
+    private suspend fun look() {
+        val mine = ++turn
+        try {
+            val s = vault.look()
+            if (mine != turn) return
+            hasLatch = Latch.load(app) != null
+            step = when (s) {
+                Situation.NothingYet -> Step.Empty
+                Situation.Ready -> Step.Locked
+                else -> Step.Stuck
+            }
+            if (step == Step.Stuck) problem = if (s == Situation.Newer) R.string.vault_newer else R.string.vault_damaged
+        } catch (e: Failure) { if (mine == turn) { step = Step.Stuck; problem = said(e) } }
+    }
+
+    fun unlock(password: String) {
+        if (step != Step.Locked) return
+        work { mine ->
+            keep(vault.unlock(password))
+            opened(mine)
+        }
+    }
+    /** Without a face or a finger on this phone there is simply the password each time. */
+    private suspend fun keep(k: PhoneVault.Kept) = withContext(Dispatchers.IO) {
+        try { Latch.keep(app, k) } catch (_: GeneralSecurityException) { Latch.remove(app) } catch (_: IOException) { Latch.remove(app) } catch (_: IllegalStateException) { Latch.remove(app) }
+    }
+
+    fun unlockByFace(activity: Context) {
+        val latch = Latch.load(app)
+        if (step != Step.Locked || latch == null) { hasLatch = false; return }
+        work { mine ->
+            try {
+                val kept = latch.open(activity, app.getString(R.string.vault_prompt))
+                if (mine != turn) return@work
+                try { vault.unlock(kept) } catch (e: Failure) { throw if (e.code == Failure.UNLOCK_FAILED) Latch.Over() else e }
+                opened(mine)
+            } catch (_: Latch.Over) {
+                Latch.remove(app)
+                hasLatch = false
+                problem = R.string.vault_password_once
+            } catch (e: NotAnswered) {
+                declined = true
+                if (e.code !in listOf(BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED, BiometricPrompt.BIOMETRIC_ERROR_CANCELED)) {
+                    latch.countFailure(app)
+                    problem = R.string.vault_not_owner
+                }
+            }
+        }
+    }
+
+    private suspend fun opened(mine: Int) {
+        val all = vault.items()
+        if (mine != turn) return vault.close() // it was locked in between
+        items = all.sortedWith(compareBy(Collator.getInstance()) { it.title })
+        step = Step.Open
+        declined = false
+        touched()
+    }
+
+    /** At once on the screen. The file is let go of right after. */
+    fun leave() {
+        onScreen = false
+        if (!example) lock()
+    }
+    private fun lock() {
+        turn++
+        items = emptyList()
+        shown = null
+        if (step == Step.Open || step == Step.Locked) step = Step.Looking
+        viewModelScope.launch { vault.close() }
+    }
+    /** The button, and nobody was there for a while. */
+    fun lockHere() {
+        lock()
+        declined = true
+        viewModelScope.launch { look() }
+    }
+    suspend fun watch() {
+        while (true) {
+            delay(5000)
+            if (step == Step.Open && !example && System.currentTimeMillis() - used > IDLE) lockHere()
+        }
+    }
+    fun touched() { used = System.currentTimeMillis() }
+
+    fun startChoosing() { choosing = true }
+    fun choose(from: Uri?) {
+        choosing = false
+        if (from == null) return
+        viewModelScope.launch {
+            dropBackup()
+            try {
+                backup = withContext(Dispatchers.IO) {
+                    File(app.noBackupFilesDir, "${UUID.randomUUID()}.gluonbackup").also { to ->
+                        (app.contentResolver.openInputStream(from) ?: throw IOException()).use { i -> to.outputStream().use { i.copyTo(it) } }
+                    }
+                }
+            } catch (_: IOException) { problem = R.string.vault_no_file } catch (_: SecurityException) { problem = R.string.vault_no_file }
+        }
+    }
+    fun dropBackup() {
+        app.noBackupFilesDir.listFiles { f -> f.extension == "gluonbackup" }?.forEach { it.delete() }
+        backup = null
+        problem = null
+    }
+
+    /** [password] opens the backup, [new] the vault on this phone. */
+    fun bring(b: File, password: String, new: String) = work { mine ->
+        if (step == Step.Open) { items = emptyList(); shown = null; step = Step.Locked }
+        vault.look()
+        // Only one that is complete replaces what is here. Then the old way in opens nothing any more.
+        vault.bring(b, password, new)
+        Latch.remove(app)
+        keep(vault.unlock(new))
+        dropBackup()
+        opened(mine)
+    }
+
+    /** Only this copy. The vault on the Mac stays. */
+    fun remove() {
+        lock()
+        viewModelScope.launch {
+            try {
+                Latch.remove(app)
+                vault.remove()
+                problem = null
+                look()
+            } catch (e: Failure) { step = Step.Stuck; problem = said(e) }
+        }
+    }
+
+    suspend fun reveal(item: Item, part: Part): String? = value { vault.reveal(item.id, part) }
+    suspend fun code(item: Item): PhoneVault.Code? = value { if (example) PhoneVault.Code("123456", 24) else vault.code(item.id) }
+
+    /** Android 13 and later show no preview of it. Gone after a minute, unless Android ends the app before. */
+    fun put(text: String) {
+        touched()
+        val clip = ClipData.newPlainText("", text)
+        clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+        val board = app.getSystemService(ClipboardManager::class.java)
+        board.setPrimaryClip(clip)
+        clearing.removeCallbacksAndMessages(null)
+        clearing.postDelayed({ board.clearPrimaryClip() }, 60_000)
+        copies++
+    }
+
+    private suspend fun <T> value(ask: suspend () -> T): T? {
+        if (step != Step.Open) return null
+        val mine = turn
+        return try { ask().takeIf { mine == turn } } catch (e: Failure) { if (mine == turn) problem = said(e); null }
+    }
+
+    private fun work(act: suspend (Int) -> Unit) {
+        if (working) return
+        working = true
+        problem = null
+        val mine = ++turn
+        viewModelScope.launch {
+            try { act(mine) } catch (e: CancellationException) { throw e } catch (e: Exception) { if (mine == turn) problem = said(e) } finally { working = false }
+            // The app left the screen meanwhile. If it is back already, nobody else looks.
+            if (mine != turn && onScreen) look()
+        }
+    }
+
+    /** Only for looking at the screens, and only called in a debug build. */
+    fun show(example: String): Boolean {
+        this.example = true
+        items = listOf(
+            Item(Bytes(byteArrayOf(1)), Item.TOKEN, "Deploy Token", "", emptyList(), true, false, false),
+            Item(Bytes(byteArrayOf(2)), Item.LOGIN, "Example Bank", "hanako", listOf("https://bank.example.com/login"), true, false, false),
+            Item(Bytes(byteArrayOf(3)), Item.LOGIN, "GitHub", "hanako@example.com", listOf("https://github.com"), true, true, true, passkeys = listOf("github.com  hanako")),
+            Item(Bytes(byteArrayOf(4)), Item.NOTE, "Wi-Fi", "", emptyList(), true, false, false))
+        step = when (example) {
+            "empty" -> Step.Empty
+            "locked" -> Step.Locked
+            "items", "item" -> Step.Open
+            else -> return false
+        }
+        if (example == "item") shown = items[2]
+        hasLatch = true
+        return true
+    }
+
+    companion object {
+        const val IDLE = 10 * 60 * 1000L
+        private val clearing = Handler(Looper.getMainLooper())
+    }
+}
+
+/** What went wrong, for the owner of a phone. */
+@StringRes fun said(e: Exception): Int = when ((e as? Failure)?.code) {
+    Failure.UNLOCK_FAILED -> R.string.vault_wrong_password
+    Failure.NOT_A_BACKUP -> R.string.vault_not_a_backup
+    Failure.UNSUPPORTED_FORMAT -> R.string.vault_newer
+    Failure.WEAK_PASSWORD -> R.string.vault_weak
+    Failure.RESOURCE_LIMIT -> R.string.vault_too_large
+    Failure.SESSION_EXPIRED -> R.string.vault_was_locked
+    Failure.BUSY -> R.string.vault_busy
+    Failure.NOT_FOUND -> R.string.vault_not_found
+    Failure.STORAGE, Failure.NOT_COMMITTED -> R.string.vault_storage
+    Failure.INTEGRITY, Failure.ROLLBACK, Failure.ANCHOR_MISSING, Failure.TRIAL_FORMAT -> R.string.vault_damaged
+    else -> R.string.vault_failed
+}
+
+/** By name, user name and site, whatever the case, width or kana. What starts with it comes first. */
+fun List<Item>.found(search: String): List<Item> {
+    val words = plain(search).split(' ').filter { it.isNotEmpty() }
+    if (words.isEmpty()) return this
+    return filter { i -> plain((listOf(i.title, i.user) + i.sites).joinToString("\n")).let { all -> words.all { it in all } } }
+        .sortedBy { !plain(it.title).startsWith(words[0]) }
+}
+private fun plain(s: String): String = Normalizer.normalize(s, Normalizer.Form.NFKD).filter { Character.getType(it) != Character.NON_SPACING_MARK.toInt() || it in '\u3099'..'\u309a' }
+    .lowercase().map { if (it in '\u3041'..'\u3096') it + 0x60 else it }.joinToString("")
+
+/** Without characters that show nothing or turn the text around. */
+val String.visible: String get() = filter { Character.getType(it).toByte() !in listOf(Character.CONTROL, Character.FORMAT, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR, Character.PRIVATE_USE) }

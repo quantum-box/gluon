@@ -181,14 +181,15 @@ You can copy the `op://…` reference from **How to refer to a field** on the it
 - The message also shows the name of the program that asked. Any program can claim any name, so treat it only as a hint.
 - A wrong name, two items with the same name, a refusal and a locked vault all give the same answer. There is no command that lists items.
 
-### Your items on an iPhone
+### Your items on your phone
 
-**This is still being built and has only run in a simulator.** Build and install the app as in step 3 of the next section. Steps for trying it are in [docs/tryout-phone.md](docs/tryout-phone.md) (in Japanese).
+**This is still being built and has only run in a simulator and an emulator.** Build and install the app as in step 3 of the next section. Steps for trying it are in [docs/tryout-phone.md](docs/tryout-phone.md) (in Japanese).
 
-- On the Mac, choose **Make a Backup…**, send the file to the iPhone with AirDrop, and open it with Gluon.
-- The iPhone holds a copy for reading, with its own password. Changes on the Mac arrive when you bring a new backup. Real syncing is being built.
-- After you open it with the password, Face ID or Touch ID opens it for 14 days. It locks as soon as you leave the app.
-- To fill in passwords, one-time codes and passkeys in Safari and other apps, turn on Gluon Dev in Settings → General → AutoFill & Passwords.
+- On the Mac, choose **Make a Backup…**, send the file to the phone (AirDrop, or a USB cable for Android), and open it with Gluon.
+- The phone holds a copy for reading, with its own password. Changes on the Mac arrive when you bring a new backup. Real syncing is being built.
+- After you open it with the password, a face or a finger opens it for 14 days. It locks as soon as you leave the app.
+- iPhone: to fill in passwords, one-time codes and passkeys in Safari and other apps, turn on Gluon Dev in Settings → General → AutoFill & Passwords.
+- Android: to fill in passwords and one-time codes in Chrome and other well-known browsers, use **Turn on AutoFill** in the menu of the app. Chrome also needs **Autofill using another service** in its own settings. Other apps and passkeys do not work yet.
 
 ### Approving from your phone (Android or iPhone)
 
@@ -214,7 +215,14 @@ cd relay && npx wrangler deploy -c own/wrangler.jsonc
 RELAY=https://YOUR_RELAY_SERVER DEVELOPMENT_TEAM=YOUR_TEAM_ID apple/install.sh
 ```
 
-3. Build and install the phone app. For either one, connect the phone with a cable first. The first line is for Android, the second for iPhone.
+3. Build and install the phone app. For either one, connect the phone with a cable first. The first line is for Android, the second for iPhone. Both build the vault too, which needs Rust with the targets of that phone, and for Android also the NDK:
+
+```bash
+rustup target add aarch64-linux-android x86_64-linux-android   # Android
+rustup target add aarch64-apple-ios                            # iPhone
+```
+
+Then:
 
 ```bash
 (cd android && ./gradlew installDebug)
@@ -295,7 +303,7 @@ cargo run -p vlt-dev -- --dir ./demo rotate
 | `vlt-dev` | A development command that opens the vault file directly |
 | `apple/` | The Mac app's window and background helper, the extension for Safari and other apps, the program for Chrome, and the `vlt` command. Only the background helper contains the vault |
 | `chrome/` | The Chrome extension |
-| `android/` | The Android app. It only answers requests and holds no vault |
+| `android/` | The Android app: the same as on the iPhone, but without passkeys |
 | `apple/Phone`, `PhoneVault`, `PhoneFill` | The iPhone app: a copy of the vault, AutoFill, and the answers to requests |
 | `relay/` | The relay server between the Mac and the phone. It keeps sealed messages for a few minutes |
 | `sync/` | The server for syncing. It keeps sealed changes in order. Not running anywhere yet |

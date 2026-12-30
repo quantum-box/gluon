@@ -120,7 +120,7 @@ pub enum Op {
     /// `[folder, access group]` → `[handle, situation]`: 0 nothing there yet, 1 ready, 2 needs rescue,
     /// 3 made by a trial version, 4 made by a later version.
     /// The notes that show which state is the latest are kept in that keychain access group. An empty
-    /// group is refused, except in a library built for tests (`file-notes`). If the keychain cannot
+    /// group is refused, except on Android and in a library built for tests (`file-notes`). If the keychain cannot
     /// answer there is no handle: open again later.
     Open = 1,
     /// `[]` → `[]`. The next use of the handle fails.
@@ -462,12 +462,12 @@ fn in_keychain(_: &str) -> Outcome<Box<dyn Registry>> {
     Err(Code::BadRequest)
 }
 
-#[cfg(any(test, feature = "file-notes"))]
+#[cfg(any(test, feature = "file-notes", target_os = "android"))]
 fn without_keychain(root: &Path) -> Outcome<Box<dyn Registry>> {
     Ok(Box::new(vault_platform::FileRegistry::new(root.into())))
 }
 
-#[cfg(not(any(test, feature = "file-notes")))]
+#[cfg(not(any(test, feature = "file-notes", target_os = "android")))]
 fn without_keychain(_: &Path) -> Outcome<Box<dyn Registry>> {
     Err(Code::BadRequest)
 }

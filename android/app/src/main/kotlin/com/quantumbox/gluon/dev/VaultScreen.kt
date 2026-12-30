@@ -1,0 +1,320 @@
+package com.quantumbox.gluon.dev
+
+import android.content.Intent
+import android.provider.Settings
+import android.view.autofill.AutofillManager
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedSecureTextField
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import java.io.File
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+@Composable
+fun Look(inside: @Composable () -> Unit) {
+    val context = LocalContext.current
+    MaterialTheme(if (isSystemInDarkTheme()) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context), content = inside)
+}
+
+/** The owner's items, and the questions of the Mac. */
+@Composable
+fun RootScreen(vault: VaultModel, phone: PhoneModel, startAt: Int, scan: () -> Unit, answer: (Boolean, Question) -> Unit) = Look {
+    var tab by remember { mutableIntStateOf(startAt) }
+    // Somebody waits for the answer.
+    LaunchedEffect(phone.asked) { if (phone.asked != null) tab = 1 }
+    Scaffold(bottomBar = {
+        // Nothing beside the two buttons while something is being allowed.
+        if (tab == 0 || phone.asked == null) NavigationBar {
+            NavigationBarItem(tab == 0, { tab = 0 }, { Icon(painterResource(R.drawable.ic_key), null) }, label = { Text(stringResource(R.string.tab_items)) })
+            NavigationBarItem(
+                tab == 1, { tab = 1 }, { BadgedBox({ if (phone.asked != null) Badge() }) { Icon(painterResource(R.drawable.ic_mac), null) } },
+                label = { Text(stringResource(R.string.tab_mac)) })
+        }
+    }) { inner ->
+        val below = PaddingValues(bottom = inner.calculateBottomPadding())
+        Box(Modifier.padding(below).consumeWindowInsets(below)) { if (tab == 0) VaultScreen(vault) else PhoneScreen(phone, scan, answer) }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun VaultScreen(model: VaultModel) {
+    val context = LocalContext.current
+    val said = remember { SnackbarHostState() }
+    var menu by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf(false) }
+    val choose = rememberLauncherForActivityResult(OpenDocument()) { model.choose(it) }
+    val pick = { model.startChoosing(); choose.launch(arrayOf("*/*")) }
+    val copied = stringResource(R.string.copied)
+    LaunchedEffect(model.copies) { if (model.copies > 0) said.showSnackbar(copied) }
+    BackHandler(model.shown != null) { model.shown = null }
+    Scaffold(
+        snackbarHost = { SnackbarHost(said) },
+        topBar = {
+            TopAppBar(
+                { Text(model.shown?.name() ?: stringResource(R.string.tab_items), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                navigationIcon = { if (model.shown != null) TextButton({ model.shown = null }) { Text(stringResource(R.string.back)) } },
+                actions = {
+                    if (model.shown == null && model.step in listOf(VaultModel.Step.Open, VaultModel.Step.Locked)) {
+                        TextButton({ menu = true }) { Text(stringResource(R.string.menu)) }
+                        DropdownMenu(menu, { menu = false }) {
+                            if (model.step == VaultModel.Step.Open) DropdownMenuItem({ Text(stringResource(R.string.lock)) }, { menu = false; model.lockHere() })
+                            DropdownMenuItem({ Text(stringResource(R.string.update)) }, { menu = false; pick() })
+                            DropdownMenuItem({ Text(stringResource(R.string.autofill_on)) }, {
+                                menu = false
+                                if (context.getSystemService(AutofillManager::class.java)?.hasEnabledAutofillServices() != true)
+                                    context.startActivity(Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).setData(android.net.Uri.parse("package:" + context.packageName)))
+                            })
+                            DropdownMenuItem({ Text(stringResource(R.string.remove)) }, { menu = false; removing = true })
+                        }
+                    }
+                })
+        },
+    ) { inner ->
+        Box(Modifier.padding(inner).consumeWindowInsets(inner).imePadding().fillMaxSize()) {
+            val b = model.backup
+            when {
+                b != null -> Bring(model, b)
+                model.step == VaultModel.Step.Looking -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                model.step == VaultModel.Step.Empty -> Page {
+                    Title(stringResource(R.string.empty_title))
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(stringResource(R.string.empty_1))
+                        Text(stringResource(R.string.empty_2))
+                        Text(stringResource(R.string.empty_3))
+                    }
+                    Big(stringResource(R.string.choose), true, pick)
+                    Problem(model.problem)
+                    Quiet(stringResource(R.string.trial))
+                }
+                model.step == VaultModel.Step.Locked -> Locked(model)
+                model.step == VaultModel.Step.Stuck -> Page {
+                    Problem(model.problem)
+                    OutlinedButton({ removing = true }) { Text(stringResource(R.string.remove)) }
+                }
+                else -> model.shown?.let { ItemPage(model, it) } ?: Items(model)
+            }
+        }
+    }
+    if (removing) AlertDialog(
+        onDismissRequest = { removing = false },
+        title = { Text(stringResource(R.string.remove_title)) },
+        text = { Text(stringResource(R.string.remove_text)) },
+        confirmButton = { TextButton({ removing = false; model.remove() }) { Text(stringResource(R.string.remove_yes), color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton({ removing = false }) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+@Composable
+private fun Page(inside: @Composable ColumnScope.() -> Unit) =
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp).widthIn(max = 560.dp), verticalArrangement = Arrangement.spacedBy(20.dp), content = inside)
+@Composable
+private fun Title(text: String) = Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+@Composable
+fun Quiet(text: String, more: Modifier = Modifier) = Text(text, more, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+@Composable
+private fun Big(text: String, ready: Boolean, act: () -> Unit) = Button(act, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = ready) { Text(text) }
+@Composable
+fun Problem(text: Int?) {
+    if (text != null) Text(stringResource(text), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
+}
+
+@Composable
+private fun Secret(label: String, text: TextFieldState, done: () -> Unit = {}) {
+    var shown by remember { mutableStateOf(false) }
+    OutlinedSecureTextField(
+        text, Modifier.fillMaxWidth(), label = { Text(label) },
+        textObfuscationMode = if (shown) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false, imeAction = ImeAction.Done),
+        onKeyboardAction = { if (text.text.isNotEmpty()) done() },
+        trailingIcon = { TextButton({ shown = !shown }) { Text(stringResource(if (shown) R.string.hide else R.string.show)) } })
+}
+
+@Composable
+private fun Locked(model: VaultModel) = Page {
+    val context = LocalContext.current
+    val password = remember { TextFieldState() }
+    val open = { model.unlock(password.text.toString()); password.clearText() }
+    Title(stringResource(R.string.locked_title))
+    Secret(stringResource(R.string.locked_password), password, open)
+    Problem(model.problem)
+    Big(stringResource(R.string.open), password.text.isNotEmpty() && !model.working, open)
+    if (model.hasLatch) OutlinedButton({ model.unlockByFace(context) }, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = !model.working) { Text(stringResource(R.string.locked_face)) }
+}
+
+@Composable
+private fun Bring(model: VaultModel, b: File) = Page {
+    val password = remember { TextFieldState() }
+    val new = remember { TextFieldState() }
+    var same by remember { mutableStateOf(true) }
+    BackHandler { if (!model.working) model.dropBackup() }
+    Title(stringResource(R.string.bring_title))
+    Secret(stringResource(R.string.bring_password), password)
+    Row(Modifier.fillMaxWidth().toggleable(same, role = Role.Checkbox) { same = it }, verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(same, null, Modifier.padding(12.dp))
+        Text(stringResource(R.string.bring_same))
+    }
+    if (!same) Secret(stringResource(R.string.bring_new), new)
+    Quiet(stringResource(R.string.bring_days))
+    Problem(model.problem)
+    if (model.working) CircularProgressIndicator()
+    Big(stringResource(R.string.bring), password.text.isNotEmpty() && (same || new.text.isNotEmpty()) && !model.working) {
+        model.bring(b, password.text.toString(), (if (same) password else new).text.toString())
+    }
+    OutlinedButton({ model.dropBackup() }, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = !model.working) { Text(stringResource(R.string.cancel)) }
+    Quiet(stringResource(R.string.bring_copy))
+}
+
+@Composable
+fun Item.name(): String = stringResource(R.string.damaged).takeIf { damaged } ?: title.visible.ifBlank { stringResource(R.string.no_name) }
+@Composable
+private fun Item.kindName() = stringResource(
+    when (kind) {
+        Item.LOGIN -> R.string.kind_login
+        Item.TOKEN -> R.string.kind_token
+        Item.SSH_KEY -> R.string.kind_ssh
+        else -> R.string.kind_note
+    })
+
+@Composable
+private fun Items(model: VaultModel) = Column {
+    var search by remember { mutableStateOf("") }
+    val found = remember(model.items, search) { model.items.found(search) }
+    OutlinedTextField(
+        search, { search = it; model.touched() }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), singleLine = true,
+        placeholder = { Text(stringResource(R.string.search)) }, keyboardOptions = KeyboardOptions(autoCorrectEnabled = false))
+    LazyColumn {
+        items(found) { i ->
+            ListItem(
+                Modifier.clickable { model.touched(); model.shown = i },
+                supportingContent = { Text(i.user.visible.ifBlank { i.sites.firstOrNull()?.removePrefix("https://") ?: i.kindName() }, maxLines = 1, overflow = TextOverflow.Ellipsis) }) { Text(i.name(), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+        item { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { if (found.isEmpty()) Text(stringResource(R.string.none)); Quiet(stringResource(R.string.trial)) } }
+    }
+}
+
+@Composable
+private fun ItemPage(model: VaultModel, item: Item) {
+    val web = LocalUriHandler.current
+    if (item.damaged) return Page { Text(stringResource(R.string.damaged_text)) }
+    Column(Modifier.verticalScroll(rememberScrollState())) {
+        Problem(model.problem)
+        if (item.user.isNotEmpty()) Line(stringResource(R.string.user), { Text(item.user.visible) }) { TextButton({ model.put(item.user) }) { Text(stringResource(R.string.copy)) } }
+        if (item.hasSecret) SecretLine(model, item, Part.secret, if (item.kind == Item.LOGIN) stringResource(R.string.password) else item.kindName())
+        if (item.hasCode) CodeLine(model, item)
+        for (s in item.sites) {
+            val safe = Regex("https?://[A-Za-z0-9.-]+(:[0-9]+)?([/?#][!-\\[\\]-~]*)?").matches(s)
+            Line(stringResource(R.string.site), { Text(s.visible) }) { if (safe) TextButton({ web.openUri(s) }) { Text(stringResource(R.string.open)) } }
+        }
+        for (k in item.passkeys) Line(stringResource(R.string.passkey), { Text(k.visible) }) {}
+        item.fields.forEachIndexed { i, name -> SecretLine(model, item, Part.field(i), name.visible.ifBlank { stringResource(R.string.extra) }) }
+        if (item.hasNotes) SecretLine(model, item, Part.notes, stringResource(R.string.notes))
+    }
+}
+
+@Composable
+private fun Line(name: String, value: @Composable () -> Unit, actions: @Composable () -> Unit) {
+    ListItem(overlineContent = { Text(name) }, trailingContent = { Row { actions() } }, content = value)
+    HorizontalDivider()
+}
+
+@Composable
+private fun SecretLine(model: VaultModel, item: Item, part: Part, name: String) {
+    val scope = rememberCoroutineScope()
+    var shown by remember(item) { mutableStateOf<String?>(null) }
+    Line(name, { Text(shown ?: "••••••••••", fontFamily = if (part == Part.notes) null else FontFamily.Monospace) }) {
+        TextButton({ model.touched(); if (shown != null) shown = null else scope.launch { shown = model.reveal(item, part) } }) { Text(stringResource(if (shown == null) R.string.show else R.string.hide)) }
+        TextButton({ scope.launch { model.reveal(item, part)?.let(model::put) } }) { Text(stringResource(R.string.copy)) }
+    }
+}
+
+/** The code changes by itself while it is looked at. */
+@Composable
+private fun CodeLine(model: VaultModel, item: Item) {
+    val scope = rememberCoroutineScope()
+    var code by remember(item) { mutableStateOf<PhoneVault.Code?>(null) }
+    LaunchedEffect(item) {
+        while (true) {
+            code = model.code(item) ?: break
+            delay(1000)
+        }
+    }
+    Line(stringResource(R.string.code), { Text(code?.let { it.code.chunked(3).joinToString(" ") + "   " + it.left }.orEmpty(), fontFamily = FontFamily.Monospace) }) {
+        TextButton({ scope.launch { model.code(item)?.let { model.put(it.code) } } }) { Text(stringResource(R.string.copy)) }
+    }
+}

@@ -176,14 +176,15 @@ vlt read "op://Gluon/項目の名前/password"
 - 確認には、呼び出したプログラムの名前も出ます。名前は誰でも名乗れるので、手がかりにとどめてください。
 - 名前が違う、同じ名前が2つある、断った、ロック中は、どれも同じ答えになります。項目の一覧を出すコマンドはありません。
 
-### iPhoneで項目を使う
+### スマホで項目を使う
 
-**試作の途中で、シミュレーターでだけ動かしました。** アプリは、次の節の3で入れます。試す手順は[docs/tryout-phone.md](docs/tryout-phone.md)にあります。
+**試作の途中で、シミュレーターとエミュレーターでだけ動かしました。** アプリは、次の節の3で入れます。試す手順は[docs/tryout-phone.md](docs/tryout-phone.md)にあります。
 
-- Macで「バックアップを作る…」を選び、できたファイルをAirDropでiPhoneに送って、Gluonで開きます。
-- iPhoneの中身は見るための写しで、パスワードはiPhone用に別に持てます。Macでの変更は、新しいバックアップを取り込むと届きます。同期は作っている途中です。
-- パスワードで開いた後の14日間は、Face IDかTouch IDで開けます。アプリを離れるとすぐロックします。
-- Safariやほかのアプリに、パスワード、ワンタイムコード、パスキーを入力するには、iPhoneの設定の「一般」→「自動入力とパスワード」でGluon Devをオンにします。
+- Macで「バックアップを作る…」を選び、できたファイルをスマホに送って（iPhoneはAirDrop、AndroidはUSBケーブルなど）、Gluonで開きます。
+- スマホの中身は見るための写しで、パスワードはスマホ用に別に持てます。Macでの変更は、新しいバックアップを取り込むと届きます。同期は作っている途中です。
+- パスワードで開いた後の14日間は、顔か指で開けます。アプリを離れるとすぐロックします。
+- iPhone: Safariやほかのアプリに、パスワード、ワンタイムコード、パスキーを入力するには、iPhoneの設定の「一般」→「自動入力とパスワード」でGluon Devをオンにします。
+- Android: Chromeなどの主なブラウザに、パスワードとワンタイムコードを入力するには、アプリのメニューの「自動入力をオンにする」を使います。Chromeでは、Chromeの設定の自動入力でも、別のサービスを使うようにします。ほかのアプリとパスキーは、まだ使えません。
 
 ### スマホで許可する（AndroidかiPhone）
 
@@ -209,7 +210,14 @@ cd relay && npx wrangler deploy -c own/wrangler.jsonc
 RELAY=https://中継サーバーの名前 DEVELOPMENT_TEAM=チームID apple/install.sh
 ```
 
-3. スマホのアプリを作って入れます。どちらも、スマホをケーブルでつないでから実行します。上がAndroid、下がiPhoneです。
+3. スマホのアプリを作って入れます。どちらも、スマホをケーブルでつないでから実行します。上がAndroid、下がiPhoneです。どちらも保管庫をいっしょに作るので、先にRustの対象を足しておきます。AndroidにはNDKも要ります。
+
+```bash
+rustup target add aarch64-linux-android x86_64-linux-android   # Android
+rustup target add aarch64-apple-ios                            # iPhone
+```
+
+それから、次を実行します。
 
 ```bash
 (cd android && ./gradlew installDebug)
@@ -290,7 +298,7 @@ cargo run -p vlt-dev -- --dir ./demo rotate
 | `vlt-dev` | 保管庫のファイルを直接開く、開発用のコマンド |
 | `apple/` | Macアプリの画面と常駐、Safariなどの拡張、Chrome用のプログラム、コマンド`vlt`。保管庫が入っているのは常駐だけ |
 | `chrome/` | Chromeの拡張 |
-| `android/` | Androidのアプリ。確認に答えるだけで、保管庫は持たない |
+| `android/` | Androidのアプリ。iPhoneと同じで、パスキーだけがない |
 | `apple/Phone`、`PhoneVault`、`PhoneFill` | iPhoneのアプリ。保管庫の写し、自動入力、確認への答え |
 | `relay/` | Macとスマホの間の中継サーバー。封をした手紙を数分だけ預かる |
 | `sync/` | 同期のサーバー。封をした変更を、届いた順に預かる。まだどこにも公開していない |

@@ -5,6 +5,8 @@ use std::sync::LazyLock;
 use vault_service::{Code, MESSAGE_MAX, Service};
 use zeroize::{Zeroize, Zeroizing};
 
+#[cfg(target_os = "android")]
+mod android;
 mod wipe;
 
 /// Copies of secrets end up in places we do not control, such as inside the password checker.

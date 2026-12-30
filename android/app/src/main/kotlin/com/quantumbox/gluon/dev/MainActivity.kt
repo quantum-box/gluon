@@ -21,21 +21,34 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val model: PhoneModel by viewModels()
+    private val vault: VaultModel by viewModels()
     private val permission = registerForActivityResult(RequestPermission()) { model.register(it) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val example = if (BuildConfig.DEBUG) intent.getStringExtra("example") else null
-        // What is asked is nobody else's business: not in the list of apps, a screenshot or a shared screen.
+        // What is asked, and what is in the vault, is nobody else's business: not in the list of apps, a screenshot or a shared screen.
         if (example == null) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         window.setHideOverlayWindows(true) // nothing drawn by another app over what is being allowed
         enableEdgeToEdge()
-        if (example != null) model.show(example)
+        val items = example == null || vault.show(example)
+        if (example != null && !items) model.show(example)
         setContent {
-            PhoneScreen(model, ::scan) { yes, q -> model.answer(yes, q, this) }
+            RootScreen(vault, model, if (items) 0 else 1, ::scan) { yes, q -> model.answer(yes, q, this) }
             LaunchedEffect(model.isPaired) { if (example == null && model.isPaired) askToNotify() }
         }
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.RESUMED) { model.watch() } }
+        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.RESUMED) { vault.watch() } }
+    }
+
+    // Not on resume: the question for the finger takes the screen for a moment too.
+    override fun onStart() {
+        super.onStart()
+        vault.appear(this)
+    }
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) vault.leave()
     }
 
     private fun askToNotify() {

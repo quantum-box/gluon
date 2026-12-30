@@ -8,7 +8,8 @@ publish.workspace = true
 workspace = true
 
 [features]
-# Notes in plain files, which protect against accidents only. For tests and `vlt-dev`; never for the app.
+# Notes in plain files, which protect against accidents only. For tests and `vlt-dev`. Android has them always, the
+# library for a Mac or an iPhone never.
 file-notes = []
 
 [dependencies]
