@@ -36,9 +36,11 @@ ditto ready/link/Sparkle.framework ready/embed/Sparkle.framework
 cd ready/embed/Sparkle.framework
 # The services are for apps in a sandbox, which the window is not. The rest is for compilers.
 rm XPCServices Headers PrivateHeaders Modules
-cd Versions/B
-rm -r XPCServices Headers PrivateHeaders Modules
+(cd Versions/B && rm -r XPCServices Headers PrivateHeaders Modules)
+cd ..
 # From the inside out, and without any rights. Xcode would sign only the outside.
 time=--timestamp
 [ "$identity" != - ] || time=--timestamp=none
-for part in Autoupdate Updater.app .; do codesign --force --sign "$identity" --options runtime "$time" "$part"; done
+for part in Sparkle.framework/Versions/B/Autoupdate Sparkle.framework/Versions/B/Updater.app Sparkle.framework; do
+    codesign --force --sign "$identity" --options runtime "$time" "$part"
+done

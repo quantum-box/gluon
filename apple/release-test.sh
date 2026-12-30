@@ -95,7 +95,7 @@ mounted=$tmp/mount
 diff -r "$tmp/built/Gluon.app" "$mounted/Gluon.app" || fail "another app is inside"
 [ "$(readlink "$mounted/Applications")" = /Applications ] || fail "nowhere to drag it to"
 hdiutil detach -quiet "$mounted" && mounted=''
-[ "$(ls "$out")" = "$(printf 'Gluon-9.8.dmg\nappcast.xml')" ] || fail "leaves something else: $(ls "$out")"
+[ "$(LC_ALL=C ls "$out")" = "$(printf 'Gluon-9.8.dmg\nappcast.xml')" ] || fail "leaves something else: $(ls "$out")"
 
 name="a version that was made before"
 before=$(cat "$out"/* | shasum)
