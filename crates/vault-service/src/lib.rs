@@ -18,7 +18,9 @@ use vault_crypto::{DeviceSecret, Key, OsEntropy, RecoverySecret, parse_totp, ran
 use vault_format::cbor::{Reader, Writer};
 use vault_format::{Allows, Field, Freshness, ItemKind, ItemPayload, Passkey, Site};
 use vault_import::{Import, ImportError, read_1pux};
-use vault_platform::{CheckpointStore, KeychainRegistry, Registry, place_folder};
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+use vault_platform::KeychainRegistry;
+use vault_platform::{CheckpointStore, Registry, place_folder};
 use vault_protocol::{
     Credential, Found, NewRecovery, NewRotation, Report, Saved, Session, Status, Vault, create, examine, rescue, restore, verify_backup,
 };
@@ -125,7 +127,7 @@ pub enum Op {
     /// `[folder, access group]` → `[handle, situation]`: 0 nothing there yet, 1 ready, 2 needs rescue,
     /// 3 made by a trial version, 4 made by a later version.
     /// The notes that show which state is the latest are kept in that keychain access group. An empty
-    /// group is refused, except in a library built for tests (`file-notes`). If the keychain cannot
+    /// group is refused, except on Android and in a library built for tests (`file-notes`). If the keychain cannot
     /// answer there is no handle: open again later.
     Open = 1,
     /// `[]` → `[]`. The next use of the handle fails.
@@ -260,8 +262,13 @@ pub enum Op {
     /// replacement of the keys: 0 none, 1 at least one, 2 unknown, because it could not be looked at.
     /// `IntegrityFailure` means that the vault itself holds something damaged.
     KeepBackup = 48,
-    /// Sync between devices (docs/adr/0008-sync.md), from here to `SyncLeave`. A trial, for dummies only. 49 and 50
-    /// are used elsewhere.
+    /// `[password]` → `[session, status, device secret, box]`: like `UnlockEnrolling`, for a phone, which ends its
+    /// programs at any time. The box goes on disk and the secret to the phone's hardware. Neither opens anything
+    /// alone.
+    UnlockKeeping = 49,
+    /// `[device secret, box]` → `[session, status]`. `UnlockFailed` if they do not belong together or to this vault.
+    UnlockKept = 50,
+    /// Sync between devices (docs/adr/0008-sync.md), from here to `SyncLeave`. A trial, for dummies only.
     ///
     /// `[session]` → `[situation, [[device, role, this one]...], conflicting]`. Situations: 0 this vault does not
     /// sync, 1 it does, 2 not let in yet, 3 its keys were replaced, so it must be added again as a new device.
@@ -332,14 +339,15 @@ pub enum Op {
 }
 
 impl Op {
-    pub const ALL: [Op; 73] = [
+    pub const ALL: [Op; 75] = [
         Op::Open, Op::Close, Op::Create, Op::Unlock, Op::Lock, Op::State, Op::List, Op::Reveal, Op::OneTimeCode, Op::Add, Op::Edit,
         Op::Delete, Op::PrepareRecovery, Op::ConfirmRecovery, Op::PrepareRotation, Op::Rotate, Op::CancelRotation, Op::Backup,
         Op::VerifyBackup, Op::Restore, Op::PreviewImport, Op::CommitImport, Op::CheckPassword, Op::SuggestPassword,
         Op::ListRescuable, Op::Examine, Op::Rescue, Op::UnlockEnrolling, Op::UnlockDevice, Op::ForgetDevice, Op::SiteOrigin,
         Op::PageOrigin, Op::Match, Op::Fill, Op::PasskeyCheck, Op::PasskeyMatch, Op::PasskeySign, Op::PasskeyPlan, Op::PasskeyCreate,
         Op::SshAnswer, Op::SetRule, Op::RemoveRule, Op::MakeSshKey, Op::RuleCheck, Op::HttpPrepare, Op::HttpCheck, Op::Locate,
-        Op::KeepBackup, Op::SyncState, Op::SyncFound, Op::SyncRequest, Op::SyncAnswered, Op::SyncStep, Op::SyncInvite,
+        Op::KeepBackup, Op::UnlockKeeping, Op::UnlockKept, Op::SyncState, Op::SyncFound, Op::SyncRequest, Op::SyncAnswered,
+        Op::SyncStep, Op::SyncInvite,
         Op::SyncApplicant, Op::SyncAdmit, Op::SyncJoin, Op::SyncJoined, Op::SyncConfirm, Op::SyncRemove, Op::SyncChoices,
         Op::SyncChoose, Op::SyncSettle, Op::SyncLeave, Op::ShareState, Op::ShareGreet, Op::ShareGreeted, Op::ShareAnswer,
         Op::ShareAnswered, Op::ShareKeep, Op::ShareItem, Op::ShareFollow, Op::ShareForget,
@@ -485,8 +493,8 @@ impl Service {
             _ => {}
         }
         let slot = guard(&self.slots).get(&handle).cloned().ok_or(Code::SessionExpired)?;
-        if matches!(op, Op::Unlock | Op::UnlockEnrolling) {
-            return unlock(&slot, op == Op::UnlockEnrolling, r);
+        if matches!(op, Op::Unlock | Op::UnlockEnrolling | Op::UnlockKeeping) {
+            return unlock(&slot, op, r);
         }
         if op == Op::PreviewImport {
             return preview_import(&slot, r);
@@ -511,7 +519,7 @@ impl Service {
         r.tuple(2)?;
         let (root, group) = (path(&mut r)?, r.text(limits::SHORT_FIELD)?);
         r.end()?;
-        let registry = if group.is_empty() { without_keychain(&root)? } else { Box::new(KeychainRegistry::new(group)) };
+        let registry = if group.is_empty() { without_keychain(&root)? } else { in_keychain(group)? };
         self.start(root, registry)
     }
 
@@ -524,18 +532,30 @@ impl Service {
     }
 }
 
-#[cfg(any(test, feature = "file-notes"))]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn in_keychain(group: &str) -> Outcome<Box<dyn Registry>> {
+    Ok(Box::new(KeychainRegistry::new(group)))
+}
+
+/// Elsewhere there is none, and nothing weaker takes its place by itself.
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+fn in_keychain(_: &str) -> Outcome<Box<dyn Registry>> {
+    Err(Code::BadRequest)
+}
+
+#[cfg(any(test, feature = "file-notes", target_os = "android"))]
 fn without_keychain(root: &Path) -> Outcome<Box<dyn Registry>> {
     Ok(Box::new(vault_platform::FileRegistry::new(root.into())))
 }
 
-#[cfg(not(any(test, feature = "file-notes")))]
+#[cfg(not(any(test, feature = "file-notes", target_os = "android")))]
 fn without_keychain(_: &Path) -> Outcome<Box<dyn Registry>> {
     Err(Code::BadRequest)
 }
 
 /// Holds the vault only before and after the slow password step, so locking never waits for it.
-fn unlock(slot: &Mutex<Slot>, enrolling: bool, mut r: Request<'_>) -> Outcome<Reply> {
+fn unlock(slot: &Mutex<Slot>, op: Op, mut r: Request<'_>) -> Outcome<Reply> {
+    let enrolling = op != Op::Unlock;
     let secret = if enrolling {
         r.tuple(1)?;
         Secret::Password(r.text(limits::PASSWORD)?.as_bytes())
@@ -558,6 +578,10 @@ fn unlock(slot: &Mutex<Slot>, enrolling: bool, mut r: Request<'_>) -> Outcome<Re
     let (n, status) = slot.begin(session)?;
     match device {
         None => reply(2, 16, |w| _ = w.u64(n).u64(status)),
+        Some(d) if op == Op::UnlockKeeping => {
+            let kept = slot.vault.as_ref().and_then(Vault::device_box).ok_or(Code::NotFound)?;
+            reply(4, 64 + kept.len(), |w| _ = w.u64(n).u64(status).bytes(&*d.expose()).bytes(&kept))
+        }
         Some(d) => reply(3, 64, |w| _ = w.u64(n).u64(status).bytes(&*d.expose())),
     }
 }
@@ -849,6 +873,16 @@ impl Slot {
                 r.end()?;
                 self.forget();
                 let opened = self.ready()?.unlock_device(&secret);
+                let session = self.judge(opened)?;
+                let (n, status) = self.begin(session)?;
+                return reply(2, 16, |w| _ = w.u64(n).u64(status));
+            }
+            Op::UnlockKept => {
+                r.tuple(2)?;
+                let (secret, kept) = (r.device_secret()?, r.kept_box()?);
+                r.end()?;
+                self.forget();
+                let opened = self.ready()?.unlock_kept(kept, &secret);
                 let session = self.judge(opened)?;
                 let (n, status) = self.begin(session)?;
                 return reply(2, 16, |w| _ = w.u64(n).u64(status));

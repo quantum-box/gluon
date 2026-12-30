@@ -328,7 +328,7 @@ extension Listening {
         guard let op = Op(rawValue: number) else { throw Failure.notAllowed }
         switch op {
         case .open, .close, .unlockEnrolling, .unlockDevice, .forgetDevice, .siteOrigin, .pageOrigin, .match, .fill,
-             .passkeyCheck, .passkeyMatch, .passkeySign, .passkeyPlan, .passkeyCreate, .sshAnswer, .ruleCheck, .httpPrepare, .httpCheck, .locate, .keepBackup,
+             .passkeyCheck, .passkeyMatch, .passkeySign, .passkeyPlan, .passkeyCreate, .sshAnswer, .ruleCheck, .httpPrepare, .httpCheck, .locate, .keepBackup, .unlockKeeping, .unlockKept,
              .syncState, .syncRequest, .syncAnswered, .syncStep, .syncInvite, .syncApplicant, .syncAdmit, .syncJoin, .syncJoined, .syncConfirm,
              .shareState, .shareGreet, .shareGreeted, .shareAnswer, .shareAnswered, .shareKeep:
             throw Failure.notAllowed

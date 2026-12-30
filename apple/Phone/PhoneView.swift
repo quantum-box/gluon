@@ -2,9 +2,44 @@ import GluonPhoneLink
 import SwiftUI
 import VisionKit
 
+/// The owner's items, and the questions of the Mac.
+struct RootView: View {
+    enum Part: Hashable { case items, questions }
+
+    let vault: VaultModel
+    let phone: PhoneModel
+    @State var part = Part.items
+    @Environment(\.scenePhase) private var phase
+
+    var body: some View {
+        TabView(selection: $part) {
+            Tab("Items", systemImage: "key", value: Part.items) { VaultView(model: vault) }
+            Tab("Mac", systemImage: "desktopcomputer", value: Part.questions) { PhoneView(model: phone) }.badge(phone.asked == nil ? 0 : 1)
+        }
+        .tint(Color.mark)
+        // What is in here is nobody else's business.
+        .overlay { if phase != .active { Rectangle().fill(.background).ignoresSafeArea() } }
+        .task(id: phase) { if phase == .active { await phone.watch() } }
+        .task { await vault.watch() }
+        .task { if phone.isPaired { await phone.askToNotify() } }
+        .onChange(of: phase, initial: true) {
+            switch phase {
+            case .active: Task { await vault.appear() }
+            case .background: vault.lock()
+            default: break
+            }
+        }
+        // Somebody waits for the answer.
+        .onChange(of: phone.asked) { if phone.asked != nil { part = .questions } }
+        .onOpenURL { file in
+            part = .items
+            vault.choose(file)
+        }
+    }
+}
+
 struct PhoneView: View {
     let model: PhoneModel
-    @Environment(\.scenePhase) private var phase
     @State private var scanning = false
     @State private var leaving = false
 
@@ -12,13 +47,9 @@ struct PhoneView: View {
         NavigationStack {
             ScrollView { VStack(alignment: .leading, spacing: 20) { content; result }.padding(20).frame(maxWidth: 560, alignment: .leading).frame(maxWidth: .infinity) }
                 .safeAreaInset(edge: .bottom) { if let a = model.asked { buttons(a) } }
-                .navigationTitle(Text(verbatim: "Gluon Dev"))
+                .navigationTitle("Questions from your Mac")
                 .toolbar { if model.isPaired { Menu("Settings", systemImage: "ellipsis.circle") { Button("Disconnect from Mac", systemImage: "trash", role: .destructive) { leaving = true } } } }
         }
-        // What is asked is nobody else's business.
-        .overlay { if phase != .active { Rectangle().fill(.background).ignoresSafeArea() } }
-        .task(id: phase) { if phase == .active { await model.watch() } }
-        .task { if model.isPaired { await model.askToNotify() } }
         .sheet(isPresented: $scanning) { scanner }
         .confirmationDialog("Disconnect from your Mac?", isPresented: $leaving, titleVisibility: .visible) {
             Button("Disconnect", role: .destructive) { model.unpair() }
@@ -45,7 +76,7 @@ struct PhoneView: View {
                 Text("3. Use the button below to scan the QR code on your Mac")
             }
             Button { Task { scanning = await model.mayScan() } } label: { Label("Scan QR code", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity) }
-                .buttonStyle(.borderedProminent).controlSize(.large).disabled(model.working)
+                .buttonStyle(.borderedProminent).tint(Color.fill).controlSize(.large).disabled(model.working)
         }
     }
 
@@ -60,7 +91,7 @@ struct PhoneView: View {
     private func buttons(_ a: Asked) -> some View {
         HStack(spacing: 12) {
             Button { Task { await model.answer(false, a) } } label: { Text("Decline").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
-            Button { Task { await model.answer(true, a) } } label: { Label("Allow", systemImage: "faceid").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
+            Button { Task { await model.answer(true, a) } } label: { Label("Allow", systemImage: "faceid").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).tint(Color.fill)
         }
         .controlSize(.large).disabled(model.working).padding(20).background(.bar)
     }

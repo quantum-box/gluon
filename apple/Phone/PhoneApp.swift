@@ -4,10 +4,11 @@ import UserNotifications
 @main struct PhoneApp: App {
     @UIApplicationDelegateAdaptor private var delegate: Delegate
     @State private var model = PhoneModel()
+    @State private var vault = VaultModel()
 
     var body: some Scene {
         WindowGroup {
-            PhoneView(model: model)
+            RootView(vault: vault, phone: model)
                 .onAppear { delegate.registered = { token in Task { await model.registered(token) } } }
                 #if targetEnvironment(simulator)
                 .task { model.show(UserDefaults.standard.string(forKey: "example") ?? "start") }

@@ -1,4 +1,7 @@
-//! Notes in plain files. Compiled only with the feature `file-notes`, never into the shipped library.
+//! Notes in plain files, for tests and for Android. Never in the library for a Mac or an iPhone.
+//!
+//! Android has no keychain: whoever could put an old file back in the app's own folder could do the same with anything
+//! else that the app keeps. So there these notes catch accidents, and no more is claimed.
 
 use crate::{Checkpoint, CheckpointStore, MAX, Registry, place_folder};
 use std::fs::{self, File, OpenOptions};

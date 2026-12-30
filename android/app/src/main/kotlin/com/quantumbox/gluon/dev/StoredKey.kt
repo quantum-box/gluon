@@ -63,23 +63,25 @@ object StoredKey {
         override val public get() = public()
         override suspend fun agree(partners: List<PublicKey>): List<ByteArray> {
             val guard = Mac.getInstance("HmacSHA256").apply { init(store.getKey(GUARD, null)) }
-            ask(activity, guard).doFinal(byteArrayOf(1))
+            askOwner(activity, activity.getString(R.string.prompt_title), BiometricPrompt.CryptoObject(guard))
+            guard.doFinal(byteArrayOf(1))
             val key = store.getKey(AGREE, null)
             return partners.map { KeyAgreement.getInstance("ECDH", STORE).run { init(key); doPhase(it, true); generateSecret() } }
         }
     }
+}
 
-    private suspend fun ask(activity: Context, guard: Mac): Mac = suspendCancellableCoroutine { c ->
-        val stop = CancellationSignal()
-        c.invokeOnCancellation { stop.cancel() }
-        BiometricPrompt.Builder(activity)
-            .setTitle(activity.getString(R.string.prompt_title))
-            .setAllowedAuthenticators(BIOMETRIC_STRONG)
-            .setNegativeButton(activity.getString(R.string.prompt_cancel), activity.mainExecutor) { _, _ -> if (c.isActive) c.resumeWithException(NotAnswered(BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED)) }
-            .build()
-            .authenticate(BiometricPrompt.CryptoObject(guard), stop, activity.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(r: BiometricPrompt.AuthenticationResult) { if (c.isActive) c.resume(guard) }
-                override fun onAuthenticationError(code: Int, text: CharSequence) { if (c.isActive) c.resumeWithException(NotAnswered(code)) }
-            })
-    }
+/** Returns once the owner has shown a face or a finger for exactly this use of a key. */
+suspend fun askOwner(activity: Context, title: String, use: BiometricPrompt.CryptoObject): Unit = suspendCancellableCoroutine { c ->
+    val stop = CancellationSignal()
+    c.invokeOnCancellation { stop.cancel() }
+    BiometricPrompt.Builder(activity)
+        .setTitle(title)
+        .setAllowedAuthenticators(BIOMETRIC_STRONG)
+        .setNegativeButton(activity.getString(R.string.prompt_cancel), activity.mainExecutor) { _, _ -> if (c.isActive) c.resumeWithException(NotAnswered(BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED)) }
+        .build()
+        .authenticate(use, stop, activity.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(r: BiometricPrompt.AuthenticationResult) { if (c.isActive) c.resume(Unit) }
+            override fun onAuthenticationError(code: Int, text: CharSequence) { if (c.isActive) c.resumeWithException(NotAnswered(code)) }
+        })
 }

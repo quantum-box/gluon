@@ -943,6 +943,42 @@ fn the_device_secret_opens_again_until_it_is_forgotten() {
     assert_eq!(by_device(&secret), Err(Code::NotFound));
 }
 
+/// As on a phone: every time is a new process.
+#[test]
+fn what_a_phone_kept_opens_the_vault_in_a_new_process() {
+    let mut bed = Bed::new();
+    let b = bed.call(Op::UnlockKeeping, |w| _ = w.array(1).text(PASSWORD)).unwrap();
+    let mut r = Reader::new(&b, 1024).unwrap();
+    r.array(4).unwrap();
+    let (first, _) = (r.u64().unwrap(), r.u64().unwrap());
+    let (secret, kept): ([u8; 32], Vec<u8>) = (r.fixed().unwrap(), r.bytes(512).unwrap().into());
+    let (item, _) = bed.add(first, [1; 16], [Some("t"), None, Some("v"), None, None]).unwrap();
+    let open = |bed: &Bed, secret: &[u8], kept: &[u8]| {
+        let b = bed.call(Op::UnlockKept, |w| _ = w.array(2).bytes(secret).bytes(kept))?;
+        let mut r = Request::new(&b)?;
+        r.tuple(2)?;
+        r.u64()
+    };
+    for _ in 0..2 {
+        bed.close();
+        bed.service = Arc::default();
+        assert_eq!(bed.open(), 1);
+        assert_eq!(open(&bed, &[0; 32], &kept), Err(Code::UnlockFailed));
+        for at in 0..kept.len() {
+            let mut bad = kept.clone();
+            bad[at] ^= 1;
+            assert_eq!(open(&bed, &secret, &bad), Err(Code::UnlockFailed), "byte {at}");
+        }
+        assert_eq!(open(&bed, &secret, &[]), Err(Code::UnlockFailed));
+        let s = open(&bed, &secret, &kept).unwrap();
+        assert_eq!(bed.reveal(s, item, 1, 0).unwrap(), "v");
+    }
+    let other = Bed::new();
+    assert_eq!(open(&other, &secret, &kept), Err(Code::UnlockFailed), "for another vault");
+    bed.call(Op::Lock, |w| _ = w.array(0)).unwrap();
+    bed.unlock_with(1, PASSWORD).unwrap();
+}
+
 #[test]
 fn a_damaged_item_does_not_hide_the_others_and_can_be_deleted() {
     let mut bed = Bed::new();
@@ -1037,8 +1073,9 @@ fn damaged_requests_are_refused_and_change_nothing() {
             Op::Examine => _ = w.array(3).bytes(&[]).u64(1).text(PASSWORD),
             Op::Rescue => _ = w.array(4).bytes(&[]).u64(1).text(PASSWORD).text(OTHER),
             Op::UnlockDevice => _ = w.array(1).bytes(&[0; 32]),
+            Op::UnlockKept => _ = w.array(2).bytes(&[0; 32]).bytes(&[0xa5, 0, 1]),
             Op::Open => _ = w.array(2).text(file).text(""),
-            Op::CheckPassword | Op::UnlockEnrolling | Op::SiteOrigin => _ = w.array(1).text(file),
+            Op::CheckPassword | Op::UnlockEnrolling | Op::UnlockKeeping | Op::SiteOrigin => _ = w.array(1).text(file),
             Op::Unlock => _ = w.array(2).u64(1).text(PASSWORD),
             Op::PageOrigin => _ = w.array(2).u64(1).text("https://a.test"),
             Op::Match => { head(w, 4); w.u64(1).u64(1).text("https://a.test"); }
@@ -1116,7 +1153,7 @@ fn the_app_uses_the_same_numbers() {
             })
             .collect()
     };
-    for (s, r, n) in [("enum Op:", "pub enum Op {", 73), ("enum Failure:", "pub enum Code {", 35)] {
+    for (s, r, n) in [("enum Op:", "pub enum Op {", 75), ("enum Failure:", "pub enum Code {", 35)] {
         let (s, r) = (numbers(swift, s, "case "), numbers(rust, r, ""));
         assert_eq!(s, r);
         assert_eq!(r.len(), n);
@@ -1298,6 +1335,7 @@ fn a_vault_that_could_not_be_named_leaves_nothing_behind() {
     create(&bed).unwrap();
 }
 
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod keychain;
 
 /// An item and its revision.

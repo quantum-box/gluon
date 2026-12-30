@@ -215,6 +215,22 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
         self.finish_unlock(UnlockResult { generation, instance, bytes, identity, keys, route: None, device: None })
     }
 
+    /// The sealed half that this device holds, for a program that does not run all the time. Useless without the
+    /// device secret. Whoever keeps it must throw it away when the ways in change, as is done here.
+    pub fn device_box(&self) -> Option<Vec<u8>> {
+        self.device.as_ref().map(DeviceBox::encode)
+    }
+
+    /// Like `unlock_device`, with a box that was kept outside.
+    pub fn unlock_kept(&mut self, kept: &[u8], secret: &Key<DeviceSecret>) -> Result<Session> {
+        self.device = Some(DeviceBox::decode(kept)?);
+        let opened = self.unlock_device(secret);
+        if opened.is_err() {
+            self.device = None;
+        }
+        opened
+    }
+
     pub fn forget_device(&mut self) {
         self.device = None;
     }

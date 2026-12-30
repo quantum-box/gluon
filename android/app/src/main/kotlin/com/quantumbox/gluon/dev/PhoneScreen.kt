@@ -1,6 +1,5 @@
 package com.quantumbox.gluon.dev
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,8 +20,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -31,7 +28,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -44,41 +40,35 @@ import kotlinx.coroutines.delay
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PhoneScreen(model: PhoneModel, scan: () -> Unit, answer: (Boolean, Question) -> Unit) {
-    val context = LocalContext.current
     var leaving by remember { mutableStateOf(false) }
-    MaterialTheme(if (isSystemInDarkTheme()) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)) {
-        Scaffold(
-            topBar = { TopAppBar({ Text("Gluon Dev") }, actions = { if (model.isPaired && model.asked == null) TextButton({ leaving = true }) { Text(stringResource(R.string.unpair)) } }) },
-            bottomBar = { model.asked?.let { Buttons(!model.working, { answer(false, it) }, { answer(true, it) }) } },
-        ) { inner ->
-            Column(
-                Modifier.padding(inner).verticalScroll(rememberScrollState()).padding(20.dp).widthIn(max = 560.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
-            ) {
-                val q = model.asked
-                if (q != null) Asked(q) else if (model.isPaired) Waiting(model.canNotify) else Start(!model.working, scan)
-                when (val t = model.told) {
-                    Told.Nothing -> {}
-                    is Told.Good -> Text(stringResource(t.text), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                    is Told.Bad -> Text(stringResource(t.text), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
-                }
+    Scaffold(
+        topBar = { TopAppBar({ Text(stringResource(R.string.channel)) }, actions = { if (model.isPaired && model.asked == null) TextButton({ leaving = true }) { Text(stringResource(R.string.unpair)) } }) },
+        bottomBar = { model.asked?.let { Buttons(!model.working, { answer(false, it) }, { answer(true, it) }) } },
+    ) { inner ->
+        Column(
+            Modifier.padding(inner).verticalScroll(rememberScrollState()).padding(20.dp).widthIn(max = 560.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            val q = model.asked
+            if (q != null) Asked(q) else if (model.isPaired) Waiting(model.canNotify) else Start(!model.working, scan)
+            when (val t = model.told) {
+                Told.Nothing -> {}
+                is Told.Good -> Text(stringResource(t.text), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                is Told.Bad -> Text(stringResource(t.text), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
             }
         }
-        if (leaving) AlertDialog(
-            onDismissRequest = { leaving = false },
-            title = { Text(stringResource(R.string.unpair_title)) },
-            text = { Text(stringResource(R.string.unpair_text)) },
-            confirmButton = { TextButton({ leaving = false; model.unpair() }) { Text(stringResource(R.string.unpair_yes), color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton({ leaving = false }) { Text(stringResource(R.string.cancel)) } },
-        )
     }
+    if (leaving) AlertDialog(
+        onDismissRequest = { leaving = false },
+        title = { Text(stringResource(R.string.unpair_title)) },
+        text = { Text(stringResource(R.string.unpair_text)) },
+        confirmButton = { TextButton({ leaving = false; model.unpair() }) { Text(stringResource(R.string.unpair_yes), color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton({ leaving = false }) { Text(stringResource(R.string.cancel)) } },
+    )
 }
 
 @Composable
 private fun Title(text: String) = Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-
-@Composable
-private fun Quiet(text: String) = Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
 private fun Asked(q: Question) {

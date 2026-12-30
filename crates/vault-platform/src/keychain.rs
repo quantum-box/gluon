@@ -45,8 +45,10 @@ impl Keychain for SystemKeychain {
 
     fn update(&self, name: &str, note: &[u8]) -> Result<(), i32> {
         let mut item = ItemSearchOptions::new();
-        // Despite its name, this is what selects the data-protection keychain.
-        item.class(ItemClass::generic_password()).ignore_legacy_keychains();
+        item.class(ItemClass::generic_password());
+        // Despite its name, this is what selects the data-protection keychain. An iPhone has no other.
+        #[cfg(target_os = "macos")]
+        item.ignore_legacy_keychains();
         item.service(SERVICE).account(name).access_group(&self.group).cloud_sync(Some(false));
         let mut change = ItemUpdateOptions::new();
         change.set_value(ItemUpdateValue::Data(CFData::from_buffer(note)));
@@ -54,7 +56,7 @@ impl Keychain for SystemKeychain {
     }
 
     fn add(&self, name: &str, note: &[u8]) -> Result<(), i32> {
-        // Readable while the screen is locked, but only on this Mac. No flags: nobody is asked.
+        // Readable while the screen is locked, but only on this device. No flags: nobody is asked.
         let access = SecAccessControl::create_with_protection(Some(ProtectionMode::AccessibleAfterFirstUnlockThisDeviceOnly), 0);
         let mut item = self.item(name);
         item.set_access_control(access.map_err(Error::code)?);

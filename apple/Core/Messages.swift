@@ -50,6 +50,8 @@ package enum Op: UInt32, CaseIterable, Sendable {
     case httpCheck = 46
     case locate = 47
     case keepBackup = 48
+    case unlockKeeping = 49
+    case unlockKept = 50
     case syncState = 51
     case syncFound = 52
     case syncRequest = 53

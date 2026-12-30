@@ -1,2 +1,2 @@
 "NSCameraUsageDescription" = "Macに出たQRコードを読み取ります";
-"NSFaceIDUsageDescription" = "Macからの確認に、本人が答えたことを確かめます";
+"NSFaceIDUsageDescription" = "保管庫を開くときや、Macからの確認に答えるときに、本人かを確かめます";

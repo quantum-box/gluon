@@ -1,5 +1,5 @@
 #!/bin/sh
-# Tests the key that the phone's hardware keeps. For an emulator with nothing of worth in it: sets the PIN 1111
+# Tests the vault, and the keys that the phone's hardware keeps. For an emulator with nothing of worth in it: sets the PIN 1111
 # and a finger, if there is none, and touches the sensor whenever the test waits for it.
 #
 #   android/test-key.sh [emulator-5554 [folder for pictures of the screens]]
@@ -24,7 +24,7 @@ if [ -n "$pictures" ]; then
     mkdir -p "$pictures"
     for language in en ja; do
         adb shell cmd locale set-app-locales $app --locales $language
-        for screen in start paired question; do
+        for screen in start paired question empty locked items item; do
             adb shell am start -S -W -n $app/.MainActivity --es example $screen
             sleep 3
             adb exec-out screencap -p >"$pictures/$screen-$language.png"

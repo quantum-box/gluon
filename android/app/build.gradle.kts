@@ -20,6 +20,11 @@ val fcm: Map<String, String> = providers.fileContents(rootProject.layout.project
         "fcmKey" to (app["api_key"] as List<Map<String, String>>).first().getValue("current_key"))
 }.orEmpty()
 
+// The vault, for each kind of phone. Cargo knows by itself whether anything changed.
+val rust = layout.buildDirectory.dir("rust")
+val vault = tasks.register<Exec>("vault") { commandLine("../rust.sh", rust.get().asFile.path) }
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }.configureEach { dependsOn(vault) }
+
 android {
     namespace = "com.quantumbox.gluon.dev"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
@@ -36,6 +41,7 @@ android {
     androidResources { generateLocaleConfig = true } // so that the language can be chosen for this app alone
     buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    sourceSets["main"].jniLibs.directories.add(rust.get().asFile.path)
     lint { warningsAsErrors = false; abortOnError = true }
 }
 
