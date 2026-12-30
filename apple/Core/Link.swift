@@ -20,9 +20,6 @@ import Security
     func showSettings()
 }
 
-/// As in vault-service.
-package let messageMax = 5 * 1024 * 1024
-
 /// The programs that talk to each other. Each one names exactly which other it accepts.
 package enum Program: String, Sendable {
     case app = ""
