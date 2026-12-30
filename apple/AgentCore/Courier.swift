@@ -12,12 +12,21 @@ package struct Courier: Sendable {
         /// None of them may come back.
         let secrets: [String]
 
+        /// To a server of ours.
+        init(_ r: URLRequest, method: String, body: Data) { (request, secrets) = (Self.filled(r, method, body), []) }
+
         init(_ allowed: Value, method: String, body: Data) throws {
             var p = try Parts(allowed, 3)
             let address = try p.text()
             // Foundation must not have repaired anything.
             guard let url = URL(string: address, encodingInvalidCharacters: false), url.absoluteString == address else { throw Failure.badRequest }
-            var r = URLRequest(url: url)
+            var r = Self.filled(URLRequest(url: url), method, body)
+            for h in try p.each(parts: 2, { (try $0.text(), try $0.text()) }) { r.setValue(h.1, forHTTPHeaderField: h.0) }
+            (request, secrets) = (r, try p.texts())
+        }
+
+        private static func filled(_ request: URLRequest, _ method: String, _ body: Data) -> URLRequest {
+            var r = request
             r.httpMethod = method
             if method != "GET" {
                 // A stream cannot be sent again without asking us. Foundation lets no GET have one.
@@ -25,8 +34,7 @@ package struct Courier: Sendable {
                 r.setValue(String(body.count), forHTTPHeaderField: "Content-Length")
             }
             if !body.isEmpty { r.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type") } // or Foundation calls it a form
-            for h in try p.each(parts: 2, { (try $0.text(), try $0.text()) }) { r.setValue(h.1, forHTTPHeaderField: h.0) }
-            (request, secrets) = (r, try p.texts())
+            return r
         }
     }
     struct Answer: Sendable {

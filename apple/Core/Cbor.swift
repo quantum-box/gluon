@@ -146,6 +146,13 @@ package struct Parts {
             return s
         }
     }
+    package mutating func ids() throws -> [Data] {
+        guard case .list(let l) = try next() else { throw BadMessage() }
+        return try l.map {
+            guard case .bytes(let b) = $0 else { throw BadMessage() }
+            return b
+        }
+    }
     package mutating func each<T>(parts: Int? = nil, _ read: (inout Parts) throws -> T) throws -> [T] {
         guard case .list(let l) = try next() else { throw BadMessage() }
         return try l.map {

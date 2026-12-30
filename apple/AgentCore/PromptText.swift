@@ -16,6 +16,26 @@ enum PromptText {
         return L("\(what.listed), asked for in Gluon’s window")
     }
 
+    static var startSync: String { L("send the encrypted contents of the vault to the sync server from now on, so that you can add other devices, asked for in Gluon’s window") }
+    /// The digits are what the owner compares, so they come first.
+    static func admit(_ digits: String) -> String {
+        L("add the device that shows the digits \(spaced(digits)) and give it everything in the vault, asked for in Gluon’s window")
+    }
+    static func join(_ digits: String) -> String {
+        L("share this Mac’s vault with the device that shows the digits \(spaced(digits)), and take in what it has, asked for in Gluon’s window")
+    }
+    private static func spaced(_ digits: String) -> String { "\(digits.prefix(3)) \(digits.dropFirst(3))" }
+    static func removeDevice(_ id: Data) -> String {
+        L("remove the device \(id.prefix(4).map { String(format: "%02X", $0) }.joined()), which then gets nothing new but keeps what it has, asked for in Gluon’s window")
+    }
+    static func chooseVersion(_ title: String, here: Bool) -> String {
+        let name = title.isEmpty ? L("an item") : item(title)
+        return here
+            ? L("keep the version of \(name) that is on this Mac, on all devices, asked for in Gluon’s window")
+            : L("replace \(name) by the version you chose, on all devices, asked for in Gluon’s window")
+    }
+    static var trustDevices: String { L("go on syncing with the devices in the list, asked for in Gluon’s window") }
+
     static func reveal(_ i: Item, _ part: UInt64, _ index: UInt64) throws -> String { L("show \(try value(i, part, index)) of \(name(i)), asked for in Gluon’s window") }
     static func copy(_ i: Item, _ part: UInt64, _ index: UInt64) throws -> String { L("copy \(try value(i, part, index)) of \(name(i)), asked for in Gluon’s window") }
     static func delete(_ i: Item) -> String {

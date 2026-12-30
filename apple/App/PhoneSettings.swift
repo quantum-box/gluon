@@ -85,7 +85,7 @@ struct PairSheet: View {
         .onChange(of: model.phase) { if model.phase != .open { dismiss() } }
     }
 
-    private static func picture(_ code: String) -> NSImage? {
+    static func picture(_ code: String) -> NSImage? {
         let f = CIFilter.qrCodeGenerator()
         f.message = Data(code.utf8)
         guard let image = f.outputImage else { return nil }

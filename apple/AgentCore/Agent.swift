@@ -67,6 +67,8 @@ extension Listening {
     /// Nil if this build has no way to a phone.
     private let phone: PhoneLine?
     private let phoneLimit: Duration
+    /// Nil if this build knows no sync server.
+    private let syncer: Syncer?
     private var phoneHalf: PhoneHalf?
     /// After opening, locking and a change of the rules.
     package var changed: @MainActor () -> Void = {}
@@ -108,17 +110,21 @@ extension Listening {
         rules: Rules = Rules(), keep: @escaping @MainActor (Rules) -> Void = { _ in },
         keeper: Keeper? = nil,
         // Shorter than the two minutes that programs like to wait for a command.
-        phone: PhoneLine? = nil, phoneLimit: Duration = .seconds(100)
+        phone: PhoneLine? = nil, phoneLimit: Duration = .seconds(100),
+        syncer: Syncer? = nil
     ) {
-        (self.rules, self.keep, self.keeper, self.phone, self.phoneLimit) = (rules, keep, keeper, phone, phoneLimit)
+        (self.rules, self.keep, self.keeper, self.phone, self.phoneLimit, self.syncer) = (rules, keep, keeper, phone, phoneLimit, syncer)
         (self.folder, self.group, self.build, self.engine, self.touch) = (folder, group, build, engine, touch)
         (self.around, self.clipboard, self.courier, self.clock, self.time) = (around, clipboard, courier, clock, time)
         (lastPresence, lastCheck, started) = (clock(), clock(), clock())
         exchange = Exchange(in: folder)
         gate = Gate(touch, limit: promptLimit, clock: clock)
         around.onLeaving { [weak self] in self?.lock(waiting: true) }
-        keeper?.changed = { [weak self] in for c in self?.clients.values.filter({ $0.program == .app }) ?? [] { c.changed() } }
+        keeper?.changed = { [weak self] in self?.tellWindows() }
+        syncer?.changed = { [weak self] in self?.tellWindows() }
     }
+
+    private func tellWindows() { for c in clients.values where c.program == .app { c.changed() } }
 
     package func joined(_ c: any Listening) { clients[c.id] = c }
     /// Quitting the app does not lock, but nobody is left to get an answer.
@@ -126,6 +132,7 @@ extension Listening {
         clients[id] = nil
         if paper == id { paper = nil }
         if pairing == id { phone?.stopPairing() }
+        syncer?.part(id)
         gate.withdraw(for: id)
         for s in sending.values where s.client == id { s.task?.cancel() }
     }
@@ -141,6 +148,7 @@ extension Listening {
         locks += 1
         gate.withdraw()
         phone?.stopPairing()
+        syncer?.stop()
         for s in sending.values { s.task?.cancel() }
         let told = open?.session ?? (examined ? 0 : nil)
         (open, examined, paper, importing.items) = (nil, false, nil, 0)
@@ -167,6 +175,22 @@ extension Listening {
         let tooLong = open != nil && now - lastPresence >= Self.openLimit
         if around.screenLocked ?? true || idle || tooLong || slept { lock() }
         if let open, let handle { keeper?.tend(Direct(engine: engine, handle: handle), open.session, proven: open.byPassword, now: now, time) }
+        if let open { syncer?.tend(open.session, now: now, toVault(open.session)) }
+    }
+
+    /// The way from the syncer to the vault, for as long as it is open.
+    private func toVault(_ session: UInt64) -> Syncer.Ask {
+        { [weak self] op, values in
+            guard let self else { throw Failure.sessionExpired }
+            let m = try Message(list: [.number(session)] + values)
+            return try await self.opened(m) { try $0.call(op, m) }
+        }
+    }
+    /// The other devices should have what was just changed here.
+    private func hurrySync() {
+        guard let open, let syncer else { return }
+        syncer.hurry()
+        syncer.tend(open.session, now: clock(), toVault(open.session))
     }
 
     package func watch() async {
@@ -180,11 +204,16 @@ extension Listening {
 
     package func answer(_ op: UInt32, _ request: Data, _ file: FileHandle?, from client: any Listening) async -> (Int32, Data) {
         do {
-            return (0, try await run(op, try Message(request), file, client))
+            let reply = try await run(op, try Message(request), file, client)
+            if Self.changes.contains(op) { hurrySync() }
+            return (0, reply)
         } catch {
             return ((error as? Failure ?? .badRequest).rawValue, Data())
         }
     }
+
+    /// What others may want to have. Rules stay on this Mac.
+    private static let changes: Set<UInt32> = Set([Op.add, .edit, .delete, .makeSshKey, .commitImport, .syncFound, .syncRemove, .syncChoose, .syncSettle].map(\.rawValue) + [FillOp.createPasskey.rawValue])
 
     private func run(_ number: UInt32, _ m: Message, _ file: FileHandle?, _ client: any Listening) async throws -> Data {
         if number == AgentOp.hello.rawValue {
@@ -291,6 +320,8 @@ extension Listening {
                 phoneHalf = nil
                 try phone?.remove()
                 return Self.reply()
+            case .sync, .syncInvite, .syncMeet, .syncAdmit, .syncJoin, .syncConfirm, .syncPart:
+                return try await meet(op, m, client)
             }
         }
         // No default: a new operation must be judged before it can pass.
@@ -298,8 +329,7 @@ extension Listening {
         switch op {
         case .open, .close, .unlockEnrolling, .unlockDevice, .forgetDevice, .siteOrigin, .pageOrigin, .match, .fill,
              .passkeyCheck, .passkeyMatch, .passkeySign, .passkeyPlan, .passkeyCreate, .sshAnswer, .ruleCheck, .httpPrepare, .httpCheck, .locate, .keepBackup,
-             .syncState, .syncFound, .syncRequest, .syncAnswered, .syncStep, .syncInvite, .syncApplicant, .syncAdmit, .syncJoin, .syncJoined,
-             .syncConfirm, .syncRemove, .syncChoices, .syncChoose, .syncSettle, .syncLeave:
+             .syncState, .syncRequest, .syncAnswered, .syncStep, .syncInvite, .syncApplicant, .syncAdmit, .syncJoin, .syncJoined, .syncConfirm:
             throw Failure.notAllowed
         case .checkPassword, .suggestPassword:
             return try await vault(op, m)
@@ -378,6 +408,30 @@ extension Listening {
             let rule = try Rule(&parts)
             _ = try await vault(.ruleCheck, try m.with(only: 4..<5))
             return try await approved(op.rawValue, m, item: 2, base: 3, client, { try PromptText.allow($0, rule) }) { try $0.call(op, m) }
+        case .syncChoices:
+            return try await opened(m) { try $0.call(op, m) }
+        case .syncLeave: // stopping must be easy
+            let reply = try await opened(m) { try $0.call(op, m) }
+            syncer?.stop()
+            return reply
+        case .syncFound:
+            guard syncer != nil else { throw Failure.notAllowed }
+            return try await approved(op.rawValue, m, client, PromptText.startSync) { try $0.call(op, m) }
+        case .syncRemove:
+            try m.expect(2)
+            // Something else may have to be sent first. The question comes after it, because a yes does not last.
+            await flushSync()
+            return try await approved(op.rawValue, m, client, PromptText.removeDevice(try m.data(1))) { try $0.call(op, m) }
+        case .syncChoose:
+            try m.expect(4)
+            await flushSync()
+            let id = try m.data(1)
+            guard let open else { throw Failure.sessionExpired }
+            let session = open.session
+            let title = try Message(try await opened(.of(.number(session))) { direct in Self.reply(.text((try? direct.item(session, id).title) ?? "")) }).text(0)
+            return try await approved(op.rawValue, m, client, PromptText.chooseVersion(title, here: try m.list(3).count == 0)) { try $0.call(op, m) }
+        case .syncSettle:
+            return try await approved(op.rawValue, m, client, PromptText.trustDevices) { try $0.call(op, m) }
         case .cancelRotation:
             return try await approved(op.rawValue, m, client, PromptText.cancelRotation) { try $0.call(op, m) }
         case .commitImport:
@@ -387,6 +441,59 @@ extension Listening {
             guard 1...importing.items ~= chosen else { throw Failure.badRequest }
             return try await approved(op.rawValue, m, client, PromptText.commitImport(chosen)) { try $0.call(op, m) }
         }
+    }
+
+    // MARK: Other devices
+
+    private func flushSync() async {
+        guard let open, let syncer else { return }
+        await syncer.flush(open.session, now: clock(), toVault(open.session))
+    }
+
+    /// Sync, and how another device is added. Both devices show six digits. Only after a yes to the same digits on
+    /// both does the vault go there.
+    private func meet(_ op: AgentOp, _ m: Message, _ client: UUID) async throws -> Data {
+        if op == .syncPart {
+            try m.expect(0)
+            syncer?.part(client)
+            return Self.reply()
+        }
+        try m.expect(op == .syncJoin ? 2 : 1)
+        guard let open, try m.number(0) == open.session else { throw Failure.sessionExpired }
+        guard let syncer else {
+            guard op == .sync else { throw Failure.notAllowed }
+            return Self.reply(SyncState(possible: false).value)
+        }
+        syncer.begin(open.session)
+        let (ask, before) = (toVault(open.session), locks)
+        func approve(_ text: (String) -> String) async throws {
+            let digits = try syncer.digits(client)
+            _ = try await present(client, text(digits))
+            guard clients[client] != nil, before == locks, try syncer.digits(client) == digits else { throw Failure.notConfirmed }
+            lastPresence = clock()
+        }
+        switch op {
+        case .sync:
+            return Self.reply(try await syncer.state(ask).value)
+        case .syncInvite:
+            return Self.reply(.text(try await syncer.invite(client, ask)))
+        case .syncMeet:
+            return Self.reply(.text(try await syncer.applicant(client, ask)))
+        case .syncJoin:
+            return Self.reply(.text(try await syncer.join(try m.text(1), client, ask)))
+        case .syncAdmit:
+            await flushSync() // the list can only be changed when nothing else waits to be sent
+            try await approve(PromptText.admit)
+            _ = try await ask(.syncAdmit, [.number(3)])
+        case .syncConfirm:
+            try await approve(PromptText.join)
+            _ = try await ask(.syncConfirm, [])
+        default:
+            throw Failure.badRequest
+        }
+        syncer.part(client)
+        hurrySync()
+        return Self.reply()
     }
 
     /// Asks before the vault stays open longer or opens more easily than the owner had chosen.

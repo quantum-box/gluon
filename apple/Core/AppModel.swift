@@ -43,6 +43,8 @@ public final class AppModel {
     private var hasTouch = false
     /// Nil until the agent has told.
     public private(set) var phone: PhoneState?
+    /// How the open vault stands with other devices. Nil until the agent has told, and while locked.
+    public private(set) var sync: SyncState?
     /// Touch ID is there and wanted, but the password has to come first.
     public var touchLater: Bool { !touchID && hasTouch && rules?.touch == true }
     /// The settings were asked for in the menu bar. Whoever opens them puts it back.
@@ -302,6 +304,7 @@ public final class AppModel {
         phase = .open
         Task {
             await refreshBackups()
+            await refreshSync()
             await lookForSavedCode()
         }
         // It was opened some other way than by this job.
@@ -333,7 +336,7 @@ public final class AppModel {
         for j in jobs { j.it?.drop() }
         (job, writing) = (nil, false)
         locks += 1
-        (session, items, activity, search, selection, examined) = (nil, [], [], "", nil, false)
+        (session, items, activity, search, selection, examined, sync) = (nil, [], [], "", nil, false, nil)
         (openedByCode, lacksCode, hasUnsaved, copied) = (false, false, false, nil)
         asking.forget()
         hide()
@@ -370,6 +373,7 @@ public final class AppModel {
             // Quietly: the owner did not ask for it, so nothing of the owner's may be turned away meanwhile.
             if phase == .open { try? await refresh(quietly: true) }
             await refreshBackups()
+            await refreshSync()
         }
     }
 
@@ -619,6 +623,38 @@ public final class AppModel {
         try await background { try client.removePhone() }
         await refreshPhone()
     }
+
+    // MARK: Other devices
+
+    public func refreshSync() async {
+        guard phase == .open else { return sync = nil }
+        if let s = try? await run(quietly: true, { try $0.sync($1) }) { sync = s }
+    }
+    public func startSync() async throws { try await changingSync { try $0.startSync($1) } }
+    public func stopSync() async throws { try await changingSync { try $0.stopSync($1) } }
+    public func removeDevice(_ d: SyncState.Device) async throws { try await changingSync { try $0.removeDevice($1, d.id) } }
+    public func trustDevices() async throws { try await changingSync { try $0.trustDevices($1) } }
+    /// What the new device has to read from this screen.
+    public func invite() async throws -> String { try await run(quietly: true) { try $0.invite($1) } }
+    /// Waits for the new device. Returns the digits to compare.
+    public func meet() async throws -> String { try await run(quietly: true) { try $0.meet($1) } }
+    public func admit() async throws { try await changingSync { try $0.admit($1) } }
+    /// On the new device: waits for the other one, and returns the digits to compare.
+    public func join(code: String) async throws -> String { try await run(quietly: true) { try $0.join($1, code: code) } }
+    public func confirmJoin() async throws { try await changingSync { try $0.confirmJoin($1) } }
+    /// Nobody wants to add a device any more.
+    public func part() async {
+        let client = client
+        try? await background { try client.part() }
+    }
+    public func choices(_ item: Data) async throws -> [SyncChoice] { try await run(quietly: true) { try $0.choices($1, item) } }
+    public func choose(_ item: Data, _ wanted: SyncChoice?, seen: [SyncChoice]) async throws { try await changingSync { try $0.choose($1, item, wanted, seen: seen) } }
+
+    private func changingSync(_ work: @escaping @Sendable (VaultClient, VaultClient.Session) throws -> Void) async throws {
+        defer { Task { await refreshSync() } }
+        try await run(quietly: true, work)
+    }
+
     /// Whether the setting has a meaning on this Mac.
     public var canUseTouch: Bool { hasTouch }
 

@@ -173,6 +173,44 @@ public struct VaultClient: Sendable {
     public func finishPairing() throws { _ = try Parts(try call(AgentOp.finishPairing.rawValue, []), 0) }
     public func removePhone() throws { _ = try Parts(try call(AgentOp.removePhone.rawValue, []), 0) }
 
+    // MARK: Other devices
+
+    public func sync(_ s: Session) throws -> SyncState {
+        var p = try Parts(try call(AgentOp.sync.rawValue, [.number(s.number)]), 1)
+        var state = try Parts(try p.next(), 7)
+        return try SyncState(&state)
+    }
+    public func startSync(_ s: Session) throws { _ = try call(.syncFound, s) }
+    public func stopSync(_ s: Session) throws { _ = try call(.syncLeave, s) }
+    /// What the new device has to read.
+    public func invite(_ s: Session) throws -> String { try syncText(.syncInvite, [.number(s.number)]) }
+    /// Waits for it. Returns the digits to compare.
+    public func meet(_ s: Session) throws -> String { try syncText(.syncMeet, [.number(s.number)]) }
+    public func admit(_ s: Session) throws { _ = try Parts(try call(AgentOp.syncAdmit.rawValue, [.number(s.number)]), 0) }
+    /// On the new device. Returns the digits to compare.
+    public func join(_ s: Session, code: String) throws -> String { try syncText(.syncJoin, [.number(s.number), .text(code)]) }
+    public func confirmJoin(_ s: Session) throws { _ = try Parts(try call(AgentOp.syncConfirm.rawValue, [.number(s.number)]), 0) }
+    public func part() throws { _ = try Parts(try call(AgentOp.syncPart.rawValue, []), 0) }
+    public func removeDevice(_ s: Session, _ device: Data) throws { _ = try call(.syncRemove, s, [.bytes(device)]) }
+    /// The owner trusts the devices in the list, although something contradicted itself.
+    public func trustDevices(_ s: Session) throws { _ = try call(.syncSettle, s) }
+    public func choices(_ s: Session, _ item: Data) throws -> [SyncChoice] {
+        var p = try call(.syncChoices, s, [.bytes(item)], nil), all = [SyncChoice]()
+        while !p.isEmpty {
+            var c = try Parts(try p.next(), 7)
+            all.append(try SyncChoice(&c))
+        }
+        return all
+    }
+    /// Nil for the version in the vault. `seen` are those that were on the screen.
+    public func choose(_ s: Session, _ item: Data, _ wanted: SyncChoice?, seen: [SyncChoice]) throws {
+        _ = try call(.syncChoose, s, [.bytes(item), .list(seen.map(\.id.value)), .maybe(wanted?.id.value)])
+    }
+    private func syncText(_ op: AgentOp, _ arguments: [Value]) throws -> String {
+        var p = try Parts(try call(op.rawValue, arguments), 1)
+        return try p.text()
+    }
+
     /// Repeating it with the same request saves only once.
     ///
     /// Whether the independent note could be updated shows in `state`, as after every change.

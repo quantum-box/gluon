@@ -27,6 +27,9 @@ let awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowin
 /// Part of what is signed, so no other program can send the phone's letters elsewhere.
 let relay = (Bundle.main.object(forInfoDictionaryKey: "GluonRelay") as? String).flatMap(Pair.relay)
 
+/// The same holds for where the sealed vault goes.
+let sync = (Bundle.main.object(forInfoDictionaryKey: "GluonSync") as? String).flatMap(Pair.relay)
+
 let agent = Agent(
     folder: .applicationSupportDirectory.appending(path: Program.agent.id, directoryHint: .isDirectory),
     group: group, build: Identity.build, engine: RustVault(), touch: ThisMacTouch(), around: ThisMac(), clipboard: SystemClipboard(),
@@ -35,7 +38,9 @@ let agent = Agent(
     keeper: Keeper(
         usual: .applicationSupportDirectory.appending(path: "\(Program.app.id).backups", directoryHint: .isDirectory),
         stored: UserDefaults.standard.dictionary(forKey: "backups") ?? [:], keep: { UserDefaults.standard.set($0, forKey: "backups") }),
-    phone: relay.map { PhoneLine($0, RelayMailbox($0), PhoneKeychain(group: group)) })
+    phone: relay.map { PhoneLine($0, RelayMailbox($0), PhoneKeychain(group: group)) },
+    // Two devices find each other through the relay, so there is no sync without it.
+    syncer: relay.flatMap { r in sync.map { Syncer(SyncServer($0), RelayMailbox(r)) } })
 
 // How launchd ends us, also when a new version takes over.
 signal(SIGTERM, SIG_IGN)
