@@ -203,6 +203,8 @@ private let notFor = "the caller learns nothing"
             ("read op://Gluon/a/b", CLI.Command.read("op://Gluon/a/b")), ("http r GET /a", .http(request([]), stdin: false, whole: false)),
             ("http r GET /a -i --stdin", .http(request([]), stdin: true, whole: true)),
             ("http r GET /a -H Accept:x:y", .http(request([.init(name: "Accept", value: "x:y")]), stdin: false, whole: false)),
+            ("run -- a", .run(files: [], command: ["a"])), ("run --env-file f --env-file g -- a -- --env-file", .run(files: ["f", "g"], command: ["a", "--", "--env-file"])),
+            ("run", nil), ("run a", nil), ("run --", nil), ("run --env-file", nil), ("run --env-file f", nil), ("run --env-file f a", nil), ("run -x -- a", nil),
             ("", nil), ("read", nil), ("read a", nil), ("read op://a op://b", nil), ("list", nil), ("http r GET", nil), ("http r GET /a -H", nil), ("http r GET /a -H x", nil),
             ("http r GET /a --other", nil), ("--dir x list", nil),
         ] {
@@ -224,6 +226,82 @@ private let notFor = "the caller learns nothing"
         XCTAssertEqual([usage.out, usage.errors], ["", CLI.usage + "\n"])
         XCTAssertEqual(usage.code, 2)
     }
+
+    // MARK: Running a command
+
+    private func run(_ words: [String], _ environment: [String], start: @escaping Running.Start = { Running.start($0, $1, replacing: false) }) async throws -> RanCLI {
+        try await runCLI(["run"] + words, CLIClient(rig.transport(as: .cli)), environment: environment.map { Array($0.utf8) }, start: start)
+    }
+
+    /// The real start, but next to this program instead of in its place.
+    func testACommandGetsTheSecretsAndNothingElseChanges() async throws {
+        let m = try await ready()
+        let asked = rig.touch.texts.count
+        let (env, seen) = (root.appending(path: "a.env"), root.appending(path: "seen"))
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try Data("# dummy\nPIN='op://Gluon/Example/PIN'\nB=file\n".utf8).write(to: env)
+        let ran = try await run(
+            ["--env-file", env.path, "--", "sh", "-c", #"printf '%s|' "$A" "$AGAIN" "$PIN" "$B" "$PLAIN" "$1" > "$SEEN"; exit 7"#, "sh", "a b"],
+            ["A=op://Gluon/Example/password", "AGAIN=op://Gluon/Example/password", "B=shell", "PLAIN=see op://Gluon/Example/password", "SEEN=\(seen.path)"])
+        XCTAssertEqual(ran.code, 7, "the command's own")
+        XCTAssertEqual([ran.out, ran.errors], ["", ""])
+        XCTAssertEqual(try String(contentsOf: seen, encoding: .utf8), "dummy-secret|dummy-secret|dummy-pin|file|see op://Gluon/Example/password|a b|")
+        XCTAssertEqual(rig.touch.texts.count, asked + 2, "once for each reference")
+        try await m.refreshActivity()
+        XCTAssertEqual(m.activity.map(\.result), [.read, .read])
+    }
+
+    func testNothingIsStartedWithoutEverySecret() async throws {
+        _ = try await ready()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let started = Counter()
+        let start: Running.Start = { _, _ in started.n.withLock { $0 += 1 }; return 0 }
+        let none = try await run(["--", "true"], ["A=op://Gluon/Example/password", "B=op://Gluon/Example/nothing"], start: start)
+        XCTAssertEqual(none.code, 1)
+        XCTAssertTrue(none.errors.hasPrefix(Failure.notGiven.message + "\n") && none.errors.contains("「B」"), none.errors)
+        XCTAssertFalse(none.errors.contains("dummy-secret"))
+        rig.touch.owner = .no
+        let refused = try await run(["--", "true"], ["A=op://Gluon/Example/password"], start: start)
+        XCTAssertEqual(refused.code, 1)
+        let asked = rig.touch.texts.count, bad = root.appending(path: "bad.env")
+        try Data("A=1\nnot a line\n".utf8).write(to: bad)
+        for file in [bad.path, root.appending(path: "missing").path] {
+            let ran = try await run(["--env-file", file, "--", "true"], ["A=op://Gluon/Example/password"], start: start)
+            XCTAssertEqual(ran.code, 2)
+        }
+        XCTAssertEqual(rig.touch.texts.count, asked, "a file is read before anyone is asked")
+        XCTAssertEqual(started.n.withLock { $0 }, 0)
+        let plain = try await run(["--", "true"], ["A=1"], start: start)
+        XCTAssertEqual(plain.code, 0)
+        XCTAssertEqual(started.n.withLock { $0 }, 1)
+        let missing = try await run(["--", "/nowhere/at-all"], [])
+        XCTAssertEqual(missing.code, 127)
+        XCTAssertTrue(missing.errors.contains("/nowhere/at-all"), missing.errors)
+    }
+    private final class Counter: Sendable { let n = Mutex(0) }
+
+    func testAnEnvFileIsReadInOneWayOnly() throws {
+        for (line, value) in [
+            ("A=1", "1"), ("export A=1", "1"), ("  A= 1 2  ", "1 2"), ("A=", ""), ("A=''", ""), ("A=a#b", "a#b"), ("A=#b", "#b"), ("A=a # b", "a"), ("A= # b", ""),
+            ("A='a # b' # c", "a # b"), ("A=\"a'b\"", "a'b"), ("A='a\\b'", "a\\b"), ("A=$B", "$B"), ("A=b=c", "b=c"), ("\n# x\r\nA=1\r\n", "1"),
+        ] {
+            let all = try Running.variables(in: line)
+            XCTAssertEqual(all.map(\.name), ["A"], line)
+            XCTAssertEqual(all.map(\.value), [value], line)
+        }
+        for line in ["A", "=1", "1A=1", "A B=1", "A =1", "A='1", "A='1'2", "A='1'#2", "A=\"a\\nb\"", "A=a\0b", "A-B=1"] {
+            XCTAssertThrowsError(try Running.variables(in: "B=1\n" + line), line) { XCTAssertEqual($0 as? Running.BadLine, .init(number: 2), line) }
+        }
+    }
+
+    func testWhatIsNotChangedArrivesAsItWas() throws {
+        let odd: [[UInt8]] = [Array("A=1".utf8), [0x42, 0x3d, 0xff, 0xfe], Array("noequals".utf8), Array("A=2".utf8), Array("E=".utf8)]
+        XCTAssertEqual(try Running.environment(odd, []) { _ in "" }, odd)
+        let changed = try Running.environment(odd, [("A", "3"), ("A", "4")]) { _ in "" }
+        XCTAssertEqual(changed, [odd[1], odd[2], odd[4], Array("A=4".utf8)])
+        XCTAssertThrowsError(try Running.environment([Array("A=op://x".utf8)], []) { _ in "a\0b" })
+        XCTAssertTrue(Running.current.contains { $0.starts(with: Array("PATH=".utf8)) })
+    }
 }
 
 struct RanCLI: Sendable {
@@ -231,7 +309,7 @@ struct RanCLI: Sendable {
     let out: String
     let errors: String
 }
-@MainActor func runCLI(_ words: [String], input: Data = Data(), _ c: CLIClient) async throws -> RanCLI {
+@MainActor func runCLI(_ words: [String], input: Data = Data(), _ c: CLIClient, environment: [[UInt8]] = [], start: @escaping Running.Start = { _, _ in 0 }) async throws -> RanCLI {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -241,7 +319,7 @@ struct RanCLI: Sendable {
         try Data().write(to: $0)
         return try FileHandle(forWritingTo: $0)
     })
-    let code = try await background { CLI.run(words, input: handles[0], output: handles[1], errors: handles[2], c) }
+    let code = try await background { CLI.run(words, input: handles[0], output: handles[1], errors: handles[2], c, environment: environment, start: start) }
     return RanCLI(code: code, out: String(decoding: try Data(contentsOf: files[1]), as: UTF8.self), errors: String(decoding: try Data(contentsOf: files[2]), as: UTF8.self))
 }
 

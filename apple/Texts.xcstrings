@@ -959,6 +959,46 @@
         }
       }
     },
+    "Line %@ of “%@” cannot be read as NAME=value. Nothing was started": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%2$@」の%1$@行目を「名前=値」として読めません。何も動かしていません"
+          }
+        }
+      }
+    },
+    "Starts a command with secrets in its environment, in place of the op://… references. You are asked for each one. The command can see the secrets.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "環境変数の op://… を秘密に置き換えて、コマンドを動かします。1つずつ確認します。秘密は、そのコマンドに見えます。"
+          }
+        }
+      }
+    },
+    "The file “%@” cannot be read. Nothing was started": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイル「%@」を読めません。何も動かしていません"
+          }
+        }
+      }
+    },
+    "There is no secret for the variable “%@”, so nothing was started": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "変数「%@」の秘密がないので、何も動かしていません"
+          }
+        }
+      }
+    },
     "add the device that shows the digits %@ and give it everything in the vault, asked for in Gluon’s window": {
       "localizations": {
         "ja": {
@@ -10957,12 +10997,12 @@
         }
       }
     },
-    "Usage:\n  vlt read op://Gluon/<item name>/<field name>\n      Prints one field as text. Gluon asks you to confirm every time.\n      Field names: password (login), credential (API token), username, notesPlain, one-time password, or the name of an extra field\n  vlt http <rule name> <method> <path> [-H 'Name: value']... [--stdin] [-i]\n      Gluon adds the secret, sends the request, and prints only the answer. First allow a rule in Gluon’s window.\n      --stdin  read the content from standard input (up to 1 MB)\n      -i       also print the status number and the headers\nExit status: 0 success, 1 not given, 2 wrong usage, 3 the server answered with 400 or higher": {
+    "Usage:\n  vlt read op://Gluon/<item name>/<field name>\n      Prints one field as text. Gluon asks you to confirm every time.\n      Field names: password (login), credential (API token), username, notesPlain, one-time password, or the name of an extra field\n  vlt run [--env-file <file>]... -- <command> [argument]...\n      Starts the command with secrets in its environment, in place of every variable that is an op://… reference.\n      Gluon asks you once for each reference. The command can see the secrets, and so can whoever sees its output\n      --env-file  also use the NAME=value lines of this file\n  vlt http <rule name> <method> <path> [-H 'Name: value']... [--stdin] [-i]\n      Gluon adds the secret, sends the request, and prints only the answer. First allow a rule in Gluon’s window.\n      --stdin  read the content from standard input (up to 1 MB)\n      -i       also print the status number and the headers\nExit status: 0 success, 1 not given, 2 wrong usage, 3 the server answered with 400 or higher\nAfter vlt run has started a command, the exit status is the command’s own": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "使い方:\n  vlt read op://Gluon/<項目の名前>/<欄の名前>\n      1つの欄を文字で出します。毎回、Gluonが確認の画面を出します。\n      欄の名前: password（ログイン）、credential（APIトークン）、username、notesPlain、one-time password、追加の欄の名前\n  vlt http <ルールの名前> <メソッド> <パス> [-H '名前: 値']... [--stdin] [-i]\n      Gluonが秘密を付けて送り、答えだけを出します。先に、Gluonの画面でルールを許可しておきます。\n      --stdin  本文を標準入力から読む（1MBまで）\n      -i       状態の番号とヘッダーも出す\n終わり方の番号: 0 成功、1 渡せない、2 使い方の間違い、3 サーバーが400以上で答えた"
+            "value": "使い方:\n  vlt read op://Gluon/<項目の名前>/<欄の名前>\n      1つの欄を文字で出します。毎回、Gluonが確認の画面を出します。\n      欄の名前: password（ログイン）、credential（APIトークン）、username、notesPlain、one-time password、追加の欄の名前\n  vlt run [--env-file <ファイル>]... -- <コマンド> [引数]...\n      環境変数のうち、値が op://… のものを秘密に置き換えて、コマンドを動かします。\n      指し方1つにつき1回、Gluonが確認の画面を出します。秘密は、コマンドと、その出力を見る相手に見えます\n      --env-file  このファイルの「名前=値」の行も使う\n  vlt http <ルールの名前> <メソッド> <パス> [-H '名前: 値']... [--stdin] [-i]\n      Gluonが秘密を付けて送り、答えだけを出します。先に、Gluonの画面でルールを許可しておきます。\n      --stdin  本文を標準入力から読む（1MBまで）\n      -i       状態の番号とヘッダーも出す\n終わり方の番号: 0 成功、1 渡せない、2 使い方の間違い、3 サーバーが400以上で答えた\n  vlt run がコマンドを動かした後は、そのコマンドの番号で終わります"
           }
         }
       }
@@ -12595,6 +12635,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "「%@」をアーカイブに移しました。自動入力には出なくなります"
+          }
+        }
+      }
+    },
+    "“%@” could not be started": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」を動かせませんでした"
           }
         }
       }
