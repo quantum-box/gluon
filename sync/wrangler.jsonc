@@ -1,0 +1,9 @@
+{
+  "name": "gluon-dev-sync",
+  "main": "worker.js",
+  "compatibility_date": "2026-07-30",
+  "durable_objects": { "bindings": [{ "name": "GROUPS", "class_name": "Group" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Group"] }],
+  // Who writes when must not be kept anywhere else.
+  "observability": { "enabled": false }
+}

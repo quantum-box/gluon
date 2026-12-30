@@ -279,11 +279,13 @@ cargo run -p vlt-dev -- --dir ./demo rotate
 | `vault-use` | Decides which sites an item may be used on and whether an HTTP request may be sent, signs for passkeys and Git, and counts the uses of rules |
 | `vault-service` | Takes vault operations as numbers and bytes |
 | `vault-ffi` | The seam with Swift. The only place where `unsafe` is allowed |
+| `vault-sync` | The rules for syncing between devices, with old and post-quantum cryptography together. A trial that no app uses yet ([docs/adr/0008](docs/adr/0008-sync.md)) |
 | `vlt-dev` | A development command that opens the vault file directly |
 | `apple/` | The Mac app's window and background helper, the extension for Safari and other apps, the program for Chrome, and the `vlt` command. Only the background helper contains the vault |
 | `chrome/` | The Chrome extension |
 | `android/` | The Android app. It only answers requests and holds no vault. The iPhone app is in `apple/Phone` |
 | `relay/` | The relay server between the Mac and the phone. It keeps sealed messages for a few minutes |
+| `sync/` | The server for syncing. It keeps sealed changes in order. Not running anywhere yet |
 
 ## What it cannot protect against yet
 
@@ -320,6 +322,7 @@ node --test chrome/test/*.test.mjs
 
 ```bash
 cd relay && npm ci && npm test
+cd ../sync && npm ci && npm test
 ```
 
 ```bash

@@ -100,6 +100,8 @@ jobs:
       - run: node --test apple/texts.test.mjs
       - run: npm ci && npm test
         working-directory: relay
+      - run: npm ci && npm test
+        working-directory: sync
       # The same letters as the Mac, and a real relay between them.
       - run: |
           node ../relay/start.mjs 8799 &
