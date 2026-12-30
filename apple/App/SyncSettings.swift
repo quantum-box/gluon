@@ -54,7 +54,10 @@ struct SyncSettings: View {
 
     @ViewBuilder private var off: some View {
         LabeledContent(L("Your first device")) {
-            Button(L("Start Syncing")) { ask(L("Nothing was sent")) { try await model.startSync() } }.disabled(asking.waiting)
+            Button(L("Start Syncing")) { ask(L("Nothing was sent")) {
+                try await model.startSync()
+                adding = true // that is what one starts for
+            } }.disabled(asking.waiting)
         }
         LabeledContent(L("You already sync on another device")) {
             Button(L("Join It…")) { joining = true }.disabled(asking.waiting)

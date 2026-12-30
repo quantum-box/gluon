@@ -45,6 +45,23 @@ import XCTest
         try await shot("6-fill", FillView(model: fill) {})
         fill.leave()
 
+        let sync = PhoneSync(Syncer(FakeServer(), FakePost()))
+        let other = VaultModel(Home(folder: place(), group: ""), sync: sync)
+        await other.appear()
+        try await shot("8-empty-with-sync", RootView(vault: other, phone: PhoneModel()))
+        try await shot("8-sync-scan", SyncPage(model: other, sync: sync).tint(Color.mark))
+        sync.hold(SyncCode.text(Data([1])))
+        try await shot("8-sync-password", SyncPage(model: other, sync: sync).tint(Color.mark))
+        sync.cancel()
+        await other.startEmpty(password: Self.onPhone)
+        try await wait("the state") { sync.state != nil }
+        sync.show(digits: "482913")
+        try await shot("8-sync-digits", SyncPage(model: other, sync: sync).tint(Color.mark))
+        sync.show(SyncState(possible: true, situation: .on, devices: [.init(id: Data([0x3f, 0xa2, 0x91, 0x0c]), manages: true, isThis: false), .init(id: Data([0xb7, 0x15, 0x4e, 0xd8]), manages: true, isThis: true)], last: Self.now))
+        try await shot("8-sync-on", SyncPage(model: other, sync: sync, still: true).tint(Color.mark))
+        other.lock()
+        await other.closing?.value
+
         phone.show("question")
         try await wait("the question") { phone.asked != nil || phone.isPaired }
         await phone.look()

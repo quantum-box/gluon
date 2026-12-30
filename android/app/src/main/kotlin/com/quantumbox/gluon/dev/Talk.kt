@@ -24,6 +24,7 @@ import org.json.JSONObject
 interface Mailbox {
     fun put(letter: ByteArray, place: String)
     fun take(place: String): ByteArray?
+    fun remove(place: String)
 }
 
 enum class Letter { hello, question, answer }
