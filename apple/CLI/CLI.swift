@@ -10,16 +10,22 @@ enum CLI {
           vlt read op://Gluon/<item name>/<field name>
               Prints one field as text. Gluon asks you to confirm every time.
               Field names: password (login), credential (API token), username, notesPlain, one-time password, or the name of an extra field
+          vlt run [--env-file <file>]... -- <command> [argument]...
+              Starts the command with secrets in its environment, in place of every variable that is an op://… reference.
+              Gluon asks you once for each reference. The command can see the secrets, and so can whoever sees its output
+              --env-file  also use the NAME=value lines of this file
           vlt http <rule name> <method> <path> [-H 'Name: value']... [--stdin] [-i]
               Gluon adds the secret, sends the request, and prints only the answer. First allow a rule in Gluon’s window.
               --stdin  read the content from standard input (up to 1 MB)
               -i       also print the status number and the headers
         Exit status: 0 success, 1 not given, 2 wrong usage, 3 the server answered with 400 or higher
+        After vlt run has started a command, the exit status is the command’s own
         """) }
 
     enum Command: Equatable {
         case read(String)
         case http(CLIClient.Request, stdin: Bool, whole: Bool)
+        case run(files: [String], command: [String])
     }
 
     static func parse(_ words: [String]) -> Command? {
@@ -42,13 +48,24 @@ enum CLI {
                 }
             }
             return .http(.init(rule: rule, method: method, target: target, headers: headers), stdin: stdin, whole: whole)
+        case "run":
+            var files = [String]()
+            while let word = words.popFirst(), word != "--" {
+                guard word == "--env-file", let file = words.popFirst() else { return nil }
+                files.append(file)
+            }
+            // Empty also without a `--`.
+            return words.isEmpty ? nil : .run(files: files, command: Array(words))
         default:
             return nil
         }
     }
 
     /// Returns how to exit.
-    static func run(_ words: [String], input: FileHandle, output: FileHandle, errors: FileHandle, _ client: CLIClient) -> Int32 {
+    static func run(
+        _ words: [String], input: FileHandle, output: FileHandle, errors: FileHandle, _ client: CLIClient,
+        environment: [[UInt8]] = Running.current, start: Running.Start = { Running.start($0, $1) }
+    ) -> Int32 {
         func say(_ s: String) { try? errors.write(contentsOf: Data((s + "\n").utf8)) }
         guard let command = parse(words) else {
             say(usage)
@@ -71,7 +88,26 @@ enum CLI {
                 if a.status < 400 { return 0 }
                 say(L("Answer of the server: \(a.status)"))
                 return 3
+            case .run(let files, let command):
+                var added = [Running.Variable]()
+                for file in files {
+                    guard let text = try? String(contentsOf: URL(filePath: file), encoding: .utf8) else {
+                        say(L("The file “\(file)” cannot be read. Nothing was started"))
+                        return 2
+                    }
+                    do { added += try Running.variables(in: text) } catch let bad as Running.BadLine {
+                        say(L("Line \(bad.number) of “\(file)” cannot be read as NAME=value. Nothing was started"))
+                        return 2
+                    }
+                }
+                let status = start(command, try Running.environment(environment, added, read: client.read))
+                if status == 126 || status == 127 { say(L("“\(command[0])” could not be started")) }
+                return status
             }
+        } catch let e as Running.Withheld {
+            say((e.why as? Failure ?? .unreachable).message)
+            say(L("There is no secret for the variable “\(e.name)”, so nothing was started"))
+            return 1
         } catch {
             say((error as? Failure ?? .unreachable).message)
             return 1

@@ -26,6 +26,23 @@ private struct Interrupting: VaultTransport {
         let current = try String(contentsOf: root.appending(path: "vault/current"), encoding: .utf8)
         return root.appending(path: "vault/vaults/\(current)")
     }
+    func testALoginWithAPasswordButNoUserNameIsPointedOut() async throws {
+        let m = try await opened()
+        var d = Draft()
+        d.title = "Example"
+        XCTAssertFalse(d.lacksUsername, "nothing is there yet")
+        d.secret = "dummy"
+        XCTAssertTrue(d.lacksUsername)
+        XCTAssertTrue(d.isComplete, "some sites have no user name")
+        try await m.add(.login, d.patch, request: UUID())
+        var saved = Draft(try XCTUnwrap(m.items.first))
+        XCTAssertTrue(saved.lacksUsername, "also when it is opened again")
+        saved.username = "me"
+        XCTAssertFalse(saved.lacksUsername)
+        d.kind = .token
+        XCTAssertFalse(d.lacksUsername)
+    }
+
     func testAnItemIsAddedFoundEditedCopiedAndDeleted() async throws {
         let m = try await opened()
         var d = Draft()
