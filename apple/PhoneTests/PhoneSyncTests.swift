@@ -47,21 +47,24 @@ import XCTest
         let sync = PhoneSync(Syncer(server, post, every: .milliseconds(5)))
         let phone = VaultModel(home, sync: sync)
         await phone.appear()
+        sync.hold("something else")
+        XCTAssertNotNil(sync.problem)
+        XCTAssertNil(sync.held)
+
+        // The code comes first, and waits for the password.
+        let code = try await mac.syncer.invite(.device, mac.me, mac.ask)
+        async let there = mac.syncer.applicant(.device, mac.me, mac.ask)
+        sync.hold(code)
+        XCTAssertNil(sync.problem)
         await phone.startEmpty(password: "short")
         XCTAssertEqual(phone.step, .empty)
         XCTAssertNotNil(phone.problem)
+        XCTAssertEqual(sync.held, code, "nobody has to scan again for that")
         await phone.startEmpty(password: Self.onPhone)
         XCTAssertEqual(phone.step, .open)
         XCTAssertTrue(phone.items.isEmpty)
-        try await wait("the state") { sync.state?.situation == .off }
-
-        await sync.join("something else")
-        XCTAssertNotNil(sync.problem)
-        XCTAssertNil(sync.digits)
-
-        let code = try await mac.syncer.invite(.device, mac.me, mac.ask)
-        async let there = mac.syncer.applicant(.device, mac.me, mac.ask)
-        await sync.join(code)
+        try await wait("the digits") { sync.digits != nil }
+        XCTAssertNil(sync.held)
         let digits = try await there
         XCTAssertEqual(sync.digits, digits)
         XCTAssertNil(sync.problem)
@@ -107,6 +110,10 @@ import XCTest
         let phone = VaultModel(home, sync: sync)
         await phone.appear()
         await phone.startEmpty(password: Self.onPhone)
+        try await wait("the state") { sync.state?.situation == .off }
+        await sync.join("something else")
+        XCTAssertNotNil(sync.problem)
+        XCTAssertNil(sync.digits)
         let code = try await mac.syncer.invite(.device, mac.me, mac.ask)
         let reading = Task { await sync.join(code) } // the Mac does not look
         try await wait("it reads") { sync.working }

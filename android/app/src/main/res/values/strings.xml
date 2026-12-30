@@ -108,11 +108,13 @@
     <string name="fill_not_owner">It wasn’t confirmed that it’s you, so nothing was filled in.</string>
     <string name="again">Try again</string>
     <string name="sync_title">Sync with your Mac</string>
-    <string name="sync_why">Changes on your Mac then arrive here by themselves.</string>
-    <string name="sync_or">Or bring a copy once</string>
+    <string name="sync_why">Scan the QR code that Gluon shows on your Mac. After that, changes on your Mac arrive here by themselves.</string>
+    <string name="sync_or">Use a backup instead</string>
+    <string name="sync_scan">Scan your Mac’s QR code</string>
+    <string name="sync_own">Gluon on this phone has a password of its own.</string>
     <string name="sync_moment">One moment…</string>
     <string name="sync_1">1. In Gluon’s settings on your Mac, open “Devices”</string>
-    <string name="sync_2">2. Choose “Start Syncing” if you haven’t yet, then “Add a Device…”</string>
+    <string name="sync_2">2. Choose “Start Syncing” or, if you already have, “Add a Device…”</string>
     <string name="sync_3">3. Scan the QR code on your Mac</string>
     <string name="sync_same">Does your Mac show the same digits?</string>
     <string name="sync_between">If they’re different, somebody may be in between. Cancel, and start again.</string>

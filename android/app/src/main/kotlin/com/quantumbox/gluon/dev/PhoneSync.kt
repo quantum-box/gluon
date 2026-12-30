@@ -87,8 +87,9 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
     private val hurried = Channel<Unit>(Channel.CONFLATED)
     /** The change in the vault up to which everything was compared. */
     private var seen: Long? = null
-    /** Scanned while another app was in front, so that the vault had to be opened again. */
-    private var scanned: kotlin.Pair<String, Long>? = null
+    /** Scanned before there was a vault, or while the camera's app was in front and the vault had to be opened again. */
+    private var scanned by mutableStateOf<kotlin.Pair<String, Long>?>(null)
+    val holds get() = scanned != null
 
     fun begin(vault: PhoneVault, session: Long) {
         stop()
@@ -185,7 +186,11 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
 
     /** Whatever was read by the camera. */
     fun join(code: String) {
-        val o = open ?: run { scanned = code to System.currentTimeMillis() + MEETING; return }
+        val o = open ?: run {
+            problem = if (read(code) == null) R.string.sync_wrong_code else null
+            scanned = if (problem == null) code to System.currentTimeMillis() + MEETING else null
+            return
+        }
         cancel()
         working = true
         meeting = scope.launch {
@@ -243,6 +248,9 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
         working = false
         problem = null
     }
+
+    /** The owner went back. */
+    fun giveUp() { cancel(); scanned = null }
 
     fun fail(@StringRes why: Int) { problem = why }
 

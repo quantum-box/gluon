@@ -12,7 +12,10 @@ struct SyncPage: View {
     @Environment(\.dismiss) private var dismiss
     @State private var password = ""
     @State private var stopping = false
-    @State private var camera = true
+    /// Nil until the owner has answered. The scanner does not start by itself after that.
+    @State private var camera: Bool?
+    @State private var codes = 0
+    @State private var joined = false
 
     var body: some View {
         NavigationStack {
@@ -36,6 +39,8 @@ struct SyncPage: View {
         }
         .onDisappear { sync.cancel() }
         // Otherwise nobody could open it.
+        // What they came for is on the page behind.
+        .onChange(of: sync.state?.situation) { if joined, sync.state?.situation == .on { dismiss() } }
         .onChange(of: model.step) { if model.step == .locked, !model.working { dismiss() } }
     }
 
@@ -43,8 +48,8 @@ struct SyncPage: View {
         if model.working || model.step == .looking { waiting("One moment…") } else if model.step == .open {
             switch sync.state?.situation {
             case nil: waiting("One moment…")
-            // Joined with items of its own, the Mac would get all of them a second time.
-            case .off: if !model.items.isEmpty { start } else if let d = sync.digits { compare(d) } else { scan }
+            // Joined with items of its own, the Mac would get some of them a second time.
+            case .off: if let d = sync.digits { compare(d) } else if model.items.isEmpty { scan { code in Task { await sync.join(code) } } } else { first }
             case .waiting:
                 waiting("Waiting for your Mac")
                 Section { Text("Confirm on your Mac that both show the same digits. Leave Gluon open on both.") }
@@ -54,12 +59,15 @@ struct SyncPage: View {
                 Section { Text("The keys of this vault were replaced, so it no longer belongs to your other devices. Stop syncing, then connect again.") }
                 stop
             }
-        } else { start }
+        } else { first }
     }
+    /// The code comes first, then what the vault here needs.
+    @ViewBuilder private var first: some View { if sync.held == nil { scan(sync.hold) } else { start } }
 
     @ViewBuilder private var start: some View {
         Section { SecretField(title: "New password for this iPhone", text: $password, inForm: true, submit: begin) } footer: {
             VStack(alignment: .leading, spacing: 8) {
+                Text("Gluon on this iPhone has a password of its own.")
                 Text("You need it here once every 14 days. In between, Face ID or Touch ID opens the vault.")
                 if model.step == .open { Text("What’s on this iPhone now is replaced by the items of your Mac.") }
             }
@@ -72,16 +80,22 @@ struct SyncPage: View {
         Task { await model.startEmpty(password: typed) }
     }
 
-    @ViewBuilder private var scan: some View {
+    @ViewBuilder private func scan(_ found: @escaping @MainActor (String) -> Void) -> some View {
         if sync.working { waiting("Waiting for your Mac") } else {
             Section {
                 Text("1. In Gluon’s settings on your Mac, open “Devices”")
-                Text("2. Choose “Start Syncing” if you haven’t yet, then “Add a Device…”")
+                Text("2. Choose “Start Syncing” or, if you already have, “Add a Device…”")
                 Text("3. Scan the QR code on your Mac")
             }
             Section {
-                if !camera { Text("Allow the camera for this app in the iPhone’s Settings, then try again.") } else if DataScannerViewController.isSupported {
-                    Scanner { code in Task { await sync.join(code) } }.frame(height: 320).listRowInsets(EdgeInsets())
+                if camera == false { Text("Allow the camera for this app in the iPhone’s Settings, then try again.") } else if DataScannerViewController.isSupported {
+                    // A new one for the next try, because each reads only once.
+                    if camera == true {
+                        Scanner { code in
+                            codes += 1
+                            found(code)
+                        }.id(codes).frame(height: 320).listRowInsets(EdgeInsets())
+                    }
                 } else { Text("This iPhone can’t scan codes") }
             }
             .task { camera = await AVCaptureDevice.requestAccess(for: .video) }
@@ -95,7 +109,10 @@ struct SyncPage: View {
                 .accessibilityLabel(digits.map { String($0) }.joined(separator: " "))
         } footer: { Text("If they’re different, somebody may be in between. Cancel, and start again.") }
         Section {
-            Button("They’re the same") { Task { await sync.confirm() } }.frame(maxWidth: .infinity).disabled(sync.working)
+            Button("They’re the same") {
+                joined = true
+                Task { await sync.confirm() }
+            }.frame(maxWidth: .infinity).disabled(sync.working)
             Button("Cancel", role: .cancel) { sync.cancel() }.frame(maxWidth: .infinity)
         }
     }

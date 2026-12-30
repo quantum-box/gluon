@@ -12,6 +12,8 @@ import Observation
     /// Reading a code, or waiting for the Mac to answer it.
     private(set) var working = false
     private(set) var problem: String?
+    /// Read before there was an empty vault here. Used as soon as there is.
+    private(set) var held: String?
     var isOn: Bool { state.map { $0.situation != .off } ?? false }
 
     /// The items may be others now.
@@ -43,15 +45,22 @@ import Observation
 
     func begin(_ vault: PhoneVault, _ session: UInt64) {
         stop()
+        let code = held
+        held = nil
         open = (vault, session)
         syncer.begin(session)
         tend()
-        Task { await refresh() }
+        Task {
+            await refresh()
+            if let code { await join(code) }
+        }
     }
     /// At a lock.
     func stop() {
         turn += 1
+        let code = held
         cancel()
+        held = code
         syncer.stop()
         (open, state) = (nil, nil)
     }
@@ -69,6 +78,11 @@ import Observation
 
     // MARK: Joining the Mac
 
+    /// Whatever was read by the camera, while the owner has still to choose a password.
+    func hold(_ code: String) {
+        cancel()
+        if SyncCode.read(code) == nil { problem = said(Failure.badSyncCode) } else { held = code }
+    }
     /// Whatever was read by the camera.
     func join(_ code: String) async {
         guard let open, !working else { return }
@@ -88,7 +102,7 @@ import Observation
     func cancel() {
         attempt += 1
         syncer.part(me)
-        (digits, working, problem) = (nil, false, nil)
+        (digits, working, problem, held) = (nil, false, nil, nil)
     }
     /// The items stay. The other devices are not told.
     func leave() async {

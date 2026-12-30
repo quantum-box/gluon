@@ -34,10 +34,10 @@ fun SyncPage(model: VaultModel, sync: PhoneSync, scan: () -> Unit) = Page {
     val digits = sync.digits
     when {
         model.working -> Waiting(R.string.sync_moment)
-        model.step != VaultModel.Step.Open -> Start(model)
+        model.step != VaultModel.Step.Open -> if (sync.holds) Start(model) else Scan(scan)
         state == null -> Waiting(R.string.sync_moment)
         state.situation == SyncState.Situation.Off -> when {
-            // Joined with items of its own, the Mac would get all of them a second time.
+            // Joined with items of its own, the Mac would get some of them a second time.
             model.items.isNotEmpty() -> Start(model)
             digits != null -> {
                 Text(stringResource(R.string.sync_same))
@@ -47,12 +47,7 @@ fun SyncPage(model: VaultModel, sync: PhoneSync, scan: () -> Unit) = Page {
                 OutlinedButton({ sync.cancel() }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(stringResource(R.string.cancel)) }
             }
             sync.working -> Waiting(R.string.sync_waiting)
-            else -> {
-                Text(stringResource(R.string.sync_1))
-                Text(stringResource(R.string.sync_2))
-                Text(stringResource(R.string.sync_3))
-                Big(stringResource(R.string.scan), true, scan)
-            }
+            else -> Scan(scan)
         }
         state.situation == SyncState.Situation.Waiting -> {
             Waiting(R.string.sync_waiting)
@@ -82,10 +77,19 @@ fun SyncPage(model: VaultModel, sync: PhoneSync, scan: () -> Unit) = Page {
 }
 
 @Composable
+private fun Scan(scan: () -> Unit) {
+    Text(stringResource(R.string.sync_1))
+    Text(stringResource(R.string.sync_2))
+    Text(stringResource(R.string.sync_3))
+    Big(stringResource(R.string.scan), true, scan)
+}
+
+@Composable
 private fun Start(model: VaultModel) {
     val password = remember { TextFieldState() }
     val go = { model.startEmpty(password.text.toString()); password.clearText() }
     Secret(stringResource(R.string.bring_new), password, go)
+    Quiet(stringResource(R.string.sync_own))
     Quiet(stringResource(R.string.bring_days))
     if (model.step == VaultModel.Step.Open) Text(stringResource(R.string.sync_replaces))
     Big(stringResource(R.string.sync_next), password.text.isNotEmpty(), go)

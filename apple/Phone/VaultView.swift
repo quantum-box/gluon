@@ -56,20 +56,21 @@ struct VaultView: View {
     @ViewBuilder private var empty: some View {
         Text("Use your items on this iPhone").font(.title2.bold())
         if model.sync != nil {
-            Text("Changes on your Mac then arrive here by themselves.").foregroundStyle(.secondary)
-            Button { connecting = true } label: { Label("Sync with your Mac", systemImage: "arrow.triangle.2.circlepath").frame(maxWidth: .infinity) }
+            Text("Scan the QR code that Gluon shows on your Mac. After that, changes on your Mac arrive here by themselves.").foregroundStyle(.secondary)
+            Button { connecting = true } label: { Label("Scan your Mac’s QR code", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity) }
                 .buttonStyle(.borderedProminent).tint(Color.fill).controlSize(.large)
-            Text("Or bring a copy once").font(.headline).padding(.top, 12)
-        }
+            DisclosureGroup("Use a backup instead") { fromBackup.buttonStyle(.bordered).padding(.top, 12) }.tint(.secondary)
+        } else { fromBackup.buttonStyle(.borderedProminent).tint(Color.fill) }
+        if let p = model.problem { Problem(text: p) }
+        TrialNote()
+    }
+    private var fromBackup: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("1. In Gluon on your Mac, choose “Make a Backup…”")
             Text("2. Send the file to this iPhone with AirDrop")
             Text("3. Open it with Gluon, or choose it below")
-        }
-        Button { choosing = true } label: { Label("Choose a backup", systemImage: "folder").frame(maxWidth: .infinity) }
-            .buttonStyle(.borderedProminent).tint(Color.fill).controlSize(.large)
-        if let p = model.problem { Problem(text: p) }
-        TrialNote()
+            Button { choosing = true } label: { Label("Choose a backup", systemImage: "folder").frame(maxWidth: .infinity) }.controlSize(.large).padding(.top, 8)
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

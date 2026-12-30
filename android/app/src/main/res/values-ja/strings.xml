@@ -107,11 +107,13 @@
     <string name="fill_not_owner">本人を確かめられなかったので、何も入力していません</string>
     <string name="again">もう一度</string>
     <string name="sync_title">Macと同期する</string>
-    <string name="sync_why">つないだ後は、Macでの変更が自動で届きます。</string>
-    <string name="sync_or">または、写しを1回だけ取り込む</string>
+    <string name="sync_why">MacのGluonに出るQRコードを読み取ると、Macの項目が入ります。その後の変更も自動で届きます。</string>
+    <string name="sync_or">バックアップから取り込む</string>
+    <string name="sync_scan">MacのQRコードを読み取る</string>
+    <string name="sync_own">このスマホのGluonだけで使うパスワードです。</string>
     <string name="sync_moment">お待ちください…</string>
     <string name="sync_1">1. MacのGluonの設定で「端末」を開きます</string>
-    <string name="sync_2">2. まだなら「同期を始める」を押し、次に「端末を追加…」を押します</string>
+    <string name="sync_2">2. 「同期を始める」を押します。もう始めているときは「端末を追加…」を押します</string>
     <string name="sync_3">3. Macに出たQRコードを読み取ります</string>
     <string name="sync_same">Macにも同じ数字が出ていますか？</string>
     <string name="sync_between">違うときは、だれかが間に入っているかもしれません。やめて、最初からやり直してください。</string>

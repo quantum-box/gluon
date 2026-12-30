@@ -124,7 +124,8 @@ fun VaultScreen(model: VaultModel, scanSync: () -> Unit) {
     LaunchedEffect(model.copies) { if (model.copies > 0) said.showSnackbar(copied) }
     // Not over the lock: the camera is another app, so the vault may have to be opened again after it.
     val sync = model.sync?.takeIf { model.connecting && model.backup == null && model.step in listOf(VaultModel.Step.Open, VaultModel.Step.Empty) }
-    val leave = { model.connecting = false; sync?.cancel(); Unit }
+    var backups by remember { mutableStateOf(false) }
+    val leave = { model.connecting = false; sync?.giveUp(); Unit }
     BackHandler(model.shown != null) { model.shown = null }
     BackHandler(sync != null) { if (!model.working) leave() }
     Scaffold(
@@ -162,15 +163,18 @@ fun VaultScreen(model: VaultModel, scanSync: () -> Unit) {
                     Title(stringResource(R.string.empty_title))
                     if (model.sync != null) {
                         Text(stringResource(R.string.sync_why))
-                        Big(stringResource(R.string.sync_title), true) { model.connecting = true }
-                        Text(stringResource(R.string.sync_or), fontWeight = FontWeight.Bold)
+                        Big(stringResource(R.string.sync_scan), true) { model.connecting = true }
+                        if (!backups) TextButton({ backups = true }) { Text(stringResource(R.string.sync_or)) }
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(stringResource(R.string.empty_1))
-                        Text(stringResource(R.string.empty_2))
-                        Text(stringResource(R.string.empty_3))
+                    if (model.sync == null || backups) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(stringResource(R.string.empty_1))
+                            Text(stringResource(R.string.empty_2))
+                            Text(stringResource(R.string.empty_3))
+                        }
+                        if (model.sync == null) Big(stringResource(R.string.choose), true, pick)
+                        else OutlinedButton(pick, Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(stringResource(R.string.choose)) }
                     }
-                    Big(stringResource(R.string.choose), true, pick)
                     Problem(model.problem)
                     Quiet(stringResource(R.string.trial))
                 }
