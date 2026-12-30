@@ -15,7 +15,8 @@ package struct Place: Hashable, Sendable {
     package init(name: String) { self.name = name }
 }
 
-package enum Letter: String, Sendable { case hello, question, answer }
+/// `welcome` is empty: the Mac's owner has said yes to this phone.
+package enum Letter: String, Sendable { case hello, question, answer, welcome }
 
 /// What the Mac shows as a picture and the phone reads with its camera. Whoever has it can read and write
 /// letters, but cannot say yes: that takes the key inside the phone.

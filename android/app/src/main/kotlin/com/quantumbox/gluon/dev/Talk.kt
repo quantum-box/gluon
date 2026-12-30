@@ -1,6 +1,7 @@
 // The same letters as apple/PhoneLink/Talk.swift, where the reasons are. Both are checked with phone-vectors.json.
 package com.quantumbox.gluon.dev
 
+import java.io.IOException
 import java.math.BigInteger
 import java.net.URI
 import java.security.AlgorithmParameters
@@ -27,7 +28,8 @@ interface Mailbox {
     fun remove(place: String)
 }
 
-enum class Letter { hello, question, answer }
+/** `welcome` is empty: the Mac's owner has said yes to this phone. */
+enum class Letter { hello, question, answer, welcome }
 
 /** What was read from the Mac's screen. It cannot say yes: that takes the key inside this phone. */
 class Pair private constructor(private val secret: ByteArray, val relay: URI, val code: String) {
@@ -79,6 +81,15 @@ interface PhoneKey {
 /** The phone's side. */
 class Approver(private val pair: Pair, private val key: PhoneKey, private val box: Mailbox) {
     fun hello(name: String) = send(JSONObject().put("key", base(key.public)).put("name", name), Letter.hello)
+
+    /** Whether the Mac's owner has said yes to this phone. Says so once. */
+    fun welcomed(): Boolean {
+        val place = pair.place(Letter.welcome)
+        val letter = box.take(place) ?: return false
+        try { pair.open(letter, Letter.welcome) } catch (_: GeneralSecurityException) { return false }
+        try { box.remove(place) } catch (_: IOException) {}
+        return true
+    }
 
     /** Null if there is none, or none that could still be answered. */
     fun question(now: Double = System.currentTimeMillis() / 1000.0): Question? {

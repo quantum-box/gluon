@@ -27,6 +27,13 @@ package struct Approver: Sendable {
         try await send(Hello(key: key.publicKey.x963Representation, name: name), .hello)
     }
 
+    /// Whether the Mac's owner has said yes to this phone. Says so once.
+    package func welcomed() async throws -> Bool {
+        guard let letter = try await box.take(at: pair.place(.welcome)), (try? pair.open(letter, as: .welcome)) != nil else { return false }
+        try? await box.remove(at: pair.place(.welcome))
+        return true
+    }
+
     /// Nil if there is none, or none that could still be answered.
     package func question(now: Date = Date()) async throws -> Asked? {
         guard let letter = try await box.take(at: pair.place(.question)), let bytes = try? pair.open(letter, as: .question),

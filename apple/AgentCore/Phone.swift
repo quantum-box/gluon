@@ -119,11 +119,14 @@ struct PhoneHalf {
     func keep(_ r: PhoneRecord) throws {
         try store.save(r)
         (phone, pairing, greeted) = (r, nil, nil)
+        // If it gets lost, the first question tells the phone as well.
+        Task { [box] in if let letter = try? r.pair.seal(Data(), as: .welcome) { try? await box.put(letter, at: r.pair.place(.welcome)) } }
     }
     func stopPairing() { (pairing, greeted) = (nil, nil) }
     func remove() throws {
         stopPairing()
         try store.remove()
+        if let phone { tidy([phone.pair.place(.welcome)]) }
         phone = nil
     }
 

@@ -64,6 +64,10 @@ private struct SoftKey: PhoneKey {
         let done = Task { try await m.finishPairing() }
         try await phone.hello(from: "My\n「iPhone」")
         try await done.value
+        for _ in 0..<500 { // it is sent beside the rest
+            if await cloud.letters[pair.place(.welcome)] != nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
     }
     /// With a phone, after the password, and locked again.
     private func locked() async throws -> AppModel {
@@ -86,7 +90,8 @@ private struct SoftKey: PhoneKey {
     }
     private func noQuestionIsLeft(line: UInt = #line) async throws {
         for _ in 0..<500 {
-            if await cloud.letters.isEmpty { return }
+            // What tells the phone that it is connected stays until the phone has read it.
+            if await cloud.letters.keys.allSatisfy({ $0 == pair?.place(.welcome) }) { return }
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTFail("a letter stays behind", line: line)
@@ -136,8 +141,17 @@ private struct SoftKey: PhoneKey {
         rig.touch.owner = .no
         await assertThrows(.notConfirmed) { try await m.finishPairing() }
         XCTAssertNil(kept.record)
+        var welcome = try await phone.welcomed()
+        XCTAssertFalse(welcome)
         rig.touch.owner = .yes // once more, without the phone
         try await m.finishPairing()
+        for _ in 0..<500 where !welcome {
+            try await Task.sleep(for: .milliseconds(10))
+            welcome = try await phone.welcomed()
+        }
+        XCTAssertTrue(welcome, "or the phone would not know that it is connected")
+        welcome = try await phone.welcomed()
+        XCTAssertFalse(welcome)
         XCTAssertEqual(m.phone?.name, "iPhone")
     }
 

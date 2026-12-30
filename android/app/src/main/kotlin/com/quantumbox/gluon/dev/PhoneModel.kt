@@ -57,11 +57,18 @@ sealed interface Told {
 
 class PhoneModel(app: Application) : AndroidViewModel(app), Answering {
     private val kept = app.getSharedPreferences("pair", Context.MODE_PRIVATE)
-    private var pair by mutableStateOf(kept.getString("code", null)?.let(Pair::read)?.takeIf { StoredKey.exists() })
+    private var pair by mutableStateOf<Pair?>(null)
+    /** The Mac's owner has not said yes, as far as this phone knows. */
+    private var waiting: Pair? = null
     private val answered = mutableSetOf<String>()
     private var example = false
     /** The Mac has heard of it. Counts once the owner has compared the digits. */
     private var offered: Pair? = null
+
+    init {
+        val old = kept.getString("code", null)?.let(Pair::read)?.takeIf { StoredKey.exists() }
+        if (kept.getBoolean("waits", false)) waiting = old else pair = old
+    }
 
     val isPaired get() = pair != null
     var asked by mutableStateOf<Question?>(null); private set
@@ -90,9 +97,10 @@ class PhoneModel(app: Application) : AndroidViewModel(app), Answering {
             throw e
         }
     }
-    private fun keep(new: Pair) {
-        kept.edit { putString("code", new.code) }
-        pair = new
+    private fun keep(new: Pair, waits: Boolean = false) {
+        kept.edit { putString("code", new.code); putBoolean("waits", waits) }
+        waiting = new.takeIf { waits }
+        pair = new.takeIf { !waits }
         told = Told.Good(R.string.told_paired)
     }
 
@@ -101,6 +109,7 @@ class PhoneModel(app: Application) : AndroidViewModel(app), Answering {
         val new = Pair.beside(code) ?: return
         // Without a finger or a face there is no key, and the vault still comes.
         if (isPaired || working || !hasBiometrics()) return
+        waiting = null // its key is replaced
         try {
             greet(new)
             if (!isPaired) offered = new
@@ -109,7 +118,17 @@ class PhoneModel(app: Application) : AndroidViewModel(app), Answering {
     override fun takeUp() {
         val new = offered ?: return
         offered = null
-        if (!isPaired) keep(new)
+        if (!isPaired) keep(new, waits = true)
+    }
+    /** The owner may have said no at the Mac, where this phone cannot see it. So it is connected only once the Mac says so. */
+    private suspend fun hear() {
+        val new = waiting ?: return
+        val yes = try {
+            withContext(Dispatchers.IO) { Approver(new, StoredKey.on(getApplication()), Relay(new.relay)).run { question() != null || welcomed() } }
+        } catch (_: IOException) { false }
+        if (!yes || working || waiting !== new) return
+        keep(new)
+        told = Told.Nothing
     }
     override fun withdraw() { offered = null }
 
@@ -147,6 +166,7 @@ class PhoneModel(app: Application) : AndroidViewModel(app), Answering {
         }
     }
     private suspend fun look() {
+        if (!working && !example) hear()
         val now = pair ?: return
         if (working || example) return
         try {
