@@ -43,6 +43,8 @@ fun interface SyncServing {
 
 /** What is to be said to the owner, in the owner's words. */
 class Trouble(@param:StringRes val text: Int) : Exception()
+/** The owner said no, and knows it. */
+class Declined : Exception()
 
 /** What the same QR code can bring along: this phone may answer the Mac's questions too. */
 interface Answering {
@@ -62,6 +64,35 @@ data class SyncState(val situation: Situation, val devices: List<Device>, val co
     }
 }
 
+/** Whom the owner shares single items with, and what. As `Sharing` in apple/Core/Sync.swift. */
+data class Sharing(val people: List<Person> = emptyList(), val given: List<Share> = emptyList(), val received: List<Share> = emptyList()) {
+    enum class Role { None, Reads, Changes }
+    /** [isIn]: they have confirmed it too, so something can be shared. */
+    data class Person(val id: Bytes, val name: String, val isIn: Boolean)
+    /** [Role.None]: being taken back, or not here yet. With [programs], those of the one who gets it may use it. */
+    data class Share(val item: Bytes, val person: Bytes, val role: Role, val programs: Boolean = false)
+
+    fun person(id: Bytes) = people.find { it.id == id }
+    fun given(item: Bytes) = given.filter { it.item == item }
+    fun received(item: Bytes) = received.find { it.item == item }
+    fun hasNothing(with: Person) = (given + received).none { it.person == with.id }
+    /** Who can get this item. The vault takes no more during the trial. */
+    fun possible(item: Bytes) = people.filter { p -> p.isIn && (given(item).any { it.person == p.id } || given.count { it.person == p.id } < 10) }
+
+    companion object {
+        const val PEOPLE = 8
+        fun read(reply: Any): Sharing {
+            val p = Parts(reply, 4)
+            val people = p.each(3) { Person(Bytes(it.bytes()), it.text(), it.number() > 0) }
+            fun shares() = p.each(3) { s ->
+                val (item, person, n) = Triple(Bytes(s.bytes()), Bytes(s.bytes()), s.number().toInt())
+                Share(item, person, Role.entries.getOrNull(n and 3) ?: throw BadMessage(), n > 4)
+            }
+            return Sharing(people, shares(), shares())
+        }
+    }
+}
+
 /**
  * Keeps the vault on this phone in step with the owner's other devices, while it is open. A trial. The same exchange
  * as in apple/AgentCore/Syncer.swift: what is sent, and what becomes of an answer, is up to the vault. Used on one
@@ -74,6 +105,12 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
     var trouble by mutableStateOf<Int?>(null); private set
     /** Why something shared with other people did not arrive. */
     var sharing by mutableStateOf(false); private set
+    /** Null until this phone is one of the owner's devices. */
+    var people by mutableStateOf<Sharing?>(null); private set
+    /** Items of other people that were changed in vain. */
+    var kept by mutableStateOf(emptySet<Bytes>()); private set
+    /** To be compared with those that the other person sees. */
+    var personDigits by mutableStateOf<String?>(null); private set
     /** How many items wait for the owner's choice, and how many were left out. */
     var conflicts by mutableStateOf(0); private set
     var left by mutableStateOf(0); private set
@@ -97,6 +134,8 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
     private val hurried = Channel<Unit>(Channel.CONFLATED)
     /** The change in the vault up to which everything was compared. */
     private var seen: Long? = null
+    /** The owner decided something. That may be no change in the vault, but has to be acted on. */
+    private var decided = false
     /** Scanned before there was a vault, or while the camera's app was in front and the vault had to be opened again. */
     private var scanned by mutableStateOf<kotlin.Pair<String, Long>?>(null)
     val holds get() = scanned != null
@@ -106,7 +145,7 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
         val o = Open(vault, session)
         open = o
         exchanging = scope.launch { exchange(o) }
-        scanned?.let { (code, until) -> if (System.currentTimeMillis() < until) join(code) }
+        scanned?.let { (code, until) -> if (System.currentTimeMillis() < until) if (isPerson(code)) meet(code) else join(code) }
         scanned = null
     }
     /** At a lock. */
@@ -117,6 +156,8 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
         state = null
         trouble = null
         sharing = false
+        people = null
+        kept = emptySet()
         conflicts = 0
         left = 0
         last = null
@@ -147,6 +188,7 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
     /** Returns when to look again. */
     private suspend fun once(o: Open): Long {
         if (see(o).situation !in listOf(SyncState.Situation.On, SyncState.Situation.Waiting)) return EVERY
+        know(o)
         var came = false
         repeat(REQUESTS) {
             val q = SyncQuestion(o.ask(SYNC_REQUEST))
@@ -166,16 +208,19 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
             if (now.situation != SyncState.Situation.On) return SOON
             if (now.conflicting) throw Trouble(R.string.sync_conflicting)
             val change = Parts(o.ask(PhoneVault.STATE)).run { next(); number() }
-            if (came || change != seen) {
+            if (came || decided || change != seen) {
+                decided = false
                 val p = Parts(o.ask(SYNC_STEP), 7)
                 val brought = p.number()
                 conflicts = p.count()
                 left = p.count() + p.count()
-                p.next() // changed here in vain, but nothing can be changed here
+                val vain = (p.next() as? List<*> ?: throw BadMessage()).map { Bytes(it as? ByteArray ?: throw BadMessage()) }.toSet()
+                if (open === o) kept = vain
                 sharing = p.number() != 0L
                 val more = p.flag()
                 seen = change // what it brought is one more change, and is looked at once more
                 came = false
+                know(o) // someone may have come in without any item having changed
                 if (brought > 0) arrived()
                 if (more) return@repeat
             }
@@ -192,12 +237,21 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
         return SyncState(situation, devices, p.flag()).also { if (open === o) state = it }
     }
 
+    private suspend fun know(o: Open) {
+        val new = if (state?.situation == SyncState.Situation.On) Sharing.read(o.ask(SHARE_STATE)) else null
+        if (open === o && new != people) people = new
+    }
+
     // Joining the Mac
 
     /** Whatever was read by the camera. */
-    fun join(code: String) {
+    fun join(code: String) = look(code, false)
+    /** Whatever was read by the camera or pasted, from another person. */
+    fun meet(code: String) = look(code, true)
+    private fun look(code: String, person: Boolean) {
+        val (wrong, silent) = if (person) R.string.share_wrong_code to R.string.share_no_answer else R.string.sync_wrong_code to R.string.sync_no_answer
         val o = open ?: run {
-            problem = if (read(code) == null) R.string.sync_wrong_code else null
+            problem = if (read(code, person) == null) wrong else null
             scanned = if (problem == null) code to System.currentTimeMillis() + MEETING else null
             return
         }
@@ -206,14 +260,15 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
         meeting = scope.launch {
             var places = emptyList<String>()
             try {
-                val bytes = read(code) ?: throw Trouble(R.string.sync_wrong_code)
-                val mine = try { Parts(o.ask(SYNC_JOIN, bytes), 3) } catch (e: Failure) { throw if (e.code == Failure.SYNC_REFUSED) Trouble(R.string.sync_wrong_code) else e }
+                val bytes = read(code, person) ?: throw Trouble(wrong)
+                val mine = try { Parts(o.ask(if (person) SHARE_ANSWER else SYNC_JOIN, bytes), 3) } catch (e: Failure) { throw if (e.code == Failure.SYNC_REFUSED) Trouble(wrong) else e }
                 val letter = mine.bytes()
-                answering?.offer(code) // first, so that the Mac knows of it when it shows the digits
+                if (!person) answering?.offer(code) // first, so that the Mac knows of it when it shows the digits
                 places = listOf(mine.text(), mine.text())
                 try { withContext(Dispatchers.IO) { box.put(letter, places[0]) } } catch (_: IOException) { throw Trouble(R.string.sync_unreachable) }
-                val reply = withTimeoutOrNull(MEETING) { answer(places[1]) } ?: throw Trouble(R.string.sync_no_answer)
-                digits = Parts(o.ask(SYNC_JOINED, reply), 1).text()
+                val reply = withTimeoutOrNull(MEETING) { answer(places[1]) } ?: throw Trouble(silent)
+                val new = Parts(o.ask(if (person) SHARE_ANSWERED else SYNC_JOINED, reply), 1).text()
+                if (person) personDigits = new else digits = new
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 problem = said(e)
@@ -231,25 +286,40 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
     }
 
     /** The owner has compared the digits. */
-    fun confirm() { if (digits != null) act(SYNC_CONFIRM) }
+    fun confirm() { if (digits != null) act { it.ask(SYNC_CONFIRM); answering?.takeUp() } }
     /** The items stay. The other devices are not told. */
-    fun leave() = act(SYNC_LEAVE)
-    private fun act(op: Int) {
+    fun leave() = act { it.ask(SYNC_LEAVE) }
+
+    // Other people. What gives something to them is only for the owner: [proof] asks for a face or a finger, and throws if there is none.
+
+    /** The owner has compared the digits, and calls them this. Nothing is shared by that. */
+    fun keepPerson(name: String, proof: suspend () -> Unit) { if (personDigits != null && name.isNotBlank()) act { proof(); it.ask(SHARE_KEEP, name.trim()) } }
+    fun forget(p: Sharing.Person) = act { it.ask(SHARE_FORGET, p.id.b) }
+    fun share(item: Bytes, p: Sharing.Person, role: Sharing.Role, programs: Boolean, done: () -> Unit = {}, proof: suspend () -> Unit) =
+        act(done) { proof(); it.ask(SHARE_ITEM, item.b, p.id.b, role.ordinal + if (programs) 4 else 0) }
+    /** Must be easy, so nobody is asked. */
+    fun takeBack(s: Sharing.Share) = act { it.ask(SHARE_ITEM, s.item.b, s.person.b, 0) }
+    /** Gives up what was changed here. */
+    fun follow(item: Bytes, proof: suspend () -> Unit) = act { proof(); it.ask(SHARE_FOLLOW, item.b); arrived() }
+
+    private fun act(done: () -> Unit = {}, what: suspend (Open) -> Unit) {
         val o = open ?: return
         if (working) return
         working = true
+        problem = null
         meeting = scope.launch {
             try {
-                o.ask(op)
-                if (op == SYNC_CONFIRM) answering?.takeUp()
+                what(o)
                 digits = null
-                problem = null
-                seen = null
+                personDigits = null
+                decided = true
                 see(o)
+                know(o)
                 hurry()
+                done()
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                problem = said(e)
+                if (e !is Declined) problem = said(e)
             }
             working = false
         }
@@ -258,6 +328,7 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
         meeting?.cancel()
         answering?.withdraw()
         digits = null
+        personDigits = null
         working = false
         problem = null
     }
@@ -266,6 +337,8 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
     fun giveUp() { cancel(); scanned = null }
 
     fun fail(@StringRes why: Int) { problem = why }
+    /** The page that showed it is gone. */
+    fun calm() { problem = null }
 
     private suspend fun Open.ask(op: Int, vararg values: Any): Any = vault.pass(session, op, *values)
 
@@ -275,6 +348,10 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
         this.digits = digits
         last = 1_800_000_000_000
     }
+    fun show(all: Sharing, digits: String?) {
+        people = all
+        personDigits = digits
+    }
 
     companion object {
         private const val EVERY = 30_000L
@@ -283,7 +360,8 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
         private const val LONGEST = 10 * 60_000L
         private const val MEETING = 5 * 60_000L
         private const val REQUESTS = 2000
-        private const val CODE = "gluon-sync:1:"
+        private const val DEVICE = "gluon-sync:1:"
+        private const val PERSON = "gluon-share:1:"
 
         const val SYNC_STATE = 51
         const val SYNC_REQUEST = 53
@@ -293,6 +371,13 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
         const val SYNC_JOINED = 60
         const val SYNC_CONFIRM = 61
         const val SYNC_LEAVE = 66
+        const val SHARE_STATE = 67
+        const val SHARE_ANSWER = 70
+        const val SHARE_ANSWERED = 71
+        const val SHARE_KEEP = 72
+        const val SHARE_ITEM = 73
+        const val SHARE_FOLLOW = 74
+        const val SHARE_FORGET = 75
 
         /** Null if this build knows no sync server. */
         fun built(scope: CoroutineScope): PhoneSync? {
@@ -300,11 +385,14 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
             return PhoneSync(scope, SyncServer(URI(BuildConfig.sync)), Relay(URI(BuildConfig.relay)))
         }
 
-        /** The one that the Mac shows for adding a device. The one for another person begins differently. */
-        fun read(code: String): ByteArray? {
+        private fun isPerson(code: String) = read(code, true) != null
+
+        /** The one that the Mac shows for adding a device, or the one for another person. */
+        fun read(code: String, person: Boolean = false): ByteArray? {
+            val start = if (person) PERSON else DEVICE
             val c = code.trim().split(Regex("\\s+")).first() // what lets this phone answer may follow
-            if (!c.startsWith(CODE) || c.length >= 512) return null
-            return try { Base64.getDecoder().decode(c.removePrefix(CODE)) } catch (_: IllegalArgumentException) { null }
+            if (!c.startsWith(start) || c.length >= 512) return null
+            return try { Base64.getDecoder().decode(c.removePrefix(start)) } catch (_: IllegalArgumentException) { null }
         }
     }
 }

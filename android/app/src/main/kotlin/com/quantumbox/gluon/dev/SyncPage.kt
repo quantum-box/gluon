@@ -29,7 +29,8 @@ import androidx.compose.ui.unit.dp
 
 /** Joins this phone to the owner's Mac, and shows how it stands. As apple/Phone/SyncPage.swift. */
 @Composable
-fun SyncPage(model: VaultModel, sync: PhoneSync, scan: () -> Unit) = Page {
+fun SyncPage(model: VaultModel, sync: PhoneSync, scanFor: (Boolean) -> Unit) = Page {
+    val scan = { scanFor(false) }
     val state = sync.state
     val digits = sync.digits
     when {
@@ -58,6 +59,7 @@ fun SyncPage(model: VaultModel, sync: PhoneSync, scan: () -> Unit) = Page {
             Text(stringResource(R.string.sync_outdated))
             Stop(sync)
         }
+        sync.personDigits != null -> Meet(model, sync, sync.personDigits!!)
         else -> {
             val context = LocalContext.current
             val last = sync.last?.let { DateUtils.formatDateTime(context, it, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH) }
@@ -69,6 +71,7 @@ fun SyncPage(model: VaultModel, sync: PhoneSync, scan: () -> Unit) = Page {
             Quiet(stringResource(R.string.sync_when))
             Text(stringResource(R.string.sync_devices), fontWeight = FontWeight.Bold)
             for (d in state.devices) Between(d.number, if (d.isThis) stringResource(R.string.sync_this) else "")
+            sync.people?.let { People(sync, it) { scanFor(true) } }
             Stop(sync)
         }
     }
@@ -109,7 +112,7 @@ private fun Stop(sync: PhoneSync) {
 }
 
 @Composable
-private fun Waiting(text: Int) = Row(verticalAlignment = Alignment.CenterVertically) {
+fun Waiting(text: Int) = Row(verticalAlignment = Alignment.CenterVertically) {
     CircularProgressIndicator()
     Text(stringResource(text), Modifier.padding(start = 16.dp))
 }

@@ -35,7 +35,7 @@ class MainActivity : ComponentActivity() {
         val items = example == null || vault.show(example)
         if (example != null && !items) model.show(example)
         setContent {
-            RootScreen(vault, model, if (items) 0 else 1, { scan({ model.pair(it) }) { model.tell(Told.Bad(R.string.told_no_scanner)) } }, { scan({ vault.sync?.join(it) }) { vault.sync?.fail(R.string.told_no_scanner) } }) { yes, q -> model.answer(yes, q, this) }
+            RootScreen(vault, model, if (items) 0 else 1, { scan({ model.pair(it) }) { model.tell(Told.Bad(R.string.told_no_scanner)) } }, { person -> scan({ if (person) vault.sync?.meet(it) else vault.sync?.join(it) }) { vault.sync?.fail(R.string.told_no_scanner) } }) { yes, q -> model.answer(yes, q, this) }
             LaunchedEffect(model.isPaired) { if (example == null && model.isPaired) askToNotify() }
         }
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.RESUMED) { model.watch() } }

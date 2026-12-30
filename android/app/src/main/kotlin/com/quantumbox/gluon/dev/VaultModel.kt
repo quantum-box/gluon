@@ -122,6 +122,22 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
         }
     }
 
+    /** That it is still the owner, while the vault is open. */
+    suspend fun prove(activity: Context, @StringRes why: Int, vararg names: String) {
+        touched()
+        val latch = Latch.load(app) ?: throw Trouble(R.string.share_no_face)
+        try { latch.open(activity, app.getString(why, *names)) } catch (_: Latch.Over) {
+            Latch.remove(app)
+            hasLatch = false
+            throw Trouble(R.string.share_no_face)
+        } catch (e: NotAnswered) {
+            if (e.code in listOf(BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED, BiometricPrompt.BIOMETRIC_ERROR_CANCELED)) throw Declined()
+            latch.countFailure(app)
+            throw Trouble(R.string.share_not_owner)
+        }
+        touched()
+    }
+
     private suspend fun opened(mine: Int) {
         val all = vault.items()
         val session = vault.current()
@@ -267,7 +283,7 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
         step = when (example) {
             "empty" -> Step.Empty
             "locked" -> Step.Locked
-            "items", "item", "sync", "digits" -> Step.Open
+            "items", "item", "sync", "digits", "shared", "person" -> Step.Open
             else -> return false
         }
         if (example == "item") shown = items[2]
@@ -279,6 +295,14 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
                 it.show(SyncState(if (on) SyncState.Situation.On else SyncState.Situation.Off, devices, false), if (on) null else "482913")
             }
             connecting = true
+        }
+        if (example == "shared" || example == "person") {
+            val (yuki, ken) = Sharing.Person(Bytes(byteArrayOf(1)), "Yuki", true) to Sharing.Person(Bytes(byteArrayOf(2)), "Ken", false)
+            sync = PhoneSync(viewModelScope, { throw IOException() }, Relay(java.net.URI("https://relay.invalid"))).also {
+                it.show(SyncState(SyncState.Situation.On, listOf(SyncState.Device(Bytes(byteArrayOf(0x57, 0x15, 0x4e, 0x58)), true)), false), null)
+                it.show(Sharing(listOf(yuki, ken), listOf(Sharing.Share(items[2].id, yuki.id, Sharing.Role.Reads))), if (example == "person") "482913" else null)
+            }
+            if (example == "shared") shown = items[2] else connecting = true
         }
         hasLatch = true
         return true
