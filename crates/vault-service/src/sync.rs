@@ -266,11 +266,8 @@ impl Slot {
                         let theirs = sync.sharing.as_mut().and_then(|s| s.links().find(|(l, _)| *l == g)).ok_or(Code::NotFound)?.1;
                         match theirs.answered(vault, session, &asked, status, body) {
                             Ok(o @ (Answer::More | Answer::Quiet)) => o,
-                            Ok(Answer::Later) => {
-                                sync.round.clear();
-                                Answer::Later
-                            }
-                            // Not let in yet, or no longer, or wrong. The others go on.
+                            // Not now, not let in yet, or no longer, or wrong. The others and the own devices go
+                            // on, and this one is asked again the next time.
                             _ => {
                                 sync.stuck.insert(g);
                                 Answer::Quiet

@@ -1710,6 +1710,7 @@ mod syncing {
     struct Kept {
         messages: Vec<Vec<u8>>,
         access: String,
+        down: bool,
     }
 
     fn parts(b: &[u8], n: usize) -> Request<'_> {
@@ -1745,7 +1746,9 @@ mod syncing {
             let who: String = vault_crypto::intent_digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
             let known = server.access.is_empty() || server.access.contains(&who);
             let (mut status, mut body) = (200, vec![]);
-            if !known {
+            if server.down {
+                status = 503;
+            } else if !known {
                 status = 403;
             } else if r.array(1).unwrap() == 0 {
                 body = server.messages[at..].iter().flat_map(|m| [&(m.len() as u32).to_be_bytes()[..], m].concat()).collect();
@@ -2023,6 +2026,24 @@ mod syncing {
         a.bytes(Op::ShareForget, s, &who.0).unwrap();
         a.sync_all(s, &mut server);
         assert!(a.share_state(s).0.is_empty());
+    }
+
+    #[test]
+    fn a_group_that_cannot_be_reached_does_not_hold_up_the_own_devices() {
+        let (mut server, (a, s), (b, o), who) = people();
+        let own = parts(&a.one(Op::SyncRequest, s).unwrap(), 4).text(64).unwrap().to_owned();
+        let (item, _) = a.add(s, [1; 16], [Some("t"), None, Some("dummy"), None, None]).unwrap();
+        a.share(s, item, who, 1).unwrap();
+        server.0.iter_mut().for_each(|(g, k)| k.down = *g != own);
+        let before = server.0[&own].messages.len();
+        a.sync_all(s, &mut server);
+        assert!(server.0[&own].messages.len() > before, "the item went to the own devices");
+        server.0.values_mut().for_each(|k| k.down = false);
+        for _ in 0..4 {
+            a.sync_all(s, &mut server);
+            b.sync_all(o, &mut server);
+        }
+        assert_eq!(b.reveal(o, b.share_state(o).2[0].0, 1, 0).unwrap(), "dummy");
     }
 
     #[test]

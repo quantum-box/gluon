@@ -285,6 +285,15 @@ fn someone_can_have_several_and_one_can_go_to_several() {
     a.sharing.take_back(a.mac.link.as_ref().unwrap(), group, contact).unwrap();
     settle(&mut servers, &mut [&mut a, &mut b, &mut c]);
     assert_eq!((b.received().len(), c.received().len()), (1, 1));
+    // Once more to the one who left: in a group of its own, and both go on.
+    let again = a.share(A, contact, Role::Read);
+    assert_ne!(again, group);
+    assert_eq!(a.share(A, other, Role::Write), group);
+    settle(&mut servers, &mut [&mut a, &mut b, &mut c]);
+    c.mac.set(item, &login("by c again"));
+    settle(&mut servers, &mut [&mut c, &mut a, &mut b]);
+    assert_eq!(a.mac.secret(A).as_deref(), Some("by c again"));
+    assert!(b.received().iter().any(|r| b.mac.secret(r.item).as_deref() == Some("by c again")));
 }
 
 /// Otherwise a friend's code could be passed off as one for an own device, and the whole vault would go there.

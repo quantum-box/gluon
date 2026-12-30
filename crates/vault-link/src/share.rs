@@ -425,7 +425,14 @@ impl Sharing {
             return Err(SyncError::NotAllowed);
         }
         vault.revision(s, item).map_err(SyncError::Vault)?;
-        let known = shared.iter().find(|s| s.item == item && s.role.is_some());
+        // Who has left a group never comes back into it, so they get another one, also while others stay in the first.
+        let there = |s: &&Shared| {
+            let link = (self.contacts.get(&contact), self.items.get(&s.group));
+            let (Some(them), Some(link)) = link else { return false };
+            theirs(own, them).is_ok_and(|t| !t.iter().any(|m| link.replica().knew(&m.0)))
+        };
+        let here = |s: &&Shared| s.item == item && s.role.is_some();
+        let known = shared.iter().filter(here).find(|s| s.contact == contact).or_else(|| shared.iter().filter(here).find(there));
         let before = shared.iter().filter(|s| s.contact == contact && s.item != item).count();
         if before >= OFFERS {
             return Err(SyncError::Vault(VaultError::ResourceLimit));
