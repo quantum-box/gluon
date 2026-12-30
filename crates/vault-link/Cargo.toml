@@ -1,0 +1,22 @@
+[package]
+name = "vault-link"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+vault-types.workspace = true
+vault-format.workspace = true
+vault-crypto.workspace = true
+vault-platform.workspace = true
+vault-store.workspace = true
+vault-protocol.workspace = true
+vault-sync.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+vault-platform = { workspace = true, features = ["file-notes"] }
+tempfile.workspace = true

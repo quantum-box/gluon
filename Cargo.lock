@@ -1755,6 +1755,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "vault-link"
+version = "0.0.1"
+dependencies = [
+ "tempfile",
+ "vault-crypto",
+ "vault-format",
+ "vault-platform",
+ "vault-protocol",
+ "vault-store",
+ "vault-sync",
+ "vault-types",
+ "zeroize",
+]
+
+[[package]]
 name = "vault-platform"
 version = "0.0.1"
 dependencies = [
