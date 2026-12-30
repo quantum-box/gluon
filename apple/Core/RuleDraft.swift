@@ -69,47 +69,47 @@ public struct RuleDraft: Equatable, Sendable {
     public func problem(_ f: Field) -> String? {
         switch f {
         case .name:
-            if cleanName.isBlank { return "名前を入れてください" }
-            if cleanName.unicodeScalars.count > 60 { return "名前は60文字までです" }
-            if cleanName.visible != cleanName { return "名前に、見えない文字が入っています。打ち直してください" }
-            if !forGit, taken.contains(cleanName) { return "同じ名前のルールがもうあります。vltはルールを名前で選ぶので、別の名前にしてください" }
+            if cleanName.isBlank { return L("Please enter a name") }
+            if cleanName.unicodeScalars.count > 60 { return L("The name can have at most 60 characters") }
+            if cleanName.visible != cleanName { return L("The name contains characters that cannot be seen. Please type it again") }
+            if !forGit, taken.contains(cleanName) { return L("There is already a rule with this name. vlt chooses rules by their name, so please use another one") }
         case .host:
             let h = cleanHost
-            if h.isEmpty { return "送り先を入れてください" }
-            if h.contains("/") || h.contains(":") { return "「api.example.com」のように、名前だけを書いてください。https:// とパスは要りません" }
-            if !h.utf8.allSatisfy(Self.inHost) { return "使えるのは、半角の英字、数字、「-」「_」「.」だけです" }
+            if h.isEmpty { return L("Please enter the server") }
+            if h.contains("/") || h.contains(":") { return L("Write only the name, like “api.example.com”, without https:// and without a path") }
+            if !h.utf8.allSatisfy(Self.inHost) { return L("Only the letters a to z, digits, “-”, “_” and “.” can be used") }
             let labels = h.split(separator: ".", omittingEmptySubsequences: false)
-            if h == "localhost" || h.hasSuffix(".localhost") || labels.last?.allSatisfy(\.isNumber) == true { return "localhostと、127.0.0.1のような番号には送れません。そこにいる相手が変わるためです" }
-            if labels.count < 2 || labels.contains("") { return "「api.example.com」のように、「.」のある名前を書いてください" }
-            if h.utf8.count > 100 { return "送り先は100文字までです" }
+            if h == "localhost" || h.hasSuffix(".localhost") || labels.last?.allSatisfy(\.isNumber) == true { return L("Nothing can be sent to localhost or to numbers like 127.0.0.1, because who is there can change") }
+            if labels.count < 2 || labels.contains("") { return L("Write a name with a “.” in it, like “api.example.com”") }
+            if h.utf8.count > 100 { return L("The server can have at most 100 characters") }
         case .path:
             let p = cleanPath
-            if p.isEmpty { return "パスを入れてください" }
-            if !p.hasPrefix("/") { return "「/」で始めてください" }
-            if p.contains("?") || p.contains("#") { return "「?」と「#」から後ろは書けません。頼むときに付けられます" }
+            if p.isEmpty { return L("Please enter a path") }
+            if !p.hasPrefix("/") { return L("Please start with “/”") }
+            if p.contains("?") || p.contains("#") { return L("“?” and “#” and what follows them cannot be written here. They can be added when the request is made") }
             let fixed = p.hasSuffix("/*") ? String(p.dropLast(2)) : p
-            if fixed.contains("*") { return "「*」は、最後の「/*」だけに使えます。その下の全部、という意味です" }
+            if fixed.contains("*") { return L("“*” can only be used in “/*” at the end. It means everything below that path") }
             if !p.utf8.allSatisfy({ (0x21...0x7e).contains($0) && !Array(#"\;"<>^`{|}"#.utf8).contains($0) }) { return "使えない文字があります。半角の英数字と記号で書いてください" }
             if p.contains("//") || p.split(separator: "/").contains(where: { $0.allSatisfy { $0 == "." } }) { return "「//」「.」「..」は使えません。サーバーによって読み方が変わるためです" }
-            if p.utf8.count > 100 { return "パスは100文字までです" }
+            if p.utf8.count > 100 { return L("The path can have at most 100 characters") }
         case .methods:
-            if methods.isEmpty { return "1つ以上選んでください" }
+            if methods.isEmpty { return L("Please choose at least one") }
         case .auth:
-            if how == .basic, username.isEmpty || username.contains(":") { return "Basicには、ユーザー名が要ります。この項目にはないか、「:」が入っています" }
+            if how == .basic, username.isEmpty || username.contains(":") { return L("Basic authentication needs a user name. This item has none, or it contains “:”") }
         case .header:
             let h = cleanHeader.lowercased()
-            if h.isEmpty { return "ヘッダーの名前を入れてください" }
-            if h.utf8.count > 40 || !h.utf8.allSatisfy({ Self.inHost($0) && $0 != 0x2e }) { return "半角の英字、数字、「-」「_」で、40文字までです" }
+            if h.isEmpty { return L("Please enter the name of the header") }
+            if h.utf8.count > 40 || !h.utf8.allSatisfy({ Self.inHost($0) && $0 != 0x2e }) { return L("Only the letters a to z, digits, “-” and “_”, with at most 40 characters") }
             let known = ["host", "connection", "cookie", "te", "trailer", "transfer-encoding", "upgrade", "expect", "range", "via", "keep-alive", "user-agent", "idempotency-key"]
             if known.contains(h) || ["content-", "proxy-", "accept", "if-"].contains(where: h.hasPrefix) || h.hasSuffix("-version") {
-                return "このヘッダーには別の役目があるので、秘密は入れられません"
+                return L("This header has another purpose, so the secret cannot be put there")
             }
         case .port:
-            if Self.number(port).map({ (1...65535).contains($0) }) != true { return "1から65535までの数です。普通は443です" }
+            if Self.number(port).map({ (1...65535).contains($0) }) != true { return L("A number from 1 to 65535. Usually it is 443") }
         case .body:
-            if !(0...1024 * 1024).contains(body) { return "1MBまでです" }
+            if !(0...1024 * 1024).contains(body) { return L("At most 1 MB") }
         case .perHour:
-            if Self.number(perHour).map({ (1...1000).contains($0) }) != true { return "1から1000までの数を入れてください" }
+            if Self.number(perHour).map({ (1...1000).contains($0) }) != true { return L("Please enter a number from 1 to 1000") }
         }
         return nil
     }
@@ -175,24 +175,24 @@ public struct RuleDraft: Equatable, Sendable {
 public extension Rule {
     static let most = 16
     /// True of every rule.
-    static let anybody = "ルールがあると、保管庫が開いている間は、このMacで動くあなたのどのプログラムも、確認なしでこの範囲を使えます。AIだけに絞ることはできません。"
-    static let unlimited = "「?」の後ろと本文の中身は、制限しません。"
+    static var anybody: String { L("While the vault is open, a rule lets every program of yours on this Mac use what it allows, without asking. It cannot be limited to an AI.") }
+    static var unlimited: String { L("What follows a “?” and the content are not limited.") }
 
     var http: Http? { if case .http(let h) = allows { h } else { nil } }
     var shortName: String { name.visible.short(60) }
 
     /// All of it, a line for each thing.
     var facts: [(String, String)] {
-        let times = ("回数", "1時間に\(perHour)回まで")
-        guard let h = http else { return [("できること", "Gitのコミット、タグ、署名付きpushへの署名。リポジトリは選べません"), times] }
-        let body = h.methods.isSubset(of: [.get, .head]) ? [] : [("本文", h.maxBody == 0 ? "付けられません" : "\(h.maxBody.asSize)まで")]
-        return [("できること", "\(h.methodNames)を送る"), ("送り先", h.address + (h.path.hasSuffix("/*") ? "（この下の全部）" : "")), ("秘密", h.auth.name)] + body + [times]
+        let times = (L("Limit"), L("up to \(perHour) times an hour"))
+        guard let h = http else { return [(L("Allows"), L("Signatures for Git commits, tags and signed pushes. It cannot be limited to a repository")), times] }
+        let body = h.methods.isSubset(of: [.get, .head]) ? [] : [(L("Content"), h.maxBody == 0 ? L("Not allowed") : L("up to \(h.maxBody.asSize)"))]
+        return [(L("Allows"), L("Send \(h.methodNames)")), (L("Server"), h.path.hasSuffix("/*") ? L("\(h.address) (and everything below it)") : h.address), (L("Secret"), h.auth.name)] + body + [times]
     }
 
     /// For the shell. Nil if the name holds something nobody can see: whoever copies this must see all of it.
     var command: String? {
         guard let h = http, name.visible == name, let method = Http.Method.allCases.first(where: h.methods.contains) else { return nil }
-        let path = h.path.hasSuffix("/*") ? h.path.dropLast() + "続き" : h.path
+        let path = h.path.hasSuffix("/*") ? h.path.dropLast() + L("REST") : h.path
         return "vlt http \(name.shellWord) \(method.rawValue) \(path.shellWord)"
     }
     var commandNeedsMore: Bool { http?.path.hasSuffix("/*") == true }
@@ -202,14 +202,14 @@ public extension Rule {
 
 public extension Rule.Http {
     var address: String { "https://\(host.visible)\(port == 443 ? "" : ":\(port)")\(path.visible)" }
-    var methodNames: String { Method.allCases.filter(methods.contains).map(\.rawValue).joined(separator: "、") }
+    var methodNames: String { Method.allCases.filter(methods.contains).map(\.rawValue).listed }
 }
 public extension Rule.Http.Auth {
     var name: String {
         switch self {
-        case .bearer: "Bearerトークンとして送る"
-        case .basic: "ユーザー名と一緒に、Basic認証で送る"
-        case .header(let name): "ヘッダー「\(name.visible)」に入れて送る"
+        case .bearer: L("Sent as a Bearer token")
+        case .basic: L("Sent with the user name as Basic authentication")
+        case .header(let name): L("Sent in the header “\(name.visible)”")
         }
     }
 }
@@ -217,17 +217,17 @@ public extension Int {
     /// Exact, or the agent's question would seem to say something else.
     var asSize: String {
         if self > 0, self % (1024 * 1024) == 0 { return "\(self / 1024 / 1024)MB" }
-        return self > 0 && self % 1024 == 0 ? "\(self / 1024)KB" : "\(self)バイト"
+        return self > 0 && self % 1024 == 0 ? "\(self / 1024)KB" : L("\(self) bytes")
     }
 }
 
 public extension Use {
     /// The caller first, then who started it.
-    var caller: String { programs.first.map { $0.isBlank ? "不明" : $0.visible.short(40) } ?? "不明" }
+    var caller: String { programs.first.map { $0.isBlank ? L("Unknown") : $0.visible.short(40) } ?? L("Unknown") }
     /// Whose secret it was, as far as that is known.
     var target: String? {
-        guard let about else { return rule.map { "ルール「\($0.visible.short(60))」" } }
-        return about.visible + (rule.map { "のルール「\($0.visible.short(60))」" } ?? "")
+        guard let about else { return rule.map { L("Rule “\($0.visible.short(60))”") } }
+        return rule.map { L("Rule “\($0.visible.short(60))” of \(about.visible)") } ?? about.visible
     }
-    var parents: String { programs.dropFirst().map { $0.isBlank ? "不明" : $0.visible.short(40) }.joined(separator: " ← ") }
+    var parents: String { programs.dropFirst().map { $0.isBlank ? L("Unknown") : $0.visible.short(40) }.joined(separator: " ← ") }
 }

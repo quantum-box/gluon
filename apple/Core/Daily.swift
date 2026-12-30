@@ -18,7 +18,7 @@ struct Copied: Equatable {
 
 extension AppModel {
     static let kept = 60.0
-    private static let next = "パスワードはコピー済みです。次はコードです"
+    private static var next: String { L("The password was copied. Next is the code") }
 
     /// The one place that decides it.
     public var main: MainAction? {
@@ -47,8 +47,8 @@ extension AppModel {
     /// Why nothing can be saved now, or nil.
     public var readOnly: String? {
         switch status {
-        case .interrupted: "鍵の入れ替えが途中で止まっています。今までの鍵のままで、保存はできません。"
-        case .unconfirmed: "控えを更新できませんでした。読めますが、保存はできません。"
+        case .interrupted: L("The change of keys stopped halfway. The vault still has its old keys, and nothing can be saved.")
+        case .unconfirmed: L("The record of the latest state could not be updated. You can read everything, but nothing can be saved.")
         case .normal, .replaced: nil
         }
     }
@@ -64,33 +64,33 @@ extension AppModel {
 
     public func copyAsked(_ part: SecretPart) async {
         guard let item = selected, item.has(part) else { return }
-        await asking(refused: "取り消しました。何もコピーしていません") { [self] in
+        await asking(refused: L("Canceled. Nothing was copied")) { [self] in
             copied = nil
             try await copy(part)
             if part == .secret, item.hasCode, selection == item.id { remember(item.id) }
-            return clearsSoon("\(item.name(of: part))をコピーしました。60秒後にクリップボードから消します")
+            return clearsSoon(L("Copied: \(item.name(of: part)). It is removed from the clipboard after 60 seconds"))
         }
     }
 
     public func copyCodeAsked() async {
         guard let item = selected, item.hasCode else { return }
-        await asking(refused: "取り消しました。何もコピーしていません") { [self] in
+        await asking(refused: L("Canceled. Nothing was copied")) { [self] in
             let left = try await copyCode()
             copied = nil
-            if let left, left < 5 { return clearsSoon("まもなく切れます。使えなければ、もう一度コピーしてください") }
-            return clearsSoon("コードをコピーしました。60秒後にクリップボードから消します")
+            if let left, left < 5 { return clearsSoon(L("The code expires very soon. If it does not work, copy it again")) }
+            return clearsSoon(L("The code was copied. It is removed from the clipboard after 60 seconds"))
         }
     }
 
     public func showAsked(_ part: SecretPart) async {
-        await asking(refused: "取り消しました。何も表示していません") { [self] in
+        await asking(refused: L("Canceled. Nothing was shown")) { [self] in
             try await reveal(part)
             return nil
         }
     }
 
     public func showCodeAsked() async {
-        await asking(refused: "取り消しました。何も表示していません") { [self] in
+        await asking(refused: L("Canceled. Nothing was shown")) { [self] in
             try await revealCode()
             return nil
         }
@@ -104,24 +104,24 @@ extension AppModel {
     /// Something that is no secret, so the window put it on the clipboard itself. The password is no longer there.
     public func plainCopied(_ name: String? = nil) {
         copied = nil
-        if let name { asking.say("\(name)をコピーしました") } else { asking.clearDone() }
+        if let name { asking.say(L("Copied: \(name)")) } else { asking.clearDone() }
     }
 
     /// Asks nothing: whoever wants a rule gone must not have to prove who they are first.
     public func stopAsked(_ rule: Rule, of item: Item) async {
         guard !stopping, !settling else { return }
         stopping = true
-        let gone = await asking.quietly(about: "ルール「\(rule.shortName)」は、まだ使えるかもしれません。") { [self] in try await remove(rule, from: item) }
+        let gone = await asking.quietly(about: L("The rule “\(rule.shortName)” may still work.")) { [self] in try await remove(rule, from: item) }
         stopping = false
         guard gone, selection == item.id else { return }
-        asking.say("ルール「\(rule.shortName)」をやめました。もう使えません")
+        asking.say(L("The rule “\(rule.shortName)” was stopped. It no longer works"))
         settling = true
         try? await Task.sleep(for: readingTime)
         settling = false
     }
 
     public func deleteAsked(_ item: Item) async {
-        await asking(refused: "取り消しました。何も変えていません") { [self] in
+        await asking(refused: L("Canceled. Nothing was changed")) { [self] in
             try await delete(item)
             return nil
         }
@@ -161,7 +161,7 @@ extension AppModel {
 public extension Item {
     /// For showing. What cannot be seen is left out, as in the agent's questions, or a row would be empty or
     /// read backwards. What is stored stays as it is.
-    var name: String { damaged ? "読めない項目" : title.isBlank ? "名前なし" : title.visible }
+    var name: String { damaged ? L("Item That Cannot Be Read") : title.isBlank ? L("No Name") : title.visible }
     /// Inside a sentence, which must end where everybody can read it.
     var shortName: String { name.short(60) }
     var onlyPasskey: Bool { kind == .login && !hasSecret && !hasCode && !passkeys.isEmpty }
@@ -177,60 +177,60 @@ public extension Item {
     func name(of part: SecretPart) -> String {
         switch part {
         case .secret: kind.secretName
-        case .notes: "メモ"
-        case .field(let i): fields.indices.contains(i) && !fields[i].name.isBlank ? fields[i].name.visible : "ほかの欄"
+        case .notes: L("Notes")
+        case .field(let i): fields.indices.contains(i) && !fields[i].name.isBlank ? fields[i].name.visible : L("Extra Field")
         }
     }
 
     /// One sentence for a whole row.
     var spoken: String {
-        if damaged { return "読めない項目、壊れています" }
-        return ([name, username.visible, kind.name].filter { !$0.isEmpty } + (hasCode ? ["ワンタイムコードあり"] : []) + (passkeys.isEmpty ? [] : ["パスキーあり"])).joined(separator: "、")
+        if damaged { return L("Item that cannot be read, damaged") }
+        return ([name, username.visible, kind.name].filter { !$0.isEmpty } + (hasCode ? [L("has a one-time code")] : []) + (passkeys.isEmpty ? [] : [L("has a passkey")])).listed
     }
 
     /// Lists only what the item has.
     var lostByDeleting: String {
-        if damaged { return "何の項目だったかは分かりません。元に戻せません。" }
+        if damaged { return L("It is not known which item this was. This cannot be undone.") }
         var all = [String]()
         if hasSecret { all.append(kind.secretName) }
-        if hasCode { all.append("ワンタイムコード") }
-        if !passkeys.isEmpty { all.append("パスキー\(passkeys.count)件") }
-        if !rules.isEmpty { all.append("自動で使うルール\(rules.count)件") }
-        if !fields.isEmpty { all.append("ほかの欄\(fields.count)件") }
-        if hasNotes { all.append("メモ") }
-        var text = (all.isEmpty ? "" : all.joined(separator: "、") + "が消えます。") + "元に戻せません。"
+        if hasCode { all.append(L("One-Time Code")) }
+        if !passkeys.isEmpty { all.append(L("\(passkeys.count) passkeys")) }
+        if !rules.isEmpty { all.append(L("\(rules.count) automatic rules")) }
+        if !fields.isEmpty { all.append(L("\(fields.count) extra fields")) }
+        if hasNotes { all.append(L("Notes")) }
+        var text = sentences(all.isEmpty ? "" : L("This deletes: \(all.listed)."), L("This cannot be undone."))
         if !passkeys.isEmpty {
             let most = 5
-            text += "\n\n消えるパスキー:" + passkeys.prefix(most).map { "\n・\($0.spoken)" }.joined()
-            if passkeys.count > most { text += "\n・ほか\(passkeys.count - most)件" }
+            text += L("\n\nPasskeys that are deleted:") + passkeys.prefix(most).map { L("\n• \($0.spoken)") }.joined()
+            if passkeys.count > most { text += L("\n• and \(passkeys.count - most) more") }
         }
-        if kind == .login { text += "\n\nサイトのアカウントは消えません。" }
-        if !passkeys.isEmpty { text += "ただし、ほかに入る方法がなければ、アカウントに入れなくなります。先に、別の方法で入れるか確かめてください。" }
+        if kind == .login { text += L("\n\nYour account at the site is not deleted.") }
+        if !passkeys.isEmpty { text = sentences(text, L("But if you have no other way to sign in, you will lose access to that account. First check that you can sign in another way.")) }
         return text
     }
     /// Beside the private half of an SSH key. Gluon uses one that it can only for git.
     var whoHoldsTheKey: String {
         publicKey == nil
-            ? "これを持つ人は、サーバーに入れます。サーバーに登録するのは、これではなく公開鍵です。"
-            : "これを持つ人は、あなたとして署名できます。公開鍵を登録したサーバーがあれば、そこにも入れます。人に渡すのは、これではなく公開鍵です。"
+            ? L("Whoever has this can sign in to your servers. What you register at a server is the public key, not this.")
+            : L("Whoever has this can sign as you. If a server has the public key registered, they can sign in there too. What you give to others is the public key, not this.")
     }
     /// Before saving a change.
     var stopsByEditing: String? {
-        rules.isEmpty ? nil : "続けて使うものは、保存した後で、もう一度許してください。止まるのは、\(rules.prefix(5).map { "「\($0.name.visible.short(30))」" }.joined())\(rules.count > 5 ? "ほか" : "")です。"
+        rules.isEmpty ? nil : L("If you want to keep using a rule, allow it again after saving. These stop: \(sentences(rules.prefix(5).map { L("“\($0.name.visible.short(30))”") }) + (rules.count > 5 ? L(" and others") : "")).")
     }
 }
 
 public extension Item.Passkey {
-    var spoken: String { "\(site.visible)（\(user.isBlank ? "ユーザー名なし" : user.visible.short(60))）" }
+    var spoken: String { L("\(site.visible) (\(user.isBlank ? L("no user name") : user.visible.short(60)))") }
 }
 
 public extension Kind {
     var secretName: String {
         switch self {
-        case .login: "パスワード"
-        case .note: "秘密の値"
-        case .token: "トークン"
-        case .sshKey: "秘密鍵"
+        case .login: L("Password")
+        case .note: L("Secret Value")
+        case .token: L("Token")
+        case .sshKey: L("Private Key")
         }
     }
 }

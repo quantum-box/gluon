@@ -17,6 +17,8 @@ settings:
     PHONE_ENTITLEMENTS: ""
     # The server between the Mac and the phone. Without it there is no way to a phone.
     RELAY: ""
+    # What the program says to the owner, in every language. Inside it, so that the signature covers it. See Texts.swift.
+    TEXTS: -sectcreate __TEXT __texts "$(SRCROOT)/Texts.xcstrings"
     # Otherwise a debugger could read the vault, and each program refuses one that allows it.
     CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
     ENABLE_HARDENED_RUNTIME: YES
@@ -24,7 +26,6 @@ settings:
     # One file per program, so that check.sh can account for all of them.
     ENABLE_DEBUG_DYLIB: NO
     SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
-    DEVELOPMENT_LANGUAGE: ja
 targets:
   GluonCore:
     type: library.static
@@ -84,12 +85,14 @@ targets:
         # Dummy data only: the real name is kept for the build that may hold real secrets.
         PRODUCT_BUNDLE_IDENTIFIER: com.quantum-box.gluon-dev
         CODE_SIGN_ENTITLEMENTS: $(APP_ENTITLEMENTS)
+        OTHER_LDFLAGS: $(TEXTS)
         OTHER_CODE_SIGN_FLAGS: &runtime --options runtime # Xcode leaves it out without an Apple account
     info:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: Gluon Dev
-        CFBundleDevelopmentRegion: ja
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, ja]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.utilities
@@ -119,17 +122,18 @@ targets:
         CODE_SIGN_ENTITLEMENTS: $(AGENT_ENTITLEMENTS)
         SKIP_INSTALL: YES
         SWIFT_INCLUDE_PATHS: $(SRCROOT)/../crates/vault-ffi/include
-        OTHER_LDFLAGS: $(SRCROOT)/../target/app/release/libvault_ffi.a -framework Security -framework CoreFoundation
+        OTHER_LDFLAGS: $(SRCROOT)/../target/app/release/libvault_ffi.a -framework Security -framework CoreFoundation $(TEXTS)
     info:
       path: Agent/Info.plist
       properties:
         CFBundleDisplayName: Gluon Dev
-        CFBundleDevelopmentRegion: ja
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, ja]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSUIElement: true
-        # Asked by macOS only if the owner chooses such a place for the backups.
-        NSDocumentsFolderUsageDescription: &backups 選んだフォルダに、暗号化したバックアップを保存します。
+        # Asked by macOS only if the owner chooses such a place for the backups. In Japanese in ja.lproj.
+        NSDocumentsFolderUsageDescription: &backups Gluon saves encrypted backups in the folder you chose.
         NSDesktopFolderUsageDescription: *backups
         NSDownloadsFolderUsageDescription: *backups
         NSRemovableVolumesUsageDescription: *backups
@@ -151,12 +155,14 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.quantum-box.gluon-dev.autofill
         OTHER_CODE_SIGN_FLAGS: *runtime
         CODE_SIGN_ENTITLEMENTS: $(FILL_ENTITLEMENTS)
+        OTHER_LDFLAGS: $(TEXTS)
         SKIP_INSTALL: YES
     info:
       path: AutoFill/Info.plist
       properties:
         CFBundleDisplayName: Gluon Dev
-        CFBundleDevelopmentRegion: ja
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, ja]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
@@ -193,6 +199,7 @@ targets:
       base:
         PRODUCT_NAME: vlt
         PRODUCT_BUNDLE_IDENTIFIER: com.quantum-box.gluon-dev.cli
+        OTHER_LDFLAGS: $(TEXTS)
         OTHER_CODE_SIGN_FLAGS: *runtime
         SKIP_INSTALL: YES
         # As for the Chrome host.
@@ -213,10 +220,11 @@ targets:
         ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: YES
         SWIFT_INCLUDE_PATHS: $(SRCROOT)/../crates/vault-ffi/include
         # Another library than the agent's: only this one can keep its notes in files.
-        OTHER_LDFLAGS: $(SRCROOT)/../target/app-tests/release/libvault_ffi.a -framework Security -framework CoreFoundation
+        OTHER_LDFLAGS: $(SRCROOT)/../target/app-tests/release/libvault_ffi.a -framework Security -framework CoreFoundation $(TEXTS)
 schemes:
   Gluon:
     build: {targets: {Gluon: all, GluonTests: [test]}}
-    test: {targets: [GluonTests]}
+    # Most tests expect the Japanese texts, on any Mac.
+    test: {targets: [GluonTests], language: ja, region: JP}
   GluonPhone:
     build: {targets: {GluonPhone: all}}

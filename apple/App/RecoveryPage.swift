@@ -4,7 +4,7 @@ import PDFKit
 /// The one page that holds a recovery code: made on this Mac, and read again on this Mac. Never holds the
 /// master password.
 enum RecoveryPage {
-    static let title = "Gluonの復旧コード"
+    static var title: String { L("Gluon Recovery Code") }
     /// After the first one, "VLT1".
     static func groups(of code: String) -> [String] { code.split(separator: "-").dropFirst().map(String.init) }
 
@@ -50,22 +50,23 @@ enum RecoveryPage {
         }
         let (body, bold) = (NSFont.systemFont(ofSize: 11.5), NSFont.systemFont(ofSize: 12, weight: .semibold))
         add(title, .systemFont(ofSize: 24, weight: .semibold))
-        add("マスターパスワードを忘れたときに、Gluonの保管庫を開くためのコードです。マスターパスワードは、ここには書いてありません。", body, before: 8)
+        add(L("This code opens your Gluon vault if you forget your master password. The master password is not written here."), body, before: 8)
         let parts = code.split(separator: "-")
         let lines = stride(from: 0, to: parts.count, by: 5).map { parts[$0..<min($0 + 5, parts.count)].joined(separator: "-") }
         add(lines.joined(separator: "-\u{2028}"), .monospacedSystemFont(ofSize: 17, weight: .medium), before: 26)
-        add("作った日: \(day(now))", body, before: 14)
-        add("使い方", bold, before: 26)
-        add("1. Gluonのロック画面で「復旧コードで開く」を選びます。", body, before: 4)
-        add("2. 「ファイルから読む…」でこのファイルを選ぶか、上のコードを打ち込みます。", body)
-        add("3. 開いたら、新しいマスターパスワードに替えます。", body)
-        add("大事に守ってください", bold, before: 26)
-        add("これと、保管庫かバックアップの両方を持つ人は、中身を全部開けます。印刷するかUSBメモリに移して、鍵のかかる場所に置いてください。移したら、Macに残ったこのファイルは消してください。", body, before: 4)
-        add("新しい復旧コードを作ると、今の保管庫では、このコードは使えなくなります。", body, before: 4)
+        add(L("Made on: \(day(now))"), body, before: 14)
+        add(L("How to use it"), bold, before: 26)
+        add(L("1. On Gluon’s lock screen, choose “Open with Recovery Code”."), body, before: 4)
+        add(L("2. Choose this file with “Read from a File…”, or type the code above."), body)
+        add(L("3. Once the vault is open, choose a new master password."), body)
+        add(L("Keep it safe"), bold, before: 26)
+        add(L("Anyone who has both this and the vault or a backup can open everything. Print it or move it to a USB drive, and keep it in a place that you can lock. After that, delete this file from your Mac."), body, before: 4)
+        add(L("If you make a new recovery code, this one no longer works with your current vault."), body, before: 4)
         return all
     }
+    /// 2026年12月30日, or December 30, 2026.
     private static func day(_ d: Date) -> String {
-        d.formatted(.verbatim("\(year: .defaultDigits)年\(month: .defaultDigits)月\(day: .defaultDigits)日", timeZone: .current, calendar: .init(identifier: .gregorian)))
+        d.formatted(Date.FormatStyle(date: .long, time: .omitted, locale: Texts.now.locale, calendar: .init(identifier: .gregorian)))
     }
 
     /// Returns whether the owner let it be printed. What the printer does then is out of our sight.

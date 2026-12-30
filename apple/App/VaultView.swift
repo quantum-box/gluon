@@ -44,22 +44,22 @@ struct VaultView: View {
 
     @ToolbarContentBuilder private var tools: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-            Button("項目を追加", systemImage: "plus") { desk.add() }.disabled(!desk.canSave).help(model.readOnly ?? "項目を追加（⌘N）")
-            Button("編集", systemImage: "pencil") { desk.edit() }.labelStyle(.titleAndIcon)
-                .disabled(!desk.canSave || desk.item == nil).help(model.readOnly ?? "編集（⌘E）")
-            Menu("そのほかの操作", systemImage: "ellipsis") {
-                Button("Git用のSSH鍵を作る…") { desk.makeKey() }.disabled(!desk.canSave)
-                Button("ターミナルとAIで使う…") { desk.explainTerminal() }.disabled(desk.busy)
+            Button(L("Add Item"), systemImage: "plus") { desk.add() }.disabled(!desk.canSave).help(model.readOnly ?? L("Add Item (⌘N)"))
+            Button(L("Edit"), systemImage: "pencil") { desk.edit() }.labelStyle(.titleAndIcon)
+                .disabled(!desk.canSave || desk.item == nil).help(model.readOnly ?? L("Edit (⌘E)"))
+            Menu(L("More Actions"), systemImage: "ellipsis") {
+                Button(L("Make an SSH Key for Git…")) { desk.makeKey() }.disabled(!desk.canSave)
+                Button(L("Use in the Terminal and with AI…")) { desk.explainTerminal() }.disabled(desk.busy)
                 Divider()
-                Button("この項目を削除…", role: .destructive) { desk.delete() }.disabled(!desk.canSave || model.selected == nil)
+                Button(L("Delete This Item…"), role: .destructive) { desk.delete() }.disabled(!desk.canSave || model.selected == nil)
                 Divider()
                 CareItems(desk: desk)
             }
-            .menuIndicator(.hidden).help("そのほかの操作")
+            .menuIndicator(.hidden).help(L("More Actions"))
         }
         if #available(macOS 26, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
         ToolbarItem(placement: .primaryAction) {
-            Button("ロック", systemImage: "lock") { model.lock() }.labelStyle(.titleAndIcon).help("今すぐロック（⌘L）")
+            Button(L("Lock Gluon"), systemImage: "lock") { model.lock() }.labelStyle(.titleAndIcon).help(L("Lock Now (⌘L)"))
         }
     }
 
@@ -68,16 +68,16 @@ struct VaultView: View {
         StatusBanner(model: model, desk: desk, read: $read)
         NoticeBanner(model: model)
         if let file = model.savedCode {
-            Banner(symbol: "doc.badge.ellipsis", text: "復旧コードを「\(file.lastPathComponent.visible)」に保存しました。印刷するかUSBメモリに移してから、このMacのファイルは消してください。", warns: false) {
-                Button("Finderで表示") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
-                Button("済みました") { model.savedCode = nil }
+            Banner(symbol: "doc.badge.ellipsis", text: L("The recovery code was saved in “\(file.lastPathComponent.visible)”. Print it or move it to a USB drive, and then delete the file from this Mac."), warns: false) {
+                Button(L("Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+                Button(L("I Did It")) { model.savedCode = nil }
             }
         }
         if model.openedByCode {
-            Banner(symbol: "info.circle", text: "復旧コードで開きました。パスワードを忘れたなら、新しいものに替えてください。", warns: false) { Button("入れ替える…") { desk.begin(.rotation) }.disabled(desk.busy) }
+            Banner(symbol: "info.circle", text: L("You opened the vault with your recovery code. If you forgot your password, please choose a new one."), warns: false) { Button(L("Replace…")) { desk.begin(.rotation) }.disabled(desk.busy) }
         }
         if let b = model.backups, b.needsAttention {
-            Banner(symbol: "externaldrive.badge.exclamationmark", text: "自動バックアップを作れていません。\(b.last.map { "最後に作ったのは\(StoppedPage.day($0))です。" } ?? "まだ1つもありません。")") { Button("設定を見る…") { openSettings(.backups) } }
+            Banner(symbol: "externaldrive.badge.exclamationmark", text: sentences(L("Automatic backups cannot be made."), b.last.map { L("The last one was made on \(StoppedPage.day($0)).") } ?? L("There is none yet."))) { Button(L("Open Settings…")) { openSettings(.backups) } }
         }
     }
 
@@ -87,17 +87,17 @@ struct VaultView: View {
         } else if !list.isHidden, model.search.isEmpty {
             FirstStepsPage(model: model, desk: desk, list: $list, openSettings: openSettings)
         } else if model.items.isEmpty {
-            Nothing("tray", "まだ何もありません", "項目を1つ入れると、ここに出ます") {
-                MainButton("最初の項目を追加", "plus", key: "⌘N") { desk.add() }.disabled(!desk.canSave)
-                TextButton("1Passwordから取り込む…") { desk.begin(.importing) }
+            Nothing("tray", L("There is nothing here yet"), L("Items that you add appear here")) {
+                MainButton(L("Add Your First Item"), "plus", key: "⌘N") { desk.add() }.disabled(!desk.canSave)
+                TextButton(L("Import from 1Password…")) { desk.begin(.importing) }
             }
         } else if model.shown.isEmpty {
-            Nothing("magnifyingglass", "「\(model.search.visible.short(20))」は見つかりません", "名前、ユーザー名、サイト、種類から探しました") {
-                MainButton("検索を消す", key: "esc") { model.search = "" }
-                TextButton("「\(model.search.visible.short(12))」を追加…") { desk.add(model.search) }.disabled(!desk.canSave)
+            Nothing("magnifyingglass", L("“\(model.search.visible.short(20))” was not found"), L("Searched in names, user names, sites and kinds")) {
+                MainButton(L("Clear Search"), key: "esc") { model.search = "" }
+                TextButton(L("Add “\(model.search.visible.short(12))”…")) { desk.add(model.search) }.disabled(!desk.canSave)
             }
         } else {
-            Nothing("key", "探したい名前を入力してください", "↑↓で選び、↩でコピーします")
+            Nothing("key", L("Type the name you are looking for"), L("Choose with ↑↓, copy with ↩"))
         }
     }
 
@@ -106,11 +106,11 @@ struct VaultView: View {
         case .add(let name): EditorSheet(model: model, name: name) { desk.makeKey($0) }
         case .edit(let item): EditorSheet(model: model, item: item)
         case .delete(let item):
-            AskPage(title: item.damaged ? "読めない項目を削除しますか？" : "「\(item.shortName)」を削除しますか？", text: item.lostByDeleting, danger: "削除", safe: "やめる") { Task { await model.deleteAsked(item) } }
+            AskPage(title: item.damaged ? L("Delete the item that cannot be read?") : L("Delete “\(item.shortName)”?"), text: item.lostByDeleting, danger: L("Delete Item"), safe: L("Cancel")) { Task { await model.deleteAsked(item) } }
         case .openPlain(let link):
-            AskPage(title: "このサイトは暗号化されていません。開きますか？", text: link.absoluteString, danger: "開く", dangerous: false, safe: "やめる") { NSWorkspace.shared.open(link) }
+            AskPage(title: L("This site is not encrypted. Open it?"), text: link.absoluteString, danger: L("Open Anyway"), dangerous: false, safe: L("Cancel")) { NSWorkspace.shared.open(link) }
         case .restore:
-            AskPage(title: "ロックしてから復元します", text: "復元が終わるまで、今の保管庫は変わりません。復元すると、自動で使うルールは全部外れます。続けて使うものは、後でもう一度許します。", danger: "続ける", dangerous: false, safe: "やめる") { model.lockToRestore() }
+            AskPage(title: L("Gluon locks before it restores"), text: L("Your current vault does not change until the backup is restored. Restoring removes all automatic rules. Later, allow again the ones that you want to go on using."), danger: L("Continue"), dangerous: false, safe: L("Cancel")) { model.lockToRestore() }
         case .rule(let item, let rule): RuleSheet(model: model, item: item, rule: rule)
         case .makeKey(let name): MakeKeySheet(model: model, name: name)
         case .git(let item): GitSheet(model: model, item: item)
@@ -138,12 +138,12 @@ private struct StatusBanner: View {
         case .normal: EmptyView()
         case .interrupted:
             Banner(symbol: "exclamationmark.triangle", text: model.readOnly ?? "") {
-                Button("やり直す…") { desk.begin(.rotation) }
-                Button("取り消す") {
+                Button(L("Start It Again…")) { desk.begin(.rotation) }
+                Button(L("Undo It")) {
                     Task {
-                        await asking(refused: "取り消しました。何も変えていません") {
+                        await asking(refused: L("Canceled. Nothing was changed")) {
                             try await model.cancelRotation()
-                            model.notice = "取り消しました。今までのパスワードと復旧コードを使います。途中で作った新しい復旧コードは捨ててください"
+                            model.notice = L("Undone. Use your current password and recovery code. Throw away the new recovery code from that time")
                             return nil
                         }
                     }
@@ -152,9 +152,9 @@ private struct StatusBanner: View {
             .disabled(desk.busy || asking.waiting)
             if asking.outcome != .none { OutcomeLine(outcome: asking.outcome) { asking.stop() }.padding(.horizontal, 24).frame(maxWidth: .infinity, alignment: .leading) }
         case .unconfirmed:
-            Banner(symbol: "exclamationmark.triangle", text: model.readOnly ?? "") { Button("ロックして開き直す") { model.lock() } }
+            Banner(symbol: "exclamationmark.triangle", text: model.readOnly ?? "") { Button(L("Lock and Open Again")) { model.lock() } }
         case .replaced:
-            if !read { Banner(symbol: "checkmark", text: "途中だった鍵の入れ替えを終えました。これからは、新しいパスワードと新しい復旧コードを使います。", warns: false) { Button("閉じる") { read = true } } }
+            if !read { Banner(symbol: "checkmark", text: L("The change of keys that had stopped halfway is now finished. From now on, use your new password and new recovery code."), warns: false) { Button(L("Close")) { read = true } } }
         }
     }
 }
@@ -175,7 +175,7 @@ private struct ItemList: View {
         let shown = model.shown
         VStack(spacing: 0) {
             search.padding(.horizontal, 12).padding(.top, 10)
-            Text(model.search.isEmpty ? "\(model.items.count)件" : "\(model.items.count)件のうち\(shown.count)件").monospacedDigit()
+            Text(model.search.isEmpty ? L("\(model.items.count) items") : L("\(shown.count) of \(model.items.count) chosen")).monospacedDigit()
                 .styled(.callout).foregroundStyle(Color.soft).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).frame(height: 30 * zoom)
             ScrollViewReader { reader in
                 ScrollView {
@@ -204,7 +204,7 @@ private struct ItemList: View {
                 return .handled
             }
             .overlay { if focused { RoundedRectangle(cornerRadius: 7).strokeBorder(Color.mark, lineWidth: 2).padding(.horizontal, 4).padding(.bottom, 4).allowsHitTesting(false).accessibilityHidden(true) } }
-            .accessibilityElement(children: .contain).accessibilityLabel("項目")
+            .accessibilityElement(children: .contain).accessibilityLabel(L("Item"))
             if !list.isHidden, model.selection != nil || !model.search.isEmpty { toFirstSteps }
             if model.lacksCode { noCode }
             if let origin = model.origin, origin != .matchesKnown { footer }
@@ -222,7 +222,7 @@ private struct ItemList: View {
         guard !model.search.isEmpty else { return }
         try? await Task.sleep(for: .milliseconds(700))
         guard !Task.isCancelled else { return }
-        announce(model.selected.map { "\(model.shown.count)件。\($0.spoken)" } ?? "見つかりません")
+        announce(model.selected.map { L("\(model.shown.count) items. \($0.spoken)") } ?? L("Not found"))
     }
     private func cancel() { if model.asking.waiting { model.asking.stop() } else { model.search = "" } }
 
@@ -235,7 +235,7 @@ private struct ItemList: View {
             if model.search.isEmpty {
                 if !desk.typing { Text("⌘F").styled(.callout).foregroundStyle(Color.soft).accessibilityHidden(true) }
             } else {
-                Button { model.search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Color.soft) }.buttonStyle(.plain).accessibilityLabel("検索を消す")
+                Button { model.search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Color.soft) }.buttonStyle(.plain).accessibilityLabel(L("Clear Search"))
             }
         }
         .padding(.horizontal, 8).frame(height: 28 * zoom).background(.primary.opacity(0.06), in: .rect(cornerRadius: 7))
@@ -248,9 +248,9 @@ private struct ItemList: View {
             Button { (model.search, model.selection) = ("", nil) } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "checklist")
-                    Text("はじめにしておくこと")
+                    Text(L("First Steps"))
                     Spacer()
-                    Text("残り\(list.left(model).count)").monospacedDigit()
+                    Text(L("\(list.left(model).count) left")).monospacedDigit()
                 }
                 .styled(.callout).foregroundStyle(Color.soft).padding(.horizontal, 14).frame(height: 32 * zoom).contentShape(.rect)
             }
@@ -263,9 +263,9 @@ private struct ItemList: View {
         VStack(spacing: 0) {
             Hairline()
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("復旧コードがありません。パスワードを忘れると、全部の項目を失います。").styled(.callout).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+                Text(L("There is no recovery code. If you forget your password, you lose all of your items.")).styled(.callout).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
-                Button("作る…") { desk.begin(.recovery) }.buttonStyle(FittedButton()).disabled(desk.busy).fixedSize()
+                Button(L("Make One…")) { desk.begin(.recovery) }.buttonStyle(FittedButton()).disabled(desk.busy).fixedSize()
             }
             .padding(.horizontal, 14).padding(.vertical, 8)
         }
@@ -277,14 +277,14 @@ private struct ItemList: View {
             Button { explaining = true } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "questionmark.circle")
-                    Text("最新かどうか不明")
+                    Text(L("May not be the latest"))
                     Spacer()
                 }
                 .styled(.callout).foregroundStyle(Color.soft).padding(.horizontal, 14).frame(height: 32 * zoom).contentShape(.rect)
             }
             .buttonStyle(.plain)
             .popover(isPresented: $explaining, arrowEdge: .top) {
-                Text("この保管庫は、前の保管庫かバックアップから移したものです。これが最新かどうかは分かりません。前の復旧コードは使えません。")
+                Text(L("This vault was moved from an earlier vault or a backup. It is not known whether this is the latest state. The earlier recovery code does not work."))
                     .styled(.callout).lineSpacing(3).frame(width: 260 * zoom).fixedSize(horizontal: false, vertical: true).padding(16).guarded()
             }
         }
@@ -303,10 +303,10 @@ private struct ItemRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: item.name).lineLimit(1)
                 HStack(spacing: 5) {
-                    Text(verbatim: item.damaged ? "壊れています" : item.username.isBlank ? item.kind.name : item.username.visible).lineLimit(1).truncationMode(.middle)
+                    Text(verbatim: item.damaged ? L("Damaged") : item.username.isBlank ? item.kind.name : item.username.visible).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 0)
-                    if item.hasCode { Image(systemName: "clock").help("ワンタイムコードあり") }
-                    if !item.passkeys.isEmpty, !item.onlyPasskey { Image(systemName: "person.badge.key").help("パスキーあり") }
+                    if item.hasCode { Image(systemName: "clock").help(L("Has a one-time code")) }
+                    if !item.passkeys.isEmpty, !item.onlyPasskey { Image(systemName: "person.badge.key").help(L("Has a passkey")) }
                 }
                 .styled(.small).foregroundStyle(quiet)
             }

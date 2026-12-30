@@ -21,19 +21,19 @@ final class ChromePage {
     func look() { state = setup.isInstalled ? .ours : setup.present == nil ? .none : .other }
 
     func install() {
-        attempt("登録できませんでした。ファイルは変わっていません") { try setup.install() }
+        attempt(L("It could not be registered. The file has not changed")) { try setup.install() }
     }
     /// Takes away the one file, and nothing else in Chrome's folder.
     func remove() {
-        attempt("登録を消せませんでした。Finderで上のファイルを消してください") { try setup.remove() }
+        attempt(L("The registration could not be removed. Please delete the file above in Finder")) { try setup.remove() }
     }
 
     private func attempt(_ failed: String, _ work: () throws -> Void) {
         problem = nil
         do { try work() } catch ChromeSetup.Trouble.noChrome {
-            problem = "このMacにChromeの設定がありません。Chromeを一度開いてから、もう一度押してください"
+            problem = L("This Mac has no Chrome settings. Open Chrome once, and then press the button again")
         } catch ChromeSetup.Trouble.noHost {
-            problem = "Gluonの中に、Chromeとつなぐ部分がありません。Gluonを入れ直してください"
+            problem = L("The part of Gluon that connects to Chrome is missing. Please install Gluon again")
         } catch { problem = failed }
         look()
     }

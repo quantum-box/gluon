@@ -1,0 +1,5 @@
+"NSDocumentsFolderUsageDescription" = "選んだフォルダに、暗号化したバックアップを保存します。";
+"NSDesktopFolderUsageDescription" = "選んだフォルダに、暗号化したバックアップを保存します。";
+"NSDownloadsFolderUsageDescription" = "選んだフォルダに、暗号化したバックアップを保存します。";
+"NSRemovableVolumesUsageDescription" = "選んだフォルダに、暗号化したバックアップを保存します。";
+"NSNetworkVolumesUsageDescription" = "選んだフォルダに、暗号化したバックアップを保存します。";

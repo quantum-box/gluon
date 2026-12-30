@@ -19,7 +19,7 @@ struct MacSuggestions: SuggestionStore {
     func removeAll() async throws { try await store.removeAllCredentialIdentities() }
 
     static func identity(_ s: Suggestion) -> any ASCredentialIdentity {
-        let (record, user) = (Record(s.item).text, s.user.isBlank ? "ユーザー名なし" : s.user)
+        let (record, user) = (Record(s.item).text, s.user.isBlank ? L("No user name") : s.user)
         let site = ASCredentialServiceIdentifier(identifier: s.site, type: .URL)
         return switch s.kind {
         case .password: ASPasswordCredentialIdentity(serviceIdentifier: site, user: user, recordIdentifier: record)
@@ -96,15 +96,15 @@ final class Suggestions {
 
     private func once() async {
         guard await store.isEnabled() else {
-            note = on ? nil : "Macの設定でGluonがオフの間は、前に渡したものが残っていても消せません。オンに戻したら、Gluonを開いてください。そのときに消します"
+            note = on ? nil : L("While Gluon is off in the settings of macOS, what was given before cannot be deleted, even if it is still there. After you turn it on again, open Gluon. It is deleted then")
             return problem = nil
         }
-        note = on && model.phase == .locked ? "次にロックを解除したときに、候補が新しくなります" : nil
+        note = on && model.phase == .locked ? L("The suggestions are renewed when you next unlock the vault") : nil
         let store = store
         if !on || model.phase == .new {
-            await attempt("Macに渡したサイトとユーザー名を、まだ消せていません。Gluonを開き直すと、もう一度消します") { try await store.removeAll() }
+            await attempt(L("The sites and user names given to macOS could not be deleted yet. When you open Gluon again, it tries once more")) { try await store.removeAll() }
         } else if model.phase == .open, let all = try? await model.suggestions(), !again {
-            await attempt("Macにサイトとユーザー名を渡せませんでした。Gluonを開き直すと、もう一度試します") { try await store.replace(with: all) }
+            await attempt(L("The sites and user names could not be given to macOS. When you open Gluon again, it tries once more")) { try await store.replace(with: all) }
         }
     }
     /// The store may be busy. Something newer to do goes first.

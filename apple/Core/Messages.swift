@@ -112,57 +112,57 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
 
     public var message: String {
         switch self {
-        case .badRequest, .requestIdReused, .notAllowed: "アプリの内部エラーです。何も変えていません"
-        case .weakPassword: "パスワードが弱すぎます。12文字以上の、推測されにくいものにしてください"
-        case .badOneTimeCode: "ワンタイムコードの設定を読めません。サイトに出ている設定キーを、そのまま貼り付けてください"
-        case .notAnExport: "1Passwordの書き出しファイル（.1pux）として読めません"
-        case .notABackup: "選んだファイルは、Gluonのバックアップではないか、壊れています。保管庫には影響ありません"
-        case .badSite: "サイトのアドレスは「https://example.com」の形で書いてください。「自動入力を、同じサイト全体で使う」は、登録されたドメインのときだけ選べます"
-        case .badKey: "この鍵では署名できません。パスフレーズのない、Ed25519のSSH鍵だけが使えます"
-        case .badRule: "このルールは保存できません。名前は1〜60文字、回数は1時間に1〜1000回です。送り先は「api.example.com」のような名前、パスは「/v1/me」か、「/v1/*」のように最後だけを「/*」にした形です"
-        case .badCredential: "この項目の秘密は、このルールの形ではサーバーに送れません。推測できない長いランダムな値（目安は16文字以上）で、空白や改行のないものだけが使えます"
-        case .unlockFailed: "開けません。パスワードか復旧コードが違うか、保管庫が壊れています"
-        case .recoveryNotConfigured: "復旧コードは登録されていません"
-        case .codeMistyped: "復旧コードの打ち間違いです。何も変えていません"
-        case .unsupportedFormat: "新しい版のGluonで作ったものです。このGluonでは開けません。Gluonを新しくしてください。壊れてはいません"
-        case .trialFormat: "ファイルには、試作版のGluonで作ったと書いてあります。今のGluonでは開けません。試作版で作った覚えがなければ、壊れているか、書き換えられています。消さずに残してください"
-        case .integrityFailure: "止めました。保管庫の中身が書き換えられているか、壊れています"
-        case .revisionConflict: "ほかの場所で先に変更されました。開き直してください"
-        case .rollbackRejected: "止めました。保管庫が、前に見たものより古い状態に戻っています"
-        case .anchorMissing: "止めました。最新かどうかを確かめる控えがありません"
-        case .anchorPending: "控えを更新できていないため、今は保存できません。一度ロックして開き直してください"
-        case .rotationInterrupted: "鍵の入れ替えが途中です。やり直すか取り消すまで保存できません"
-        case .passwordReused: "今までと同じパスワードです。違うものにしてください"
-        case .notCommitted: "保存できませんでした。何も変えていません"
-        case .indeterminate: "保存できたか確認できません。一度ロックして開き直し、中身を見てください"
-        case .resourceLimit: "大きすぎます。何も変えていません。小さくして、もう一度試してください"
-        case .sessionExpired: "ロックされました。もう一度開いてください"
-        case .notFound: "見つかりません。項目を選び直してください"
-        case .alreadyExists: "同じものがもうあります"
-        case .busy: "ほかの処理が保管庫を使っています。少し待ってからやり直してください"
-        case .randomUnavailable: "安全な乱数を作れません。何も変えていません。もう一度試してください"
-        case .storage: "ディスクを読み書きできません。空きを確かめて、もう一度試してください"
-        case .checkpointUnavailable: "今は控えを確かめられません。保管庫が壊れたわけではありません。少し待ってから、もう一度試してください"
-        case .badFolder: "このフォルダには書けません。保管庫のフォルダの中は選べません。ほかのフォルダなら、ディスクがつながっているかと、Macの「プライバシーとセキュリティ」の「ファイルとフォルダ」で許しているかを確かめてください"
-        case .notConfirmed: "本人の確認ができなかったので、何もしていません"
-        case .promptOpen: "ほかの確認が出ています。先にそちらを終えてください"
-        case .tooManyCancels: "確認が続けて取り消されたか、答えがありませんでした。5分たってから、もう一度試してください"
-        case .cannotWatch: "画面のロックなどをMacから知らせてもらえないため、安全のため開けません"
-        case .passwordNeeded: "今はTouch IDで開けません。マスターパスワードを入れてください"
-        case .unreachable: "Gluonの常駐につながりません"
-        case .impostor: "別のプログラムがGluonを名乗っています。秘密は送っていません"
-        case .outdated: "Gluonの常駐が、画面とは違う版です。登録し直してください"
-        case .tooManySites: "サイトは、一度に3つまで足せます。何回かに分けて保存してください"
-        case .openGluon: "Gluonを開いて、マスターパスワードでロックを解除してから、もう一度試してください"
-        case .badPage: "このページには入力できません。「https」で始まるページだけに入力します"
-        case .chooseOne: "このページに合う項目がいくつもあります。どれかを選んでください"
-        case .passkeyNotPossible: "このサイトが求める種類のパスキーは、Gluonでは作れません"
-        case .notGiven: "渡せません。名前が違う、ルールに合わない、回数を超えた、ロック中、許可されなかった、のどれかです。どれなのかは、ここには出しません"
-        case .noAnswer: "サーバーの答えを受け取れませんでした。相手には届いているかもしれません"
-        case .answerWithheld: "送りましたが、答えは渡せません。秘密が含まれているか、中を確かめられない形です"
-        case .noPhone: "このGluonは、スマホとつなぐ機能なしで作られています"
-        case .phoneUnreachable: "中継サーバーにつながりません。通信を確かめて、もう一度試してください"
-        case .unsigned: "このGluonは署名されていないので、保管庫を開けません"
+        case .badRequest, .requestIdReused, .notAllowed: L("There was an error inside the app. Nothing was changed")
+        case .weakPassword: L("The password is too weak. Choose one with at least 12 characters that is hard to guess")
+        case .badOneTimeCode: L("The setup of the one-time code cannot be read. Paste the setup key exactly as the site shows it")
+        case .notAnExport: L("This cannot be read as a file exported from 1Password (.1pux)")
+        case .notABackup: L("The file you chose is not a Gluon backup, or it is damaged. Your vault is not affected")
+        case .badSite: L("Write the address of the site like “https://example.com”. “Use AutoFill on the whole site” is only possible for a registered domain")
+        case .badKey: L("This key cannot make signatures. Only Ed25519 SSH keys without a passphrase work")
+        case .badRule: L("This rule cannot be saved. The name needs 1 to 60 characters, and the limit is 1 to 1000 times an hour. The server is a name like “api.example.com”. The path is like “/v1/me”, or like “/v1/*” with “/*” only at the end")
+        case .badCredential: L("The secret of this item cannot be sent to a server in the way this rule says. It must be a long random value that nobody can guess (about 16 characters or more), without spaces or line breaks")
+        case .unlockFailed: L("The vault could not be opened. The password or the recovery code is wrong, or the vault is damaged")
+        case .recoveryNotConfigured: L("No recovery code is registered")
+        case .codeMistyped: L("The recovery code has a typing mistake. Nothing was changed")
+        case .unsupportedFormat: L("This was made with a newer version of Gluon, and this version cannot open it. Please update Gluon. Nothing is damaged")
+        case .trialFormat: L("The file says that it was made with a prototype of Gluon. This version cannot open it. If you do not remember using the prototype, the file is damaged or was altered. Keep it and do not delete it")
+        case .integrityFailure: L("Gluon stopped. The contents of the vault were altered, or they are damaged")
+        case .revisionConflict: L("This was changed somewhere else first. Please open it again")
+        case .rollbackRejected: L("Gluon stopped. The vault has gone back to an older state than the one seen before")
+        case .anchorMissing: L("Gluon stopped. The record that shows whether this is the latest state is missing")
+        case .anchorPending: L("Nothing can be saved now, because the record of the latest state could not be updated. Lock the vault and open it again")
+        case .rotationInterrupted: L("The change of keys is not finished. Nothing can be saved until you start it again or undo it")
+        case .passwordReused: L("This is the password you already have. Please choose a different one")
+        case .notCommitted: L("It could not be saved. Nothing was changed")
+        case .indeterminate: L("It is not certain that this was saved. Lock the vault, open it again, and check")
+        case .resourceLimit: L("This is too large. Nothing was changed. Make it smaller and try again")
+        case .sessionExpired: L("Gluon was locked. Please open it again")
+        case .notFound: L("It was not found. Please choose the item again")
+        case .alreadyExists: L("The same one is already there")
+        case .busy: L("Something else is using the vault. Wait a moment, and then try again")
+        case .randomUnavailable: L("No secure random numbers could be made. Nothing was changed. Please try again")
+        case .storage: L("The disk cannot be read or written. Check that there is free space, and then try again")
+        case .checkpointUnavailable: L("The record of the latest state cannot be checked now. The vault is not damaged. Wait a moment, and then try again")
+        case .badFolder: L("This folder cannot be written to. A folder inside the vault’s own folder cannot be chosen. For any other folder, check that the disk is connected and that Gluon is allowed under “Files & Folders” in “Privacy & Security” in System Settings")
+        case .notConfirmed: L("It could not be confirmed that it is you, so nothing was done")
+        case .promptOpen: L("Another question is open. Please finish that one first")
+        case .tooManyCancels: L("The question was canceled several times in a row, or nobody answered. Wait 5 minutes, and then try again")
+        case .cannotWatch: L("For safety the vault stays closed, because macOS does not tell Gluon when the screen is locked")
+        case .passwordNeeded: L("Touch ID cannot open the vault now. Please enter your master password")
+        case .unreachable: L("Gluon’s background helper cannot be reached")
+        case .impostor: L("Another program claims to be Gluon. No secret was sent to it")
+        case .outdated: L("Gluon’s background helper is another version than this window. Please register it again")
+        case .tooManySites: L("You can add at most 3 sites at a time. Please save in several steps")
+        case .openGluon: L("Open Gluon, unlock it with your master password, and then try again")
+        case .badPage: L("This page cannot be filled in. Gluon only fills in pages that start with “https”")
+        case .chooseOne: L("Several items fit this page. Please choose one")
+        case .passkeyNotPossible: L("Gluon cannot make the kind of passkey that this site asks for")
+        case .notGiven: L("Not given. Either the name is wrong, no rule fits, the limit was reached, the vault is locked, or it was not allowed. Which one it was is not shown here")
+        case .noAnswer: L("No answer came back from the server. The request may still have arrived there")
+        case .answerWithheld: L("The request was sent, but the answer cannot be given to you. It contains the secret, or it has a form that cannot be checked")
+        case .noPhone: L("This Gluon was built without the feature for connecting a phone")
+        case .phoneUnreachable: L("The relay server cannot be reached. Check your connection, and then try again")
+        case .unsigned: L("This Gluon is not signed, so it cannot open the vault")
         }
     }
 }
@@ -176,10 +176,10 @@ public enum Kind: UInt64, CaseIterable, Identifiable, Sendable {
     public var id: Self { self }
     public var name: String {
         switch self {
-        case .login: "ログイン"
-        case .note: "メモ"
-        case .token: "APIトークン"
-        case .sshKey: "SSH鍵"
+        case .login: L("Login")
+        case .note: L("Notes")
+        case .token: L("API Token")
+        case .sshKey: L("SSH Key")
         }
     }
 }
@@ -441,20 +441,20 @@ public struct Use: Equatable, Sendable {
         }
         public var message: String {
             switch self {
-            case .signed: "署名しました"
-            case .notForGit: "Gitの署名ではないので断りました（サーバーへのログインなど）"
-            case .noRule: "使えるルールがないので断りました"
-            case .tooMany: "1時間の回数を超えたので断りました"
-            case .notUnderstood: "対応していない頼みなので断りました"
-            case .locked: "ロック中なので断りました"
-            case .failed: "保管庫を読めないので断りました"
-            case .notInRule: "ルールにない送り方なので断りました"
-            case .sent: "秘密を付けて送り、答えを渡しました"
-            case .withheld: "秘密を付けて送りましたが、答えに秘密が含まれているか、中を確かめられないので、渡しませんでした"
-            case .noAnswer: "秘密を付けて送ろうとしましたが、答えを受け取れませんでした"
-            case .read: "許可されたので、中身を渡しました"
-            case .noSuchField: "その名前の項目や欄がないか、2つ以上あるので断りました"
-            case .notConfirmed: "許可されなかったので、中身を渡しませんでした"
+            case .signed: L("Signed")
+            case .notForGit: L("Refused, because it was not a Git signature (such as a sign-in to a server)")
+            case .noRule: L("Refused, because no rule fits")
+            case .tooMany: L("Refused, because the limit for one hour was reached")
+            case .notUnderstood: L("Refused, because this kind of request is not supported")
+            case .locked: L("Refused, because the vault was locked")
+            case .failed: L("Refused, because the vault could not be read")
+            case .notInRule: L("Refused, because no rule allows sending it this way")
+            case .sent: L("Sent with the secret, and the answer was handed over")
+            case .withheld: L("Sent with the secret, but the answer was held back, because it contained the secret or could not be checked")
+            case .noAnswer: L("Sending with the secret was tried, but no answer came back")
+            case .read: L("Allowed, and the contents were handed over")
+            case .noSuchField: L("Refused, because no item or field has that name, or more than one does")
+            case .notConfirmed: L("Not allowed, so the contents were not handed over")
             }
         }
     }
@@ -578,7 +578,7 @@ extension String {
         unicodeScalars.contains { $0.value >= 0x2E80 || $0.value >= 0x370 && $0.properties.isAlphabetic && !(0x1E00...0x1EFF).contains($0.value) }
     }
     /// After a password was wrong. Says nothing about the one that was typed.
-    public static let eyeHint = "日本語などの文字を入れたパスワードは、目のボタンで文字を出すと打てます。"
+    public static var eyeHint: String { L("A password with characters such as Japanese ones can be typed after you show it with the eye button.") }
 }
 
 public enum Situation: UInt64, Sendable {
@@ -603,9 +603,9 @@ public enum Freshness: UInt64, Sendable {
 
     public var message: String {
         switch self {
-        case .unknown: "最新かどうかは分かりません"
-        case .matchesKnown: "この保管庫の最新の状態と同じです"
-        case .differsFromKnown: "この保管庫の最新の状態とは違います。古い可能性があります"
+        case .unknown: L("It is not known whether this is the latest state")
+        case .matchesKnown: L("Same as the latest state of this vault")
+        case .differsFromKnown: L("Different from the latest state of this vault. It may be old")
         }
     }
 }
@@ -640,15 +640,15 @@ public struct ImportPreview: Equatable, Sendable {
         public var isKept: Bool { reason == 3 || reason == 4 }
         public var name: String {
             switch reason {
-            case 1: "ファイル・添付"
-            case 2: "古いパスワードの履歴"
-            case 3: "読めなかったワンタイムコードの設定"
-            case 4: "2つ目以降のワンタイムコード"
-            case 5: "知らない種類の欄"
-            case 6: "タグ・お気に入り"
-            case 7: "大きすぎる項目"
-            case 8: "読めない項目"
-            default: "そのほか"
+            case 1: L("Files and attachments")
+            case 2: L("History of old passwords")
+            case 3: L("One-time code setups that could not be read")
+            case 4: L("Second and further one-time codes")
+            case 5: L("Fields of an unknown kind")
+            case 6: L("Tags and favorites")
+            case 7: L("Items that are too large")
+            case 8: L("Item That Cannot Be Read")
+            default: L("Other")
             }
         }
     }

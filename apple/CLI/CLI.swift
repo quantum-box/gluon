@@ -5,17 +5,17 @@ import GluonCore
 enum CLI {
     static let bodyMax = 1024 * 1024
 
-    static let usage = """
-        使い方:
-          vlt read op://Gluon/<項目の名前>/<欄の名前>
-              1つの欄を文字で出します。毎回、Gluonが確認の画面を出します。
-              欄の名前: password（ログイン）、credential（APIトークン）、username、notesPlain、one-time password、追加の欄の名前
-          vlt http <ルールの名前> <メソッド> <パス> [-H '名前: 値']... [--stdin] [-i]
-              Gluonが秘密を付けて送り、答えだけを出します。先に、Gluonの画面でルールを許可しておきます。
-              --stdin  本文を標準入力から読む（1MBまで）
-              -i       状態の番号とヘッダーも出す
-        終わり方の番号: 0 成功、1 渡せない、2 使い方の間違い、3 サーバーが400以上で答えた
-        """
+    static var usage: String { L("""
+        Usage:
+          vlt read op://Gluon/<item name>/<field name>
+              Prints one field as text. Gluon asks you to confirm every time.
+              Field names: password (login), credential (API token), username, notesPlain, one-time password, or the name of an extra field
+          vlt http <rule name> <method> <path> [-H 'Name: value']... [--stdin] [-i]
+              Gluon adds the secret, sends the request, and prints only the answer. First allow a rule in Gluon’s window.
+              --stdin  read the content from standard input (up to 1 MB)
+              -i       also print the status number and the headers
+        Exit status: 0 success, 1 not given, 2 wrong usage, 3 the server answered with 400 or higher
+        """) }
 
     enum Command: Equatable {
         case read(String)
@@ -62,14 +62,14 @@ enum CLI {
             case .http(let r, let stdin, let whole):
                 let body = stdin ? try read(input) : Data()
                 guard let body else {
-                    say("本文は1MBまでです。何も送っていません")
+                    say(L("The content can be at most 1 MB. Nothing was sent"))
                     return 2
                 }
                 let a = try client.http(.init(rule: r.rule, method: r.method, target: r.target, headers: r.headers, body: body))
                 let head = "\(a.status)\n" + a.headers.map { "\($0.name): \($0.value)\n" }.joined() + "\n"
                 try output.write(contentsOf: Data((whole ? head : "").utf8) + a.body)
                 if a.status < 400 { return 0 }
-                say("サーバーの答え: \(a.status)")
+                say(L("Answer of the server: \(a.status)"))
                 return 3
             }
         } catch {

@@ -17,11 +17,11 @@ struct FillView: View {
             Hairline()
             HStack(spacing: 10) {
                 Spacer(minLength: 0)
-                SideButton("やめる", key: "esc", action: cancel).keyboardShortcut(.cancelAction)
+                SideButton(L("Cancel"), key: "esc", action: cancel).keyboardShortcut(.cancelAction)
                 switch model.step {
-                case .locked: MainButton(model.wanted == nil ? "Touch IDで開く" : "Touch IDで開いて入力", "touchid", key: "↩") { model.fill() }.keyboardShortcut(.defaultAction)
-                case .offer: MainButton("パスキーを作る", key: "↩") { model.fill() }.keyboardShortcut(.defaultAction)
-                case .stopped(let why) where why.canRetry: MainButton("もう一度試す", key: "↩") { model.look() }.keyboardShortcut(.defaultAction)
+                case .locked: MainButton(model.wanted == nil ? L("Open with Touch ID") : L("Open with Touch ID and Fill In"), "touchid", key: "↩") { model.fill() }.keyboardShortcut(.defaultAction)
+                case .offer: MainButton(L("Make a Passkey"), key: "↩") { model.fill() }.keyboardShortcut(.defaultAction)
+                case .stopped(let why) where why.canRetry: MainButton(L("Try Again"), key: "↩") { model.look() }.keyboardShortcut(.defaultAction)
                 default: EmptyView()
                 }
             }
@@ -33,8 +33,8 @@ struct FillView: View {
 
     @ViewBuilder private var content: some View {
         switch model.step {
-        case .looking: waiting("探しています")
-        case .locked: Text("Gluonはロックされています。").fixedSize(horizontal: false, vertical: true)
+        case .looking: waiting(L("Searching"))
+        case .locked: Text(L("Gluon is locked.")).fixedSize(horizontal: false, vertical: true)
         case .choices(let choices):
             ScrollView {
                 VStack(spacing: 0) {
@@ -45,8 +45,8 @@ struct FillView: View {
                                 HStack(spacing: 12) {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(verbatim: c.title)
-                                        let more = (model.wanted == nil ? [c.passkey == nil ? "パスワード" : "パスキー"] : []) + (c.username.isEmpty ? [] : [c.username])
-                                        if !more.isEmpty { Text(verbatim: more.joined(separator: "　")).help() }
+                                        let more = (model.wanted == nil ? [c.passkey == nil ? L("password") : L("passkey")] : []) + (c.username.isEmpty ? [] : [c.username])
+                                        if !more.isEmpty { Text(verbatim: more.joined(separator: gap)).help() }
                                     }
                                     .lineLimit(1).truncationMode(.middle)
                                     Spacer(minLength: 0)
@@ -62,10 +62,10 @@ struct FillView: View {
             }
         case .offer(let site, let user):
             VStack(alignment: .leading, spacing: 10) {
-                Text(verbatim: "\(site)のパスキーを作り、新しい項目としてGluonに保存します。今ある項目は変えません。").lineSpacing(3).fixedSize(horizontal: false, vertical: true)
-                if !user.isEmpty { Text(verbatim: "ユーザー名: \(user)").foregroundStyle(Color.soft).lineLimit(1).truncationMode(.middle) }
+                Text(verbatim: L("This makes a passkey for \(site) and saves it in Gluon as a new item. The items you have are not changed.")).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+                if !user.isEmpty { Text(verbatim: L("User name: \(user)")).foregroundStyle(Color.soft).lineLimit(1).truncationMode(.middle) }
             }
-        case .asking: waiting("確認を待っています。出てきた画面で答えてください")
+        case .asking: waiting(L("Waiting for you to confirm. Please answer in the window that appeared"))
         case .stopped(let why): Text(why.message).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
         }
     }

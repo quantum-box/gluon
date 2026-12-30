@@ -17,9 +17,9 @@ struct JobView: View {
     var body: some View {
         page.id(job.page).transition(.opacity)
             .animation(still ? nil : .easeInOut(duration: 0.2), value: job.page)
-            .navigationTitle(job.kind == .firstRun ? "Gluonの準備" : "Gluon")
+            .navigationTitle(job.kind == .firstRun ? L("Setting Up Gluon") : "Gluon")
             .sheet(isPresented: $stopping) {
-                AskPage(title: job.isMade ? "復旧コードを後にしますか？" : "ここでやめますか？", text: job.ifStopped, danger: job.isMade ? "あとで" : "やめる", safe: "続ける") {
+                AskPage(title: job.isMade ? L("Leave the recovery code for later?") : L("Stop here?"), text: job.ifStopped, danger: job.isMade ? L("Later") : L("Cancel"), safe: L("Continue")) {
                     if job.isMade { job.later() } else { job.stop() }
                 }.guarded()
             }
@@ -42,25 +42,25 @@ struct JobView: View {
 
     private var name: String {
         switch job.kind {
-        case .firstRun: "はじめての準備"
-        case .recovery: "復旧コードを作る"
-        case .rotation: "鍵の入れ替え"
-        case .importing: "1Passwordから取り込む"
-        case .rescue: "新しい保管庫に移す"
-        case .restore: "バックアップから復元"
-        case .startOver: "新しく始める"
+        case .firstRun: L("First setup")
+        case .recovery: L("Make a recovery code")
+        case .rotation: L("Replace the keys")
+        case .importing: L("Import from 1Password")
+        case .rescue: L("Move to a new vault")
+        case .restore: L("Restore from a backup")
+        case .startOver: L("Start again")
         case .backup, .verify: "" // sheets
         }
     }
     private var steps: [String] {
         switch job.kind {
-        case .firstRun: (job.page == .allow ? ["常駐を許可する"] : []) + ["パスワードを決める", "復旧コードを保存"]
-        case .recovery: ["今のパスワード", "復旧コードを保存"]
-        case .rotation: [job.entry.usesCode ? "今の復旧コード" : "今のパスワード", "新しいパスワード", "復旧コードを保存", "入れ替える"]
-        case .importing: ["ファイルを選ぶ", "取り込む項目を選ぶ", "ファイルを消す"]
-        case .rescue: ["中身を調べる", "結果を確かめる", "新しいパスワード", "復旧コードを保存"]
-        case .restore: ["ファイルを選ぶ", "中身を確かめる", "新しいパスワード", "復旧コードを保存"]
-        case .startOver: ["新しいパスワード", "復旧コードを保存"]
+        case .firstRun: (job.page == .allow ? [L("Allow the helper")] : []) + [L("Choose a password"), L("Save the recovery code")]
+        case .recovery: [L("Current password"), L("Save the recovery code")]
+        case .rotation: [job.entry.usesCode ? L("Current recovery code") : L("Current password"), L("New password"), L("Save the recovery code"), L("Replace")]
+        case .importing: [L("Choose the file"), L("Choose the items to import"), L("Delete the file")]
+        case .rescue: [L("Examine the contents"), L("Check the result"), L("New password"), L("Save the recovery code")]
+        case .restore: [L("Choose the file"), L("Check the contents"), L("New password"), L("Save the recovery code")]
+        case .startOver: [L("New password"), L("Save the recovery code")]
         case .backup, .verify: []
         }
     }
@@ -92,38 +92,38 @@ struct JobView: View {
             .keyboardShortcut(types || final || !job.ready ? nil : .defaultAction)
             .disabled(!job.ready)
     }
-    private var quitButton: some View { SideButton("やめる", key: "esc", action: quit).keyboardShortcut(.cancelAction).disabled(job.working) }
+    private var quitButton: some View { SideButton(L("Cancel"), key: "esc", action: quit).keyboardShortcut(.cancelAction).disabled(job.working) }
     /// Beside the one way back.
-    private var quitBeside: some View { TextButton("やめる", action: quit).keyboardShortcut(.cancelAction).disabled(job.working) }
-    private var back: some View { SideButton("戻る") { job.back() }.disabled(job.working) }
+    private var quitBeside: some View { TextButton(L("Cancel"), action: quit).keyboardShortcut(.cancelAction).disabled(job.working) }
+    private var back: some View { SideButton(L("Back")) { job.back() }.disabled(job.working) }
     @ViewBuilder private var problem: some View { if let p = job.problem { Problem(p) } }
 
     // MARK: Before
 
     @ViewBuilder private var allow: some View {
         let misplaced = setup.step == .misplaced
-        step("Gluonの常駐を許可する", "画面を閉じた後も保管庫を預かり、Touch IDとブラウザでの入力を受け持つ部分です。Macの設定で一度だけ許可します。", stop: "まだ何も作っていません。許可した後に続けられます。") {
+        step(L("Allow Gluon’s background helper"), L("This part keeps the vault after you close the window. It also handles Touch ID and filling in from browsers. You allow it once, in the settings of macOS."), stop: L("Nothing has been made yet. You can go on after you have allowed it.")) {
             if misplaced {
-                Problem("Gluonの場所を変えてください", "Gluonを「アプリケーション」フォルダに移してから、開き直してください", color: .warn)
+                Problem(L("Please move Gluon"), L("Move Gluon to the “Applications” folder, and then open it again"), color: .warn)
             } else {
                 VStack(spacing: 0) {
                     Hairline()
-                    FieldRow("開く場所") { Text("システム設定 → 一般 → ログイン項目と機能拡張").fixedSize(horizontal: false, vertical: true) }
-                    FieldRow("オンにする") { Text(nameInSettings) }
-                    FieldRow("今の状態") {
+                    FieldRow(L("Where to go")) { Text(L("System Settings → General → Login Items & Extensions")).fixedSize(horizontal: false, vertical: true) }
+                    FieldRow(L("Turn on")) { Text(nameInSettings) }
+                    FieldRow(L("State now")) {
                         if setup.step == .approval {
                             HStack(spacing: 8) {
                                 ProgressView().controlSize(.small)
-                                Text("許可を待っています。オンになると、自動で次へ進みます").fixedSize(horizontal: false, vertical: true)
+                                Text(L("Waiting for you to allow it. Once it is on, Gluon goes on by itself")).fixedSize(horizontal: false, vertical: true)
                             }
-                        } else { Text("まだ許可していません") }
+                        } else { Text(L("Not allowed yet")) }
                     }
                 }
             }
         } buttons: {
             Spacer()
-            if misplaced { main("Finderで表示") { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) } } else {
-                main("システム設定を開く") { Task { await setup.allow() } }
+            if misplaced { main(L("Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) } } else {
+                main(L("Open System Settings")) { Task { await setup.allow() } }
             }
         }
     }
@@ -131,16 +131,16 @@ struct JobView: View {
     // MARK: Files and passwords of today
 
     private var export: some View {
-        step("書き出したファイルを選ぶ", "1Passwordで「書き出す」を選び、.1pux の形で保存しておきます。", stop: "何も取り込みません。") {
+        step(L("Choose the file that you exported"), L("In 1Password, choose “Export” and save the file as .1pux."), stop: L("Nothing will be imported.")) {
             VStack(alignment: .leading, spacing: 18) {
                 if let b = job.blocked { Problem(b) }
-                Problem("このファイルは暗号化されていません", "このファイルを開ける人は、パスワードを全部読めます。取り込んだ後に、必ず消してください。最後の手順で案内します。", color: .warn)
+                Problem(L("This file is not encrypted"), L("Anyone who can open this file can read all of your passwords. Be sure to delete it after the import. The last step shows you how."), color: .warn)
                 problem
             }
         } buttons: {
             quitButton
             Spacer()
-            main("ファイルを選ぶ…") {
+            main(L("Choose File…")) {
                 Task { if let f = await chooser.file([UTType(filenameExtension: "1pux") ?? .data]) { await job.readExport(f) } }
             }
             .disabled(chooser.isOpen)
@@ -149,106 +149,106 @@ struct JobView: View {
     }
 
     private var backup: some View {
-        step("バックアップを確かめる", "先に、読めるかどうかだけを確かめます。", stop: "何も変わりません。" + (job.hadVault ? "今の保管庫もそのままです。" : "")) {
+        step(L("Check a Backup"), L("First, Gluon only checks whether it can be read."), stop: sentences(L("Nothing changes."), job.hadVault ? L("Your current vault stays as it is too.") : "")) {
             BackupSource(job: job, submit: go)
-        } buttons: { quitButton; Spacer(); main("確かめる", types: true) }
+        } buttons: { quitButton; Spacer(); main(L("Check"), types: true) }
     }
 
     @ViewBuilder private var credential: some View {
-        let field = EntryField("今のマスターパスワード", $job.entry, problem: job.blocked ?? job.problem, submit: go).disabled(job.busy)
+        let field = EntryField(L("Current master password"), $job.entry, problem: job.blocked ?? job.problem, submit: go).disabled(job.busy)
         if job.kind == .rotation {
-            step("パスワードと鍵を入れ替える", "パスワードを忘れたときと、パスワードか復旧コードを誰かに見られたかもしれないときに使います。最後の「入れ替える」を押すまで、何も変わりません。", stop: "何も変わりません。") {
+            step(L("Replace password and keys"), L("For when you forgot your password, or when somebody may have seen your password or recovery code. Nothing changes until you press “Replace” at the end."), stop: L("Nothing changes.")) {
                 VStack(alignment: .leading, spacing: 18) {
-                    if job.repeats { Problem("前の入れ替えは、途中で止まっています", "はじめからやり直します。途中で作った新しい復旧コードは捨ててください。", color: .warn) }
+                    if job.repeats { Problem(L("The last change of keys stopped halfway"), L("It starts again from the beginning. Throw away the new recovery code from that time."), color: .warn) }
                     field
                     Facts([
-                        ("新しくなる", "マスターパスワード、復旧コード、中身を守る鍵"), ("変わらない", "保存した項目。サイトごとのパスワードもそのままです。"),
-                        ("残る危険", "前に作ったバックアップは、昔のパスワードで開けます。どうするかは、終わった後に案内します。"),
+                        (L("Becomes new"), L("The master password, the recovery code and the keys that protect the contents")), (L("Stays the same"), L("The items you saved. The passwords of your sites stay the same too.")),
+                        (L("Remaining danger"), L("Earlier backups still open with the old password. You will be shown what to do about them at the end.")),
                     ])
                 }
-            } buttons: { quitButton; Spacer(); main("次へ", types: true) }
+            } buttons: { quitButton; Spacer(); main(L("Next"), types: true) }
         } else {
-            step("復旧コードを作る", "マスターパスワードを忘れたときに、保管庫を開けるコードです。まず、今のパスワードを確かめます。", stop: "何も変わりません。") { field } buttons: { quitButton; Spacer(); main("次へ", types: true) }
+            step(L("Make a recovery code"), L("This code opens the vault if you forget your master password. First, enter your current password."), stop: L("Nothing changes.")) { field } buttons: { quitButton; Spacer(); main(L("Next"), types: true) }
         }
     }
 
     // MARK: What was found
 
-    private func number(_ n: Int, _ unit: String = "件") -> some View { Text("\(n)\(unit)").styled(.number, .medium) }
+    private func number(_ text: String) -> some View { Text(text).styled(.number, .medium) }
     private func noted(_ text: String, _ help: String) -> some View {
         VStack(alignment: .leading, spacing: 3) { Text(text).fixedSize(horizontal: false, vertical: true); Text(help).help() }
     }
 
     private var readable: some View {
-        step("\(job.found?.items ?? 0)件を移せます", "読めた項目だけを、新しい鍵の保管庫に入れます。", stop: "何も変わりません。元の保管庫はそのまま残ります。") {
+        step(L("\(job.found?.items ?? 0) items can be moved"), L("Only the items that could be read go into a vault with new keys."), stop: L("Nothing changes. The old vault stays as it is.")) {
             VStack(spacing: 0) {
                 Hairline()
-                FieldRow("移す") { number(job.found?.items ?? 0) }
+                FieldRow(L("To move")) { number(L("\(job.found?.items ?? 0) items")) }
                 if let lost = job.found?.lost, lost > 0 {
-                    FieldRow("移せない") {
+                    FieldRow(L("Cannot be moved")) {
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            number(lost).fixedSize()
-                            Label("壊れていて読めません。元のファイルには残ります", systemImage: "exclamationmark.triangle").styled(.callout).foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true)
+                            number(L("\(lost) items")).fixedSize()
+                            Label(L("Damaged, so it cannot be read. It stays in the old file"), systemImage: "exclamationmark.triangle").styled(.callout).foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
                 // It starts again after a restore. None at all says nothing about the age, and would only frighten.
                 if let n = job.found?.changes, n > 0 {
-                    FieldRow("変更の回数") {
-                        VStack(alignment: .leading, spacing: 3) { number(n, "回"); Text("今までに保存した回数です。心当たりより少なければ、古い保管庫かもしれません。").help() }
+                    FieldRow(L("Number of changes")) {
+                        VStack(alignment: .leading, spacing: 3) { number(L("\(n) times")); Text(L("How many times something was saved so far. If this is fewer than you expect, the vault may be an old one.")).help() }
                     }
                 }
-                FieldRow("最新かどうか") { noted("確認できません", "パスワードを変えた後なのに、昔の方で開いたなら、これは昔の保管庫です。") }
+                FieldRow(L("Latest state")) { noted(L("Cannot be checked"), L("If you changed your password but this opened with the old one, it is an old vault.")) }
                 rulesGo
-                FieldRow("復旧コード", last: true) { Text("前のものは、新しい保管庫では使えません。移した後に作り直せます。").fixedSize(horizontal: false, vertical: true) }
+                FieldRow(L("Recovery code"), last: true) { Text(L("The old one does not work with the new vault. You can make a new one after the move.")).fixedSize(horizontal: false, vertical: true) }
             }
-        } buttons: { quitButton; Spacer(); main("新しいパスワードを決める") }
+        } buttons: { quitButton; Spacer(); main(L("Choose a New Password")) }
     }
 
     private var rulesGo: some View {
-        FieldRow("ルール") { Text("自動で使うルールは、全部外れます。続けて使うものは、後でもう一度許します。").fixedSize(horizontal: false, vertical: true) }
+        FieldRow(L("Rules")) { Text(L("All automatic rules are removed. Later, allow again the ones that you want to go on using.")).fixedSize(horizontal: false, vertical: true) }
     }
 
     private var checked: some View {
-        step("\(job.report?.items ?? 0)件を読めました", stop: "何も変わりません。" + (job.hadVault ? "今の保管庫もそのままです。" : "")) {
+        step(L("\(job.report?.items ?? 0) Items Could Be Read"), stop: sentences(L("Nothing changes."), job.hadVault ? L("Your current vault stays as it is too.") : "")) {
             VStack(spacing: 0) {
                 Hairline()
-                FieldRow("ファイル") { Stored(job.file?.lastPathComponent.visible ?? "") }
-                FieldRow("最新かどうか") { Text("分かりません") }
+                FieldRow(L("File")) { Stored(job.file?.lastPathComponent.visible ?? "") }
+                FieldRow(L("Latest state")) { Text(L("Not known")) }
                 rulesGo
-                FieldRow("入らないもの", last: !job.hadVault) { Text("このバックアップを作った後に、足した項目と変えた内容").fixedSize(horizontal: false, vertical: true) }
-                if job.hadVault { FieldRow("今の保管庫", last: true) { Text("復元すると、アプリからは開けなくなります。ファイルは消しません。").fixedSize(horizontal: false, vertical: true) } }
+                FieldRow(L("Not included"), last: !job.hadVault) { Text(L("Items added and changes made after this backup")).fixedSize(horizontal: false, vertical: true) }
+                if job.hadVault { FieldRow(L("Your current vault"), last: true) { Text(L("After restoring, the app can no longer open it. The file is not deleted.")).fixedSize(horizontal: false, vertical: true) } }
             }
-        } buttons: { quitButton; Spacer(); main("新しいパスワードを決める") }
+        } buttons: { quitButton; Spacer(); main(L("Choose a New Password")) }
     }
 
     private var preview: some View {
         let p = job.preview, left = p?.left ?? []
         let kept = left.filter(\.isKept), lost = left.filter { !$0.isKept }
         let none = p?.items.isEmpty != false
-        return step(none ? "取り込める項目がありません" : "取り込む項目を選ぶ", none ? "1Passwordの中身は変わりません。" : "選んだものだけが入ります。1Passwordの中身は変わりません。前にも取り込んだものを選ぶと、2つになります。", stop: (job.hasTried ? "もう入っているかもしれません。やめたら、一度ロックして開き直し、中身を見てください。" : "何も取り込みません。") + "書き出したファイルは残っているので、消してください。") {
+        return step(none ? L("There are no items to import") : L("Choose the items to import"), none ? L("Nothing changes in 1Password.") : L("Only what you choose is imported. Nothing changes in 1Password. If you choose something that you imported before, you will have it twice."), stop: sentences(job.hasTried ? L("They may already be there. If you stop, lock the vault, open it again, and look at your items.") : L("Nothing will be imported."), L("The exported file is still there, so please delete it."))) {
             VStack(alignment: .leading, spacing: 14) {
                 if let p, !none {
-                    Problem("全部は入れないでください", "Gluonは、まだ専門家の確認を受けていません。もれても替えられるものだけを選び、1Passwordの方も残してください。", color: .warn)
+                    Problem(L("Please do not import everything"), L("Gluon has not been checked by an expert yet. Choose only what you could replace if it leaked, and keep it in 1Password too."), color: .warn)
                     ImportList(items: p.items, chosen: Binding { job.chosen } set: { job.pick($0) }, wanted: $wanted).disabled(job.working || job.hasTried)
                 }
-                if job.hasTried { Text("入ったかどうか分からないので、選び直せません。もう一度押しても、2つになることはありません。").help() }
+                if job.hasTried { Text(L("It is not known whether the items were imported, so you cannot choose others. Pressing the button again does not import anything twice.")).help() }
                 VStack(spacing: 0) {
                     Hairline()
                     if !kept.isEmpty {
-                        FieldRow("形を変える") {
-                            VStack(alignment: .leading, spacing: 5) { counts(kept); Text("使えない形なので、文字のまま「ほかの欄」に残します").help() }
+                        FieldRow(L("Changes its form")) {
+                            VStack(alignment: .leading, spacing: 5) { counts(kept); Text(L("Gluon cannot use this form, so it is kept as text in an extra field")).help() }
                         }
                     }
-                    FieldRow("取り込めない", last: true) { if lost.isEmpty { Text("ありません") } else { VStack(alignment: .leading, spacing: 5) { counts(lost) } } }
+                    FieldRow(L("Cannot be imported"), last: true) { if lost.isEmpty { Text(L("None")) } else { VStack(alignment: .leading, spacing: 5) { counts(lost) } } }
                 }
                 problem
             }
-        } buttons: { quitButton; Spacer(); main(job.chosen.isEmpty ? "選んだ項目を取り込む" : "\(job.chosen.count)件を取り込む", final: true) } // Return belongs to the search
+        } buttons: { quitButton; Spacer(); main(job.chosen.isEmpty ? L("Import the Chosen Items") : L("Import \(job.chosen.count) Items"), final: true) } // Return belongs to the search
     }
     private func counts(_ all: [ImportPreview.Left]) -> some View {
         ForEach(Array(all.enumerated()), id: \.offset) { _, l in
-            HStack { Text(l.name); Spacer(); Text("\(l.count)件").monospacedDigit() }.accessibilityElement(children: .combine)
+            HStack { Text(l.name); Spacer(); Text(L("\(l.count) items")).monospacedDigit() }.accessibilityElement(children: .combine)
         }
     }
 
@@ -257,21 +257,21 @@ struct JobView: View {
     private var password: some View {
         // Where a vault gives way to another one, the last button has no Return.
         let final = job.kind == .startOver || job.kind == .rescue || job.kind == .restore && job.hadVault
-        let title = job.kind == .firstRun ? "マスターパスワードを決める" : job.kind == .startOver ? "空の保管庫で新しく始める" : "新しいマスターパスワードを決める"
-        return step(title, "Gluonを開くためのパスワードです。毎日使うので、覚えられるものにしてください。Gluonにも、作った人にも、忘れたパスワードは分かりません。", stop: stopAtPassword) {
+        let title = job.kind == .firstRun ? L("Choose a master password") : job.kind == .startOver ? L("Start again with an empty vault") : L("Choose a new master password")
+        return step(title, L("This password opens Gluon. You will use it every day, so choose one that you can remember. Neither Gluon nor its makers can tell you a forgotten password."), stop: stopAtPassword) {
             VStack(alignment: .leading, spacing: 14) {
                 if job.kind == .startOver {
-                    Facts([("失うもの", "今までの項目は、1つも入りません。"), ("残るもの", "今までの保管庫のファイルと、それを開けるパスワードと復旧コード。どれも捨てずに取っておいてください。")])
+                    Facts([(L("What you lose"), L("None of your current items are in the new vault.")), (L("What stays"), L("The file of your current vault, and the password and the recovery code that open it. Keep all of them."))])
                 }
-                SecretField(prompt: job.kind == .firstRun ? "マスターパスワード" : "新しいマスターパスワード", text: $job.password, mono: true, shown: $passwordShown, first: true) { if !final { go() } }.disabled(job.working)
-                if job.leavesCode { Text("さっき残した新しい復旧コードは、入れ替えた後に使えます。まだ捨てないでください。").help() }
+                SecretField(prompt: job.kind == .firstRun ? L("Master password") : L("New master password"), text: $job.password, mono: true, shown: $passwordShown, first: true) { if !final { go() } }.disabled(job.working)
+                if job.leavesCode { Text(L("The new recovery code that you just kept works after the change. Do not throw it away yet.")).help() }
                 StrengthLine(strength: job.strength, same: job.isSameAsNow, text: job.password)
                 HStack(spacing: 18) {
-                    TextButton("6語の案を入れる") {
+                    TextButton(L("Suggest Six Words")) {
                         passwordShown = true // nobody can keep what was never seen
                         Task { await job.suggest() }
                     }
-                    if job.kind == .firstRun { TextButton("バックアップから復元…") { model.begin(.restore) } }
+                    if job.kind == .firstRun { TextButton(L("Restore from a Backup…")) { model.begin(.restore) } }
                 }.disabled(job.working)
                 problem
             }
@@ -283,18 +283,18 @@ struct JobView: View {
     }
     private var whatPasswordDoes: String {
         switch job.kind {
-        case .firstRun: "保管庫を作る"
-        case .startOver: "空の保管庫を作る"
-        case .rescue: "\(job.found?.items ?? 0)件を移す"
-        case .restore: "\(job.report?.items ?? 0)件を復元する"
-        default: "次へ"
+        case .firstRun: L("Make the Vault")
+        case .startOver: L("Make an Empty Vault")
+        case .rescue: L("Move \(job.found?.items ?? 0) Items")
+        case .restore: L("Restore \(job.report?.items ?? 0) Items")
+        default: L("Next")
         }
     }
     private var stopAtPassword: String? {
         switch job.kind {
         case .firstRun: nil
-        case .rotation: "まだ何も変わっていません。今までのパスワードと復旧コードが使えます。"
-        default: "何も変わりません。" + (job.hadVault ? "今までの保管庫のファイルは、新しい保管庫を作っても消しません。" : "")
+        case .rotation: L("Nothing has changed yet. Your current password and recovery code still work.")
+        default: sentences(L("Nothing changes."), job.hadVault ? L("The file of your current vault is not deleted when you make a new vault.") : "")
         }
     }
 
@@ -303,35 +303,35 @@ struct JobView: View {
     private var save: some View {
         let made = job.kind == .firstRun || job.kind == .startOver
         return step(
-            made ? "保管庫ができました。次は復旧コードです" : "復旧コードを保存する",
-            "マスターパスワードを忘れたときに、保管庫を開ける、ただ1つの方法です。ふだんは使いません。",
-            stop: job.kind == .rotation ? "まだ何も変わっていません。今までのパスワードと復旧コードが使えます。"
-                : job.kind == .recovery ? "何も変わりません。前の復旧コードがあれば、そのまま使えます。"
-                : "保管庫はもう使えます。復旧コードは後からでも作れますが、それまでにパスワードを忘れると、全部の項目を失います。"
+            made ? L("The vault is ready. Next is the recovery code") : L("Save a recovery code"),
+            L("This is the only way to open the vault if you forget your master password. You do not need it in daily use."),
+            stop: job.kind == .rotation ? L("Nothing has changed yet. Your current password and recovery code still work.")
+                : job.kind == .recovery ? L("Nothing changes. If you have an earlier recovery code, it still works.")
+                : L("You can already use the vault. You can make the recovery code later, but if you forget your password before that, you lose all of your items.")
         ) {
             VStack(alignment: .leading, spacing: 14) {
                 if let code = job.shown {
-                    PaperGrid(parts: RecoveryPage.groups(of: code), columns: 4, lead: ("VLT1", "ここも書いてください"))
-                    Text("左から右へ、番号の順に書きます。間違えずに書けたかは、Gluonには分かりません。1文字ずつ見比べてください。").help()
+                    PaperGrid(parts: RecoveryPage.groups(of: code), columns: 4, lead: ("VLT1", L("Write this too")))
+                    Text(L("Write from left to right, in the order of the numbers. Gluon cannot tell whether you wrote it correctly. Please compare each character.")).help()
                 } else {
-                    Problem("このコードと保管庫の両方を持つ人は、全部を開けます", "保存したら、印刷するかUSBメモリに移して、このMacからは消してください。鍵のかかる場所に置くのがおすすめです。", color: .warn)
-                    if job.kept == .printed { Text("印刷した紙に、コードが最後まで出ているか見てください。出ていれば、下のボタンで登録します。").fixedSize(horizontal: false, vertical: true) }
-                    if job.kind == .rotation { Text("今までの復旧コードは、まだ捨てないでください。").help() }
+                    Problem(L("Anyone who has both this code and the vault can open everything"), L("After saving it, print it or move it to a USB drive, and delete it from this Mac. A place that you can lock is best."), color: .warn)
+                    if job.kept == .printed { Text(L("Look at the printed page and check that the whole code is on it. If it is, register it with the button below.")).fixedSize(horizontal: false, vertical: true) }
+                    if job.kind == .rotation { Text(L("Do not throw away your current recovery code yet.")).help() }
                 }
                 HStack(spacing: 18) {
-                    if job.shown != nil || job.kept == .printed { TextButton("ファイルに保存…", action: saveFile) }
-                    TextButton(job.kept == .printed ? "もう一度印刷する…" : "印刷する…") { Task { await job.print(RecoveryPage.print) } }
-                    if job.shown == nil { TextButton("画面を見て書き写す") { Task { await job.show() } } } else { TextButton("コードを隠す") { job.hide() } }
+                    if job.shown != nil || job.kept == .printed { TextButton(L("Save to a File…"), action: saveFile) }
+                    TextButton(job.kept == .printed ? L("Print Again…") : L("Print…")) { Task { await job.print(RecoveryPage.print) } }
+                    if job.shown == nil { TextButton(L("Copy It from the Screen by Hand")) { Task { await job.show() } } } else { TextButton(L("Hide Code")) { job.hide() } }
                 }.disabled(job.working || chooser.isOpen)
                 problem
             }
         } buttons: {
-            if job.isMade { SideButton("あとで") { if job.leavesCode { stopping = true } else { job.later() } }.disabled(job.working) } else if job.kind == .rotation { back; quitBeside } else { quitButton }
+            if job.isMade { SideButton(L("Later")) { if job.leavesCode { stopping = true } else { job.later() } }.disabled(job.working) } else if job.kind == .rotation { back; quitBeside } else { quitButton }
             Spacer()
             if job.shown != nil || job.kept == .printed {
-                main(job.kind == .rotation ? "紙に残したので次へ" : "紙に残したので登録", final: true) { Task { await job.isOnPaper() } }
+                main(job.kind == .rotation ? L("It Is on Paper, Go On") : L("It Is on Paper, Register It"), final: true) { Task { await job.isOnPaper() } }
             } else {
-                main("復旧コードを保存…") { saveFile() }.disabled(chooser.isOpen)
+                main(L("Save Recovery Code…")) { saveFile() }.disabled(chooser.isOpen)
             }
         }
         .onDisappear { chooser.close() }
@@ -340,10 +340,10 @@ struct JobView: View {
         guard job.ready, !chooser.isOpen else { return }
         Task {
             let panel = NSSavePanel()
-            panel.nameFieldStringValue = "Gluon復旧コード-\(fileTime()).pdf"
+            panel.nameFieldStringValue = L("Gluon Recovery Code-\(fileTime()).pdf")
             panel.allowedContentTypes = [.pdf]
             panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
-            panel.message = "持ち主だけが読めるファイルにします。このMacからは、後で消してください。"
+            panel.message = L("The file can be read only by you. Delete it from this Mac later.")
             // Which does nothing after a lock.
             if let place = await chooser.ask(panel) { await job.save(to: place, draw: { RecoveryPage.make($0) }, read: { RecoveryPage.code(in: $0) }) }
         }
@@ -353,60 +353,60 @@ struct JobView: View {
 
     private var last: some View {
         step(
-            "入れ替えます", "少し時間がかかります。終わるとロックするので、新しいパスワードで開いてください。",
-            stop: job.committing ? nil : "まだ何も変わっていません。今までのパスワードと復旧コードが使えます。"
+            L("Ready to replace"), L("This takes a little time. The vault is locked at the end, so open it with your new password."),
+            stop: job.committing ? nil : L("Nothing has changed yet. Your current password and recovery code still work.")
         ) {
             VStack(alignment: .leading, spacing: 18) {
                 Facts([
-                    ("使えなくなる", "今までのマスターパスワードと復旧コード"), ("Touch ID", "次に新しいパスワードで開くまで、使えません"),
-                    ("前の復旧コード", "新しいパスワードで開いて、新しいバックアップを作り、それが新しいパスワードで開けると確かめるまで、捨てないでください"),
+                    (L("Stops working"), L("Your current master password and recovery code")), ("Touch ID", L("Cannot be used until you open the vault with your new password")),
+                    (L("Earlier recovery code"), L("Do not throw it away until you have opened the vault with your new password, made a new backup, and checked that this backup opens with the new password")),
                 ])
                 if job.committing {
-                    HStack(spacing: 8) { ProgressView().controlSize(.small); Text("入れ替えています。Macを閉じないでください").fontWeight(.medium) }
-                        .onAppear { announce("入れ替えています。Macを閉じないでください") }
+                    HStack(spacing: 8) { ProgressView().controlSize(.small); Text(L("Replacing the keys. Do not close your Mac")).fontWeight(.medium) }
+                        .onAppear { announce(L("Replacing the keys. Do not close your Mac")) }
                 }
                 problem
             }
-        } buttons: { back; quitBeside; Spacer(); main("入れ替える", final: true) }
+        } buttons: { back; quitBeside; Spacer(); main(L("Replace"), final: true) }
     }
 
     private var newCode: String {
         guard let kept = job.kept else { return "" }
-        return kept == .file ? "保存したファイルを、印刷するかUSBメモリに移してください。移したら、このMacのファイルを消します。" : "紙は、鍵のかかる場所に置いてください。"
+        return kept == .file ? L("Print the file you saved, or move it to a USB drive. Once that is done, delete the file from this Mac.") : L("Keep the paper in a place that you can lock.")
     }
     @ViewBuilder private var showFile: some View {
-        if let f = model.savedCode { SideButton("Finderで表示") { NSWorkspace.shared.activateFileViewerSelecting([f]) } }
+        if let f = model.savedCode { SideButton(L("Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([f]) } }
     }
 
     @ViewBuilder private var done: some View {
         switch job.kind {
         case .recovery:
-            step("復旧コードを登録しました", stop: nil) {
+            step(L("The recovery code is registered"), stop: nil) {
                 Facts([
-                    ("次にすること", newCode), ("前のコード", "前のコードがあれば、今の保管庫には使えなくなりました。前に作ったバックアップは、自動のものも、前のコードで開けます。"),
-                    ("見られたなら", "前のコードを誰かに見られたかもしれないなら、これだけでは足りません。「パスワードと鍵を入れ替える」を使ってください。"),
+                    (L("What to do next"), newCode), (L("Earlier code"), L("If you had an earlier code, it no longer opens your current vault. Backups made earlier, automatic ones too, still open with the earlier code.")),
+                    (L("If it was seen"), L("If somebody may have seen the earlier code, this is not enough. Use “Replace password and keys”.")),
                 ])
-            } buttons: { Spacer(); showFile; main("閉じる") { job.stop() } }
+            } buttons: { Spacer(); showFile; main(L("Close")) { job.stop() } }
         case .importing:
-            step("\(job.chosen.count)件を取り込みました", "最後に、書き出したファイルを消します。", stop: "暗号化されていないファイルが残ったままです。") {
+            step(L("\(job.chosen.count) items were imported"), L("Last, delete the exported file."), stop: L("The file that is not encrypted is still there.")) {
                 Facts([
-                    ("消し方", "Finderでゴミ箱に入れます。次に、ゴミ箱の中のこのファイルを右クリックして「すぐに削除」を選びます。"), ("ファイル", job.file?.lastPathComponent.visible ?? ""),
-                    ("ほかの写し", "iCloud Drive、Time Machine、送った先に残っていないかも見てください。Gluonからは分かりません。"),
+                    (L("How to delete it"), L("Move it to the Trash in Finder. Then right-click this file in the Trash and choose “Delete Immediately…”.")), (L("File"), job.file?.lastPathComponent.visible ?? ""),
+                    (L("Other copies"), L("Also check iCloud Drive, Time Machine, and anywhere you sent it. Gluon cannot see those.")),
                 ])
             } buttons: {
-                TextButton("消したので閉じる") { job.stop() }
+                TextButton(L("I Deleted It, Close")) { job.stop() }
                 Spacer()
-                main("Finderで表示") { if let f = job.file { NSWorkspace.shared.activateFileViewerSelecting([f]) } }
+                main(L("Show in Finder")) { if let f = job.file { NSWorkspace.shared.activateFileViewerSelecting([f]) } }
             }
         default:
             let n = job.kind == .rescue ? job.found?.items ?? 0 : job.report?.items ?? 0
-            step("\(n)件を\(job.kind == .rescue ? "移し" : "復元し")ました", "これからは、新しいパスワードで開きます。", stop: nil) {
+            step(job.kind == .rescue ? L("\(n) items were moved") : L("\(n) items were restored"), L("From now on, open the vault with your new password."), stop: nil) {
                 Facts([
-                    ("復旧コード", !job.counts ? "新しい保管庫には、まだありません。パスワードを忘れる前に作ってください。" : "新しいものを登録しました。" + newCode),
-                    ("ルール", "自動で使うルールは、全部外れました。Gitの署名や vlt http で使い続けるものは、項目の画面でもう一度許してください。"),
-                    ("前のもの", "\(job.hadVault ? "元の保管庫の" : "バックアップの")ファイルを開けるのは、前のパスワードと前の復旧コードだけです。新しい方で足りないものがないと分かるまで、捨てないでください。"),
+                    (L("Recovery code"), !job.counts ? L("The new vault does not have one yet. Make one before you forget your password.") : sentences(L("The new one is registered."), newCode)),
+                    (L("Rules"), L("All automatic rules were removed. If you want to go on using one for Git signatures or vlt http, allow it again on the page of its item.")),
+                    (L("The earlier one"), sentences(job.hadVault ? L("Only the earlier password and the earlier recovery code open the file of the old vault.") : L("Only the earlier password and the earlier recovery code open the file of the backup."), L("Do not throw them away until you are sure that nothing is missing in the new vault."))),
                 ])
-            } buttons: { Spacer(); showFile; main("閉じる") { job.stop() } }
+            } buttons: { Spacer(); showFile; main(L("Close")) { job.stop() } }
         }
     }
 }
@@ -428,13 +428,13 @@ private struct ImportList: View {
         let shown = shown
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                TextField("名前、ユーザー名、サイトで探す", text: $wanted).textFieldStyle(.roundedBorder).controlSize(.large).styled(.body).exact()
-                Text("\(items.count)件のうち\(chosen.count)件").styled(.callout).monospacedDigit().foregroundStyle(Color.soft).fixedSize()
+                TextField(L("Search by name, user name or site"), text: $wanted).textFieldStyle(.roundedBorder).controlSize(.large).styled(.body).exact()
+                Text(L("\(chosen.count) of \(items.count) chosen")).styled(.callout).monospacedDigit().foregroundStyle(Color.soft).fixedSize()
             }.padding(.bottom, 10)
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(shown, id: \.self) { row($0) }
-                    if shown.isEmpty { Text("見つかりません").help().padding(14) }
+                    if shown.isEmpty { Text(L("Not found")).help().padding(14) }
                 }
             }
             .frame(height: min(CGFloat(max(shown.count, 1)) * 44 + 2, 224) * zoom)
@@ -443,10 +443,10 @@ private struct ImportList: View {
     }
     private func row(_ i: Int) -> some View {
         let item = items[i]
-        let under = [item.username, item.site].filter { !$0.isBlank }.map(\.visible).joined(separator: "　")
+        let under = [item.username, item.site].filter { !$0.isBlank }.map(\.visible).joined(separator: gap)
         return Toggle(isOn: Binding { chosen.contains(i) } set: { if $0 { chosen.insert(i) } else { chosen.remove(i) } }) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(verbatim: item.title.isBlank ? "名前なし" : item.title.visible).lineLimit(1)
+                Text(verbatim: item.title.isBlank ? L("No Name") : item.title.visible).lineLimit(1)
                 if !under.isEmpty { Text(verbatim: under).styled(.small).foregroundStyle(Color.soft).lineLimit(1).truncationMode(.middle) }
             }
             .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
@@ -463,16 +463,16 @@ private struct StrengthLine: View {
     let text: String
 
     private var said: (String, Bool) {
-        guard let strength, !text.isEmpty else { return ("12文字以上で、推測されにくいもの。つながりのない言葉をいくつか並べると、覚えやすくなります。", true) }
-        if same { return ("今までと同じです。違うものにしてください", false) }
-        guard strength.isEnough else { return (text.count < 12 ? "短すぎます。12文字以上にしてください" : "推測されやすいです。つながりのない言葉を足してください", false) }
-        return (strength.score > 3 ? "とても強いです" : "使えます", true)
+        guard let strength, !text.isEmpty else { return (L("At least 12 characters that are hard to guess. A few words that have nothing to do with each other are easier to remember."), true) }
+        if same { return (L("The same as now. Please choose a different one"), false) }
+        guard strength.isEnough else { return (text.count < 12 ? L("Too short. Please use at least 12 characters") : L("Easy to guess. Please add words that have nothing to do with the others"), false) }
+        return (strength.score > 3 ? L("Very strong") : L("Good enough"), true)
     }
     /// What cannot be seen, or would not be typed the same way tomorrow.
     private var remark: String? {
-        if text.needsEye { return "日本語か全角などの文字が入っています。ロック画面では、目のボタンを押して文字を出さないと打てません。" }
-        if text.contains(where: { !$0.isASCII }) { return "ä や é のような文字が入っています。ほかのキーボードでは打ちにくいことがあります。" }
-        return text != text.trimmingCharacters(in: .whitespaces) ? "前か後ろに、空白が入っています" : nil
+        if text.needsEye { return L("It contains characters such as Japanese ones. On the lock screen you can only type them after you show them with the eye button.") }
+        if text.contains(where: { !$0.isASCII }) { return L("It contains characters like ä or é. They can be hard to type on another keyboard.") }
+        return text != text.trimmingCharacters(in: .whitespaces) ? L("There is a space at the beginning or at the end") : nil
     }
     var body: some View {
         let (words, good) = said
@@ -498,11 +498,11 @@ struct BackupSource: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                if let f = job.file { Stored(f.lastPathComponent.visible) } else { Text("ファイルを選んでください").foregroundStyle(Color.soft) }
+                if let f = job.file { Stored(f.lastPathComponent.visible) } else { Text(L("Please choose a file")).foregroundStyle(Color.soft) }
                 Spacer()
-                SideButton("選ぶ…") { Task { if let f = await chooser.file(startingIn: job.backupFolder) { job.choose(f) } } }.disabled(chooser.isOpen)
+                SideButton(L("Choose…")) { Task { if let f = await chooser.file(startingIn: job.backupFolder) { job.choose(f) } } }.disabled(chooser.isOpen)
             }
-            EntryField("バックアップを作ったときのパスワード", $job.entry, problem: job.problem, submit: submit)
+            EntryField(L("The password from when the backup was made"), $job.entry, problem: job.problem, submit: submit)
         }
         .disabled(job.busy)
         .onDisappear { chooser.close() }

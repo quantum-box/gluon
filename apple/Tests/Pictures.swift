@@ -55,10 +55,15 @@ final class Painted: VaultTransport {
     // As a screen reader does; without it SwiftUI makes no elements.
     NSApplication.shared.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: true, with: "AXEnhancedUserInterface")
 }
+/// A Japanese text of ours as it is in the language that the tests run in, for the pictures in English.
+func here(_ text: String) -> [String] {
+    guard Texts.now.language != "ja" else { return [text] }
+    return Texts("ja").keys(of: text)
+}
 @MainActor func press(_ name: String, in w: NSWindow, line: UInt = #line) {
-    let all = spoken(w.contentView)
+    let all = spoken(w.contentView), names = here(name)
     let button = NSSelectorFromString("accessibilityRole")
-    guard let e = all.first(where: { $0.text == name && $0.element.responds(to: button) && $0.element.perform(button)?.takeUnretainedValue() as? String == "AXButton" })?.element else {
+    guard let e = all.first(where: { names.contains($0.text) && $0.element.responds(to: button) && $0.element.perform(button)?.takeUnretainedValue() as? String == "AXButton" })?.element else {
         return XCTFail("no \(name) in \(all.map { ($0.text, type(of: $0.element)) })", line: line)
     }
     _ = e.perform(#selector(NSAccessibilityElement.accessibilityPerformPress)) // answers with a plain yes or no, not an object
@@ -73,6 +78,7 @@ struct AlwaysThere: Registration { // stands in for macOS
 
 /// Draws the app's own views into files, only if asked:
 /// `TEST_RUNNER_GLUON_PICTURES=<folder> apple/build.sh test -only-testing:GluonTests/Pictures`
+/// In English with `-testLanguage en -testRegion US` after it.
 @MainActor final class Pictures: RigCase {
     private var folder: URL?
     private var only: String { ProcessInfo.processInfo.environment["GLUON_ONLY"] ?? "" }
@@ -96,7 +102,7 @@ struct AlwaysThere: Registration { // stands in for macOS
         let view = view.defaultAppStorage(store)
         guard let folder, only.isEmpty || only.split(separator: ",").contains(where: { name.hasPrefix($0) }) else { return }
         let sized = tools ? AnyView(view.roomFor(size)) : AnyView(view.environment(\.zoom, size.zoom))
-        let root = sized.environment(\.locale, Locale(identifier: "ja_JP")).environment(\.controlActiveState, .key).tint(.fill)
+        let root = sized.environment(\.locale, Texts.now.locale).environment(\.controlActiveState, .key).tint(.fill)
         let window = Offscreen(contentRect: .init(x: 0, y: 0, width: w, height: h), styleMask: tools ? [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView] : .borderless, backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: look == .dark ? .darkAqua : .aqua)
@@ -349,7 +355,7 @@ struct AlwaysThere: Registration { // stands in for macOS
         try await sheet("27-rule-http-more", room: 900, h: 760, http()) { w in press("詳しい設定", in: w) }
         try await sheet("27-rule-http-more-largest", room: 1300, size: .largest, h: 1160, http()) { w in press("詳しい設定", in: w) }
         try await sheet("27-rule-http-slips", room: 900, h: 760, http()) { w in
-            for (hint, text) in [("例: status", "status"), ("api.example.com", "https://api.example.com/"), ("/v1/me", "/v1/me?x=1")] {
+            for (hint, text) in [(L("Example: status"), "status"), ("api.example.com", "https://api.example.com/"), ("/v1/me", "/v1/me?x=1")] {
                 w.makeFirstResponder(try XCTUnwrap(all(NSTextField.self, in: w.contentView!).first { $0.placeholderString == hint }))
                 (w.firstResponder as? NSTextView)?.selectAll(nil)
                 type(text, in: w)
@@ -717,7 +723,7 @@ struct AlwaysThere: Registration { // stands in for macOS
         try await alone("95-long-name-delete", 340, 260, AskPage(title: "「\(long.shortName)」を削除しますか？", text: long.lostByDeleting, danger: "削除", safe: "やめる") {})
         try await alone("95-long-name-edit", 580, 560, EditorSheet(model: m, item: long))
         try await alone("95-add-largest", 780, 700, size: .largest, EditorSheet(model: m))
-        m.selection = m.items.first { $0.name == "名前なし" }?.id
+        m.selection = m.items.first { $0.name == L("No Name") }?.id
         try await shot("95-no-name", 960, 620, .light, of: await window(m))
         m.search = String(repeating: "見つからない言葉", count: 20)
         try await shot("95-long-search", 760, 480, .light, of: await window(m))

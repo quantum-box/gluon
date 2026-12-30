@@ -27,10 +27,10 @@ public struct Backups: Equatable, Sendable {
 
     public var problem: String? {
         switch failure {
-        case nil: isLate ? "しばらく作れていません" : nil
-        case .notFound: "保存先のフォルダが見つかりません。外付けディスクなら、つないでください"
-        case .integrityFailure: "保管庫の中に読めない項目があるので、作れません。その項目を削除すると、また作れます。見つからなければ、前のバックアップから復元してください"
-        default: "保存先に書けませんでした。空きがあるか、ディスクがつながっているかを確かめてください。それでもだめなら、保存先を変えてください"
+        case nil: isLate ? L("No backup could be made for a while") : nil
+        case .notFound: L("The backup folder was not found. If it is on an external disk, connect the disk")
+        case .integrityFailure: L("No backup can be made, because the vault has an item that cannot be read. Backups work again after you delete that item. If you cannot find it, restore an earlier backup")
+        default: L("The backup folder could not be written to. Check that there is free space and that the disk is connected. If that does not help, choose another folder")
         }
     }
 

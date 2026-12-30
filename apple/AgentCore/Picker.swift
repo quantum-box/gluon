@@ -22,8 +22,8 @@ private extension NSColor {
 @MainActor final class Picker: NSObject, NSWindowDelegate {
     let panel: NSPanel
     let names = NSPopUpButton()
-    let next = NSButton(title: "次へ", target: nil, action: nil)
-    let stop = NSButton(title: "やめる", target: nil, action: nil)
+    let next = NSButton(title: L("Next"), target: nil, action: nil)
+    let stop = NSButton(title: L("Cancel"), target: nil, action: nil)
     private var waiting: CheckedContinuation<Int, any Error>?
     private var ended = false
 
@@ -32,10 +32,10 @@ private extension NSColor {
         panel = NSPanel(contentRect: .zero, styleMask: [.titled, .closable, .nonactivatingPanel], backing: .buffered, defer: true)
         super.init()
         for c in choices { names.menu?.addItem(NSMenuItem(title: c, action: nil, keyEquivalent: "")) } // `addItem(withTitle:)` drops one of two equal names
-        names.setAccessibilityLabel("入力する項目")
+        names.setAccessibilityLabel(L("Item to fill in"))
         let title = NSTextField(wrappingLabelWithString: text)
         title.font = .systemFont(ofSize: 15, weight: .semibold)
-        let note = NSTextField(wrappingLabelWithString: "選んだ後に、本人確認をします。")
+        let note = NSTextField(wrappingLabelWithString: L("After you choose, you will be asked to confirm that it is you."))
         (note.font, note.textColor) = (.systemFont(ofSize: 12), .soft)
         (next.target, next.action, next.keyEquivalent, next.bezelColor) = (self, #selector(choose), "\r", .fill)
         (stop.target, stop.action, stop.keyEquivalent) = (self, #selector(refuse), "\u{1b}")

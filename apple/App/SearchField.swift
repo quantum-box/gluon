@@ -21,8 +21,8 @@ struct SearchField: NSViewRepresentable {
         f.usesSingleLineMode = true
         f.cell?.isScrollable = true
         f.isAutomaticTextCompletionEnabled = false
-        f.placeholderString = "検索"
-        f.setAccessibilityLabel("検索")
+        f.placeholderString = L("Search")
+        f.setAccessibilityLabel(L("Search"))
         f.setContentHuggingPriority(.defaultLow, for: .horizontal)
         f.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return f

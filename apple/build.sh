@@ -27,7 +27,8 @@ else
     cargo build --release --locked -p vlt-dev --target-dir ../target/app-tests # for check-test.sh
 fi
 app=$data/Build/Products/$configuration/Gluon.app
-rm -rf "$app" # Xcode does not copy a helper again when only its signature changed
+# Xcode does not copy a helper again when only its signature changed, nor link one when only Texts.xcstrings did.
+rm -rf "$data/Build/Products/$configuration"
 xcodegen generate --quiet
 xcodebuild -project Gluon.xcodeproj -scheme Gluon -destination 'platform=macOS,arch=arm64' \
     -configuration "$configuration" -derivedDataPath "$data" -quiet "${@:-build}"

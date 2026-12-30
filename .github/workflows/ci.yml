@@ -69,6 +69,19 @@ jobs:
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
       # Signed for this machine only; no Apple account is involved.
       - run: apple/build.sh build test
+      # English is longer, so the screens are drawn with it, and each must still fit.
+      - name: Screens in English
+        env:
+          TEST_RUNNER_GLUON_PICTURES: ${{ runner.temp }}/pictures
+        run: >
+          xcodebuild test-without-building -project apple/Gluon.xcodeproj -scheme Gluon -destination platform=macOS,arch=arm64
+          -derivedDataPath apple/build -testLanguage en -testRegion US -only-testing:GluonTests/Pictures -quiet
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mac-screens
+          path: ${{ runner.temp }}/pictures
+          retention-days: 7
       - run: apple/phone.sh
       # A test browser that is already on GitHub's Mac. The tests never use an ordinary Chrome.
       - name: Chrome extension and host
@@ -84,6 +97,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - run: node --test apple/texts.test.mjs
       - run: npm ci && npm test
         working-directory: relay
       # The same letters as the Mac, and a real relay between them.

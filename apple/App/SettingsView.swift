@@ -14,14 +14,14 @@ struct SettingsView: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            SettingsPage { GeneralSettings(model: model, setup: setup, runout: runout) }.tabItem { Label("一般", systemImage: "gearshape") }.tag(SettingsTab.general)
+            SettingsPage { GeneralSettings(model: model, setup: setup, runout: runout) }.tabItem { Label(L("General"), systemImage: "gearshape") }.tag(SettingsTab.general)
             // Nothing is shown that does not work now.
-            if model.rules != nil, setup.step == .ready { SettingsPage { LockSettings(model: model) }.tabItem { Label("ロック", systemImage: "lock") }.tag(SettingsTab.lock) }
-            if setup.step == .ready { SettingsPage(height: 420) { PhoneSettings(model: model) }.tabItem { Label("スマホ", systemImage: "iphone") }.tag(SettingsTab.phone) }
-            SettingsPage(height: 460) { BackupSettings(model: model, ready: setup.step == .ready) }.tabItem { Label("バックアップ", systemImage: "externaldrive") }.tag(SettingsTab.backups)
+            if model.rules != nil, setup.step == .ready { SettingsPage { LockSettings(model: model) }.tabItem { Label(L("Locking"), systemImage: "lock") }.tag(SettingsTab.lock) }
+            if setup.step == .ready { SettingsPage(height: 420) { PhoneSettings(model: model) }.tabItem { Label(L("Phone"), systemImage: "iphone") }.tag(SettingsTab.phone) }
+            SettingsPage(height: 460) { BackupSettings(model: model, ready: setup.step == .ready) }.tabItem { Label(L("Backups"), systemImage: "externaldrive") }.tag(SettingsTab.backups)
             // The menu leads here at any time, so it says why there is nothing.
-            SettingsPage(height: 480) { ActivitySettings(model: model, ready: setup.step == .ready) }.tabItem { Label("使用の記録", systemImage: "clock.arrow.circlepath") }.tag(SettingsTab.activity)
-            SettingsPage(height: 600) { BrowserSettings(chrome: chrome, suggestions: suggestions, placed: setup.step != .misplaced) }.tabItem { Label("ブラウザ", systemImage: "globe") }.tag(SettingsTab.browsers)
+            SettingsPage(height: 480) { ActivitySettings(model: model, ready: setup.step == .ready) }.tabItem { Label(L("Activity"), systemImage: "clock.arrow.circlepath") }.tag(SettingsTab.activity)
+            SettingsPage(height: 600) { BrowserSettings(chrome: chrome, suggestions: suggestions, placed: setup.step != .misplaced) }.tabItem { Label(L("Browsers"), systemImage: "globe") }.tag(SettingsTab.browsers)
         }
         .task { await model.refreshRules() }
     }
@@ -53,13 +53,13 @@ struct GeneralSettings: View {
 
     var body: some View {
         Section {
-            LabeledContent("文字の大きさ") { Segments(name: "文字の大きさ", all: TextSize.allCases.map { ($0, $0.name) }, value: $size) }
+            LabeledContent(L("Text size")) { Segments(name: L("Text size"), all: TextSize.allCases.map { ($0, $0.name) }, value: $size) }
             if setup.step == .ready {
-                if let rules = model.rules { Toggle("メニューバーに表示する", isOn: rule(\.menuBar, rules, model, asking)).disabled(asking.waiting) }
-                LabeledContent("Gluonの常駐") {
+                if let rules = model.rules { Toggle(L("Show in the menu bar"), isOn: rule(\.menuBar, rules, model, asking)).disabled(asking.waiting) }
+                LabeledContent(L("Gluon’s background helper")) {
                     HStack {
-                        Text("動いています").foregroundStyle(Color.soft)
-                        Button("ログイン項目を開く") { setup.openSettings() }
+                        Text(L("Running")).foregroundStyle(Color.soft)
+                        Button(L("Open Login Items")) { setup.openSettings() }
                     }
                 }
             }
@@ -69,16 +69,16 @@ struct GeneralSettings: View {
 
     private func life(_ r: Runout) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            LabeledContent("このGluonの署名の期限") { Text(StoppedPage.day(r.day)).foregroundStyle(r.isNear() ? Color.warn : .soft) }
+            LabeledContent(L("This Gluon’s signature expires on")) { Text(StoppedPage.day(r.day)).foregroundStyle(r.isNear() ? Color.warn : .soft) }
             if r.isNear() { Label(r.warning, systemImage: "exclamationmark.triangle").foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true) }
-            Text("期限を過ぎると、Gluonは開けなくなります。その前に、ソースの apple/install.sh で入れ直してください。保管庫はそのまま残ります。").help()
+            Text(L("After that day Gluon can no longer be opened. Before then, install it again with apple/install.sh from the source. Your vault stays as it is.")).help()
         }
     }
 }
 
 extension Runout {
     @MainActor var warning: String {
-        isOver() ? "署名の期限が切れました。終了すると、もう開けません。Gluonを入れ直してください" : "\(StoppedPage.day(day))に期限が切れて、Gluonを開けなくなります。その前に入れ直してください"
+        isOver() ? L("The signature has expired. If you quit, you cannot open Gluon again. Please install it again") : L("The signature expires on \(StoppedPage.day(day)), and then Gluon can no longer be opened. Please install it again before that")
     }
 }
 
@@ -94,10 +94,10 @@ struct LockSettings: View {
     var body: some View {
         if let rules = model.rules {
             Section {
-                Picker("使わないとき", selection: rule(\.idleMinutes, rules, model, asking)) { ForEach(1...Rules.longest, id: \.self) { Text("\($0)分でロック") } }
-                if model.canUseTouch { Toggle("Touch IDで開く", isOn: rule(\.touch, rules, model, asking)) }
+                Picker(L("When not in use"), selection: rule(\.idleMinutes, rules, model, asking)) { ForEach(1...Rules.longest, id: \.self) { Text(L("Lock after \($0) minutes")) } }
+                if model.canUseTouch { Toggle(L("Open with Touch ID"), isOn: rule(\.touch, rules, model, asking)) }
             } footer: { if asking.outcome != .none { OutcomeLine(outcome: asking.outcome) { asking.stop() } } }
-            Section { Text("スリープ、画面のロック、開いて8時間でも必ずロックします。Macの再起動の後は、いつもマスターパスワードが要ります。").help() }
+            Section { Text(L("Gluon also always locks when your Mac sleeps, when the screen is locked, and 8 hours after you opened it. After your Mac restarts, you always need your master password.")).help() }
         }
     }
 }
@@ -117,17 +117,17 @@ struct BackupSettings: View {
         Group {
             if ready, let b = model.backups {
                 Section {
-                    LabeledContent("最後のバックアップ") { Text(last(b)).foregroundStyle(Color.soft) }
+                    LabeledContent(L("Last backup")) { Text(last(b)).foregroundStyle(Color.soft) }
                     if let p = b.problem {
                         LabeledContent {
-                            Button("もう一度試す") { use(b.isUsual ? nil : URL(filePath: b.folder), "もう一度試します") }.disabled(asking.waiting)
+                            Button(L("Try Again")) { use(b.isUsual ? nil : URL(filePath: b.folder), L("Gluon will try again")) }.disabled(asking.waiting)
                         } label: { Label(p, systemImage: "exclamationmark.triangle").foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true) }
                     }
                     folder(b)
                 } footer: { if asking.outcome != .none { OutcomeLine(outcome: asking.outcome) { asking.stop() } } }
                 if !b.old.isEmpty { Section { left(b.old) } }
                 Section { explanation }
-            } else { Section { Text(ready ? "まだ分かりません。" : "Gluonの常駐が動いていないので、作れません。").foregroundStyle(Color.soft) } }
+            } else { Section { Text(ready ? L("Not known yet.") : L("Gluon’s background helper is not running, so none can be made.")).foregroundStyle(Color.soft) } }
         }
         .task { await model.refreshBackups() }
         .onDisappear { chooser.close() }
@@ -135,49 +135,49 @@ struct BackupSettings: View {
 
     private func folder(_ b: Backups) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("保存先")
+            Text(L("Where they are saved"))
             Stored(b.folder.visible).foregroundStyle(Color.soft)
             HStack {
-                Button("変える…") { choose() }.disabled(asking.waiting || chooser.isOpen)
-                if !b.isUsual { Button("いつもの場所に戻す") { use(nil) }.disabled(asking.waiting) }
-                Button("Finderで表示") { NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: b.folder)]) }.disabled(b.last == nil)
+                Button(L("Change…")) { choose() }.disabled(asking.waiting || chooser.isOpen)
+                if !b.isUsual { Button(L("Use the Usual Place")) { use(nil) }.disabled(asking.waiting) }
+                Button(L("Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: b.folder)]) }.disabled(b.last == nil)
             }
-            Text(b.isUsual ? "このMacの中なので、Macが壊れると一緒になくなります。外付けディスクのフォルダに変えるか、「バックアップを作る…」で別のディスクにも置いてください。" : "変える前の場所にあるバックアップは、鍵を入れ替えるまで残ります。").help()
+            Text(b.isUsual ? L("This is on this Mac, so the backups are lost together with it if it breaks. Choose a folder on an external disk, or also put one on another disk with “Make a Backup…”.") : L("The backups in the earlier place stay until you replace the keys.")).help()
         }
     }
 
     private func left(_ folders: [String]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("昔のパスワードで開けるバックアップが、まだ残っているかもしれません", systemImage: "exclamationmark.triangle").foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true)
+            Label(L("There may still be backups that open with an old password"), systemImage: "exclamationmark.triangle").foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true)
             ForEach(folders, id: \.self) { Stored($0.visible).foregroundStyle(Color.soft) }
-            Text("新しいパスワードで開いている間に、次のバックアップを確かめてから消します。外付けディスクなら、つないでから、ロックして開き直してください。消えないときは、「Gluon-auto-」で始まる古いファイルを、Finderで消してください。").help()
+            Text(L("They are deleted after the next backup has been checked, while the vault is open with your new password. If they are on an external disk, connect it, lock the vault, and open it again. If they do not go away, delete the old files whose names start with “Gluon-auto-” in Finder.")).help()
         }
     }
 
     private var explanation: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("保管庫を開いている間に、変わったところがあれば自動で作ります。多くても1時間に1回です。1日に1つ、新しい方から\(Backups.days)日分を残します。作るたびに、読み返して確かめます。").help()
-            Text("暗号化したままです。開くには、そのときのマスターパスワードか復旧コードが要ります。消した項目も、前のバックアップには残っています。").help()
-            Text("パスワードと鍵を入れ替えたとき: 新しいパスワードで開いて、新しいバックアップを確かめるまで、前のものを残します。その後、昔のパスワードで開ける自動バックアップを消します。外してあるディスクのものは、つないでから次に作るときに消します。自分で作ったものと、ほかの場所へ写したものは消しません。").help()
+            Text(L("While the vault is open, a backup is made automatically if something has changed, at most once an hour. One for each day is kept, for the latest \(Backups.days) days. Each one is read back and checked.")).help()
+            Text(L("Backups stay encrypted. To open one, you need the master password or the recovery code from that time. Items that you deleted are still in earlier backups.")).help()
+            Text(L("When you replace your password and keys: the earlier backups stay until you have opened the vault with your new password and a new backup has been checked. Then the automatic backups that open with the old password are deleted. Those on a disk that is not connected are deleted when the next one is made after you connect it. Backups that you made yourself or copied elsewhere are not deleted.")).help()
         }
     }
 
     private func last(_ b: Backups) -> String {
-        guard let day = b.last else { return "まだありません。項目があれば、開いている間に作ります" }
+        guard let day = b.last else { return L("None yet. If there are items, one is made while the vault is open") }
         let time = day.formatted(.verbatim("\(hour: .defaultDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)", timeZone: .current, calendar: .init(identifier: .gregorian)))
-        return "\(StoppedPage.day(day)) \(time)　\(b.items)件"
+        return L("\(StoppedPage.day(day)) \(time), \(b.items) items")
     }
 
     private func choose() {
         Task {
             let panel = NSOpenPanel()
-            (panel.canChooseFiles, panel.canChooseDirectories, panel.canCreateDirectories, panel.prompt) = (false, true, true, "ここに保存する")
+            (panel.canChooseFiles, panel.canChooseDirectories, panel.canCreateDirectories, panel.prompt) = (false, true, true, L("Save Here"))
             if let f = await chooser.ask(panel) { use(f) }
         }
     }
-    private func use(_ f: URL?, _ done: String = "次のバックアップから、ここに保存します") {
+    private func use(_ f: URL?, _ done: String = L("From the next backup on, they are saved here")) {
         Task {
-            await asking(refused: "変えていません") {
+            await asking(refused: L("Nothing was changed")) {
                 try await model.setBackupFolder(f)
                 return done
             }
@@ -191,7 +191,7 @@ struct BackupSettings: View {
         var new = rules
         new[keyPath: path] = $0
         Task {
-            await asking(refused: "取り消しました。何も変えていません") {
+            await asking(refused: L("Canceled. Nothing was changed")) {
                 try await model.setRules(new)
                 return nil
             }
@@ -210,53 +210,53 @@ struct BrowserSettings: View {
     var body: some View {
         Section("Safari") {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Macの「自動入力とパスワード」で、\(nameInSettings)をオンにします。ログイン欄を押すと、Gluonを選べます。パスキーは、SafariでもChromeでも、この設定で使います（Chromeでは、まだ試していません）。").fixedSize(horizontal: false, vertical: true)
-                Button("Macの設定を開く") { ASSettingsHelper.openCredentialProviderAppSettings { e in if e != nil { Task { @MainActor in problem = "開けませんでした。システム設定 → 一般 → 自動入力とパスワード を開いてください" } } } }
+                Text(L("In “AutoFill & Passwords” of macOS, turn on \(nameInSettings). Then you can choose Gluon when you click a login field. This setting is also for passkeys, both in Safari and in Chrome (it has not been tried with Chrome yet).")).fixedSize(horizontal: false, vertical: true)
+                Button(L("Open macOS Settings")) { ASSettingsHelper.openCredentialProviderAppSettings { e in if e != nil { Task { @MainActor in problem = L("It could not be opened. Please go to System Settings → General → AutoFill & Passwords") } } } }
                 if let problem { Text(problem).styled(.callout).foregroundStyle(Color.bad) }
             }
             VStack(alignment: .leading, spacing: 4) {
-                Toggle("ログイン欄の下に、Gluonのユーザー名を候補として出す", isOn: Binding { suggestions.on } set: { suggestions.set($0) })
-                Text("オンの間は、サイトのアドレス、ユーザー名、項目を見分ける番号（パスキーでは、その番号も）をmacOSが保管庫の外に覚えます。Gluonをロックしても残ります。パスワード、コード、項目の名前は渡しません。オフにすると、渡したものをすべて消します。").help()
+                Toggle(L("Suggest user names from Gluon below login fields"), isOn: Binding { suggestions.on } set: { suggestions.set($0) })
+                Text(L("While this is on, macOS remembers the addresses of the sites, the user names, and a number for each item (for passkeys, their number too) outside the vault. They stay there when Gluon is locked. Passwords, codes and the names of items are not given to macOS. When you turn this off, everything that was given is deleted.")).help()
                 if let n = suggestions.note { Text(n).styled(.callout).fixedSize(horizontal: false, vertical: true) }
                 if let p = suggestions.problem { Text(p).styled(.callout).foregroundStyle(Color.bad).fixedSize(horizontal: false, vertical: true) }
             }
         }
         Section("Chrome") {
             VStack(alignment: .leading, spacing: 10) {
-                step(1, "Chromeのアドレス欄に次の文字を貼り付けて開き、右上の「デベロッパー モード」をオンにします。オフに戻すと拡張機能も止まるので、オンのままにします。") {
+                step(1, L("Paste the following into the address bar of Chrome and open it. Then turn on “Developer mode” at the top right. Leave it on, because turning it off also stops the extension.")) {
                     Text(verbatim: ChromePage.address).styled(.callout, mono: true).textSelection(.enabled)
-                    Button(copied ? "コピーしました" : "コピー") {
+                    Button(copied ? L("Copied") : L("Copy")) {
                         Clip.put(ChromePage.address)
                         copied = true
-                    }.accessibilityLabel("\(ChromePage.address) をコピー")
+                    }.accessibilityLabel(L("Copy the address \(ChromePage.address)"))
                 }
-                step(2, "Gluonの中の拡張機能のフォルダを、Finderから、Chromeのその画面に重ねて放します。") {
-                    Button("Finderで表示") { NSWorkspace.shared.activateFileViewerSelecting([chrome.extensionFolder]) }.disabled(!placed)
+                step(2, L("From Finder, drag the folder of the extension, which is inside Gluon, onto that page in Chrome.")) {
+                    Button(L("Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([chrome.extensionFolder]) }.disabled(!placed)
                 }
-                step(3, "下の「登録する」を押します。Chromeで開いていたページは、読み込み直してください。") { EmptyView() }
+                step(3, L("Press “Register” below. Reload the pages that were already open in Chrome.")) { EmptyView() }
             }
-            LabeledContent("今の状態") {
+            LabeledContent(L("State now")) {
                 switch chrome.state {
-                case .none: Text("登録していません")
-                case .ours: Label("登録しています", systemImage: "checkmark").foregroundStyle(Color.mark)
-                case .other: Label("ほかの場所のGluonが登録されています", systemImage: "exclamationmark.triangle").foregroundStyle(Color.warn)
+                case .none: Text(L("Not registered"))
+                case .ours: Label(L("Registered"), systemImage: "checkmark").foregroundStyle(Color.mark)
+                case .other: Label(L("A Gluon in another place is registered"), systemImage: "exclamationmark.triangle").foregroundStyle(Color.warn)
                 }
             }
             VStack(alignment: .leading, spacing: 8) {
-                Text(chrome.state == .other ? "「登録する」を押すと、このファイルを次の内容に置き換えます。" : "「登録する」を押すと、次のファイルを1つだけ書きます。").fixedSize(horizontal: false, vertical: true)
+                Text(chrome.state == .other ? L("“Register” replaces the contents of this file with the following.") : L("“Register” writes only the following one file.")).fixedSize(horizontal: false, vertical: true)
                 Text(verbatim: chrome.file).styled(.callout, mono: true).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                DisclosureGroup("書く内容を見る") {
+                DisclosureGroup(L("See What Is Written")) {
                     Text(verbatim: chrome.contents).styled(.callout, mono: true).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true).padding(.top, 4)
                 }
-                if !placed { Text("先に、Gluonを「アプリケーション」フォルダに移してください。").styled(.callout).foregroundStyle(Color.warn) }
+                if !placed { Text(L("Please move Gluon to the “Applications” folder first.")).styled(.callout).foregroundStyle(Color.warn) }
                 if let p = chrome.problem { Text(p).styled(.callout).foregroundStyle(Color.bad).fixedSize(horizontal: false, vertical: true) }
                 HStack {
-                    Button("登録する") { chrome.install() }.disabled(chrome.state == .ours || !placed)
-                    Button("登録を消す") { chrome.remove() }.disabled(chrome.state == .none)
+                    Button(L("Register")) { chrome.install() }.disabled(chrome.state == .ours || !placed)
+                    Button(L("Remove Registration")) { chrome.remove() }.disabled(chrome.state == .none)
                 }
-                Text("「登録を消す」は、このファイルだけを消します。拡張機能は、Chromeの画面で外してください。").help()
-                Text("Gluonを新しくしたあとは、Chromeの拡張機能の画面で、Gluonの再読み込みボタン（丸い矢印）を押し、開いていたページも読み込み直してください。押すまで、Chromeでは入力できないことがあります。").help()
-                Text("前に、ソースのフォルダから拡張機能を読み込んだときは、再読み込みしても、そのフォルダの古いままです。手順の2をもう一度行うと、Gluonの中のものに替わります。").help()
+                Text(L("“Remove Registration” deletes only this file. Please remove the extension on Chrome’s own page.")).help()
+                Text(L("After you update Gluon, press the reload button of Gluon (the round arrow) on Chrome’s extensions page, and reload the pages that were already open. Until you do, filling in may not work in Chrome.")).help()
+                Text(L("If you once loaded the extension from the source folder, reloading keeps using the old one in that folder. Do step 2 again to change to the one inside Gluon.")).help()
             }
         }
         .task { chrome.look() }

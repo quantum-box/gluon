@@ -19,8 +19,8 @@ struct RootView: View {
             TrialNotice()
             if let runout, runout.isNear(now), !toldRunout {
                 Banner(symbol: "exclamationmark.triangle", text: runout.warning) {
-                    Button("設定を見る…") { openSettings(.general) }
-                    Button("閉じる") { toldRunout = true }
+                    Button(L("Open Settings…")) { openSettings(.general) }
+                    Button(L("Close")) { toldRunout = true }
                 }
             }
             // Every screen that holds something typed or shown is a new one after a lock.
@@ -43,7 +43,7 @@ struct RootView: View {
         .onChange(of: model.locks) { hideSheets() }
         .onChange(of: model.phase) { old, new in
             guard old == .open else { return }
-            if case .unavailable(let why) = new { announce(why) } else { announce("ロックしました") }
+            if case .unavailable(let why) = new { announce(why) } else { announce(L("Gluon is locked now")) }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in model.left() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -89,7 +89,7 @@ struct RootView: View {
         UnreachablePage(why: why, setup: setup) { Task { await model.start() } } again: { Task { await model.reconnect(setup, again: true) } }
     }
     private var waiting: some View {
-        ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.page).accessibilityLabel("準備しています")
+        ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.page).accessibilityLabel(L("Getting ready"))
     }
 }
 
@@ -105,6 +105,6 @@ extension View {
 struct NoticeBanner: View {
     let model: AppModel
     var body: some View {
-        if let notice = model.notice { Banner(symbol: "info.circle", text: notice, warns: false) { Button("閉じる") { model.notice = nil } } }
+        if let notice = model.notice { Banner(symbol: "info.circle", text: notice, warns: false) { Button(L("Close")) { model.notice = nil } } }
     }
 }
