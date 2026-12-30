@@ -13,7 +13,7 @@
    | --- | --- |
    | `com.quantum-box.gluon` | AutoFill Credential Provider |
    | `com.quantum-box.gluon.agent` | なし |
-   | `com.quantum-box.gluon.autofill` | AutoFill Credential Provider、App Groups |
+   | `com.quantum-box.gluon.autofill` | AutoFill Credential Provider |
 
 3. App IDごとに「Developer ID」のプロファイルを1つ。**名前は、App IDと同じにする。** ダウンロードして、ダブルクリックで入れる。
 4. 公証用の設定。`gluon`は、このMacの中だけの名前。聞かれたら、[Apple Accountのページ](https://account.apple.com)で作った「アプリ用パスワード」を入れる。
