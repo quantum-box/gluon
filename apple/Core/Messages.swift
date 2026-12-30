@@ -50,6 +50,8 @@ package enum Op: UInt32, CaseIterable, Sendable {
     case httpCheck = 46
     case locate = 47
     case keepBackup = 48
+    case unlockKeeping = 49
+    case unlockKept = 50
 }
 
 public enum Failure: Int32, Error, CaseIterable, Sendable {

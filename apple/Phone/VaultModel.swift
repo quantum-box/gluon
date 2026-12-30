@@ -1,0 +1,235 @@
+import Foundation
+import GluonCore
+import Observation
+import UIKit
+import UniformTypeIdentifiers
+
+/// The vault on this phone, for the screens. Open only while the app is on the screen.
+@MainActor @Observable final class VaultModel {
+    enum Step: Equatable { case looking, empty, locked, open, stuck(String) }
+    /// A backup that the owner chose, copied here because the place it came from may go away.
+    struct Backup: Identifiable, Equatable { let file: URL; var id: URL { file } }
+    struct Code: Equatable { let text: String; let until: Date }
+
+    static let idle: TimeInterval = 10 * 60
+    static let backupType = UTType(importedAs: "com.quantum-box.gluon.backup")
+
+    private(set) var step = Step.looking
+    private(set) var items: [Item] = []
+    private(set) var hasLatch = false
+    private(set) var working = false
+    private(set) var problem: String?
+    /// Said for a moment at the bottom of the screen.
+    private(set) var note: String?
+    var backup: Backup?
+
+    @ObservationIgnored private let home: Home?
+    @ObservationIgnored private let vault: PhoneVault?
+    @ObservationIgnored private var used = Date()
+    /// Counts openings and closings. What was asked for before the last one no longer matters.
+    @ObservationIgnored private var turn = 0
+    /// The owner said no to the face or the finger, so it is not asked again without a tap.
+    @ObservationIgnored private var declined = false
+
+    init(_ home: Home? = .shared) { (self.home, vault) = (home, home.map(PhoneVault.init)) }
+
+    // MARK: Opening and closing
+
+    /// The app came to the screen.
+    func appear() async {
+        guard step != .open, !working else { return }
+        await look()
+        if step == .locked, hasLatch, !declined, backup == nil { await unlockByFace() }
+    }
+
+    private func look() async {
+        guard let vault, let home else { return step = .stuck(String(localized: "This app was signed without the rights it needs to keep a vault.")) }
+        turn += 1
+        let mine = turn
+        do {
+            let s = try await vault.look()
+            guard mine == turn else { return }
+            hasLatch = Latch.load(home) != nil
+            step = switch s {
+            case .nothingYet: .empty
+            case .ready: .locked
+            case .newer: .stuck(said(Failure.unsupportedFormat))
+            case .needsRescue, .trial: .stuck(said(Failure.integrityFailure))
+            }
+        } catch {
+            if mine == turn { step = .stuck(said(error)) }
+        }
+    }
+
+    func unlock(password: String) async {
+        guard let vault, let home, step == .locked else { return }
+        await work { [self] mine in
+            let kept = try await vault.unlock(password: password)
+            // Without a face or a finger on this phone there is simply the password each time.
+            do { try Latch(kept).save(home) } catch { Latch.remove(home) }
+            try await opened(mine)
+        }
+    }
+
+    func unlockByFace() async {
+        guard let vault, let home, step == .locked, let latch = Latch.load(home) else { return hasLatch = false }
+        await work { [self] mine in
+            do {
+                let kept = try await latch.open(String(localized: "Open your vault"))
+                guard mine == turn else { return }
+                do { try await vault.unlock(kept) } catch Failure.unlockFailed { throw Latch.Shut.over }
+                try await opened(mine)
+            } catch Latch.Shut.cancelled {
+                declined = true
+            } catch Latch.Shut.over {
+                Latch.remove(home)
+                hasLatch = false
+                problem = String(localized: "Enter your password once. After that, Face ID or Touch ID works again.")
+            } catch Latch.Shut.failed {
+                (declined, problem) = (true, said(Latch.Shut.failed))
+                latch.countFailure(home)
+            }
+        }
+    }
+
+    private func opened(_ mine: Int) async throws {
+        guard let vault else { return }
+        let all = try await vault.items()
+        // It was locked in between.
+        guard mine == turn else { return await vault.close() }
+        items = all.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        (step, used, declined) = (.open, Date(), false)
+    }
+
+    /// At once on the screen. The file is let go of right after, before iOS puts the app to sleep.
+    func lock() {
+        guard let vault else { return }
+        turn += 1
+        (items, note) = ([], nil)
+        if step == .open || step == .locked { step = .looking }
+        let app = UIApplication.shared
+        let time = app.beginBackgroundTask()
+        Task {
+            await vault.close()
+            app.endBackgroundTask(time)
+        }
+    }
+    /// The button, and nobody was there for a while.
+    func lockHere() async {
+        lock()
+        declined = true
+        await look()
+    }
+    func watch() async {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(5))
+            if step == .open, Date().timeIntervalSince(used) > Self.idle { await lockHere() }
+        }
+    }
+    func touched() { used = Date() }
+
+    // MARK: From the Mac
+
+    /// Whatever the owner picked in Files, or sent here by AirDrop.
+    func choose(_ file: URL) {
+        problem = nil
+        let rights = file.startAccessingSecurityScopedResource()
+        defer { if rights { file.stopAccessingSecurityScopedResource() } }
+        let copy = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).gluonbackup")
+        do {
+            try FileManager.default.copyItem(at: file, to: copy)
+            try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: copy.path(percentEncoded: false))
+            dropBackup()
+            backup = Backup(file: copy)
+        } catch { problem = String(localized: "Couldn’t read that file.") }
+        // AirDrop leaves a copy of its own with us.
+        if file.path(percentEncoded: false).contains("/Inbox/") { try? FileManager.default.removeItem(at: file) }
+    }
+    func dropBackup() {
+        if let b = backup { try? FileManager.default.removeItem(at: b.file) }
+        (backup, problem) = (nil, nil)
+    }
+
+    /// `password` opens the backup, `new` the vault on this phone.
+    func bring(_ b: Backup, password: String, new: String) async {
+        guard let vault, let home, !working else { return }
+        await work { [self] mine in
+            if step == .open { (items, step) = ([], .locked) }
+            _ = try await vault.look()
+            // Only one that is complete replaces what is here. Then the old way in opens nothing any more.
+            _ = try await vault.bring(b.file, .password(password), newPassword: new)
+            Latch.remove(home)
+            let kept = try await vault.unlock(password: new)
+            do { try Latch(kept).save(home) } catch { Latch.remove(home) }
+            dropBackup()
+            try await opened(mine)
+        }
+    }
+
+    /// Only this copy. The vault on the Mac stays.
+    func remove() async {
+        guard let vault, let home else { return }
+        lock()
+        await vault.close()
+        do { try home.removeAll() } catch { return step = .stuck(said(Failure.storage)) }
+        await look()
+    }
+
+    // MARK: One item
+
+    func reveal(_ item: Item, _ part: SecretPart) async -> String? {
+        touched()
+        return await value { try await $0.reveal(item.id, part) }
+    }
+    func code(_ item: Item) async -> Code? {
+        await value {
+            let now = Date()
+            let c = try await $0.code(item.id, at: now)
+            return Code(text: c.code, until: now.addingTimeInterval(Double(c.left)))
+        }
+    }
+    func copy(_ item: Item, _ part: SecretPart) async {
+        if let s = await reveal(item, part) { put(s) }
+    }
+    /// Not to the owner's other devices, and gone after a minute.
+    func put(_ text: String) {
+        touched()
+        UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: text]], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(60)])
+        tell(String(localized: "Copied. It’s cleared after 60 seconds."))
+    }
+    private func tell(_ text: String) {
+        note = text
+        UIAccessibility.post(notification: .announcement, argument: text)
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            if note == text { note = nil }
+        }
+    }
+    private func value<T: Sendable>(_ ask: (PhoneVault) async throws -> T) async -> T? {
+        guard let vault, step == .open else { return nil }
+        let mine = turn
+        do {
+            let v = try await ask(vault)
+            return mine == turn ? v : nil
+        } catch {
+            if mine == turn { tell(said(error)) }
+            return nil
+        }
+    }
+
+    private func work(_ act: (Int) async throws -> Void) async {
+        guard !working else { return }
+        (working, problem) = (true, nil)
+        defer { working = false }
+        turn += 1
+        let mine = turn
+        do { try await act(mine) } catch { if mine == turn { problem = said(error) } }
+        // The app left the screen meanwhile. If it is back already, nobody else looks.
+        if mine != turn, UIApplication.shared.applicationState == .active { await look() }
+    }
+
+    #if targetEnvironment(simulator)
+    /// To look at the screens and to test them.
+    func show(_ new: [Item]) { (items, step) = (new, .open) }
+    #endif
+}

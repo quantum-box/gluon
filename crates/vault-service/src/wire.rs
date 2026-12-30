@@ -44,6 +44,9 @@ impl<'a> Request<'a> {
     pub fn device_secret(&mut self) -> Outcome<Key<DeviceSecret>> {
         Key::from_bytes(self.0.bytes(32).map_err(bad)?).map_err(bad)
     }
+    pub fn kept_box(&mut self) -> Outcome<&'a [u8]> {
+        self.0.bytes(512).map_err(bad)
+    }
     pub fn id(&mut self) -> Outcome<[u8; 16]> {
         self.0.fixed().map_err(bad)
     }

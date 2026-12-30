@@ -297,7 +297,7 @@ extension Listening {
         guard let op = Op(rawValue: number) else { throw Failure.notAllowed }
         switch op {
         case .open, .close, .unlockEnrolling, .unlockDevice, .forgetDevice, .siteOrigin, .pageOrigin, .match, .fill,
-             .passkeyCheck, .passkeyMatch, .passkeySign, .passkeyPlan, .passkeyCreate, .sshAnswer, .ruleCheck, .httpPrepare, .httpCheck, .locate, .keepBackup:
+             .passkeyCheck, .passkeyMatch, .passkeySign, .passkeyPlan, .passkeyCreate, .sshAnswer, .ruleCheck, .httpPrepare, .httpCheck, .locate, .keepBackup, .unlockKeeping, .unlockKept:
             throw Failure.notAllowed
         case .checkPassword, .suggestPassword:
             return try await vault(op, m)

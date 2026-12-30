@@ -2,12 +2,12 @@
 
 #[cfg(feature = "file-notes")]
 mod files;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod keychain;
 
 #[cfg(feature = "file-notes")]
 pub use files::{FileCheckpoint, FileRegistry};
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use keychain::{Keychain, KeychainRegistry, SystemKeychain};
 
 use std::path::{Path, PathBuf};

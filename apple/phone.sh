@@ -1,7 +1,8 @@
 #!/bin/sh
-# Builds the app for the iPhone that answers for `vlt read`.
+# Builds the app for the iPhone: a copy of the vault, filling in, and the answers to the Mac's questions.
 #
-#   apple/phone.sh                            for the simulator, without an Apple account; only shows an example
+#   apple/phone.sh                            for the simulator, without an Apple account
+#   SIMULATOR=<its name> apple/phone.sh test  also runs the tests there
 #   DEVELOPMENT_TEAM=<team ID> apple/phone.sh  signed, for a real iPhone
 #   IPHONE=<its name> DEVELOPMENT_TEAM=<team ID> apple/phone.sh   also puts it on that iPhone, connected and unlocked
 #
@@ -10,15 +11,21 @@
 set -eu
 cd "$(dirname "$0")"
 data=${DERIVED_DATA:-build/phone}
+export IPHONEOS_DEPLOYMENT_TARGET=18.0
 if [ -n "${DEVELOPMENT_TEAM:-}" ]; then
     kind=iphoneos
+    cargo build --release --locked -p vault-ffi --target aarch64-apple-ios --target-dir ../target/phone
     to=generic/platform=iOS
     [ -z "${IPHONE:-}" ] || to="platform=iOS,name=$IPHONE"
     set -- -destination "$to" DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY="Apple Development" \
-        PHONE_ENTITLEMENTS=Phone/Phone.entitlements CURRENT_PROJECT_VERSION="$(($(date +%s) - 1767225600))" "${@:-build}"
+        PHONE_ENTITLEMENTS=Phone/Phone.entitlements PHONE_FILL_ENTITLEMENTS=PhoneFill/PhoneFill.entitlements CURRENT_PROJECT_VERSION="$(($(date +%s) - 1767225600))" "${@:-build}"
 else
     kind=iphonesimulator
-    set -- -destination 'generic/platform=iOS Simulator' "${@:-build}"
+    # Only here can it keep its notes in files.
+    cargo build --release --locked -p vault-ffi --features file-notes --target aarch64-apple-ios-sim --target-dir ../target/phone
+    to='generic/platform=iOS Simulator'
+    [ -z "${SIMULATOR:-}" ] || to="platform=iOS Simulator,name=$SIMULATOR"
+    set -- -destination "$to" "${@:-build}"
 fi
 xcodegen generate --quiet
 xcodebuild -project Gluon.xcodeproj -scheme GluonPhone -configuration Debug -derivedDataPath "$data" -quiet "$@"

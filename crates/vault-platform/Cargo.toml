@@ -15,6 +15,6 @@ file-notes = []
 vault-types.workspace = true
 vault-format.workspace = true
 
-[target.'cfg(target_os = "macos")'.dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 security-framework.workspace = true
 core-foundation.workspace = true
