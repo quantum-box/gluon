@@ -21,10 +21,11 @@ pub(crate) enum Signed {
 }
 
 /// The first item that has this key and a rule for it, for each key once. With its title.
-fn signers(vault: &Vault<Store, Checkpoints>, s: &Session) -> Outcome<Vec<(Signer, Rule, String)>> {
+fn signers(vault: &Vault<Store, Checkpoints>, s: &Session, barred: &[ItemId]) -> Outcome<Vec<(Signer, Rule, String)>> {
     let mut all: Vec<(Signer, Rule, String)> = Vec::new();
-    each_item(vault, s, |_, _, p| {
-        if let (Some(rule), Some(signer)) = (p.rules.iter().find(|r| r.allows == Allows::SignGit), signer(&p))
+    each_item(vault, s, |item, _, p| {
+        if !barred.contains(&item)
+            && let (Some(rule), Some(signer)) = (p.rules.iter().find(|r| r.allows == Allows::SignGit), signer(&p))
             && all.iter().all(|(other, ..)| other.key() != signer.key())
         {
             all.push((signer, rule.clone(), p.title.clone()));
@@ -39,14 +40,14 @@ pub(crate) fn signer(p: &ItemPayload) -> Option<Signer> {
 }
 
 /// Reads one message to the SSH agent and answers it. A key without a rule is as unknown as one we lack.
-pub(crate) fn answer(vault: &Vault<Store, Checkpoints>, s: &Session, uses: &Mutex<Uses>, now: u64, message: &[u8]) -> Outcome<Reply> {
+pub(crate) fn answer(vault: &Vault<Store, Checkpoints>, s: &Session, barred: &[ItemId], uses: &Mutex<Uses>, now: u64, message: &[u8]) -> Outcome<Reply> {
     let (reply, result, rule) = match Asked::read(message) {
         None => (ssh::REFUSED.to_vec(), Signed::NotUnderstood, None),
         Some(Asked::Keys) => {
-            let keys: Vec<_> = signers(vault, s)?.iter().map(|(k, ..)| k.key()).collect();
+            let keys: Vec<_> = signers(vault, s, barred)?.iter().map(|(k, ..)| k.key()).collect();
             (ssh::keys(&keys), Signed::Listed, None)
         }
-        Some(Asked::Signature { key, data }) => match signers(vault, s)?.into_iter().find(|(k, ..)| k.key() == key) {
+        Some(Asked::Signature { key, data }) => match signers(vault, s, barred)?.into_iter().find(|(k, ..)| k.key() == key) {
             None => (ssh::REFUSED.to_vec(), Signed::NoRule, None),
             Some((signer, rule, title)) => {
                 let (reply, result) = match ForGit::read(data) {

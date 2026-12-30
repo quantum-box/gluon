@@ -257,12 +257,20 @@ import XCTest
         try await two.1.reveal(.secret)
         XCTAssertEqual(two.1.revealed[.secret], "dummy-for-two")
 
+        // Programs there may use it once its owner says so, and that is part of the question.
+        XCTAssertEqual(two.1.sharing.barred, [there.id])
+        try await one.1.share(item.id, with: person.id, .reads, programs: true)
+        XCTAssertEqual(one.0.touch.texts.last, PromptText.share(item, with: "Dummy Two", .reads, programs: true))
+        await eventually("allowed", ticking: [one.0, two.0]) { two.1.sharing.barred.isEmpty && two.1.sharing.received.first?.programs == true }
+        XCTAssertEqual(one.1.sharing.given.first?.programs, true)
+
         // Taking it back asks nothing.
         let asked = one.0.touch.texts.count
         try await one.1.share(item.id, with: person.id, .none)
         XCTAssertEqual(one.0.touch.texts.count, asked)
         await eventually("taken back", ticking: [one.0, two.0]) { one.1.sharing.given.isEmpty && two.1.sharing.received.isEmpty }
         XCTAssertEqual(two.1.items.count, 1, "what they have, they have")
+        XCTAssertEqual(two.1.sharing.barred, [there.id])
         try await one.1.forget(person)
         await eventually("forgotten", ticking: [one.0]) { one.1.sharing.people.isEmpty }
         XCTAssertNil(one.1.sync?.sharing)

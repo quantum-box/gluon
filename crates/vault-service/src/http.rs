@@ -16,9 +16,12 @@ enum Judged {
 }
 
 /// The rules of that name, each with its item.
-pub(crate) fn named(vault: &Vault<Store, Checkpoints>, s: &Session, name: &str) -> Outcome<Vec<(ItemPayload, Rule)>> {
+pub(crate) fn named(vault: &Vault<Store, Checkpoints>, s: &Session, barred: &[ItemId], name: &str) -> Outcome<Vec<(ItemPayload, Rule)>> {
     let mut found = Vec::new();
-    each_item(vault, s, |_, _, p| {
+    each_item(vault, s, |item, _, p| {
+        if barred.contains(&item) {
+            return;
+        }
         let rules: Vec<_> = p.rules.iter().filter(|r| r.name == name && matches!(r.allows, Allows::Http(_))).cloned().collect();
         match &rules[..] {
             [] => {}
@@ -45,8 +48,8 @@ pub(crate) fn credential(p: &ItemPayload, h: &Http) -> Option<(Header, Vec<Zeroi
     }
 }
 
-pub(crate) fn prepare(vault: &Vault<Store, Checkpoints>, s: &Session, uses: &Mutex<Uses>, now: u64, name: &str, wanted: &Wanted<'_>) -> Outcome<Reply> {
-    let found = named(vault, s, name)?;
+pub(crate) fn prepare(vault: &Vault<Store, Checkpoints>, s: &Session, barred: &[ItemId], uses: &Mutex<Uses>, now: u64, name: &str, wanted: &Wanted<'_>) -> Outcome<Reply> {
+    let found = named(vault, s, barred, name)?;
     let [(p, rule)] = &found[..] else { return answer(Judged::NoRule, None, None) };
     let Allows::Http(h) = &rule.allows else { return answer(Judged::NoRule, None, None) };
     let (Some(url), Some((header, secrets))) = (http::judge(h, wanted), credential(p, h)) else {

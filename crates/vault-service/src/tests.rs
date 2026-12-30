@@ -1962,7 +1962,7 @@ mod syncing {
         /// Whom the owner knows, what goes to them and what came.
         fn share_state(&self, s: u64) -> (Vec<(Digest, String, u64)>, Items, Items) {
             let b = self.one(Op::ShareState, s).unwrap();
-            let mut r = parts(&b, 3);
+            let mut r = parts(&b, 4);
             let people = (0..r.array(9).unwrap()).map(|_| {
                 r.tuple(3).unwrap();
                 (r.digest().unwrap(), r.text(99).unwrap().to_owned(), r.u64().unwrap())
@@ -2039,7 +2039,7 @@ mod syncing {
         let locate = |bed: &Bed, s| bed.call(Op::Locate, |w| _ = w.array(2).u64(s).text("op://Gluon/t/password"));
         locate(&a, s).unwrap();
         assert_eq!(locate(&b, o), Err(Code::NotFound));
-        let revision = {
+        let revision = || {
             let slot = guard(&b.service.slots)[&b.handle].clone();
             let slot = guard(&slot);
             slot.vault.as_ref().unwrap().revision(slot.current(o).unwrap(), ItemId(there)).unwrap().0
@@ -2051,7 +2051,25 @@ mod syncing {
             })
         };
         rule(&a, s, item, base).unwrap();
-        assert_eq!(rule(&b, o, there, revision), Err(Code::SyncNotAllowed));
+        assert_eq!(rule(&b, o, there, revision()), Err(Code::SyncNotAllowed));
+
+        // Its owner may allow it, and end that again. A rule made meanwhile stays in the item and does nothing.
+        let mut give = |role, times| {
+            a.share(s, item, who, role).unwrap();
+            for _ in 0..times {
+                a.sync_all(s, &mut server);
+                b.sync_all(o, &mut server);
+            }
+        };
+        let prepare = |bed: &Bed, s| bed.http(s, 0, "r", "GET", "/a").unwrap().0;
+        give(5, 4);
+        assert_eq!((a.share_state(s).1, b.share_state(o).2[0].2), (vec![(item, who, 5)], 5));
+        locate(&b, o).unwrap();
+        rule(&b, o, there, revision()).unwrap();
+        assert_eq!(prepare(&b, o), 1);
+        give(1, 4);
+        assert_eq!(locate(&b, o), Err(Code::NotFound));
+        assert_eq!(prepare(&b, o), 3, "as if there were none");
 
         a.share(s, item, who, 0).unwrap();
         for _ in 0..4 {

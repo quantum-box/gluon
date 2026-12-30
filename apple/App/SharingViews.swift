@@ -55,7 +55,7 @@ struct ShareSection: View {
                 if given.isEmpty { Text(L("Only you have this item.")).help() } else {
                     VStack(spacing: 0) {
                         ForEach(given, id: \.self) { s in
-                            FieldRow(name(s), last: s == given.last) { Text(s.role.name) } action: {
+                            FieldRow(name(s), last: s == given.last) { Text(s.says) } action: {
                                 if s.role != .none {
                                     TextButton(L("Take Back")) { if !isRepeat { desk.takeBack(s) } }.disabled(!desk.canSave).accessibilityLabel(L("Take the item back from “\(name(s))”")).fixedSize()
                                 }
@@ -76,18 +76,18 @@ struct ShareSection: View {
             Label(L("You changed this item, so you no longer see what “\(name(s))” changes."), systemImage: "exclamationmark.triangle").foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true)
             SideButton(L("Use Their Version…")) { desk.follow() }.disabled(!desk.canSave)
         }
-        Text(L("vlt and automatic rules cannot use an item of someone else.")).help()
+        Text(s.programs ? L("“\(name(s))” lets vlt and automatic rules use it here.") : L("vlt and automatic rules cannot use it here, because “\(name(s))” has not allowed that.")).help()
     }
 
     private func name(_ s: Sharing.Share) -> String { sharing.person(s.person)?.name.visible ?? L("Unknown") }
 }
 
-extension Sharing.Role {
-    var name: String {
-        switch self {
+extension Sharing.Share {
+    var says: String {
+        switch role {
         case .none: L("Being taken back")
-        case .reads: L("Can read it")
-        case .changes: L("Can read and change it")
+        case .reads: programs ? L("Can read it, and let programs use it") : L("Can read it")
+        case .changes: programs ? L("Can read and change it, and let programs use it") : L("Can read and change it")
         }
     }
 }
@@ -98,7 +98,10 @@ struct ShareSheet: View {
     private let people: [Sharing.Person]
     let openSettings: () -> Void
     @State private var person: Data?
-    @State private var role = Sharing.Role.reads
+    /// What they have now, to begin with.
+    private let given: [Sharing.Share]
+    @State private var role: Sharing.Role
+    @State private var programs: Bool
     @State private var asking: Asking
     @Environment(\.dismiss) private var dismiss
 
@@ -106,6 +109,10 @@ struct ShareSheet: View {
     init(model: AppModel, item: Item, sharing: Sharing? = nil, openSettings: @escaping () -> Void) {
         (self.model, self.item, self.openSettings) = (model, item, openSettings)
         people = Self.possible(sharing ?? model.sharing, item)
+        given = (sharing ?? model.sharing).given(item.id).filter { $0.role != .none }
+        let now = given.first { [people] in $0.person == people.first?.id }
+        _role = State(initialValue: now?.role ?? .reads)
+        _programs = State(initialValue: now?.programs ?? false)
         _asking = State(initialValue: model.newAsking())
         _person = State(initialValue: people.first?.id)
     }
@@ -124,6 +131,10 @@ struct ShareSheet: View {
                     Picker(L("Person"), selection: $person) { ForEach(people) { Text(verbatim: $0.name.visible).tag(Optional($0.id)) } }.labelsHidden()
                 }
                 EditRow(L("They can")) { Segments(name: L("They can"), all: [(.reads, L("Read")), (.changes, L("Read and Change"))], value: $role) }
+                if item.kind != .note {
+                    EditRow(L("Programs")) { Toggle(L("vlt and automatic rules may use it there"), isOn: $programs).toggleStyle(.checkbox) }
+                    if programs { Text(L("They decide there for which programs. Gluon keeps to what you choose here, but whoever can read a password can also hand it to a program by themselves.")).help() }
+                }
                 Text(sentences(L("They see everything in this item, the notes too."), item.passkeys.isEmpty ? "" : L("That includes its passkeys, with which they can sign in as you."))).fixedSize(horizontal: false, vertical: true)
                 Text(L("You can take it back later. But whoever has seen a password can go on using it until you change it at the site.")).help()
                 Text(L("This is a trial. Until experts have checked the encryption, share only made-up passwords.")).foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true)
@@ -137,14 +148,18 @@ struct ShareSheet: View {
                 }.keyboardShortcut(.defaultAction)
             } else { MainButton(L("Share"), key: "↩", busy: asking.waiting, action: share).keyboardShortcut(.defaultAction).disabled(asking.waiting || person == nil) }
         } told: { if asking.outcome != .none { OutcomeLine(outcome: asking.outcome) { asking.stop() } } }
+        .onChange(of: person) {
+            let now = given.first { $0.person == person }
+            (role, programs) = (now?.role ?? .reads, now?.programs ?? false)
+        }
         .onChange(of: model.phase) { if model.phase != .open { dismiss() } }
     }
 
     private func share() {
         guard let person else { return }
         Task {
-            await asking(refused: L("Not shared")) { [role] in
-                try await model.share(item.id, with: person, role)
+            await asking(refused: L("Not shared")) { [role, programs] in
+                try await model.share(item.id, with: person, role, programs: programs)
                 dismiss()
                 model.asking.say(L("Shared. It arrives when Gluon is open on the other side"))
                 return nil

@@ -316,9 +316,10 @@ pub enum Op {
     /// Sharing single items with other people (docs/adr/0009-sharing.md), from here to `ShareForget`. Needs sync,
     /// and what is decided here goes out with the next `SyncStep`.
     ///
-    /// `[session]` → `[[[person, name, devices]...], [[item, person, role]...], [[item, person, role]...]]`: whom
+    /// `[session]` → `[[[person, name, devices]...], [[item, person, role]...], [[item, person, role]...], [item...]]`: whom
     /// the owner knows, what goes to them, and what came from them. No devices: they are not in yet. Roles as
     /// for `SyncState`; 0 is being taken back, or has not arrived.
+    /// With 4 added, programs of the one who gets it may use it. Last, the items here that no program may use.
     ShareState = 67,
     /// `[session]` → `[code, place of the request, place of the reply]`, for another person to read.
     ShareGreet = 68,
@@ -331,6 +332,7 @@ pub enum Op {
     /// `[session, name]` → `[]`: the owner has compared the digits, and calls them this. On both sides.
     ShareKeep = 72,
     /// `[session, item, person, role]` → `[]`: 1 they may read it, 2 also change it, 0 it is taken back.
+    /// With 4 added to 1 or 2, their programs may use it as well.
     ShareItem = 73,
     /// `[session, item]` → `[]`: gives up what was changed here, where the owner of the item lets others only read.
     ShareFollow = 74,
@@ -907,8 +909,8 @@ impl Slot {
         if op as u32 >= Op::SyncState as u32 {
             return self.sync(op, count, r);
         }
-        // A rule is what lets programs use an item without a question, and `Locate` what lets them ask.
-        let others = if matches!(op, Op::SetRule | Op::Locate) { self.shared_by_others()? } else { vec![] };
+        // All ways of programs to an item. A rule may be from before its owner took the permission back.
+        let others = if matches!(op, Op::SetRule | Op::Locate | Op::HttpPrepare | Op::SshAnswer) { self.barred()? } else { vec![] };
         let (_, session) = self.session.as_ref().ok_or(Code::SessionExpired)?;
         let vault = self.vault.as_mut().ok_or(Code::NotFound)?;
         match op {
@@ -1081,7 +1083,7 @@ impl Slot {
                 expects(3)?;
                 let (now, message) = (r.u64()?, r.message()?);
                 r.end()?;
-                signing::answer(vault, session, &self.uses, now, message)
+                signing::answer(vault, session, &others, &self.uses, now, message)
             }
             Op::SetRule | Op::RemoveRule => {
                 expects(5)?;
@@ -1096,7 +1098,7 @@ impl Slot {
                     }
                     let (id, rule) = r.rule()?;
                     // The caller of a rule for HTTP knows it by its name alone.
-                    if matches!(rule.allows, Allows::Http(_)) && http::named(vault, session, &rule.name)?.iter().any(|(_, other)| Some(other.id) != id) {
+                    if matches!(rule.allows, Allows::Http(_)) && http::named(vault, session, &[], &rule.name)?.iter().any(|(_, other)| Some(other.id) != id) {
                         return Err(Code::AlreadyExists);
                     }
                     signing::set_rule(&mut p, id, rule)?;
@@ -1122,7 +1124,7 @@ impl Slot {
                 let (now, name) = (r.u64()?, r.text(limits::SHORT_FIELD)?);
                 let wanted = r.wanted_request()?;
                 r.end()?;
-                http::prepare(vault, session, &self.uses, now, name, &wanted)
+                http::prepare(vault, session, &others, &self.uses, now, name, &wanted)
             }
             Op::Locate => {
                 expects(2)?;
