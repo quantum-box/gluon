@@ -107,6 +107,78 @@ import XCTest
         XCTAssertEqual(got[0], "x\u{200b}y", "what is filled in is the real one")
     }
 
+    private func save(_ user: String, _ password: String, _ page: FillClient.Page = page, from p: Program = .chromeHost) async throws {
+        let c = fill(p)
+        try await background { try c.save(page, username: user, password: password) }
+    }
+
+    func testWhatWasTypedReplacesThePasswordOfTheSameUserName() async throws {
+        let m = try await ready()
+        try await save("ME", "typed")
+        XCTAssertEqual(rig.touch.texts, ["「Example」（ユーザー名「me」）のパスワードを、Chromeのexample.testのページで入力したものに変更（前のものは項目の中に残ります）"])
+        let got = try await filled(fill(.chromeHost))
+        XCTAssertEqual(got, ["me", "typed"])
+        await eventually { m.items.contains { $0.shelf.earlier.count == 1 } }
+        XCTAssertEqual(m.items.count, 2)
+        XCTAssertEqual(try item(m, "Example").shelf.earlier.count, 1)
+        XCTAssertTrue(try item(m, "Example").hasCode, "nothing else changes")
+        // The same one again: the owner is asked, as always, so that the browser cannot find out what is saved.
+        try await save("me", "typed")
+        XCTAssertEqual(rig.touch.texts.count, 3)
+        XCTAssertEqual(rig.engine.done.withLock { $0.filter { $0 == .edit }.count }, 1)
+    }
+
+    func testAnotherUserNameIsSavedAsANewItem() async throws {
+        let m = try await ready()
+        try await save("you", "typed", .address("https://example.test/welcome"))
+        XCTAssertEqual(rig.touch.texts, ["Chromeのexample.testのページで入力したパスワードを、ユーザー名「you」の新しい項目として保存"])
+        await eventually { m.items.count == 3 }
+        let new = try item(m, "example.test")
+        XCTAssertEqual([new.username, new.sites.first?.url], ["you", "https://example.test"])
+        XCTAssertEqual(m.items.count, 3)
+        rig.touch.choice = 1
+        let c = fill(.chromeHost)
+        _ = try await filled(c)
+        XCTAssertEqual(rig.touch.offered.last?.count, 2)
+    }
+
+    func testAPasswordWithoutANameMayBeForAnyItemOfThePage() async throws {
+        let m = try await ready()
+        try await save("", "typed")
+        XCTAssertEqual(rig.touch.offered, [], "only one fits")
+        try await add(m, "Second", Site(url: "https://example.test"), user: "you")
+        try await save("", "typed")
+        XCTAssertEqual(rig.touch.offered.count, 1)
+        XCTAssertEqual(rig.touch.texts.count, 3, "choosing is not a yes")
+        try await save("", "typed", .address("https://new.test"))
+        XCTAssertEqual(rig.touch.texts.last, "Chromeのnew.testのページで入力したパスワードを、ユーザー名なしの新しい項目として保存")
+    }
+
+    func testNothingIsSavedWithoutAYesOrForAnybodyElse() async throws {
+        let m = try await ready()
+        await assertThrows(.notAllowed) { try await self.save("me", "typed", from: .autofill) }
+        await assertThrows(.badPage) { try await self.save("me", "typed", .address("http://example.test")) }
+        await assertThrows(.badRequest) { try await self.save("me", "") }
+        await assertThrows(.badRequest) { try await self.save("me", String(repeating: "x", count: 513)) }
+        await assertThrows(.badRequest) { try await self.save("me", "typed", .host("example.test")) }
+        XCTAssertEqual(rig.touch.texts, [])
+        rig.touch.owner = .no
+        await assertThrows(.notConfirmed) { try await self.save("me", "typed") }
+        await assertThrows(.notConfirmed) { try await self.save("you", "typed") }
+        XCTAssertEqual(rig.engine.done.withLock { $0.filter { [.edit, .reveal].contains($0) } }, [])
+        XCTAssertEqual(rig.engine.done.withLock { $0.filter { $0 == .add }.count }, 2, "only those from before")
+    }
+
+    func testALockedVaultIsOpenedFirstAndThenAskedAboutTheItem() async throws {
+        let m = try await ready()
+        await locked(m)
+        try await save("me", "typed")
+        XCTAssertEqual(rig.touch.texts.suffix(2), [
+            "Chromeのexample.testのページで入力したパスワードを保存するために、保管庫のロックを解除（この後、もう一度確認します）",
+            "「Example」（ユーザー名「me」）のパスワードを、Chromeのexample.testのページで入力したものに変更（前のものは項目の中に残ります）",
+        ])
+    }
+
     func testAnotherPageGetsNothingAndNobodyIsAsked() async throws {
         let m = try await ready()
         let id = try item(m, "Example").id
@@ -538,7 +610,7 @@ import XCTest
         // Even with everything that only a window can know.
         let s = Value.number(try XCTUnwrap(look.open).number)
         rig.engine.ops.withLock { $0 = [] }
-        let numbers = Op.allCases.map(\.rawValue) + AgentOp.allCases.filter { $0 != .hello }.map(\.rawValue) + [0, 2000, 2006, .max]
+        let numbers = Op.allCases.map(\.rawValue) + AgentOp.allCases.filter { $0 != .hello }.map(\.rawValue) + [0, 2000, 2007, .max]
         for p in [Program.chromeHost, .autofill] {
             let t = rig.transport(as: p)
             for n in numbers {
@@ -571,6 +643,9 @@ import XCTest
         }
         // Chrome always knows the address, and has never seen an item.
         let t = rig.transport(as: .chromeHost)
+        for values in [[], [.number(1), page, .text("me")], [.number(1), page, .text("me"), id], [.number(1), page, .text(String(repeating: "x", count: 257)), .text("typed")], [.number(3), page, .text("me"), .text("typed")]] as [[Value]] {
+            await assertThrows(.badRequest, "save \(values.count)") { try await self.send(t, FillOp.save.rawValue, values) }
+        }
         await assertThrows(.badRequest) { try await self.send(t, fillOp, [.number(1), .number(1), page, .list([id])]) }
         await assertThrows(.badRequest) { try await self.send(t, findOp, [.number(1), .number(2), .text("example.test")]) }
         XCTAssertEqual(rig.touch.texts, [])

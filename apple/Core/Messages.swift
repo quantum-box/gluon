@@ -331,6 +331,11 @@ package enum FillOp: UInt32, CaseIterable, Sendable {
     /// said yes and the passkey is on disk. `alreadyExists`, also only after a yes, if the site excludes one
     /// that is here. Algorithms are COSE numbers without their minus sign.
     case createPasskey = 2005
+
+    /// Only for the browser. `[named, page, user name, password]` → `[]`, after the owner said yes and what was
+    /// typed there is on disk: as the new password of the item with this user name, or as a new item. Which of
+    /// the two it was is not told. A locked vault is opened by Touch ID first, which is a question of its own.
+    case save = 2006
 }
 
 /// Asked by `vlt`, which can ask nothing else but `hello`. There is no way to ask what there is. Everything
@@ -637,7 +642,7 @@ public struct Patch: Equatable, Sendable {
 
     public init() {}
 
-    var value: Value {
+    package var value: Value {
         func text(_ s: String?) -> Value { .maybe(s.map(Value.text)) }
         return .list([
             text(title), text(username), text(secret), text(oneTimeCode),

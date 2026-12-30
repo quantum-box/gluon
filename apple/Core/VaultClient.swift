@@ -447,6 +447,6 @@ func place(_ made: URL, at file: URL) throws {
     close(folder)
 }
 
-private extension UUID {
-    var data: Data { withUnsafeBytes(of: uuid) { Data($0) } }
+extension UUID {
+    package var data: Data { withUnsafeBytes(of: uuid) { Data($0) } }
 }

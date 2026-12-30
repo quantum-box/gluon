@@ -15,7 +15,8 @@ const caller = `chrome-extension://${id}/`;
 const PASSWORD = 'dummy-password-not-secret';
 const dir = mkdtempSync(join(tmpdir(), 'gluon-host-'));
 const refused = { error: 'refused' };
-const ask = { op: 'fill', origin: 'https://example.com', kind: 'password', talk: '1' };
+const ask = { op: 'fill', origin: 'https://example.com', kind: 'password', talk: '2' };
+const save = { op: 'save', origin: 'https://example.com', user: 'me', password: PASSWORD, talk: '2' };
 let host, standIn;
 
 const packed = (body, length) => {
@@ -84,9 +85,10 @@ for (const [name, args] of Object.entries(wrongArguments)) {
 
 const wrongMessages = {
   'broken JSON': ['{'], 'no JSON': ['hello'], 'a list': [['fill']], 'text after the message': [`${JSON.stringify(ask)}{}`], nothing: ['', 0],
-  'an unknown operation': [{ ...ask, op: 'list' }], 'an unknown kind': [{ ...ask, kind: 'all' }], 'no kind': [{ op: 'fill', origin: 'x', talk: '1' }],
-  'no origin': [{ op: 'fill', kind: 'otp', talk: '1' }], 'no number of the talk': [{ op: 'fill', kind: 'otp', origin: 'x' }],
+  'an unknown operation': [{ ...ask, op: 'list' }], 'an unknown kind': [{ ...ask, kind: 'all' }], 'no kind': [{ op: 'fill', origin: 'x', talk: '2' }],
+  'no origin': [{ op: 'fill', kind: 'otp', talk: '2' }], 'no number of the talk': [{ op: 'fill', kind: 'otp', origin: 'x' }],
   'a number that is no text': [{ ...ask, talk: 1 }], 'a text that is no number': [{ ...ask, talk: 'x' }], 'an extra field': [{ ...ask, item: 'x' }], 'an origin that is no text': [{ ...ask, origin: { a: 1 } }],
+  'a save without a name': [(({ user, ...rest }) => rest)(save)], 'a save of a kind': [{ ...save, kind: 'password' }], 'a fill with a password': [{ ...ask, password: 'x' }],
   'more than 4096 bytes': [{ ...ask, origin: `https://${'a'.repeat(4096)}` }], 'a huge length': [ask, 0xffffffff],
 };
 for (const [name, [body, length]] of Object.entries(wrongMessages)) {
@@ -110,16 +112,16 @@ test('refuses a message that is cut off, and says nothing', async () => {
 });
 
 test('talks as the extension in the same app does', () => {
-  assert.ok(read('../../apple/ChromeHost/Host.swift').includes('static let talk = 1\n'));
-  assert.ok(read('../extension/policy.js').includes("const TALK = '1';"));
+  assert.ok(read('../../apple/ChromeHost/Host.swift').includes('static let talk = 2\n'));
+  assert.ok(read('../extension/policy.js').includes("const TALK = '2';"));
 });
 
 test('has the older one of the two renewed, whatever is asked', async () => {
   const reload = { state: 'reload', error: 'reload' }, update = { state: 'update', error: 'update' };
   const { talk, ...before } = ask;
-  for (const body of [{ ...before, version: '0.4.0' }, { ...ask, talk: '0' }, { version: '0.1.9', op: 'something old' }]) assert.deepEqual(await call(body), reload);
-  for (const body of [{ ...ask, talk: '2' }, { ...ask, op: 'available', talk: '99' }, { talk: '2', op: 'something new', more: 'x' }]) assert.deepEqual(await call(body), update);
-  assert.deepEqual(await call({ ...ask, talk: '2' }, { program: host }), refused, 'only Chrome is told');
+  for (const body of [{ ...before, version: '0.4.0' }, { ...ask, talk: '1' }, { version: '0.1.9', op: 'something old' }]) assert.deepEqual(await call(body), reload);
+  for (const body of [{ ...ask, talk: '3' }, { ...ask, op: 'available', talk: '99' }, { talk: '3', op: 'something new', more: 'x' }]) assert.deepEqual(await call(body), update);
+  assert.deepEqual(await call({ ...ask, talk: '3' }, { program: host }), refused, 'only Chrome is told');
   assert.deepEqual(asked(), []);
 });
 
@@ -133,6 +135,13 @@ test('passes on the origin as the browser wrote it, and the kind', async () => {
   assert.deepEqual(await call({ ...ask, kind: 'otp', origin: 'https://example.com:8443' }), { code: '123456' });
   assert.match(asked()[0], /^2002 .*number\(2\), .*number\(1\), .*text\("https:\/\/example\.com:8443"\), .*list\(\[\]\)\]\)$/);
   assert.equal(asked().length, 1);
+});
+
+test('passes on what is to be saved, and says only that it was', async () => {
+  assert.deepEqual(await call(save), { saved: 'yes' });
+  assert.match(asked()[0], /^2006 .*number\(1\), .*text\("https:\/\/example\.com"\), .*text\("me"\), .*text\("dummy-password-not-secret"\)\]\)$/);
+  assert.deepEqual(await call(save, { script: { failure: 112 } }), { error: 'openGluon' });
+  assert.deepEqual(await call(save, { script: { failure: 101 } }), refused);
 });
 
 test('an error carries a fixed word and nothing else', async () => {

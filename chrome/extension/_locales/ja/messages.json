@@ -9,5 +9,9 @@
   "failed": { "message": "入力できませんでした" },
   "fillPassword": { "message": "Gluon で入力" },
   "fillCode": { "message": "Gluon でコード入力" },
-  "unlockAndFill": { "message": "ロックを解除して入力" }
+  "unlockAndFill": { "message": "ロックを解除して入力" },
+  "makePassword": { "message": "強いパスワードを作る" },
+  "savePassword": { "message": "Gluon に保存" },
+  "saved": { "message": "Gluon に保存しました" },
+  "notSaved": { "message": "Gluon に保存しませんでした" }
 }

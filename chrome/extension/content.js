@@ -5,7 +5,7 @@
   if ([...location.ancestorOrigins].some((origin) => origin !== self.origin)) return;
   const TEXT = ['text', 'email', 'tel'];
   // In the language of Chrome. All at once, because an extension that was reloaded can no longer ask for them.
-  const TEXTS = Object.fromEntries(['openGluon', 'notFound', 'reload', 'update', 'changed', 'failed', 'fillPassword', 'fillCode', 'unlockAndFill']
+  const TEXTS = Object.fromEntries(['openGluon', 'notFound', 'reload', 'update', 'changed', 'failed', 'fillPassword', 'fillCode', 'unlockAndFill', 'makePassword', 'savePassword', 'saved', 'notSaved']
     .map((name) => [name, chrome.i18n.getMessage(name)]));
   const PROBLEM = { openGluon: TEXTS.openGluon, notFound: TEXTS.notFound, reload: TEXTS.reload, update: TEXTS.update };
   // A form control named "action" hides form.action, so read it through the prototype.
@@ -20,6 +20,10 @@
   let hint = null;
   let busy = false;
   const filled = new WeakSet(); // fields that still hold what was filled in
+  const typed = new WeakSet(); // fields that the owner typed into
+  const made = new WeakSet(); // fields with a password that was made here
+  let sent = null; // the field of what was typed last, and where the offer to save it waits for the page to move on
+  let calledAt = 0;
 
   const rendered = (el) => {
     const box = el.getBoundingClientRect();
@@ -119,6 +123,17 @@
     return targets.every((url) => URL.parse(url)?.href.startsWith(`${location.origin}/`));
   };
 
+  const OLD = /\b(current|old|existing)\b|現在の|今の|古い/i;
+  // For a password that is still to be thought of. Where only the number of fields says so, not in the first of three.
+  const wantsNew = (el) => {
+    if (!(el instanceof HTMLInputElement) || el.type !== 'password' || el.maxLength >= 0 && el.maxLength < 12) return false;
+    const hints = hintsOf(el);
+    if (hints.includes('new-password')) return true;
+    if (hints.some((h) => h.startsWith('cc-') || ['current-password', 'one-time-code'].includes(h)) || namesCode(el) || OLD.test(words(el))) return false;
+    const secrets = groupOf(el).filter((f) => f === el || f.type === 'password' && editable(f) && rendered(f));
+    return secrets.length === 2 || secrets.length === 3 && secrets[0] !== el;
+  };
+
   const choose = (el, kind) => {
     const target = (key, field) => field && { key, el: field, form: field.form, type: field.type };
     if (kind === 'otp') return (boxesOf(el) ?? [el]).map((field) => target('code', field));
@@ -136,27 +151,32 @@
     && usable(el) && staysHere(form);
 
   // A connection of its own, because it closes when this document goes away.
-  const ask = (op, kind) => new Promise((resolve) => {
+  const ask = (op, more) => new Promise((resolve) => {
     try {
       const port = chrome.runtime.connect();
       port.onMessage.addListener((reply) => { resolve(reply); port.disconnect(); });
       port.onDisconnect.addListener(() => resolve(null));
-      port.postMessage({ op, kind });
+      port.postMessage({ op, ...more });
     } catch {
       resolve(null); // the extension was reloaded
     }
   });
   // A page can move the focus in a loop: one question at a time. background.js sees to it that few start a host.
-  const available = (kind) => (asked[kind] ??= ask('available', kind).finally(() => { delete asked[kind]; }));
+  const available = (kind) => (asked[kind] ??= ask('available', { kind }).finally(() => { delete asked[kind]; }));
 
   const close = () => { hint?.host.remove(); hint = null; };
 
+  // Without a field it is about the whole page, and stands in its corner.
   const putAt = (host, el) => {
+    if (!el) return place(host, document.documentElement.clientWidth - host.offsetWidth - 12, 12);
     const box = el.getBoundingClientRect();
     const inside = box.bottom > 0 && box.right > 0 && box.top < innerHeight && box.left < innerWidth;
     const top = !inside ? -100 // it leaves the window with its field
       : Math.max(0, box.bottom + 48 <= innerHeight ? box.bottom + 4 : Math.min(box.top - 46, innerHeight - 42)); // a frame may be small
-    const left = Math.max(0, Math.min(box.left, document.documentElement.clientWidth - host.offsetWidth));
+    place(host, Math.min(box.left, document.documentElement.clientWidth - host.offsetWidth), top);
+  };
+  const place = (host, x, top) => {
+    const left = Math.max(0, x);
     const style = { all: 'initial', position: 'fixed', left: `${Math.floor(left)}px`, top: `${Math.round(top)}px` };
     for (const [name, value] of Object.entries(style)) host.style.setProperty(name, value, 'important');
   };
@@ -185,10 +205,10 @@
 
   // `onClick` is missing for a notice that goes by itself. The page can measure what is added to it, so
   // the size depends only on the field, never on the text.
-  const show = (el, text, onClick, keys = false) => {
+  const show = (el, text, onClick, keys = false, onRefuse = null) => {
     close();
     const host = document.createElement('div');
-    hint = { host, el, notice: !onClick };
+    hint = { host, el, notice: !onClick, corner: !el, refuse: () => { close(); onRefuse?.(); } };
     host.popover = 'manual'; // drawn above everything in the page
     const button = document.createElement('button');
     const look = matchMedia('(prefers-color-scheme: dark)').matches ? LOOK.dark : LOOK.light;
@@ -199,7 +219,9 @@
     };
     button.append(mark(), part(text, 'flex:1;min-width:0'));
     if (keys) button.append(part('⌥↓', `flex:none;font-size:12px;color:${look.key}`));
-    const width = Math.round(Math.max(216, Math.min(el.getBoundingClientRect().width, 320)));
+    const cross = onRefuse && part('✕', `flex:none;font-size:13px;padding:10px 6px;margin-right:-6px;color:${look.key}`);
+    if (cross) button.append(cross);
+    const width = Math.round(Math.max(216, Math.min(el?.getBoundingClientRect().width ?? 260, 320)));
     button.style.cssText = `display:flex;align-items:center;gap:8px;font:13px/1.2 system-ui;text-align:left;padding:0 10px 0 9px;border:1px solid ${look.line};border-radius:10px;background:${look.back};color:${look.wait};box-shadow:0 4px 14px rgba(0,0,0,.18);overflow:hidden;box-sizing:border-box;width:${width}px;max-width:100vw;height:40px`;
     let seen = false; // the browser's own check that nothing covers, fades or distorts the button
     const observer = new IntersectionObserver((entries) => { seen = entries.at(-1).isVisible; },
@@ -207,19 +229,20 @@
     observer.observe(button);
     // A page could bring the button under a click that was meant for something else. So a click counts only
     // if the owner could see the button at this place for a while, and pressing too early starts that anew.
-    let place = '';
+    let spot = '';
     let at = '';
     let since = Infinity;
     const steady = () => {
       const { x, y, width: wide } = button.getBoundingClientRect();
       const now = `${x},${y},${wide}`;
-      if (!seen || place !== now) [place, since] = [now, performance.now()];
+      if (!seen || spot !== now) [spot, since] = [now, performance.now()];
       return hint?.host === host && performance.now() - since >= STEADY; // not for a button the page has kept
     };
     const watch = () => {
-      if (hint?.host === host && !el.isConnected) close(); // a page that draws itself anew says nothing of it
+      if (hint?.host === host && el && !el.isConnected) close(); // a page that draws itself anew says nothing of it
+      if (hint?.host === host && onRefuse && performance.now() - calledAt > 4000) close(); // what it offers is gone
       if (hint?.host !== host) return observer.disconnect();
-      const { x, y, bottom } = el.getBoundingClientRect();
+      const { x, y, bottom } = el?.getBoundingClientRect() ?? { x: innerWidth, y: 0, bottom: 0 };
       if (at !== `${x},${y},${bottom}`) {
         at = `${x},${y},${bottom}`;
         putAt(host, el);
@@ -236,6 +259,7 @@
     button.addEventListener('click', (e) => {
       const meant = pressed && e.isTrusted && steady();
       pressed = false;
+      if (e.isTrusted && cross?.contains(e.target)) return hint?.host === host && hint.refuse(); // takes nothing, so at any time
       if (meant) onClick?.();
     });
     // The same rules as for a click.
@@ -245,7 +269,7 @@
     over.replaceSync(onClick ? `button:hover { background: ${look.over} !important }` : '');
     root.adoptedStyleSheets = [over];
     root.append(button);
-    (el.closest('dialog:modal') ?? document.documentElement).append(host); // outside a modal dialog it could not be clicked
+    ((el ? el.closest('dialog:modal') : [...document.querySelectorAll('dialog:modal')].at(-1)) ?? document.documentElement).append(host); // outside a modal dialog it could not be clicked
     host.showPopover();
     putAt(host, el); // needs the button's width
     watch();
@@ -255,13 +279,15 @@
   const put = (field, value) => {
     field.value = value;
     filled.add(field);
+    typed.delete(field);
+    made.delete(field);
     return () => { for (const name of ['input', 'change']) field.dispatchEvent(new Event(name, { bubbles: true })); };
   };
   const pause = (time) => new Promise((resolve) => { setTimeout(resolve, time); });
 
   // Returns what went wrong, if anything did.
   const fillNow = async (targets, kind) => {
-    const reply = targets.every(unchanged) ? await ask('fill', kind) : null;
+    const reply = targets.every(unchanged) ? await ask('fill', { kind }) : null;
     if (!reply || reply.error) return PROBLEM[reply?.error] ?? TEXTS.failed;
     if (!targets.every(unchanged)) return TEXTS.changed;
     if (kind === 'otp' && targets.length > 1) {
@@ -288,14 +314,78 @@
     if (problem && rendered(el)) show(el, problem);
   };
 
+  // Letters that do not look alike, and one of each kind that sites ask for, as in Draft.swift.
+  const newPassword = (length) => {
+    const all = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789-_.!';
+    const one = () => { for (;;) { const [n] = crypto.getRandomValues(new Uint8Array(1)); if (n < 256 - 256 % all.length) return all[n % all.length]; } };
+    for (;;) {
+      const text = Array.from({ length }, one).join('');
+      if ([/[A-Z]/, /[a-z]/, /[0-9]/, /[-_.!]/].every((kind) => kind.test(text))) return text;
+    }
+  };
+  const make = (el) => {
+    close();
+    const fields = groupOf(el).filter((f) => f === el || wantsNew(f) && usable(f) && !f.value);
+    if (busy || !editable(el) || !usable(el) || !staysHere(el.form)) return;
+    const lengths = fields.map((f) => f.maxLength).filter((n) => n >= 0);
+    const text = newPassword(Math.min(20, ...lengths));
+    const told = fields.map((f) => put(f, text));
+    for (const f of fields) made.add(f);
+    keep(groupOf(el)); // before the page is told: nobody else knows this password
+    for (const tell of told) tell();
+  };
+
+  // What the owner typed, or had made here, goes to the background part when the form is sent off. Not what was filled
+  // in: that is from Gluon. Of several passwords the new one counts, which is marked so or was typed twice.
+  const keep = (fields) => {
+    const secrets = fields.filter((f) => (f.type === 'password' || made.has(f)) && f.value && f.maxLength !== 1
+      && !hintsOf(f).some((h) => h.startsWith('cc-') || h === 'one-time-code') && !namesCode(f));
+    const field = secrets.find((f) => hintsOf(f).includes('new-password'))
+      ?? secrets.find((f, i) => secrets.slice(i + 1).some((g) => g.value === f.value)) ?? (secrets.length === 1 ? secrets[0] : null);
+    const texts = fields.filter((f) => TEXT.includes(f.type) && f !== field && f.value);
+    if (!secrets.length) {
+      const name = texts.find((f) => typed.has(f) && (marked(f) || unmarked(f)) && asksForName(f, fields.filter((g) => g === f || editable(g) && rendered(g))));
+      if (name) ask('keep', { user: name.value.trim(), password: '' });
+      return;
+    }
+    if (!field || !(typed.has(field) || made.has(field))) return;
+    const name = texts.find(marked) ?? texts.filter((f) => unmarked(f) && !namesCode(f) && fields.indexOf(f) < fields.indexOf(field)).at(-1);
+    sent = field;
+    ask('keep', { user: name?.value.trim() ?? '', password: field.value, made: made.has(field) });
+  };
+  const inputs = (form) => [...document.querySelectorAll('input')].filter((f) => f.form === form);
+  addEventListener('submit', (e) => { if (e.target instanceof HTMLFormElement) keep(inputs(e.target)); }, true);
+  addEventListener('click', (e) => { // many pages send without a form
+    const button = e.isTrusted && e.target instanceof Element && e.target.closest('button, input[type=submit], input[type=button], [role=button]');
+    if (button) keep(inputs(button.form ?? button.closest('form')));
+  }, true);
+
+  const save = async () => {
+    close();
+    if (busy) return;
+    busy = true;
+    const reply = await ask('save').finally(() => { busy = false; });
+    show(null, reply?.saved ? TEXTS.saved : PROBLEM[reply?.error] ?? TEXTS.notSaved);
+  };
+  // Asked for every second while there is something to save. The page that it was typed in still shows the field if
+  // the site did not take it.
+  chrome.runtime.onMessage.addListener(({ op }) => {
+    if (op !== 'offer' || self !== top || busy) return;
+    calledAt = performance.now();
+    if (hint?.corner || hint?.notice || sent?.isConnected && sent.value && sent.checkVisibility({ visibilityProperty: true })) return;
+    if (hint) return; // the button beside a field is what the owner wants now
+    show(null, TEXTS.savePassword, save, true, () => ask('drop'));
+  });
+
   let later;
   const offer = async (el, tries = 25) => {
     clearTimeout(later);
     if (hint?.notice && hint.el === el) return; // focus came back, for example from the approval prompt
-    close();
+    if (!hint?.corner) close();
     if (busy || !(el instanceof HTMLInputElement)) return;
     if (filled.has(el) && el.value) return; // done: focus comes back, for example from the approval prompt
-    const kind = kindOf(el);
+    const fresh = wantsNew(el);
+    const kind = fresh ? 'password' : kindOf(el);
     // Every frame has an active element, but only one of them has the focus.
     const possible = () => !busy && document.hasFocus() && document.activeElement === el && editable(el) && rendered(el) && staysHere(el.form);
     if (!kind || !possible()) {
@@ -304,6 +394,10 @@
       return;
     }
     const state = (await available(kind))?.state;
+    if (fresh) {
+      if (['yes', 'no', 'locked'].includes(state) && possible() && !el.value) show(el, TEXTS.makePassword, () => make(el), true);
+      return;
+    }
     if (!['yes', 'locked', 'openGluon', 'reload', 'update'].includes(state) || !possible()) return;
     if (PROBLEM[state]) return show(el, PROBLEM[state], () => {}); // no notice: the page could tell by how it goes away
     const label = kind === 'otp' ? TEXTS.fillCode : TEXTS.fillPassword;
@@ -311,23 +405,26 @@
   };
 
   document.addEventListener('focusin', (e) => offer(e.target));
-  document.addEventListener('focusout', () => { clearTimeout(later); if (!hint?.notice) close(); });
+  document.addEventListener('focusout', () => { clearTimeout(later); if (!hint?.notice && !hint?.corner) close(); });
   for (const name of ['scroll', 'resize']) addEventListener(name, () => hint && putAt(hint.host, hint.el), true);
   // Who types does not need the button, and it may lie over the next field.
   addEventListener('input', (e) => {
     if (!e.isTrusted) return;
     filled.delete(e.target);
+    typed.add(e.target);
     if (hint?.el === e.target && !hint.notice) close();
   }, true);
   addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') close();
+    if (e.key === 'Escape' && e.isTrusted) hint?.refuse();
+    if (e.key === 'Enter' && e.isTrusted && e.target instanceof HTMLInputElement) keep(groupOf(e.target));
     if (e.key !== 'ArrowDown' || !e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || !e.isTrusted || hint?.notice) return;
-    if (!hint) { // brings the button back, for example to choose another item
+    const field = document.activeElement;
+    if (!hint || hint.corner && (wantsNew(field) || kindOf(field))) { // brings the button back, for example to choose another item
       filled.delete(document.activeElement);
       if (!e.repeat) offer(document.activeElement);
       return;
     }
-    if (document.activeElement !== hint.el) return;
+    if (!hint.corner && field !== hint.el) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     if (!e.repeat) hint.press();

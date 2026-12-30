@@ -221,7 +221,7 @@ extension Listening {
     }
 
     /// What others may want to have. Rules stay on this Mac.
-    private static let changes: Set<UInt32> = Set([Op.add, .edit, .arrange, .delete, .makeSshKey, .commitImport, .syncFound, .syncRemove, .syncChoose, .syncSettle, .shareItem, .shareFollow, .shareForget].map(\.rawValue) + [FillOp.createPasskey.rawValue])
+    private static let changes: Set<UInt32> = Set([Op.add, .edit, .arrange, .delete, .makeSshKey, .commitImport, .syncFound, .syncRemove, .syncChoose, .syncSettle, .shareItem, .shareFollow, .shareForget].map(\.rawValue) + [FillOp.createPasskey, .save].map(\.rawValue))
 
     private func run(_ number: UInt32, _ m: Message, _ file: FileHandle?, _ client: any Listening) async throws -> Data {
         if number == AgentOp.hello.rawValue {
@@ -736,6 +736,9 @@ extension Listening {
         case .findPasskeys, .signIn, .createPasskey:
             guard client.program == .autofill else { throw Failure.notAllowed }
             return try await passkey(op, m, client.id)
+        case .save:
+            guard client.program == .chromeHost else { throw Failure.notAllowed }
+            return try await save(try Saving(m), client)
         }
         let f = try Filling(m, op, from: client.program), page = try f.origin()
         if op == .fill { return try await fill(f, page, client) }
@@ -778,6 +781,30 @@ extension Listening {
         return try await approved(FillOp.fill.rawValue, item, item: 1, base: 2, client.id, { _ in PromptText.fill(one, f, page, from: client.program) }, release)
     }
 
+    /// Always asked with the name of the item, also right after opening. The browser hears neither whether there
+    /// was one, nor that it already had this password: only the owner is told what there is.
+    private func save(_ s: Saving, _ client: any Listening) async throws -> Data {
+        let page = try s.filling.origin()
+        let (session, _) = try await session(for: client.id, PromptText.unlock(toSaveFor: page))
+        let meant = s.meant(try await candidates(s.filling, session))
+        // Also if the answer is withheld in the end: the window must show what was saved.
+        defer { for c in clients.values where c.program == .app { c.changed() } }
+        guard !meant.isEmpty else {
+            let new = s.add(session, at: page)
+            _ = try await approved(FillOp.save.rawValue, .of(.number(session)), client.id, PromptText.save(s, page)) { try $0.call(.add, new) }
+            return Self.reply()
+        }
+        let one = meant.count == 1 ? meant[0] : try await choose(meant, PromptText.chooseToReplace(page), page, client, session)
+        let item = Message.of(.number(session), .bytes(one.id), .bytes(one.revision))
+        _ = try await approved(FillOp.save.rawValue, item, item: 1, base: 2, client.id, { PromptText.replace($0, one, page) }) {
+            // Saving the same one again would end its rules for nothing.
+            let old = try Message(try $0.call(.reveal, .of(.number(session), .bytes(one.id), .number(1), .number(0))))
+            if try old.text(0) == s.password { return Data() }
+            return try $0.call(.edit, s.replace(session, one))
+        }
+        return Self.reply()
+    }
+
     private func candidates(_ f: Filling, _ session: UInt64) async throws -> [Candidate] {
         try Candidate.read(try await opened(.of(.number(session))) { try $0.call(.match, f.request(session)) })
     }
@@ -791,8 +818,11 @@ extension Listening {
         }
         if found.count == 1 { return found[0] }
         guard client.program == .chromeHost else { throw Failure.chooseOne }
+        return try await choose(found, PromptText.choose(f, page, from: client.program), page, client, session)
+    }
+    private func choose(_ found: [Candidate], _ text: String, _ page: Page, _ client: any Listening, _ session: UInt64) async throws -> Candidate {
         do {
-            let (text, names) = (PromptText.choose(f, page, from: client.program), found.map { PromptText.choice($0, page) })
+            let names = found.map { PromptText.choice($0, page) }
             let (at, _) = try await ask(client.id) { try await $0.choose(text, from: names) }
             guard found.indices.contains(at) else { throw Failure.notConfirmed }
             return found[at]
@@ -846,7 +876,7 @@ extension Listening {
             defer { if plan == .new { for c in clients.values where c.program == .app { c.changed() } } }
             guard let c = plan.item else { return try await approved(op.rawValue, .of(.number(session)), client, text, work) }
             return try await approved(op.rawValue, .of(.number(session), .bytes(c.id), .bytes(c.revision)), item: 1, base: 2, client, { _ in text }, work)
-        case .find, .fill:
+        case .find, .fill, .save:
             throw Failure.badRequest // answered elsewhere
         }
     }

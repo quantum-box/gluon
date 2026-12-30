@@ -2109,6 +2109,16 @@
         }
       }
     },
+    "Choose whose password was typed on the page %@ in Chrome": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chromeの%@のページで入力したのが、どの項目のパスワードかを選んでください"
+          }
+        }
+      }
+    },
     "Choose with ↑↓, copy with ↩": {
       "localizations": {
         "ja": {
@@ -5435,6 +5445,46 @@
         }
       }
     },
+    "replace the password of %@ with the one typed on the page %@ in Chrome (%@)": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@のパスワードを、Chromeの%2$@のページで入力したものに変更（%3$@）"
+          }
+        }
+      }
+    },
+    "save the password typed on the page %@ in Chrome as a new item, with the user name “%@”": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chromeの%@のページで入力したパスワードを、ユーザー名「%@」の新しい項目として保存"
+          }
+        }
+      }
+    },
+    "save the password typed on the page %@ in Chrome as a new item, without a user name": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chromeの%@のページで入力したパスワードを、ユーザー名なしの新しい項目として保存"
+          }
+        }
+      }
+    },
+    "saved for %@": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@用に保存"
+          }
+        }
+      }
+    },
     "Search from any app": {
       "localizations": {
         "ja": {
@@ -5635,6 +5685,16 @@
         }
       }
     },
+    "the one from before stays in the item": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前のものは項目の中に残ります"
+          }
+        }
+      }
+    },
     "The same password is in %@ other items. If one site leaks it, the others are open too.": {
       "localizations": {
         "ja": {
@@ -5811,6 +5871,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "端末を見るには、先に保管庫を開いてください。"
+          }
+        }
+      }
+    },
+    "unlock the vault to save a password for the page %@ in Chrome (you will be asked once more)": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chromeの%@のページで入力したパスワードを保存するために、保管庫のロックを解除（この後、もう一度確認します）"
           }
         }
       }
