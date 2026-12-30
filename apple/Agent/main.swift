@@ -6,7 +6,7 @@ import OSLog
 
 // The agent: the only program that opens the vault. macOS starts it, and it has no window of its own.
 
-let log = Logger(subsystem: Program.agent.rawValue, category: "start")
+let log = Logger(subsystem: Program.agent.id, category: "start")
 
 /// Success, so that macOS does not start it again and again for the same reason.
 func refuse(_ why: String) -> Never {
@@ -15,7 +15,7 @@ func refuse(_ why: String) -> Never {
 }
 
 guard let team = Identity.team else { refuse("Not signed by a team, so nobody could be told apart. Not serving.") }
-let group = "\(team).\(Program.agent.rawValue)"
+let group = "\(team).\(Program.agent.id)"
 // With the wrong group macOS says "not found", which would look like a missing vault.
 guard Identity.holds(keychainGroup: group) else { refuse("Signed without the keychain group. Not serving.") }
 
@@ -28,12 +28,12 @@ let awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowin
 let relay = (Bundle.main.object(forInfoDictionaryKey: "GluonRelay") as? String).flatMap(Pair.relay)
 
 let agent = Agent(
-    folder: .applicationSupportDirectory.appending(path: Program.agent.rawValue, directoryHint: .isDirectory),
+    folder: .applicationSupportDirectory.appending(path: Program.agent.id, directoryHint: .isDirectory),
     group: group, build: Identity.build, engine: RustVault(), touch: ThisMacTouch(), around: ThisMac(), clipboard: SystemClipboard(),
     rules: Rules(stored: UserDefaults.standard.dictionary(forKey: "rules") ?? [:]), keep: { UserDefaults.standard.set($0.stored, forKey: "rules") },
     // Beside the vault's folder and not in it. macOS asks nobody about this place.
     keeper: Keeper(
-        usual: .applicationSupportDirectory.appending(path: "\(Program.app.rawValue).backups", directoryHint: .isDirectory),
+        usual: .applicationSupportDirectory.appending(path: "\(Program.app.id).backups", directoryHint: .isDirectory),
         stored: UserDefaults.standard.dictionary(forKey: "backups") ?? [:], keep: { UserDefaults.standard.set($0, forKey: "backups") }),
     phone: relay.map { PhoneLine($0, RelayMailbox($0), PhoneKeychain(group: group)) })
 
@@ -47,7 +47,7 @@ stop.setEventHandler {
 }
 stop.activate()
 
-let ssh = SSHDoor(agent, in: .homeDirectory.appending(path: ".gluon-dev", directoryHint: .isDirectory))
+let ssh = SSHDoor(agent, in: .homeDirectory.appending(path: Edition.folder, directoryHint: .isDirectory))
 let doors = [Program.app, .autofill, .chromeHost, .cli].map { Door(agent, for: $0) }
 let listeners = doors.compactMap { $0.listener(team: team) }
 for l in listeners { l.activate() }

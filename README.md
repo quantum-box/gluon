@@ -69,6 +69,8 @@ The unsigned version is for tests. It opens, but you cannot use a vault with it.
 
 The steps for checking the signed version on a real Mac are in [docs/tryout.md](docs/tryout.md) (in Japanese).
 
+Everything above is the development build (Gluon Dev), for trying things out on your own Mac. The build for other people is a separate app. How to make it, and how to move a vault to it, is in [docs/release.md](docs/release.md) (in Japanese). It has not been released yet.
+
 ```bash
 apple/build.sh build test
 ```

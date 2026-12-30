@@ -524,9 +524,12 @@ import XCTest
     func testRequirementsAreValidAndAMissingTeamMeansNoService() {
         for p in [Program.app, .agent, .autofill, .chromeHost, .cli] {
             var r: SecRequirement?
-            let text = p.requirement(team: "ABCDE12345")
-            XCTAssertEqual(SecRequirementCreateWithString(text as CFString, [], &r), errSecSuccess)
-            XCTAssertTrue(text.contains("identifier \"\(p.rawValue)\"") && text.contains("get-task-allow"))
+            for developerID in [false, true] {
+                let text = p.requirement(team: "ABCDE12345", developerID: developerID)
+                XCTAssertEqual(SecRequirementCreateWithString(text as CFString, [], &r), errSecSuccess)
+                XCTAssertTrue(text.contains("identifier \"\(p.id)\"") && text.contains("get-task-allow"))
+                XCTAssertEqual(text.contains("100.6.1.13"), developerID)
+            }
         }
         let agent = newRig().agent
         var names = [String]()

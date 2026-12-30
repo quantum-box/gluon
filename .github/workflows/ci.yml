@@ -82,6 +82,8 @@ jobs:
           name: mac-screens
           path: ${{ runner.temp }}/pictures
           retention-days: 7
+      # The Gluon for other people. Not signed, but every name in it must be its own.
+      - run: EDITION=release apple/build.sh build
       - run: apple/phone.sh
       # A test browser that is already on GitHub's Mac. The tests never use an ordinary Chrome.
       - name: Chrome extension and host

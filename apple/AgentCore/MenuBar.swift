@@ -86,7 +86,7 @@ package struct OurWindow: WindowApp {
     package init() {}
 
     private var app: NSRunningApplication? {
-        NSRunningApplication.runningApplications(withBundleIdentifier: Program.app.rawValue).first { $0.bundleURL?.standardizedFileURL == place.standardizedFileURL }
+        NSRunningApplication.runningApplications(withBundleIdentifier: Program.app.id).first { $0.bundleURL?.standardizedFileURL == place.standardizedFileURL }
     }
     package var running: Bool { app != nil }
     package func open(settings: Bool) {

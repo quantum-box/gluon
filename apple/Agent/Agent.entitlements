@@ -4,7 +4,7 @@
 <dict>
 	<key>keychain-access-groups</key>
 	<array>
-		<string>$(DEVELOPMENT_TEAM).com.quantum-box.gluon-dev.agent</string>
+		<string>$(DEVELOPMENT_TEAM).$(GLUON_ID).agent</string>
 	</array>
 </dict>
 </plist>

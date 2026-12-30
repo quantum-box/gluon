@@ -9,7 +9,7 @@
 	<!-- The sandbox lets us look up only services whose name starts with a group of ours. -->
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>$(DEVELOPMENT_TEAM).com.quantum-box.gluon-dev</string>
+		<string>$(DEVELOPMENT_TEAM).$(GLUON_ID)</string>
 	</array>
 </dict>
 </plist>

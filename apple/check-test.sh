@@ -9,7 +9,8 @@ helper=Contents/Helpers/GluonAgent.app
 host=Contents/Helpers/gluon-chrome-host
 cli=Contents/Helpers/vlt
 fill=Contents/PlugIns/GluonAutoFill.appex
-base=com.quantum-box.gluon-dev
+. ./edition.sh
+base=$gluon_id
 rights() { printf '<plist version="1.0"><dict>%s</dict></plist>' "$2" > "$tmp/$1.plist"; }
 yes() { printf '<key>%s</key><true/>' "$1"; }
 one() { printf '<key>%s</key><array><string>%s</string></array>' "$1" "$2"; }
@@ -116,6 +117,7 @@ extension_changed() { echo '//' >> "$1/$extension/content.js"; seal "$1"; }
 extension_more() { echo '//' > "$1/$extension/more.js"; seal "$1"; }
 extension_hidden() { echo '//' > "$1/$extension/.DS_Store"; seal "$1"; }
 extension_less() { rm "$1/$extension/policy.js"; seal "$1"; }
+extension_of_another_edition() { sed -i '' "s/$gluon_chrome/com.quantum_box.gluon/" "$1/$extension/background.js"; seal "$1"; }
 extension_missing() { rm -r "$1/$extension"; seal "$1"; }
 # Every program with the rights it should have, except that one of them gets others.
 entitled() { # app, program, rights
@@ -140,6 +142,7 @@ host_group() { entitled "$1" "$host" fill; }
 agent_group() { entitled "$1" "$helper" fill; }
 agent_says_more() { perl -pi -e 's/unlock the vault to sign in/UNLOCK THE VAULT TO SIGN IN/' "$1/$helper/Contents/MacOS/GluonAgent"; seal "$1/$helper"; seal "$1"; }
 cli_silent() { bare "$1/$cli" "$(plutil -extract CFBundleVersion raw "$1/Contents/Info.plist")" cli; seal "$1"; }
+names_of_another_edition() { perl -pi -e 's/com\.quantum-box\.gluon-dev/com.quantum-box.gluon-xxx/g' "$1/$host"; sign --options runtime --identifier "$base.chrome-host" "$1/$host"; seal "$1"; }
 nothing() { :; }
 
 refused "debuggable agent" "other entitlements" debuggable
@@ -202,5 +205,7 @@ refused "names given to macOS by the extension" "AutoFill can give macOS names t
 refused "a window that cannot take names back" "cannot take back the names" window_not_suggesting
 refused "question of the agent changed" "GluonAgent says something else" agent_says_more
 refused "command without its texts" "vlt says something else" cli_silent
+refused "names of another edition" "chrome-host has names of another edition" names_of_another_edition
+refused "extension that asks another Gluon" "asks another host" extension_of_another_edition
 for how in changed more hidden less missing; do refused "Chrome extension: $how" "not the one in the source" "extension_$how"; done
 echo "check-test: every bad app was refused"
