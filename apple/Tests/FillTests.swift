@@ -155,7 +155,7 @@ import XCTest
     }
 
     func testNothingIsSavedWithoutAYesOrForAnybodyElse() async throws {
-        let m = try await ready()
+        _ = try await ready()
         await assertThrows(.notAllowed) { try await self.save("me", "typed", from: .autofill) }
         await assertThrows(.badPage) { try await self.save("me", "typed", .address("http://example.test")) }
         await assertThrows(.badRequest) { try await self.save("me", "") }
