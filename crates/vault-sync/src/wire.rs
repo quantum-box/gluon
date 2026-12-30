@@ -213,7 +213,7 @@ impl PublicKeys {
     }
 }
 
-fn optional(r: &mut Reader<'_>) -> Result<Option<Digest>, VaultError> {
+pub(crate) fn optional(r: &mut Reader<'_>) -> Result<Option<Digest>, VaultError> {
     match r.bytes(32)? {
         [] => Ok(None),
         d => Ok(Some(Digest(d.try_into().map_err(|_| VaultError::IntegrityFailure)?))),
