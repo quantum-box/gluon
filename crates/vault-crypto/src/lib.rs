@@ -67,6 +67,8 @@ usages!(
     ServerAccess,
     PairSecret,
     PairSeal = "pair-seal",
+    // For what a device keeps beside its vault in order to sync.
+    SyncSeal = "sync-seal",
 );
 
 pub struct Key<U: Usage>(Box<[u8; 32]>, PhantomData<U>);

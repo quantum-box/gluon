@@ -169,6 +169,35 @@ fn many_items_are_added_together_or_not_at_all() {
 }
 
 #[test]
+fn changes_from_elsewhere_come_in_all_at_once_or_not_at_all() {
+    let bed = Bed::new();
+    let (kept, gone) = (bed.add("one"), bed.add("two"));
+    let (mut v, s) = bed.unlocked().unwrap();
+    let base = |v: &Vault<_>, i| Some(v.revision(&s, i).unwrap());
+    let (new, stale) = (ItemId([7; 16]), Some(RevisionId([7; 16])));
+    let (k, g) = (base(&v, kept), base(&v, gone));
+    for (bad, want) in [
+        ((gone, stale, None), VaultError::RevisionConflict),
+        ((gone, None, Some(login("x"))), VaultError::RevisionConflict),
+        ((ItemId([8; 16]), None, None), VaultError::NotFound),
+        ((kept, k, None), VaultError::RevisionConflict), // named twice
+    ] {
+        let all = [(kept, k, Some(login("changed"))), (new, None, Some(login("new"))), bad];
+        assert_eq!(err(v.bring(&s, &all)), want);
+        assert_eq!(v.read(&s, kept).unwrap().1.secret, "one");
+        assert_eq!(v.items(&s).unwrap().len(), 2);
+    }
+    let before = v.sequence(&s).unwrap();
+    assert!(v.bring(&s, &[]).unwrap());
+    assert!(v.bring(&s, &[(kept, k, Some(login("changed"))), (new, None, Some(login("new"))), (gone, g, None)]).unwrap());
+    assert_eq!(v.sequence(&s).unwrap(), before + 1);
+    drop(v);
+    let (v, s) = bed.unlocked().unwrap();
+    assert_eq!(v.items(&s).unwrap().into_iter().collect::<std::collections::BTreeSet<_>>(), [kept, new].into());
+    assert_eq!((v.read(&s, kept).unwrap().1.secret.as_str(), v.read(&s, new).unwrap().1.secret.as_str()), ("changed", "new"));
+}
+
+#[test]
 fn putting_a_deleted_item_back_is_noticed() {
     let bed = Bed::new();
     let item = bed.add("dummy");

@@ -106,7 +106,7 @@ Only if the wider scope is agreed: the phone protocol above, including pairing (
 
 ### Not part of this review
 
-Syncing between devices is a trial: a Rust core ([`crates/vault-sync`](../crates/vault-sync/src)), its public-key part ([`hybrid.rs`](../crates/vault-crypto/src/hybrid.rs), behind the feature `hybrid`, which the app does not turn on) and a server ([`sync/`](../sync)) that runs for trials with dummies only. It uses MLDSA65-Ed25519-SHA512 signatures and HPKE with X-Wing. It leaves the stored format described here unchanged. Its format may still change, so we would have it reviewed separately, before any real secret is synced. The design is in [ADR 0008](adr/0008-sync.md), in Japanese. If something in the construction above would make sync unsafe later, we would like to hear it now.
+Syncing between devices is a trial: a Rust core ([`crates/vault-sync`](../crates/vault-sync/src)), its public-key part ([`hybrid.rs`](../crates/vault-crypto/src/hybrid.rs), behind the feature `hybrid`; the app contains it, but has no screen that uses it) and a server ([`sync/`](../sync)) that runs for trials with dummies only. It uses MLDSA65-Ed25519-SHA512 signatures and HPKE with X-Wing. It leaves the stored format described here unchanged. Its format may still change, so we would have it reviewed separately, before any real secret is synced. The design is in [ADR 0008](adr/0008-sync.md), in Japanese. If something in the construction above would make sync unsafe later, we would like to hear it now.
 
 ## Where to look
 

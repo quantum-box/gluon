@@ -14,7 +14,7 @@ mod wire;
 
 pub use client::{Client, Outcome, Post, Request};
 pub use ledger::{Ledger, Local, Plan};
-pub use pair::{Applicant, Invitation, Joining};
+pub use pair::{Applicant, Invitation, Joining, Places};
 pub use replica::{Checkpoint, Edit, History, Received, Replica, Version};
 pub use wire::{Mark, Member, Role, VersionId};
 

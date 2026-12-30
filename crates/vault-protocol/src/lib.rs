@@ -433,6 +433,65 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
         Ok(Saved { revision: base, anchored })
     }
 
+    /// Brings in what other devices have changed: all of it in one step, or nothing. Each has the revision that
+    /// it replaces, as for `put`, and `None` deletes. It leaves no receipts, since nobody repeats the same request:
+    /// whoever calls this looks at the vault again first.
+    pub fn bring(&mut self, s: &Session, changes: &[(ItemId, Option<RevisionId>, Option<ItemPayload>)]) -> Result<bool> {
+        self.catch_up(s)?;
+        let open = self.check(s)?;
+        if changes.is_empty() {
+            return Ok(!open.pending);
+        }
+        let Snapshot { keys, context, manifest: before, .. } = &open.snapshot;
+        let (mut manifest, mut add, mut drop, mut schema) = (before.clone(), Vec::new(), Vec::new(), 0);
+        for (item, base, payload) in changes {
+            // Taken from what is left, so an item that is named twice is refused.
+            let old = manifest.items.remove(item);
+            if old.as_ref().map(|e| e.revision) != *base {
+                return Err(VaultError::RevisionConflict);
+            }
+            let Some(payload) = payload else {
+                let old = old.ok_or(VaultError::NotFound)?;
+                drop.extend([old.item_key_digest, old.version_digest]);
+                continue;
+            };
+            let key = match &old {
+                Some(e) => {
+                    drop.push(e.version_digest);
+                    open_item_key(&keys.items, context.identity, *item, e, &self.store.object(&e.item_key_digest, ITEM_KEY_MAX)?)?
+                }
+                None => {
+                    let (key, wrapped) = new_item_key(&*self.rng, &keys.items, context.identity, *item)?;
+                    add.push(wrapped);
+                    key
+                }
+            };
+            let (entry, version) = seal_version(&*self.rng, &key, payload.schema(), &payload.encode()?)?;
+            add.push(version);
+            schema = schema.max(payload.schema());
+            manifest.items.insert(*item, entry);
+        }
+        if manifest.items.len() > limits::ITEMS {
+            return Err(VaultError::ResourceLimit);
+        }
+        self.publish(manifest, schema, add, drop, None)
+    }
+
+    fn sync_key(&self, s: &Session) -> Result<Key<SyncSeal>> {
+        let Snapshot { keys, context, .. } = &self.check(s)?.snapshot;
+        Ok(keys.manifest.derive(&derive_info(SyncSeal::DERIVE, &context.identity, ROOT_EPOCH, None)))
+    }
+
+    /// Seals what is kept beside this vault in order to sync. It opens only while this vault is open, and no
+    /// longer once its keys were replaced. `context` says what it is.
+    pub fn seal_beside(&self, s: &Session, context: &[u8], plain: &[u8]) -> Result<Sealed> {
+        self.sync_key(s)?.seal(&*self.rng, context, plain)
+    }
+
+    pub fn open_beside(&self, s: &Session, context: &[u8], sealed: &Sealed) -> Result<Zeroizing<Vec<u8>>> {
+        self.sync_key(s)?.open(context, sealed)
+    }
+
     fn already_done(open: &Open, request: RequestId, intent: &[u8; 32]) -> Result<Option<Saved>> {
         match open.snapshot.manifest.receipts.iter().find(|r| r.request == request) {
             None => Ok(None),
