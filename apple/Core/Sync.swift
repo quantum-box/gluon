@@ -152,6 +152,8 @@ public struct SyncChoice: Equatable, Sendable, Identifiable {
         public static let title = Self(rawValue: 1), username = Self(rawValue: 2), secret = Self(rawValue: 4), code = Self(rawValue: 8)
         public static let sites = Self(rawValue: 16), notes = Self(rawValue: 32), fields = Self(rawValue: 64), passkeys = Self(rawValue: 128)
         public static let kind = Self(rawValue: 256), notHere = Self(rawValue: 512)
+        /// Favorite, tags, archive and earlier passwords.
+        public static let shelf = Self(rawValue: 1024)
     }
     public let id: Version
     /// The device that wrote it.

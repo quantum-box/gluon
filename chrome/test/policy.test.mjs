@@ -4,7 +4,7 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hostRequest, pageReply, trustedOrigin } from '../extension/policy.js';
+import { hostRequest, pageReply, saveRequest, trustedOrigin, typedAt } from '../extension/policy.js';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const id = read('../extension-id.txt').trim();
@@ -51,7 +51,7 @@ for (const [name, change] of Object.entries(untrusted)) {
 
 test('the site in a message is ignored', () => {
   const message = { op: 'fill', kind: 'otp', origin: 'https://bank.example', talk: '9', extra: 1 };
-  assert.deepEqual(hostRequest(message, sender(), id), { op: 'fill', origin: 'https://example.com', kind: 'otp', talk: '1' });
+  assert.deepEqual(hostRequest(message, sender(), id), { op: 'fill', origin: 'https://example.com', kind: 'otp', talk: '2' });
 });
 
 test('a frame is named by its own origin', () => {
@@ -102,13 +102,34 @@ test('availability never carries a username', () => {
   const ask = { op: 'available', kind: 'password' };
   assert.deepEqual(pageReply(ask, { state: 'yes', user: 'someone' }), { state: 'yes' });
   assert.deepEqual(pageReply(ask, { state: 'locked' }), { state: 'locked' });
-  for (const reply of [null, {}, { state: 'maybe' }, { error: 'x' }]) assert.deepEqual(pageReply(ask, reply), { state: 'no' });
+  for (const reply of [null, {}, { state: 'maybe' }, { error: 'x' }]) assert.deepEqual(pageReply(ask, reply), { state: 'none' });
+  assert.deepEqual(pageReply(ask, { state: 'no', user: 'someone' }), { state: 'no' });
 });
 
 test('a fill reply carries only the fields of its kind', () => {
   const all = { user: 'u', password: 'p', code: '1', title: 't' };
   assert.deepEqual(pageReply({ op: 'fill', kind: 'password' }, all), { user: 'u', password: 'p' });
   assert.deepEqual(pageReply({ op: 'fill', kind: 'otp' }, all), { code: '1' });
+});
+
+test('what was typed is kept with the site that the browser named, and only if it fits into a message', () => {
+  const typed = { op: 'keep', user: 'me', password: 'p"\\パ', origin: 'https://bank.example', extra: 1 };
+  const kept = typedAt(typed, sender(), id);
+  assert.deepEqual(kept, { origin: 'https://example.com', user: 'me', password: typed.password });
+  assert.deepEqual(saveRequest(kept), { op: 'save', ...kept, talk: '2' });
+  assert.ok(typedAt({ ...typed, user: '' }, sender(), id) && typedAt({ ...typed, password: '' }, sender(), id));
+  for (const change of [{ user: 1 }, { password: undefined }, { user: '', password: '' }, { user: 'a\nb' }, { user: 'x'.repeat(257) }, { password: 'x'.repeat(513) }]) {
+    assert.equal(typedAt({ ...typed, ...change }, sender(), id), null);
+  }
+  for (const change of Object.values(untrusted)) assert.equal(typedAt(typed, sender(change), id), null);
+  const longest = saveRequest(typedAt({ user: 'あ'.repeat(256), password: 'あ'.repeat(512) }, sender({ origin: `https://${'a'.repeat(253)}:65535` }), id));
+  assert.ok(Buffer.byteLength(JSON.stringify(longest)) <= 4096);
+});
+
+test('of a save the page hears only that it was done, or what helps the owner', () => {
+  assert.deepEqual(pageReply({ op: 'save' }, { saved: 'yes', title: 't' }), { saved: 'yes' });
+  assert.deepEqual(pageReply({ op: 'save' }, { error: 'openGluon' }), { error: 'openGluon' });
+  for (const reply of [null, {}, { saved: 'replaced' }, { error: 'other' }]) assert.deepEqual(pageReply({ op: 'save' }, reply), refused);
 });
 
 test('an incomplete or failed fill releases nothing', () => {

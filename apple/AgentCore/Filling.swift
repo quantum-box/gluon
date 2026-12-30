@@ -37,6 +37,39 @@ struct Filling: Sendable {
     }
 }
 
+/// What the owner typed in the browser and may want to keep.
+struct Saving: Sendable {
+    static let longestName = 256, longestPassword = 512
+    let filling: Filling
+    let username: String
+    let password: String
+
+    init(_ m: Message) throws {
+        try m.expect(4)
+        // The browser always knows the address, and only a password is typed there to be kept.
+        filling = try Filling(try .init(list: [.number(Wanted.password.rawValue), try m.value(0), try m.value(1)]), .find, from: .chromeHost)
+        (username, password) = (try m.text(2), try m.text(3))
+        guard !password.isEmpty, password.count <= Self.longestPassword, username.count <= Self.longestName else { throw BadMessage() }
+    }
+
+    /// The items that this may be a new password for. Without a name it could be any of them.
+    func meant(_ found: [Candidate]) -> [Candidate] {
+        username.isEmpty ? found : found.filter { $0.username.caseInsensitiveCompare(username) == .orderedSame }
+    }
+
+    func add(_ session: UInt64, at page: Page) -> Message {
+        var p = Patch()
+        let host = URL(string: page.origin)?.host() ?? page.origin
+        (p.title, p.username, p.secret, p.sites) = (host, username, password, [Site(url: page.origin)])
+        return .of(.number(session), .bytes(UUID().data), .number(Kind.login.rawValue), p.value)
+    }
+    func replace(_ session: UInt64, _ c: Candidate) -> Message {
+        var p = Patch()
+        p.secret = password
+        return .of(.number(session), .bytes(UUID().data), .bytes(c.id), .bytes(c.revision), p.value)
+    }
+}
+
 struct Page: Equatable, Sendable {
     let origin: String
     /// If not, only the host is. That it is `https` at the usual port is a guess.

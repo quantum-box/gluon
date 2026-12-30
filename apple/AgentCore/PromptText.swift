@@ -13,6 +13,7 @@ enum PromptText {
         var what = [String]()
         if new.idleMinutes > old.idleMinutes { what.append(L("lock after \(new.idleMinutes) minutes without use instead of \(old.idleMinutes)")) }
         if new.touch, !old.touch { what.append(L("allow opening by Touch ID")) }
+        if old.asks, !new.asks { what.append(L("allow showing and copying everything in the open vault without asking each time")) }
         return L("\(what.listed), asked for in Gluon’s window")
     }
 
@@ -58,6 +59,7 @@ enum PromptText {
         let lost = [(i.passkeys.count, L("\(i.passkeys.count) passkeys")), (i.rules.count, L("\(i.rules.count) automatic rules"))].filter { $0.0 > 0 }.map { $0.1 }
         return lost.isEmpty ? L("delete \(name(i)), asked for in Gluon’s window") : L("delete \(name(i)) together with \(lost.joined(separator: L(" and "))), asked for in Gluon’s window")
     }
+    static func forgetEarlier(_ i: Item) -> String { L("delete the earlier passwords of \(name(i)), asked for in Gluon’s window") }
     /// All of the rule, because nobody is asked again afterwards.
     static func allow(_ i: Item, _ r: Rule) throws -> String {
         let what: String
@@ -140,6 +142,22 @@ enum PromptText {
         c.saved == page.origin ? named(c.title, c.username) : L("\(named(c.title, c.username)), for \(shown(c.saved))")
     }
 
+    static func unlock(toSaveFor page: Page) -> String {
+        L("unlock the vault to save a password for the page \(place(page)) in Chrome (you will be asked once more)")
+    }
+    static func save(_ s: Saving, _ page: Page) -> String {
+        s.username.isEmpty
+            ? L("save the password typed on the page \(place(page)) in Chrome as a new item, without a user name")
+            : L("save the password typed on the page \(place(page)) in Chrome as a new item, with the user name “\(clean(s.username))”")
+    }
+    static func replace(_ i: Item, _ c: Candidate, _ page: Page) -> String {
+        var also = [L("the one from before stays in the item")]
+        if c.saved != page.origin { also.append(L("saved for \(shown(c.saved))")) }
+        if !i.rules.isEmpty { also.append(L("stop \(i.rules.count) automatic rules")) }
+        return L("replace the password of \(named(c.title, c.username)) with the one typed on the page \(place(page)) in Chrome (\(also.listed))")
+    }
+    static func chooseToReplace(_ page: Page) -> String { L("Choose whose password was typed on the page \(place(page)) in Chrome") }
+
     static func unlock(for l: PasskeyLogin) -> String {
         L("unlock the vault to sign in to \(shown(l.site)) with a passkey, asked for by a browser or another app through macOS AutoFill (you will be asked once more)")
     }
@@ -217,6 +235,7 @@ enum PromptText {
                 L("extra field number \(at + 1), “\(clean(i.fields[at].name))”") // two may have the same name
             } else { throw Failure.notFound }
         case 4: L("the one-time code")
+        case 6: L("an earlier password")
         default: throw BadMessage()
         }
     }

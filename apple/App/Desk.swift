@@ -10,7 +10,7 @@ final class Desk {
         case delete(Item), openPlain(URL), restore
         case rule(Item, Rule?), makeKey(name: String), git(Item), terminal
         case backup, verify
-        case share(Item)
+        case share(Item), tags(Item)
 
         var id: String {
             switch self {
@@ -26,6 +26,7 @@ final class Desk {
             case .backup: "backup"
             case .verify: "verify"
             case .share: "share"
+            case .tags: "tags"
             }
         }
     }
@@ -83,6 +84,10 @@ final class Desk {
         case .note: false
         }
     }
+    func toggleFavorite() { if canSave, let item { Task { await model.arrangeAsked(item) { $0.favorite.toggle() } } } }
+    func toggleArchive() { if canSave, let item { Task { await model.archiveAsked(item) } } }
+    func editTags() { if canSave, let item { sheet = .tags(item) } }
+    func forgetEarlier() { if canSave, let item { Task { await model.forgetEarlierAsked(item) } } }
     func share() { if canSave, let item { sheet = .share(item) } }
     /// Asks nothing, but what they have seen they have seen.
     func takeBack(_ s: Sharing.Share) {
@@ -154,6 +159,8 @@ struct VaultCommands: Commands {
             Button(L("Add Item…")) { desk?.add() }.keyboardShortcut("n").disabled(desk?.canSave != true)
             Button(L("Edit…")) { desk?.edit() }.keyboardShortcut("e").disabled(desk?.canSave != true || item == nil)
             Divider()
+            ShelfItems(desk: desk)
+            Divider()
             Button(L("Make an SSH Key for Git…")) { desk?.makeKey() }.disabled(desk?.canSave != true)
             Button(L("Make an Automatic Rule…")) { desk?.addRule() }.disabled(desk?.canSave != true || item.map { desk?.mayAddRule(to: $0) } != true)
             Button(L("How to Set Up Git…")) { desk?.explainGit() }.disabled(item?.publicKey == nil)
@@ -185,6 +192,20 @@ struct VaultCommands: Commands {
         return item.name(of: part)
     }
     private var shown: Bool { model.mainSecret.map { model.revealed[$0] != nil } ?? false }
+}
+
+/// How the selected item is kept, in the toolbar and in the menu bar.
+struct ShelfItems: View {
+    let desk: Desk?
+    var body: some View {
+        let shelf = desk?.item?.shelf ?? Shelf()
+        Group {
+            Button(shelf.favorite ? L("Remove from Favorites") : L("Add to Favorites")) { desk?.toggleFavorite() }
+            Button(L("Tags…")) { desk?.editTags() }
+            Button(shelf.archived ? L("Take Out of the Archive") : L("Move to the Archive")) { desk?.toggleArchive() }
+        }
+        .disabled(desk?.canSave != true || desk?.item == nil)
+    }
 }
 
 /// The long jobs, in the toolbar and in the menu bar.

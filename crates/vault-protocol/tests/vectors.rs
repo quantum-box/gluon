@@ -142,6 +142,49 @@ fn what_version_1_wrote_is_written_the_same_way_today() {
     assert!(c.is_untouched("v1"));
 }
 
+/// The vault of version 1, with one item that needs schema 2.
+#[test]
+fn a_vault_and_a_backup_with_schema_2_open_and_are_written_the_same_way() {
+    let c = Copied::of("v2");
+    let mut v = load(&c);
+    let s = v.unlock(BY_PASSWORD).unwrap();
+    let all: Vec<_> = v.items(&s).unwrap().into_iter().map(|id| v.read(&s, id).unwrap().1).collect();
+    let p = all.iter().find(|p| p.title == "kept").unwrap();
+    assert_eq!((all.len(), p.schema()), (5, 2));
+    assert!(p.shelf == shelf() && p.secret == "dummy-now");
+    let inside: String = Digest(intent_digest(&p.encode().unwrap())).0.iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(inside, "e6016bb913ad35dd4c1c952e69ea1e614bf49ceeddebbade00c955438e064723");
+    drop(v);
+    assert!(c.is_untouched("v2"));
+    let known = c.note().load().unwrap();
+    let r = verify_backup(&c.at("backup"), BY_PASSWORD, known.as_ref()).unwrap();
+    assert_eq!((r.items, r.freshness), (5, Freshness::MatchesKnown));
+    let new = Copied(tempfile::tempdir().unwrap());
+    restore(&c.at("backup"), BY_PASSWORD, None, &new.at("vault"), &mut new.note(), b"another", &OsEntropy).unwrap();
+    let mut v = load(&new);
+    let s = v.unlock(Credential::Password(b"another")).unwrap();
+    assert!(v.items(&s).unwrap().into_iter().any(|id| v.read(&s, id).unwrap().1.shelf == shelf()));
+}
+
+/// This made `vectors/v2`, once. Refuses to replace anything.
+#[test]
+#[ignore = "only for making the files the first time"]
+fn make_2() {
+    let to = stored("v2");
+    fs::create_dir(&to).unwrap();
+    let c = Copied::of("v1");
+    let mut v = Vault::load(&c.at("vault"), c.note(), rng_from(6)).unwrap();
+    let s = v.unlock(BY_PASSWORD).unwrap();
+    let mut p = ItemPayload::new(ItemKind::Login, "kept");
+    (p.secret, p.shelf) = ("dummy-now".into(), shelf());
+    v.put(&s, RequestId([1; 16]), ItemId([1; 16]), None, &p).unwrap();
+    v.backup(&s, &to.join("backup"), BY_PASSWORD).unwrap();
+    drop(v);
+    for name in ["vault", "checkpoint"] {
+        fs::copy(c.at(name), to.join(name)).unwrap();
+    }
+}
+
 #[test]
 fn a_trial_vault_is_called_that_and_left_alone() {
     let c = Copied::of("trial");

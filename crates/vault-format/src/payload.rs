@@ -230,6 +230,46 @@ impl Auth {
     }
 }
 
+/// A secret that was replaced, for the site that never took the new one.
+#[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
+pub struct Earlier {
+    pub secret: String,
+    /// When it was replaced, in Unix seconds.
+    pub until: u64,
+}
+
+/// How the owner keeps the item, and what was in it before. Nobody whom it is shared with gets any of this.
+#[derive(Clone, Default, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
+pub struct Shelf {
+    pub favorite: bool,
+    /// Out of the way: not filled in, and no program may use it.
+    pub archived: bool,
+    pub tags: Vec<String>,
+    /// The latest first.
+    pub earlier: Vec<Earlier>,
+}
+
+impl Shelf {
+    pub fn is_valid(&self) -> bool {
+        let tag = |t: &String| (1..=limits::TAG_NAME).contains(&t.chars().count()) && t.trim() == t && !t.contains(char::is_control);
+        self.tags.len() <= limits::TAGS
+            && self.tags.iter().all(tag)
+            && self.tags.iter().enumerate().all(|(i, t)| !self.tags[..i].contains(t))
+            && self.earlier.len() <= limits::EARLIER
+            && self.earlier.iter().all(|e| !e.secret.is_empty())
+    }
+
+    /// The secret that is about to go, unless there was none.
+    pub fn remember(&mut self, secret: &str, until: u64) {
+        if secret.is_empty() {
+            return;
+        }
+        self.earlier.retain(|e| e.secret != secret);
+        self.earlier.insert(0, Earlier { secret: secret.into(), until });
+        self.earlier.truncate(limits::EARLIER);
+    }
+}
+
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct ItemPayload {
     #[zeroize(skip)]
@@ -243,6 +283,8 @@ pub struct ItemPayload {
     pub fields: Vec<Field>,
     pub passkeys: Vec<Passkey>,
     pub rules: Vec<Rule>,
+    /// Since schema 2.
+    pub shelf: Shelf,
     /// Stands in for the first field that a later version adds.
     #[cfg(feature = "rehearsal")]
     pub later: String,
@@ -261,6 +303,7 @@ impl ItemPayload {
             fields: Vec::new(),
             passkeys: Vec::new(),
             rules: Vec::new(),
+            shelf: Shelf::default(),
             #[cfg(feature = "rehearsal")]
             later: String::new(),
         }
@@ -273,7 +316,7 @@ impl ItemPayload {
         if !self.later.is_empty() {
             return format::SCHEMA + 1;
         }
-        format::SCHEMA
+        if self.shelf == Shelf::default() { format::FIRST_SCHEMA } else { 2 }
     }
 
     pub fn encode(&self) -> Result<Zeroizing<Vec<u8>>> {
@@ -285,7 +328,9 @@ impl ItemPayload {
             + self.urls.iter().map(|u| u.url.len() + 8).sum::<usize>()
             + self.fields.iter().map(|f| f.name.len() + f.value.len() + 32).sum::<usize>()
             + self.passkeys.iter().map(|k| k.rp_id.len() + k.credential_id.len() + k.user_handle.len() + k.user_name.len() + 96).sum::<usize>()
-            + self.rules.iter().map(|x| x.name.len() + 48 + x.allows.room()).sum::<usize>();
+            + self.rules.iter().map(|x| x.name.len() + 48 + x.allows.room()).sum::<usize>()
+            + self.shelf.tags.iter().map(|t| t.len() + 8).sum::<usize>()
+            + self.shelf.earlier.iter().map(|e| e.secret.len() + 24).sum::<usize>();
         if !short(&self.title)
             || !short(&self.username)
             || !self.totp.iter().all(Totp::is_valid)
@@ -297,6 +342,7 @@ impl ItemPayload {
             || !self.passkeys.iter().all(Passkey::is_valid)
             || self.rules.len() > limits::RULES
             || !self.rules.iter().all(Rule::is_valid)
+            || !self.shelf.is_valid()
             || size > limits::ITEM_PLAIN
         {
             return Err(VaultError::ResourceLimit);
@@ -325,9 +371,20 @@ impl ItemPayload {
             w.map(4).f(0).bytes(&x.id.0).f(1).text(&x.name).f(2).u64(x.per_hour).f(3);
             x.allows.write(&mut w);
         }
+        if self.schema() >= 2 {
+            let s = &self.shelf;
+            w.f(10).map(4).f(0).u64(s.favorite.into()).f(1).u64(s.archived.into()).f(2).array(s.tags.len());
+            for t in &s.tags {
+                w.text(t);
+            }
+            w.f(3).array(s.earlier.len());
+            for e in &s.earlier {
+                w.map(2).f(0).text(&e.secret).f(1).u64(e.until);
+            }
+        }
         #[cfg(feature = "rehearsal")]
         if !self.later.is_empty() {
-            w.f(10).text(&self.later);
+            w.f(11).text(&self.later);
         }
         Ok(w.finish())
     }
@@ -405,9 +462,26 @@ impl ItemPayload {
             }
             p.rules.push(x);
         }
+        if schema >= 2 {
+            r.f(10)?.map(4)?;
+            (p.shelf.favorite, p.shelf.archived) = (flag(r.f(0)?.u64()?)?, flag(r.f(1)?.u64()?)?);
+            for _ in 0..r.f(2)?.array(limits::TAGS)? {
+                p.shelf.tags.push(r.text(4 * limits::TAG_NAME)?.into());
+            }
+            let count = r.f(3)?.array(limits::EARLIER)?;
+            p.shelf.earlier.reserve_exact(count);
+            for _ in 0..count {
+                r.map(2)?;
+                p.shelf.earlier.push(Earlier { secret: r.f(0)?.text(limits::ITEM_PLAIN)?.into(), until: r.f(1)?.u64()? });
+            }
+            // One with nothing in it is written as schema 1.
+            if !p.shelf.is_valid() || schema == 2 && p.shelf == Shelf::default() {
+                return Err(VaultError::IntegrityFailure);
+            }
+        }
         #[cfg(feature = "rehearsal")]
         if schema > format::SCHEMA {
-            p.later = r.f(10)?.text(limits::ITEM_PLAIN)?.into();
+            p.later = r.f(11)?.text(limits::ITEM_PLAIN)?.into();
         }
         r.end()?;
         Ok(p)

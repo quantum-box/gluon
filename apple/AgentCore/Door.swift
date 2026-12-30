@@ -62,4 +62,5 @@ private final class Client: NSObject, AgentLink, Listening, @unchecked Sendable 
     @MainActor func opened() { (connection?.remoteObjectProxy as? any WindowLink)?.opened() }
     @MainActor func changed() { (connection?.remoteObjectProxy as? any WindowLink)?.changed() }
     @MainActor func showSettings() { (connection?.remoteObjectProxy as? any WindowLink)?.showSettings() }
+    @MainActor func showQuick() { (connection?.remoteObjectProxy as? any WindowLink)?.showQuick() }
 }

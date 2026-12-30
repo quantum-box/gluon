@@ -13,9 +13,11 @@ package protocol Listening: AnyObject, Sendable {
     /// Another client saved something in the open vault.
     @MainActor func changed()
     @MainActor func showSettings()
+    @MainActor func showQuick()
 }
 extension Listening {
     package func showSettings() {}
+    package func showQuick() {}
 }
 
 /// Holds the only open vault, and decides on every request whether it may pass.
@@ -64,6 +66,7 @@ extension Listening {
         }
     }
     private let keep: @MainActor (Rules) -> Void
+    private let trust: (any TrustKeeping)?
     /// Nil if this build has no way to a phone.
     private let phone: PhoneLine?
     private let phoneLimit: Duration
@@ -108,11 +111,15 @@ extension Listening {
         folder: URL, group: String, build: String, engine: any VaultEngine, touch: any Touch, around: any Surroundings, clipboard: any Clipboard,
         courier: Courier = Courier(), promptLimit: Duration = .seconds(30), clock: @escaping @Sendable () -> ContinuousClock.Instant = { .now }, time: @escaping @Sendable () -> Date = { Date() },
         rules: Rules = Rules(), keep: @escaping @MainActor (Rules) -> Void = { _ in },
+        trust: (any TrustKeeping)? = nil,
         keeper: Keeper? = nil,
         // Shorter than the two minutes that programs like to wait for a command.
         phone: PhoneLine? = nil, phoneLimit: Duration = .seconds(100),
         syncer: Syncer? = nil
     ) {
+        var rules = rules
+        rules.asks = trust?.load() != true
+        self.trust = trust
         (self.rules, self.keep, self.keeper, self.phone, self.phoneLimit, self.syncer) = (rules, keep, keeper, phone, phoneLimit, syncer)
         (self.folder, self.group, self.build, self.engine, self.touch) = (folder, group, build, engine, touch)
         (self.around, self.clipboard, self.courier, self.clock, self.time) = (around, clipboard, courier, clock, time)
@@ -140,6 +147,7 @@ extension Listening {
     /// For the menu bar.
     package var isOpen: Bool { open != nil }
     package func showSettings() { for c in clients.values where c.program == .app { c.showSettings() } }
+    package func showQuick() { for c in clients.values where c.program == .app { c.showQuick() } }
 
     // MARK: Locking
 
@@ -213,7 +221,7 @@ extension Listening {
     }
 
     /// What others may want to have. Rules stay on this Mac.
-    private static let changes: Set<UInt32> = Set([Op.add, .edit, .delete, .makeSshKey, .commitImport, .syncFound, .syncRemove, .syncChoose, .syncSettle, .shareItem, .shareFollow, .shareForget].map(\.rawValue) + [FillOp.createPasskey.rawValue])
+    private static let changes: Set<UInt32> = Set([Op.add, .edit, .arrange, .delete, .makeSshKey, .commitImport, .syncFound, .syncRemove, .syncChoose, .syncSettle, .shareItem, .shareFollow, .shareForget].map(\.rawValue) + [FillOp.createPasskey, .save].map(\.rawValue))
 
     private func run(_ number: UInt32, _ m: Message, _ file: FileHandle?, _ client: any Listening) async throws -> Data {
         if number == AgentOp.hello.rawValue {
@@ -284,10 +292,10 @@ extension Listening {
                 return Self.reply()
             case .rules:
                 try m.expect(0)
-                return Self.reply(.number(UInt64(rules.idleMinutes)), .flag(rules.touch), .flag(rules.menuBar), .flag(touch.fingers?.isEmpty == false))
+                return Self.reply(.number(UInt64(rules.idleMinutes)), .flag(rules.touch), .flag(rules.menuBar), .number(UInt64(rules.quick.rawValue)), .flag(rules.asks), .flag(touch.fingers?.isEmpty == false))
             case .setRules:
-                try m.expect(3)
-                let new = try Rules(minutes: try m.number(0), touch: try m.number(1) == 1, menuBar: try m.number(2) == 1)
+                try m.expect(5)
+                let new = try Rules(minutes: try m.number(0), touch: try m.number(1) == 1, menuBar: try m.number(2) == 1, quick: try m.number(3), asks: try m.number(4) == 1)
                 return try await set(new, client)
             case .backups:
                 try m.expect(0)
@@ -368,7 +376,7 @@ extension Listening {
             examined = true
             return found
         // Taking a rule away asks nothing: stopping must be easy.
-        case .state, .list, .add, .makeSshKey, .removeRule, .prepareRecovery, .prepareRotation:
+        case .state, .list, .shelves, .review, .add, .makeSshKey, .removeRule, .prepareRecovery, .prepareRotation:
             return try await opened(m) { try $0.call(op, m) }
         case .confirmRecovery, .rotate:
             return try await changeKeys(op, m, client)
@@ -387,11 +395,11 @@ extension Listening {
         case .reveal:
             try m.expect(4)
             let (part, index) = (try m.number(2), try m.number(3))
-            return try await approved(op.rawValue, m, item: 1, client, { try PromptText.reveal($0, part, index) }) { try $0.call(op, m) }
+            return try await shown(op.rawValue, m, client, { try PromptText.reveal($0, part, index) }) { try $0.call(op, m) }
         case .oneTimeCode:
             try m.expect(3)
             // Ours, so that nobody collects codes for later, and of the moment of the yes, or it could be over.
-            return try await approved(op.rawValue, m, item: 1, client, { try PromptText.reveal($0, 4, 0) }) { [time] in
+            return try await shown(op.rawValue, m, client, { try PromptText.reveal($0, 4, 0) }) { [time] in
                 try $0.call(op, try m.with([2: .number(Self.unixTime(time()))]))
             }
         case .edit:
@@ -400,6 +408,11 @@ extension Listening {
             try patch.expect(8)
             // Names too: the owner knows an item in every later question by nothing else.
             return try await approved(op.rawValue, m, item: 2, base: 3, client, { try PromptText.edit($0, patch) }) { try $0.call(op, m) }
+        case .arrange:
+            try m.expect(8)
+            // How it is kept is no secret, and can be put back. What is deleted cannot.
+            if try m.number(7) == 1 { return try await opened(m) { try $0.call(op, m) } }
+            return try await approved(op.rawValue, m, item: 2, base: 3, client, PromptText.forgetEarlier) { try $0.call(op, m) }
         case .delete:
             try m.expect(4)
             return try await approved(op.rawValue, m, item: 2, base: 3, client, PromptText.delete) { try $0.call(op, m) }
@@ -528,6 +541,7 @@ extension Listening {
             _ = try await present(client, PromptText.rules(old, new))
             guard clients[client] != nil, rules == old, before == locks else { throw Failure.notConfirmed }
         }
+        if new.asks != old.asks { try trust?.save(!new.asks) }
         rules = new
         if !new.touch { endEnrolment() }
         return Self.reply()
@@ -722,6 +736,9 @@ extension Listening {
         case .findPasskeys, .signIn, .createPasskey:
             guard client.program == .autofill else { throw Failure.notAllowed }
             return try await passkey(op, m, client.id)
+        case .save:
+            guard client.program == .chromeHost else { throw Failure.notAllowed }
+            return try await save(try Saving(m), client)
         }
         let f = try Filling(m, op, from: client.program), page = try f.origin()
         if op == .fill { return try await fill(f, page, client) }
@@ -764,6 +781,30 @@ extension Listening {
         return try await approved(FillOp.fill.rawValue, item, item: 1, base: 2, client.id, { _ in PromptText.fill(one, f, page, from: client.program) }, release)
     }
 
+    /// Always asked with the name of the item, also right after opening. The browser hears neither whether there
+    /// was one, nor that it already had this password: only the owner is told what there is.
+    private func save(_ s: Saving, _ client: any Listening) async throws -> Data {
+        let page = try s.filling.origin()
+        let (session, _) = try await session(for: client.id, PromptText.unlock(toSaveFor: page))
+        let meant = s.meant(try await candidates(s.filling, session))
+        // Also if the answer is withheld in the end: the window must show what was saved.
+        defer { for c in clients.values where c.program == .app { c.changed() } }
+        guard !meant.isEmpty else {
+            let new = s.add(session, at: page)
+            _ = try await approved(FillOp.save.rawValue, .of(.number(session)), client.id, PromptText.save(s, page)) { try $0.call(.add, new) }
+            return Self.reply()
+        }
+        let one = meant.count == 1 ? meant[0] : try await choose(meant, PromptText.chooseToReplace(page), page, client, session)
+        let item = Message.of(.number(session), .bytes(one.id), .bytes(one.revision))
+        _ = try await approved(FillOp.save.rawValue, item, item: 1, base: 2, client.id, { PromptText.replace($0, one, page) }) {
+            // Saving the same one again would end its rules for nothing.
+            let old = try Message(try $0.call(.reveal, .of(.number(session), .bytes(one.id), .number(1), .number(0))))
+            if try old.text(0) == s.password { return Data() }
+            return try $0.call(.edit, s.replace(session, one))
+        }
+        return Self.reply()
+    }
+
     private func candidates(_ f: Filling, _ session: UInt64) async throws -> [Candidate] {
         try Candidate.read(try await opened(.of(.number(session))) { try $0.call(.match, f.request(session)) })
     }
@@ -777,8 +818,11 @@ extension Listening {
         }
         if found.count == 1 { return found[0] }
         guard client.program == .chromeHost else { throw Failure.chooseOne }
+        return try await choose(found, PromptText.choose(f, page, from: client.program), page, client, session)
+    }
+    private func choose(_ found: [Candidate], _ text: String, _ page: Page, _ client: any Listening, _ session: UInt64) async throws -> Candidate {
         do {
-            let (text, names) = (PromptText.choose(f, page, from: client.program), found.map { PromptText.choice($0, page) })
+            let names = found.map { PromptText.choice($0, page) }
             let (at, _) = try await ask(client.id) { try await $0.choose(text, from: names) }
             guard found.indices.contains(at) else { throw Failure.notConfirmed }
             return found[at]
@@ -832,7 +876,7 @@ extension Listening {
             defer { if plan == .new { for c in clients.values where c.program == .app { c.changed() } } }
             guard let c = plan.item else { return try await approved(op.rawValue, .of(.number(session)), client, text, work) }
             return try await approved(op.rawValue, .of(.number(session), .bytes(c.id), .bytes(c.revision)), item: 1, base: 2, client, { _ in text }, work)
-        case .find, .fill:
+        case .find, .fill, .save:
             throw Failure.badRequest // answered elsewhere
         }
     }
@@ -1141,6 +1185,11 @@ extension Listening {
     ) async throws -> Data {
         try await approved(op, m, item: at, base: base, client, phone, asking: { try text(try $0.orThrow()) }, work)
     }
+    /// What Gluon's own window shows or copies. The owner may have said yes to all of it, for as long as the
+    /// vault is open. Nobody else comes here.
+    private func shown(_ op: UInt32, _ m: Message, _ client: UUID, _ text: (Item) throws -> String, _ work: @escaping @Sendable (Direct) throws -> Data) async throws -> Data {
+        rules.asks ? try await approved(op, m, item: 1, client, text, work) : try await opened(m, work)
+    }
     private func approved(_ op: UInt32, _ m: Message, _ client: UUID, _ text: String, _ work: @escaping @Sendable (Direct) throws -> Data) async throws -> Data {
         try await approved(op, m, item: nil, base: nil, client, false, asking: { _ in text }, work)
     }
@@ -1177,7 +1226,7 @@ extension Listening {
 
     private func copy(_ m: Message, _ client: UUID) async throws -> Data {
         let (part, index) = (try m.number(2), try m.number(3))
-        let reply = try await approved(AgentOp.copy.rawValue, m, item: 1, client, { try PromptText.copy($0, part, index) }) { [time] direct in
+        let reply = try await shown(AgentOp.copy.rawValue, m, client, { try PromptText.copy($0, part, index) }) { [time] direct in
             part == 4 ? try direct.call(.oneTimeCode, try m.with([2: .number(Self.unixTime(time()))], only: 0..<3)) : try direct.call(.reveal, m)
         }
         guard clients[client] != nil, case .text(let text) = try Message(reply).value(0) else { throw Failure.sessionExpired }

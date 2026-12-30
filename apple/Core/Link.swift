@@ -18,6 +18,8 @@ import Security
     func changed()
     /// The owner chose them in the menu bar.
     func showSettings()
+    /// The owner pressed the keys for the search.
+    func showQuick()
 }
 
 /// The programs that talk to each other. Each one names exactly which other it accepts.

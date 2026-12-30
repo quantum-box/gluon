@@ -1,7 +1,7 @@
 //! Reading requests and writing replies.
 
 use super::*;
-use vault_format::{Auth, Http, Rule};
+use vault_format::{Auth, Http, Rule, Shelf};
 use vault_use::http::Wanted as WantedRequest;
 use vault_use::reference::{self, Part};
 use vault_import::Left;
@@ -286,6 +286,7 @@ pub(crate) enum Wanted {
 impl Wanted {
     pub fn is_in(self, p: &ItemPayload) -> bool {
         p.kind == ItemKind::Login
+            && !p.shelf.archived
             && match self {
                 Self::Password => !p.secret.is_empty(),
                 Self::Code => p.totp.is_some(),
@@ -293,8 +294,18 @@ impl Wanted {
     }
 }
 
-/// Shows every item that can be read, one after the other. One that cannot could not be used either.
+/// Shows every item that may be used, one after the other: not one that cannot be read, nor one that the owner
+/// has put into the archive.
 pub(crate) fn each_item(vault: &Vault<Store, Checkpoints>, s: &Session, mut show: impl FnMut(ItemId, RevisionId, ItemPayload)) -> Outcome<()> {
+    each_stored(vault, s, |id, revision, p| {
+        if !p.shelf.archived {
+            show(id, revision, p);
+        }
+    })
+}
+
+/// Also those in the archive.
+pub(crate) fn each_stored(vault: &Vault<Store, Checkpoints>, s: &Session, mut show: impl FnMut(ItemId, RevisionId, ItemPayload)) -> Outcome<()> {
     for id in vault.items(s)? {
         match vault.read(s, id) {
             Err(VaultError::IntegrityFailure | VaultError::ResourceLimit) => {}
@@ -423,7 +434,7 @@ pub(crate) fn plan(vault: &Vault<Store, Checkpoints>, s: &Session, asked: &Regis
     let same = |k: &Passkey| {
         k.rp_id == asked.rp_id && k.user_handle == asked.user_handle && k.user_name == asked.user_name && fresh.has(&k.credential_id, now)
     };
-    each_item(vault, s, |id, revision, p| {
+    each_stored(vault, s, |id, revision, p| {
         if matches!(plan, Plan::Excluded(..)) {
         } else if p.passkeys.iter().any(|k| is_excluded(asked, k)) {
             plan = Plan::Excluded(id, revision, p);
@@ -438,13 +449,61 @@ pub(crate) fn plan(vault: &Vault<Store, Checkpoints>, s: &Session, asked: &Regis
 /// follows, larger than those there are, because nothing else would tell which of them is the later one.
 pub(crate) fn passkey_title(vault: &Vault<Store, Checkpoints>, s: &Session, asked: &Registration<'_>) -> Outcome<String> {
     let mut last = 0u32;
-    each_item(vault, s, |_, _, p| {
+    each_stored(vault, s, |_, _, p| {
         if p.passkeys.iter().any(|k| k.rp_id == asked.rp_id && k.user_name == asked.user_name) {
             let number = p.title.strip_prefix(asked.rp_id).and_then(|rest| rest.strip_prefix(' ')?.parse().ok());
             last = last.max(number.unwrap_or(1));
         }
     })?;
     Ok(if last == 0 { asked.rp_id.into() } else { format!("{} {}", asked.rp_id, last.saturating_add(1)) })
+}
+
+/// See `Op::Shelves`.
+pub(crate) fn shelves(vault: &Vault<Store, Checkpoints>, s: &Session) -> Outcome<Reply> {
+    let mut found = Vec::new();
+    each_stored(vault, s, |id, _, p| {
+        if p.shelf != Shelf::default() {
+            let times: Vec<_> = p.shelf.earlier.iter().map(|e| e.until).collect();
+            found.push((id, p.shelf.favorite, p.shelf.archived, p.shelf.tags.clone(), times));
+        }
+    })?;
+    reply(found.len(), found.len() * 512, |w| {
+        for (id, favorite, archived, tags, times) in &found {
+            w.array(5).bytes(&id.0).u64((*favorite).into()).u64((*archived).into()).array(tags.len());
+            for t in tags {
+                w.text(t);
+            }
+            w.array(times.len());
+            for t in times {
+                w.u64(*t);
+            }
+        }
+    })
+}
+
+/// See `Op::Review`. Nothing of a secret leaves, only which ones are alike.
+pub(crate) fn review(vault: &Vault<Store, Checkpoints>, s: &Session) -> Outcome<Reply> {
+    let mut groups: HashMap<[u8; 32], Vec<usize>> = HashMap::new();
+    let mut all = Vec::new();
+    each_item(vault, s, |id, _, p| {
+        if p.kind == ItemKind::Login && !p.secret.is_empty() {
+            groups.entry(vault_crypto::intent_digest(p.secret.as_bytes())).or_default().push(all.len());
+            all.push((id, !password::is_strong(&p.secret, &[&p.username, &p.title]), 0));
+        }
+    })?;
+    let mut same: Vec<_> = groups.into_values().filter(|g| g.len() > 1).collect();
+    same.sort();
+    for (n, group) in same.iter().enumerate() {
+        for at in group {
+            all[*at].2 = n as u64 + 1;
+        }
+    }
+    all.retain(|(_, weak, group)| *weak || *group > 0);
+    reply(all.len(), all.len() * 32, |w| {
+        for (id, weak, group) in &all {
+            w.array(3).bytes(&id.0).u64((*weak).into()).u64(*group);
+        }
+    })
 }
 
 /// `[title?, username?, secret?, one-time code?, sites?, notes?, fields?, removed passkeys]`.

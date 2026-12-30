@@ -20,7 +20,7 @@ const MESSAGES = Object.fromEntries(['en', 'ja'].map((l) => [l, JSON.parse(readF
 let language;
 const text = (name) => MESSAGES[language][name].message;
 const PASSWORD = 'dummy-password-not-secret';
-const ANSWERS = { state: 'yes', fill: { password: { user: 'dummy-user', password: PASSWORD }, otp: { code: '123456' } } };
+const ANSWERS = { state: 'yes', save: { saved: 'yes' }, fill: { password: { user: 'dummy-user', password: PASSWORD }, otp: { code: '123456' } } };
 const LOGIN = '<input id=user autocomplete=username><input id=pass type=password autocomplete=current-password>';
 const PAGES = {
   '/login': `<form>${LOGIN}<button id=go>Go</button></form>`,
@@ -30,6 +30,14 @@ const PAGES = {
   '/digits': `<form>${[1, 2, 3, 4, 5, 6].map((n) => `<input id=d${n} autocomplete=one-time-code maxlength=1>`).join('')}</form>`,
   '/number': '<form><input id=otp type=number autocomplete=one-time-code></form>',
   '/http-action': `<form action="http://gluon.test:PORT/login">${LOGIN}</form>`,
+  // The password is asked for in the page that stays, or in one that goes on to another.
+  '/stays': `<div id=app><input id=user autocomplete=username><input id=pass type=password><button id=go>Go</button></div><script>
+    go.onclick = () => { setTimeout(() => { app.innerHTML = '<h1>Welcome</h1>'; }, 1500) }</script>`,
+  '/goes-on': '<form action="/welcome"><input id=user autocomplete=username><input id=pass type=password><button id=go>Go</button></form>',
+  '/name-goes-on': '<title>Sign in</title><form action="/password-goes-on"><input id=email type=email><button id=go>Next</button></form>',
+  '/password-goes-on': '<form action="/welcome"><input id=pass type=password><button id=go>Next</button></form>',
+  '/change': '<form action="/welcome"><input id=old type=password><input id=pass type=password><input id=again type=password><button id=go>Go</button></form>',
+  '/short-new': '<form><input id=pass type=password autocomplete=new-password maxlength=8></form>',
   '/new': '<form><input id=pass type=password autocomplete=new-password></form>',
   '/frame': '<input id=pass type=password><br><iframe id=frame src="/login" width=600 height=200></iframe>',
   '/other-frame': '<input id=pass type=password><br><iframe id=frame src="http://127.0.0.1:PORT/login" width=600 height=200></iframe>',
@@ -145,11 +153,11 @@ const noHint = async (field) => {
   assert.equal(await page.hint(), null);
 };
 // The field is one to ask about, but the answer is no.
-const noHintAfterAnswer = async (field) => {
+const noHintAfterAnswer = async (field, state = 'no') => {
   await focus(field);
   await settled();
   assert.deepEqual((await seen()).asks, [{ op: 'available', kind: 'password' }]);
-  assert.deepEqual(await beside({ op: 'available', kind: 'password' }), [{ state: 'no' }]);
+  assert.deepEqual(await beside({ op: 'available', kind: 'password' }), [{ state }]);
   assert.equal(await page.hint(), null);
 };
 const fillAnswered = async () => { await until(async () => (await seen()).answers, 'the answer'); await settled(); };
@@ -168,7 +176,7 @@ const changeDuringFill = async (change) => {
 before(async () => {
   const serve = (request, response) => {
     response.setHeader('content-type', 'text/html; charset=utf-8');
-    response.end(`<!doctype html><body>${(PAGES[request.url] ?? '').replaceAll('PORT', port)}`);
+    response.end(`<!doctype html><body>${(PAGES[request.url.split('?')[0]] ?? '').replaceAll('PORT', port)}`);
   };
   const [key, cert] = [join(dir, 'key.pem'), join(dir, 'cert.pem')];
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=gluon.test', '-keyout', key, '-out', cert], { stdio: 'ignore' });
@@ -199,7 +207,7 @@ afterEach(async () => { for (const f of [hold, `${hold}-available`]) rmSync(f, {
 test('focus shows a hint without a username and releases nothing', async () => {
   await visit('/login');
   assert.equal((await hintFor('pass')).text, text('fillPassword'));
-  assert.deepEqual(calls(), [{ caller, op: 'available', origin: base, kind: 'password', talk: '1' }]);
+  assert.deepEqual(calls(), [{ caller, op: 'available', origin: base, kind: 'password', talk: '2' }]);
   assert.equal(await values(), '|');
 });
 
@@ -209,9 +217,9 @@ test('every text has room on the button, in every language', async () => {
   await visit('/login');
   for (const [l, { name, description, ...all }] of Object.entries(MESSAGES)) {
     for (const [key, { message }] of Object.entries(all)) {
-      const { width, height } = await page.run(`(() => { const s = document.createElement('span'); s.style = 'font:13px/1.2 system-ui;position:fixed;' + ${JSON.stringify(/^(fill|unlock)/.test(key) ? 'white-space:nowrap' : 'width:168px')};
+      const { width, height } = await page.run(`(() => { const s = document.createElement('span'); s.style = 'font:13px/1.2 system-ui;position:fixed;' + ${JSON.stringify(/^(fill|unlock|make|savePass)/.test(key) ? 'white-space:nowrap' : 'width:168px')};
         s.textContent = ${JSON.stringify(message)}; document.body.append(s); const { width, height } = s.getBoundingClientRect(); return { width, height }; })()`);
-      assert.ok(width > 0 && width <= (/^(fill|unlock)/.test(key) ? 136 : 168) && height <= 38, `${l}: ${key} is ${width} × ${height}`);
+      assert.ok(width > 0 && width <= (/^(fill|unlock|make|savePass)/.test(key) ? 136 : 168) && height <= 38, `${l}: ${key} is ${width} × ${height}`);
     }
   }
 });
@@ -222,7 +230,7 @@ test('a click fills the username and password, and nothing else learns them', as
   await hintFor('pass');
   await clickHint();
   await until(async () => (await values()) === `dummy-user|${PASSWORD}`, 'the values');
-  assert.deepEqual(calls('fill'), [{ caller, op: 'fill', origin: base, kind: 'password', talk: '1' }]);
+  assert.deepEqual(calls('fill'), [{ caller, op: 'fill', origin: base, kind: 'password', talk: '2' }]);
   assert.deepEqual(await page.run('seen'), ['input', 'change', 'input', 'change'].map((n) => [n, null, null]));
   assert.equal(await page.run('document.documentElement.outerHTML.includes("dummy-") || localStorage.length + sessionStorage.length > 0'), false);
   assert.deepEqual(page.logs(), []);
@@ -403,7 +411,7 @@ test('a page asks only once its window has the focus', async () => {
   await other.close();
 });
 
-for (const [what, name] of [['new-password', '/new'], ['card security code', '/card']]) {
+for (const [what, name] of [['card security code', '/card']]) {
   test(`a ${what} field gets no hint`, async () => {
     await visit(name);
     await noHint('pass');
@@ -865,7 +873,7 @@ for (const [name, script] of Object.entries({
 test('a missing host means no hint', async () => {
   rmSync(manifest);
   await visit('/login');
-  await noHintAfterAnswer('pass');
+  await noHintAfterAnswer('pass', 'none');
 });
 
 test('a host that disappears before the click fills nothing and says so', async () => {
@@ -899,6 +907,122 @@ for (const [name, command] of Object.entries({ 'talks nonsense': "printf 'nonsen
     await clickHint();
     await notice('failed');
     assert.equal(await values(), '|');
+  });
+}
+
+const type = async (field, value) => { await focus(field); await page.call('Input.insertText', { text: value }); };
+const go = () => page.run("(() => { const { x, y, width, height } = go.getBoundingClientRect(); return [x + width / 2, y + height / 2]; })()").then(([x, y]) => page.click(x, y));
+const offered = () => until(async () => (await page.hint())?.text === text('savePassword'), 'the offer to save');
+const saves = () => calls('save').map(({ user, password, origin }) => [user, password, origin]);
+const at = (name) => until(() => page.run(`location.pathname === '${name}' && document.readyState === 'complete'`).catch(() => false), name);
+
+test('what was typed to log in can be saved from the page that follows, and that page learns nothing', async () => {
+  await visit('/goes-on');
+  await type('user', 'me');
+  await type('pass', 'typed "one"');
+  await go();
+  await at('/welcome');
+  await offered();
+  assert.deepEqual(saves(), [], 'nothing before the click');
+  await clickHint();
+  await notice('saved');
+  assert.deepEqual(saves(), [['me', 'typed "one"', base]]);
+  assert.equal(await page.run('document.documentElement.outerHTML.includes("typed")'), false);
+});
+
+test('a page that stays is offered it once the field has gone', async () => {
+  await visit('/stays');
+  await type('user', 'me');
+  await type('pass', 'typed');
+  await go();
+  await offered();
+  assert.equal(await page.run('document.getElementById("pass")'), null);
+  await page.key('ArrowDown', 1);
+  await ready();
+  await page.key('ArrowDown', 1);
+  await notice('saved');
+  assert.deepEqual(saves(), [['me', 'typed', base]]);
+});
+
+test('the name from the page before is saved with the password', async () => {
+  await visit('/name-goes-on');
+  await type('email', 'me@example.com');
+  await go();
+  await at('/password-goes-on');
+  await type('pass', 'typed');
+  await go();
+  await at('/welcome');
+  await offered();
+  await clickHint();
+  await notice('saved');
+  assert.deepEqual(saves(), [['me@example.com', 'typed', base]]);
+});
+
+test('of a changed password the new one counts', async () => {
+  await visit('/change');
+  await type('old', 'before');
+  await type('pass', 'after');
+  await type('again', 'after');
+  await go();
+  await at('/welcome');
+  await offered();
+  await clickHint();
+  await notice('saved');
+  assert.deepEqual(saves(), [['', 'after', base]]);
+});
+
+test('Escape lets it go, and the next page offers nothing', async () => {
+  await visit('/goes-on');
+  await type('pass', 'typed');
+  await go();
+  await at('/welcome');
+  await offered();
+  await page.key('Escape');
+  await until(async () => !(await page.hint()), 'the button to go');
+  await page.go(`${base}/login`);
+  await sleep(1500); // it would be offered every second
+  assert.equal(await page.hint(), null);
+  assert.deepEqual(saves(), []);
+});
+
+test('nothing is offered for what was filled in, or what the page itself put there', async () => {
+  await visit('/goes-on');
+  await hintFor('pass');
+  await clickHint();
+  await fillAnswered();
+  await go();
+  await at('/welcome');
+  await page.go(`${base}/goes-on`);
+  await page.run("user.value = 'x'; pass.value = 'y'; go.click()");
+  await at('/welcome');
+  await sleep(1500);
+  assert.equal(await page.hint(), null);
+});
+
+test('a strong password goes into both fields of a new account, and is offered to be saved', async () => {
+  answer({ state: 'no' });
+  await visit('/sign-up');
+  await type('email', 'me@example.com');
+  assert.equal((await hintFor('pass')).text, text('makePassword'));
+  await clickHint();
+  const [email, one, two] = await until(async () => { const v = (await values()).split('|'); return v[1] && v; }, 'the password');
+  assert.deepEqual([email, two], ['me@example.com', one]);
+  for (const kind of [/^[A-Za-z2-9_.!-]{20}$/, /[A-Z]/, /[a-z]/, /[2-9]/, /[-_.!]/]) assert.match(one, kind);
+  await page.go(`${base}/bare`);
+  await offered();
+  await clickHint();
+  await notice('saved');
+  assert.deepEqual(saves(), [['me@example.com', one, base]]);
+});
+
+for (const [name, state, address] of [['Gluon cannot be asked', undefined, '/new'], ['Gluon needs its password first', 'openGluon', '/new'], ['the field takes only a short one', 'yes', '/short-new']]) {
+  test(`no password is made if ${name}`, async () => {
+    answer({ state });
+    await visit(address);
+    await focus('pass');
+    await settled();
+    await sleep(300);
+    assert.equal(await page.hint(), null);
   });
 }
 

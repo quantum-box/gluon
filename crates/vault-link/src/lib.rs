@@ -17,7 +17,7 @@ use files::Files;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use vault_crypto::{Entropy, intent_digest};
-use vault_format::{ItemPayload, Rule, Sealed, cbor::*};
+use vault_format::{ItemPayload, Rule, Sealed, Shelf, cbor::*};
 use vault_platform::CheckpointStore;
 use vault_protocol::{Session, Vault};
 use vault_store::Storage;
@@ -104,7 +104,12 @@ impl<S: Storage, C: CheckpointStore> Local for View<'_, S, C> {
             Scope::Own => item,
             _ => return Err(VaultError::NotFound),
         };
-        outgoing(self.vault.read(self.session, item)?.1)
+        let mut p = self.vault.read(self.session, item)?.1;
+        if self.scope != Scope::Own {
+            // How the owner keeps it, and what it was before, is nobody else's.
+            p.shelf = Shelf::default();
+        }
+        outgoing(p)
     }
 }
 
@@ -299,7 +304,7 @@ impl Link {
                 report.brought += some.len();
                 let mut all = Vec::with_capacity(some.len());
                 for (item, twin, payload) in some {
-                    let (base, rules) = here(vault, s, twin.unwrap_or(*item)).map_err(SyncError::Vault)?;
+                    let (base, rules, _) = here(vault, s, twin.unwrap_or(*item)).map_err(SyncError::Vault)?;
                     if let Some(twin) = twin {
                         all.push((*twin, base, None));
                     }
@@ -373,11 +378,12 @@ impl Link {
     }
 }
 
-/// The revision in the vault, and the rules that the owner has allowed on this device. They stay with the item.
-fn here<S: Storage, C: CheckpointStore>(vault: &Vault<S, C>, s: &Session, item: ItemId) -> Result<(Option<RevisionId>, Vec<Rule>), VaultError> {
+/// The revision in the vault, and what stays with the item here: the rules that the owner has allowed on this
+/// device, and towards other people also how it is kept.
+fn here<S: Storage, C: CheckpointStore>(vault: &Vault<S, C>, s: &Session, item: ItemId) -> Result<(Option<RevisionId>, Vec<Rule>, Shelf), VaultError> {
     match vault.read(s, item) {
-        Ok((base, mut old)) => Ok((Some(base), std::mem::take(&mut old.rules))),
-        Err(VaultError::NotFound) => Ok((None, vec![])),
+        Ok((base, mut old)) => Ok((Some(base), std::mem::take(&mut old.rules), std::mem::take(&mut old.shelf))),
+        Err(VaultError::NotFound) => Ok((None, vec![], Shelf::default())),
         Err(e) => Err(e),
     }
 }

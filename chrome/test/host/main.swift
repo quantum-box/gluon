@@ -61,6 +61,7 @@ final class StandIn: NSObject, AgentLink, NSXPCListenerDelegate, Sendable {
         if op == FillOp.find.rawValue {
             return answer(.number(script.ready), .list([.list([.bytes(Data(count: 16)), .text("leaked title"), .text("leaked user")])]))
         }
+        if op == FillOp.save.rawValue { return answer() }
         guard case .list(let parts) = v, parts.count == 4 else { return reply(1, Data()) }
         if parts[0] == .number(Wanted.password.rawValue) { answer(.text(script.user), .text(script.password)) } else {
             answer(.text(script.code), .number(20))

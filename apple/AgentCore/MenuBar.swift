@@ -6,6 +6,8 @@ import GluonCore
     var running: Bool { get }
     /// Also brings it to the front.
     func open(settings: Bool)
+    /// Starts it for the search alone, and leaves the owner's app in front.
+    func openQuick()
     func quit()
 }
 
@@ -15,11 +17,12 @@ import GluonCore
     private let agent: Agent
     private let window: any WindowApp
     private let runout: Runout?
+    private let keys: (any KeyWatch)?
     private var item: NSStatusItem?
     let menu = NSMenu()
 
-    package init(_ agent: Agent, _ window: any WindowApp, runout: Runout? = nil) {
-        (self.agent, self.window, self.runout) = (agent, window, runout)
+    package init(_ agent: Agent, _ window: any WindowApp, runout: Runout? = nil, keys: (any KeyWatch)? = nil) {
+        (self.agent, self.window, self.runout, self.keys) = (agent, window, runout, keys)
         super.init()
         (menu.delegate, menu.autoenablesItems) = (self, false)
     }
@@ -30,6 +33,7 @@ import GluonCore
     }
 
     private func show() {
+        keys?.watch(agent.rules.quick) { [weak self] in self?.search() }
         guard agent.rules.menuBar else {
             if let item { NSStatusBar.system.removeStatusItem(item) }
             return item = nil
@@ -55,6 +59,7 @@ import GluonCore
         if let runout, runout.isNear() { line(runout.isOver() ? L("Gluon’s signature has expired…") : L("Gluon’s signature expires soon…"), #selector(settings)) }
         menu.addItem(.separator())
         line(L("Open Gluon"), #selector(open))
+        line(agent.rules.quick == .off ? L("Search…") : L("Search… (\(agent.rules.quick.keys))"), #selector(search))
         if agent.isOpen { line(L("Lock Now"), #selector(lock), "l") }
         menu.addItem(.separator())
         line(L("Settings…"), #selector(settings), ",")
@@ -66,6 +71,7 @@ import GluonCore
     }
 
     @objc private func open() { window.open(settings: false) }
+    @objc private func search() { if window.running { agent.showQuick() } else { window.openQuick() } }
     @objc private func lock() { agent.lock() }
     @objc private func settings() {
         let there = window.running
@@ -92,6 +98,11 @@ package struct OurWindow: WindowApp {
     package func open(settings: Bool) {
         let how = NSWorkspace.OpenConfiguration()
         if settings { how.arguments = [settingsArgument] }
+        NSWorkspace.shared.openApplication(at: place, configuration: how)
+    }
+    package func openQuick() {
+        let how = NSWorkspace.OpenConfiguration()
+        (how.arguments, how.activates) = ([quickArgument], false)
         NSWorkspace.shared.openApplication(at: place, configuration: how)
     }
     package func quit() { app?.terminate() }

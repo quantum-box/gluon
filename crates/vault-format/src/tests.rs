@@ -156,23 +156,67 @@ fn full_item() -> ItemPayload {
     p
 }
 
+fn shelved() -> ItemPayload {
+    let mut p = full_item();
+    p.shelf = Shelf { favorite: true, archived: false, tags: vec!["札".into(), "b".into()], earlier: vec![Earlier { secret: "old".into(), until: 300 }] };
+    p
+}
+
+#[test]
+fn an_item_is_written_with_the_lowest_number_that_holds_it() {
+    let (plain, new) = (full_item(), shelved());
+    assert_eq!((plain.schema(), new.schema()), (1, 2));
+    assert!(ItemPayload::decode(2, &plain.encode().unwrap()).is_err());
+    assert!(ItemPayload::decode(1, &new.encode().unwrap()).is_err());
+    let mut nothing = new.encode().unwrap().to_vec();
+    let at = nothing.len() - 26;
+    assert_eq!(nothing[at..at + 6], [10, 0xa4, 0, 1, 1, 0]);
+    nothing.truncate(at);
+    nothing.extend([10, 0xa4, 0, 0, 1, 0, 2, 0x80, 3, 0x80]);
+    assert!(matches!(ItemPayload::decode(2, &nothing), Err(VaultError::IntegrityFailure)), "that is schema 1");
+}
+
+#[test]
+fn unusable_tags_and_empty_secrets_from_before_are_never_stored() {
+    let broken: [fn(&mut Shelf); 6] = [
+        |s| s.tags[0] = String::new(),
+        |s| s.tags[0] = " a".into(),
+        |s| s.tags[0] = "b".into(),
+        |s| s.tags[0] = "a\nb".into(),
+        |s| s.tags[0] = "札".repeat(limits::TAG_NAME + 1),
+        |s| s.earlier[0].secret = String::new(),
+    ];
+    for f in broken {
+        let mut p = shelved();
+        f(&mut p.shelf);
+        assert!(p.encode().is_err());
+    }
+    let mut s = Shelf::default();
+    for n in 0..40 {
+        s.remember(&format!("{}", n % 30), n);
+    }
+    assert!(s.is_valid() && s.earlier.len() == limits::EARLIER && s.earlier[0].secret == "9");
+}
+
 fn http(auth: Auth) -> Http {
     Http { host: "a.test".into(), port: 443, methods: 63, path: "/*".into(), auth, max_body: limits::HTTP_BODY }
 }
 
 #[test]
 fn items_have_one_encoding() {
-    let good = full_item().encode().unwrap();
-    assert!(*ItemPayload::decode(format::SCHEMA, &good).unwrap().encode().unwrap() == *good);
-    for i in 0..good.len() * 8 {
-        let mut b = good.to_vec();
-        b[i / 8] ^= 1 << (i % 8);
-        if let Ok(x) = ItemPayload::decode(format::SCHEMA, &b) {
-            assert!(*x.encode().unwrap() == b);
+    for p in [full_item(), shelved()] {
+        let (schema, good) = (p.schema(), p.encode().unwrap());
+        assert!(*ItemPayload::decode(schema, &good).unwrap().encode().unwrap() == *good);
+        for i in 0..good.len() * 8 {
+            let mut b = good.to_vec();
+            b[i / 8] ^= 1 << (i % 8);
+            if let Ok(x) = ItemPayload::decode(schema, &b) {
+                assert!(*x.encode().unwrap() == b);
+            }
         }
-    }
-    for n in 0..good.len() {
-        assert!(ItemPayload::decode(format::SCHEMA, &good[..n]).is_err());
+        for n in 0..good.len() {
+            assert!(ItemPayload::decode(schema, &good[..n]).is_err());
+        }
     }
 }
 
@@ -236,7 +280,7 @@ fn the_largest_lists_fit_their_reserved_buffer() {
     };
     p.rules = vec![Rule { id: RuleId([4; 16]), name: "規".repeat(limits::RULE_NAME), per_hour: limits::RULE_PER_HOUR, allows: Allows::Http(widest) }; limits::RULES];
     let b = p.encode().unwrap();
-    assert!(ItemPayload::decode(format::SCHEMA, &b).is_ok());
+    assert!(ItemPayload::decode(format::FIRST_SCHEMA, &b).is_ok());
     let mut q = full_item();
     p.fields.append(&mut q.fields);
     assert!(p.encode().is_err());
@@ -252,7 +296,7 @@ fn a_stored_rule_without_a_sensible_limit_is_refused() {
     let at = b.len() - 5;
     assert_eq!(b[at..], [23, 3, 0xa1, 0, 1]);
     b[at] = 0;
-    assert!(matches!(ItemPayload::decode(format::SCHEMA, &b), Err(VaultError::IntegrityFailure)));
+    assert!(matches!(ItemPayload::decode(format::FIRST_SCHEMA, &b), Err(VaultError::IntegrityFailure)));
 }
 
 #[test]
@@ -261,12 +305,12 @@ fn an_unknown_kind_of_rule_is_refused() {
     assert_eq!(good[good.len() - 3..], [0xa1, 0, 1]);
     let mut b = good.to_vec();
     *b.last_mut().unwrap() = 3;
-    assert!(matches!(ItemPayload::decode(format::SCHEMA, &b), Err(VaultError::UnsupportedFormat)));
+    assert!(matches!(ItemPayload::decode(format::FIRST_SCHEMA, &b), Err(VaultError::UnsupportedFormat)));
     let mut b = good.to_vec();
     let at = b.len() - 3;
     b[at] = 0xa2;
     b.extend([1, 1]);
-    assert!(matches!(ItemPayload::decode(format::SCHEMA, &b), Err(VaultError::UnsupportedFormat)));
+    assert!(matches!(ItemPayload::decode(format::FIRST_SCHEMA, &b), Err(VaultError::UnsupportedFormat)));
 }
 
 /// Numbers whose meaning no test of reading back what was written would miss.

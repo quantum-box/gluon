@@ -13,9 +13,9 @@ const read = (length) => {
 };
 const request = JSON.parse(read(read(4).readUInt32LE()));
 appendFileSync(join(folder, 'calls.log'), `${JSON.stringify({ caller, ...request })}\n`);
-const { state, fill, talk } = JSON.parse(readFileSync(join(folder, 'state.json')));
-while (existsSync(join(folder, request.op === 'fill' ? 'hold' : 'hold-available'))) await sleep(20);
-const answer = request.op === 'available' ? { state } : fill[request.kind];
+const { state, fill, save, talk } = JSON.parse(readFileSync(join(folder, 'state.json')));
+while (existsSync(join(folder, request.op !== 'available' ? 'hold' : 'hold-available'))) await sleep(20);
+const answer = request.op === 'available' ? { state } : request.op === 'save' ? save : fill[request.kind];
 const body = Buffer.from(JSON.stringify(talk && talk !== Number(request.talk) ? (([word]) => ({ state: word, error: word }))([talk > Number(request.talk) ? 'reload' : 'update']) : answer));
 const head = Buffer.alloc(4);
 head.writeUInt32LE(body.length);

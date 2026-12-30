@@ -9,5 +9,9 @@
   "failed": { "message": "Could not fill this in" },
   "fillPassword": { "message": "Fill in with Gluon" },
   "fillCode": { "message": "Fill in code" },
-  "unlockAndFill": { "message": "Unlock and fill in" }
+  "unlockAndFill": { "message": "Unlock and fill in" },
+  "makePassword": { "message": "Create a password" },
+  "savePassword": { "message": "Save in Gluon" },
+  "saved": { "message": "Saved in Gluon" },
+  "notSaved": { "message": "Not saved in Gluon" }
 }

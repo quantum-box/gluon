@@ -804,6 +804,36 @@ import XCTest
         XCTAssertEqual(m.rules, r)
     }
 
+    func testTheWindowAsksEachTimeUntilTheOwnerSaysOtherwise() async throws {
+        let m = try await opened()
+        try await m.add(.login, login("a"), request: UUID())
+        try await m.setRules(Rules()) // nothing looser, so nothing is asked
+        var r = Rules()
+        r.asks = false
+        rig.touch.owner = .no
+        await assertThrows(.notConfirmed) { try await m.setRules(r) }
+        await assertThrows(.notConfirmed) { try await m.reveal(.secret) }
+        rig.touch.owner = .yes
+        rig.clock.advance(Gate.cancelWindow)
+        try await m.setRules(r)
+        XCTAssertEqual(rig.touch.texts.last, "Gluonの画面から、開いている保管庫の中身を、毎回の確認なしで表示、コピーすることを許可")
+        XCTAssertNil(rig.kept.all.last?.stored["asks"], "or any program could say so")
+
+        let asked = rig.touch.texts.count
+        try await m.reveal(.secret)
+        XCTAssertEqual(m.revealed[.secret], "dummy-secret")
+        try await m.copy(.secret)
+        XCTAssertEqual(rig.clipboard.text, "dummy-secret")
+        XCTAssertEqual(rig.touch.texts.count, asked)
+        var p = Patch()
+        p.username = "you"
+        try await m.edit(try XCTUnwrap(m.selected), p)
+        XCTAssertEqual(rig.touch.texts.count, asked + 1, "a change still asks")
+        r.asks = true
+        try await m.setRules(r)
+        XCTAssertEqual(rig.touch.texts.count, asked + 1, "taking it back asks nothing")
+    }
+
     func testNoRuleLocksLaterThanTheLimit() async throws {
         let m = try await opened()
         for minutes in [0, 11, 1000] {
@@ -814,6 +844,8 @@ import XCTest
         XCTAssertEqual(Rules(stored: ["idleMinutes": 500, "touch": "no", "menuBar": false]).idleMinutes, 10)
         XCTAssertFalse(Rules(stored: ["menuBar": false]).menuBar)
         XCTAssertEqual(Rules(stored: Rules().stored), Rules())
+        XCTAssertEqual(Rules(stored: ["quick": 2]).quick, .like1Password)
+        XCTAssertEqual(Rules(stored: ["quick": 9]).quick, .own)
     }
 
     func testAShorterTimeCounts() async throws {
@@ -846,10 +878,10 @@ import XCTest
         agent.joined(caller)
         func ask() async -> Int32 {
             var bytes = [UInt8]()
-            Value.list([.number(5), .flag(true), .flag(true)]).write(to: &bytes)
+            Value.list([.number(5), .flag(true), .flag(true), .number(1), .flag(true)]).write(to: &bytes)
             return await agent.answer(AgentOp.setRules.rawValue, Data(bytes), nil, from: caller).0
         }
-        rig.touch.meanwhile = { try await background { try window.setRules(Rules(minutes: 1, touch: false, menuBar: true)) } }
+        rig.touch.meanwhile = { try await background { try window.setRules(Rules(minutes: 1, touch: false, menuBar: true, quick: 1)) } }
         let code = await ask()
         XCTAssertEqual(code, Failure.notConfirmed.rawValue, "it was a yes to a change of something else")
         XCTAssertFalse(agent.rules.touch)
@@ -923,6 +955,7 @@ import XCTest
         var running = true
         var calls: [String] = []
         func open(settings: Bool) { calls.append(settings ? "settings" : "open") }
+        func openQuick() { calls.append("quick") }
         func quit() { calls.append("quit"); running = false }
     }
     private func titles(_ bar: MenuBar) -> [String] {
@@ -938,13 +971,13 @@ import XCTest
     func testItTellsTheStateAndNothingStored() async throws {
         let m = try await opened(), window = FakeWindow(), bar = MenuBar(rig.agent, window)
         try await m.add(.login, login("Example Mail"), request: UUID())
-        XCTAssertEqual(titles(bar), ["試用版（替えのきく秘密だけ）", "開いています", "Gluonを開く", "今すぐロック", "設定…", "Gluonを終了（ロックしません）", "ロックして終了"])
+        XCTAssertEqual(titles(bar), ["試用版（替えのきく秘密だけ）", "開いています", "Gluonを開く", "検索…（⇧⌥Space）", "今すぐロック", "設定…", "Gluonを終了（ロックしません）", "ロックして終了"])
         press("今すぐロック", bar)
         XCTAssertFalse(rig.agent.isOpen)
         await eventually { m.phase == .locked }
-        XCTAssertEqual(titles(bar), ["試用版（替えのきく秘密だけ）", "ロック中", "Gluonを開く", "設定…", "Gluonを終了"])
+        XCTAssertEqual(titles(bar), ["試用版（替えのきく秘密だけ）", "ロック中", "Gluonを開く", "検索…（⇧⌥Space）", "設定…", "Gluonを終了"])
         window.running = false
-        XCTAssertEqual(titles(bar), ["試用版（替えのきく秘密だけ）", "ロック中", "Gluonを開く", "設定…"])
+        XCTAssertEqual(titles(bar), ["試用版（替えのきく秘密だけ）", "ロック中", "Gluonを開く", "検索…（⇧⌥Space）", "設定…"])
     }
 
     func testItTellsInTimeThatTheSignatureRunsOut() async throws {
@@ -966,6 +999,33 @@ import XCTest
         XCTAssertFalse(rig.agent.isOpen)
         press("設定…", bar)
         XCTAssertEqual(window.calls, ["open", "open", "quit", "settings"], "one that is not running is started for its settings")
+    }
+
+    private final class FakeKeys: KeyWatch {
+        var key = QuickKey.off
+        var pressed: @MainActor () -> Void = {}
+        func watch(_ key: QuickKey, _ pressed: @escaping @MainActor () -> Void) { (self.key, self.pressed) = (key, pressed) }
+    }
+    func testTheKeysOpenTheSearchAndFollowTheSetting() async throws {
+        let m = try await opened(), window = FakeWindow(), keys = FakeKeys(), bar = MenuBar(rig.agent, window, keys: keys)
+        var shown = 0
+        m.showQuick = { shown += 1 }
+        bar.follow()
+        XCTAssertEqual(keys.key, .own)
+        keys.pressed()
+        await eventually { shown == 1 }
+        window.running = false
+        keys.pressed()
+        XCTAssertEqual(window.calls, ["quick"], "one that is not running is started for it")
+        let asked = rig.touch.texts.count
+        var r = Rules()
+        (r.quick, r.menuBar) = (.like1Password, false)
+        try await m.setRules(r)
+        XCTAssertEqual(rig.touch.texts.count, asked, "it makes nothing easier to open")
+        XCTAssertEqual(keys.key, .like1Password, "also without the menu bar")
+        r.quick = .off
+        try await m.setRules(r)
+        XCTAssertEqual(keys.key, .off)
     }
 
     func testItHearsEveryChange() async throws {
