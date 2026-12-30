@@ -1,5 +1,8 @@
 import Foundation
 
+/// As in vault-service.
+package let messageMax = 5 * 1024 * 1024
+
 /// The strict subset the vault speaks: numbers, bytes, text and arrays, each with one encoding.
 package enum Value: Equatable, Sendable {
     case number(UInt64)

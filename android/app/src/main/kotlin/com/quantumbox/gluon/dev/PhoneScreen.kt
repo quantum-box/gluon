@@ -30,10 +30,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
@@ -66,9 +64,6 @@ fun PhoneScreen(model: PhoneModel, scan: () -> Unit, answer: (Boolean, Question)
         dismissButton = { TextButton({ leaving = false }) { Text(stringResource(R.string.cancel)) } },
     )
 }
-
-@Composable
-private fun Title(text: String) = Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
 
 @Composable
 private fun Asked(q: Question) {

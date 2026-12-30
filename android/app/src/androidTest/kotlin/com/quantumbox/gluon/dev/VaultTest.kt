@@ -78,7 +78,7 @@ class VaultTest {
         refused(Failure.UNLOCK_FAILED) { vault.unlock(onMac) }
         vault.unlock(onPhone)
         val one = vault.items().first { it.title == "GitHub" }
-        assertEquals(Item(one.id, Item.LOGIN, "GitHub", "hanako", listOf("https://github.com"), true, false, true), one)
+        assertEquals(Item(one.id, Item.LOGIN, "GitHub", "hanako", listOf("https://github.com"), true, false, true, revision = one.revision), one)
         assertEquals("dummy-GitHub", vault.reveal(one.id, Part.secret))
         assertEquals(6, vault.code(one.id).code.length)
 

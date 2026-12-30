@@ -28,6 +28,7 @@ class StoredKeyTest {
     private val box = object : Mailbox {
         override fun put(letter: ByteArray, place: String) { letters[place] = letter }
         override fun take(place: String) = letters[place]
+        override fun remove(place: String) { letters.remove(place) }
     }
     private fun pairOfKeys() = KeyPairGenerator.getInstance("EC").run { initialize(ECGenParameterSpec("secp256r1")); generateKeyPair() }
 

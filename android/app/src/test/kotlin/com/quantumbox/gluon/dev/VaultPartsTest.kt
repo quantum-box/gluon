@@ -30,8 +30,9 @@ class VaultPartsTest {
         fun mine(text: String) = Regex("const val ([A-Z_]+) = (\\d+)\n").findAll(text).associate { it.groupValues[1].split('_').joinToString("") { w -> w.lowercase().replaceFirstChar(Char::uppercase) } to it.groupValues[2] }
         val code = File("src/main/kotlin/com/quantumbox/gluon/dev/PhoneVault.kt").readText()
         val (failures, ops) = mine(code.substringAfter("class Failure").substringBefore("class Bytes")) to mine(code.substringAfter("private val line"))
-        assertEquals(14, ops.size)
-        for ((n, v) in ops) assertEquals(n, numbers("Op")[n], v)
+        val sync = mine(File("src/main/kotlin/com/quantumbox/gluon/dev/PhoneSync.kt").readText()).filterKeys { it.startsWith("Sync") }
+        assertEquals(16 to 8, ops.size to sync.size)
+        for ((n, v) in ops + sync) assertEquals(n, numbers("Op")[n], v)
         for ((n, v) in failures) assertEquals(n, numbers("Code")[if (n == "Integrity") "IntegrityFailure" else if (n == "Rollback") "RollbackRejected" else n], v)
     }
 
