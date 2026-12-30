@@ -368,7 +368,7 @@ import XCTest
         try await settle()
         XCTAssertFalse(m.hasUnsaved)
         guard case .done(let text) = m.asking.outcome else { return XCTFail("\(m.asking.outcome)") }
-        XCTAssertTrue(text.contains("「status」を許しました"))
+        XCTAssertTrue(text.contains("「status」を30日間許しました"))
     }
 
     func testARuleIsChangedInItsPlaceAndANoChangesNothing() async throws {
