@@ -274,11 +274,13 @@ cargo run -p vlt-dev -- --dir ./demo rotate
 | `vault-use` | どのサイトに使ってよいかの判定、パスキーの署名、Gitの署名、HTTPで送ってよいか、ルールの回数 |
 | `vault-service` | 保管庫の操作を、番号とバイト列で受け付ける窓口 |
 | `vault-ffi` | Swiftとの継ぎ目。`unsafe`を使ってよい唯一の場所 |
+| `vault-sync` | 端末の間で同期する規則。新旧の暗号を併用する。試作で、アプリからはまだ使わない（[docs/adr/0008](docs/adr/0008-sync.md)） |
 | `vlt-dev` | 保管庫のファイルを直接開く、開発用のコマンド |
 | `apple/` | Macアプリの画面と常駐、Safariなどの拡張、Chrome用のプログラム、コマンド`vlt`。保管庫が入っているのは常駐だけ |
 | `chrome/` | Chromeの拡張 |
 | `android/` | Androidのアプリ。確認に答えるだけで、保管庫は持たない。iPhone用は`apple/Phone` |
 | `relay/` | Macとスマホの間の中継サーバー。封をした手紙を数分だけ預かる |
+| `sync/` | 同期のサーバー。封をした変更を、届いた順に預かる。まだどこにも公開していない |
 
 ## まだ守れないこと
 
@@ -315,6 +317,7 @@ node --test chrome/test/*.test.mjs
 
 ```bash
 cd relay && npm ci && npm test
+cd ../sync && npm ci && npm test
 ```
 
 ```bash

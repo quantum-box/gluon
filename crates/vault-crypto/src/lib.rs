@@ -2,6 +2,8 @@
 //! Keys carry their usage as a type and are never printable, cloneable or serialisable.
 
 mod code;
+#[cfg(feature = "hybrid")]
+pub mod hybrid;
 mod totp;
 
 pub use totp::{parse_totp, totp_code};
@@ -58,6 +60,13 @@ usages!(
     ItemKek,
     ItemCek,
     ManifestCek,
+    // For sync. One key for each list of devices, and what is made from it.
+    EpochKey,
+    EpochCheck = "epoch-check",
+    CommitSeal = "commit-seal",
+    ServerAccess,
+    PairSecret,
+    PairSeal = "pair-seal",
 );
 
 pub struct Key<U: Usage>(Box<[u8; 32]>, PhantomData<U>);
@@ -136,9 +145,18 @@ impl<U: Usage> Key<U> {
     }
 }
 
-/// The only key whose bytes leave and return: the Secure Enclave guards it between unlocks.
-impl Key<DeviceSecret> {
-    /// For handing a secret to the part of the system that guards it.
+/// The few keys whose bytes leave and return. A device secret is guarded by the Secure Enclave between
+/// unlocks. An epoch key travels sealed to a device, its check is public, a pair secret is shown as a code, and
+/// the password for the server is sent to it.
+pub trait Portable: Usage {}
+impl Portable for DeviceSecret {}
+impl Portable for EpochKey {}
+impl Portable for EpochCheck {}
+impl Portable for PairSecret {}
+impl Portable for ServerAccess {}
+
+impl<U: Portable> Key<U> {
+    /// For handing a secret to whatever guards or carries it.
     pub fn expose(&self) -> Zeroizing<[u8; 32]> {
         Zeroizing::new(*self.0)
     }
