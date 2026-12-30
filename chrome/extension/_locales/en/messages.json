@@ -6,7 +6,7 @@
   "reload": { "message": "Reload the Gluon extension" },
   "changed": { "message": "Not filled in: the page changed" },
   "failed": { "message": "Could not fill this in" },
-  "fillPassword": { "message": "Fill in password with Gluon" },
-  "fillCode": { "message": "Fill in code with Gluon" },
-  "unlockAndFill": { "message": "Unlock Gluon and fill in" }
+  "fillPassword": { "message": "Fill in with Gluon" },
+  "fillCode": { "message": "Fill in code" },
+  "unlockAndFill": { "message": "Unlock and fill in" }
 }

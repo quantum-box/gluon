@@ -20,7 +20,17 @@ pub(crate) const fn padded_len(n: usize) -> usize {
 
 /// Content, one marker byte, then zeros.
 pub fn pad(plain: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
-    if plain.len() >= limits::ITEM_PLAIN {
+    pad_within(plain, limits::ITEM_PLAIN)
+}
+
+/// Accepts only what `pad` produces.
+pub fn unpad(padded: &[u8]) -> Result<&[u8]> {
+    unpad_within(padded, limits::ITEM_PLAIN)
+}
+
+/// `max` is for the padded content, and must itself be a size that padding produces.
+pub fn pad_within(plain: &[u8], max: usize) -> Result<Zeroizing<Vec<u8>>> {
+    if plain.len() >= max {
         return Err(VaultError::ResourceLimit);
     }
     let size = padded_len(plain.len() + 1);
@@ -31,10 +41,9 @@ pub fn pad(plain: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
     Ok(out)
 }
 
-/// Accepts only what `pad` produces.
-pub fn unpad(padded: &[u8]) -> Result<&[u8]> {
+pub fn unpad_within(padded: &[u8], max: usize) -> Result<&[u8]> {
     let bad = VaultError::IntegrityFailure;
-    if padded.len() > limits::ITEM_PLAIN {
+    if padded.len() > max {
         return Err(VaultError::ResourceLimit);
     }
     let end = padded.iter().rposition(|b| *b != 0).ok_or(bad)?;

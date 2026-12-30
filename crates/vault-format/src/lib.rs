@@ -8,7 +8,7 @@ mod payload;
 mod proofs;
 
 use cbor::{Reader, Writer};
-pub use padding::{pad, unpad};
+pub use padding::{pad, pad_within, unpad, unpad_within};
 pub use payload::{Allows, Auth, Entry, Field, Freshness, Http, ItemKind, ItemPayload, Manifest, Origin, Passkey, Receipt, Rule, Site, Totp, TotpHash};
 use sha2::{Digest as _, Sha256};
 use vault_types::format::{FORMAT_VERSION, KDF_ARGON2ID, SUITE_ID, check_version, label};
