@@ -53,7 +53,7 @@ impl Desk {
         self.sharing = Sharing::new(&self.mac.home.path().join("share"));
     }
     fn share(&mut self, item: ItemId, with: Digest, role: Role) -> Digest {
-        self.sharing.share(self.mac.link.as_ref().unwrap(), &self.mac.vault, &self.mac.s, RNG, item, with, role).unwrap()
+        self.sharing.share(self.mac.link.as_ref().unwrap(), &self.mac.vault, &self.mac.s, RNG, item, with, role, false).unwrap()
     }
     fn own(&self) -> &Link {
         self.mac.link.as_ref().unwrap()
@@ -330,7 +330,7 @@ fn what_came_from_someone_is_not_passed_on() {
     let (_, _, mut b, contact, _) = sharing(Role::Write);
     let item = b.received()[0].item;
     let own = b.mac.link.as_ref().unwrap();
-    assert_eq!(b.sharing.share(own, &b.mac.vault, &b.mac.s, RNG, item, contact, Role::Read), Err(SyncError::NotAllowed));
+    assert_eq!(b.sharing.share(own, &b.mac.vault, &b.mac.s, RNG, item, contact, Role::Read, false), Err(SyncError::NotAllowed));
 }
 
 #[test]
@@ -348,4 +348,106 @@ fn someone_is_forgotten_only_when_nothing_is_shared_with_them() {
     settle(&mut servers, &mut [&mut a, &mut b]);
     assert!(a.sharing.contacts(a.own()).unwrap().is_empty());
     assert_eq!(std::fs::read_dir(a.mac.home.path().join("share")).unwrap().count(), 0);
+}
+
+#[test]
+fn no_device_ever_takes_an_item_of_someone_else_for_its_own() {
+    let mut servers = Servers::default();
+    let (mut a, mut b) = (Desk::first(), Desk::first());
+    a.mac.set(A, &login("shared"));
+    let (contact, _) = meet(&mut a, &mut b);
+    settle(&mut servers, &mut [&mut a, &mut b]);
+    let mut b2 = b.add(&mut servers);
+    let foreign = |d: &Desk| d.sharing.foreign(d.own()).unwrap();
+    let foreign_now = |d: &Desk| d.mac.vault.items(&d.mac.s).unwrap().iter().all(|i| *i == B || foreign(d).contains(i));
+    a.share(A, contact, Role::Read);
+    // The server of the own devices does not answer for a while. What the other person gives goes on.
+    b.mac.set(B, &login("of b"));
+    b.mac.link.as_mut().unwrap().step(&mut b.mac.vault, &b.mac.s, RNG).unwrap();
+    for _ in 0..12 {
+        a.round(&mut servers);
+        for (_, link) in b.sharing.links() {
+            exchange(link, &mut b.mac.vault, &b.mac.s, &mut servers);
+        }
+        b.sharing.tend(b.mac.link.as_mut().unwrap(), &mut b.mac.vault, &b.mac.s, RNG).unwrap();
+    }
+    assert_eq!(b.received().len(), 1);
+    // The second one hears only from the first, never from the other person.
+    let mut came = false;
+    for _ in 0..30 {
+        a.round(&mut servers);
+        b.round(&mut servers);
+        let own = b2.mac.link.as_mut().unwrap();
+        exchange(own, &mut b2.mac.vault, &b2.mac.s, &mut servers);
+        if own.replica().joined() {
+            own.step(&mut b2.mac.vault, &b2.mac.s, RNG).unwrap();
+        }
+        came |= b2.mac.vault.items(&b2.mac.s).unwrap().len() == 2;
+        assert!(foreign_now(&b) && foreign_now(&b2));
+    }
+    assert!(came && b2.received().is_empty());
+
+    // It stays so after it was taken back, until that person is forgotten.
+    settle(&mut servers, &mut [&mut a, &mut b, &mut b2]);
+    let group = a.sharing.shared(a.own()).unwrap()[0].group;
+    a.sharing.take_back(a.mac.link.as_ref().unwrap(), group, contact).unwrap();
+    settle(&mut servers, &mut [&mut a, &mut b, &mut b2]);
+    assert!(b.received().is_empty() && foreign(&b).len() == 1 && foreign(&b2).len() == 1);
+    b.sharing.forget(b.mac.link.as_ref().unwrap(), contact).unwrap();
+    settle(&mut servers, &mut [&mut a, &mut b, &mut b2]);
+    assert!(foreign(&b).is_empty() && foreign(&b2).is_empty());
+}
+
+#[test]
+fn programs_there_may_use_it_only_while_its_owner_allows_that() {
+    let (mut servers, mut a, mut b, contact, group) = sharing(Role::Read);
+    let mut b2 = b.add(&mut servers);
+    let barred = |d: &Desk| d.sharing.barred(d.own()).unwrap().len();
+    settle(&mut servers, &mut [&mut a, &mut b, &mut b2]);
+    assert_eq!((barred(&b), barred(&b2)), (1, 1));
+    for programs in [true, false, true] {
+        let own = a.mac.link.as_ref().unwrap();
+        assert_eq!(a.sharing.share(own, &a.mac.vault, &a.mac.s, RNG, A, contact, Role::Read, programs).unwrap(), group);
+        settle(&mut servers, &mut [&mut a, &mut b, &mut b2]);
+        let wanted = usize::from(!programs);
+        assert_eq!((barred(&b), barred(&b2)), (wanted, wanted));
+    }
+    a.sharing.take_back(a.mac.link.as_ref().unwrap(), group, contact).unwrap();
+    settle(&mut servers, &mut [&mut a, &mut b, &mut b2]);
+    assert_eq!((barred(&b), barred(&b2)), (1, 1));
+}
+
+/// Two devices of the owner. The role and the programs are taken back at once, each on another device.
+#[test]
+fn of_two_changes_at_once_the_stricter_role_and_the_stricter_programs_hold() {
+    for swapped in [false, true] {
+        let (mut servers, mut a, mut b, contact, group) = sharing(Role::Write);
+        let mut a2 = a.add(&mut servers);
+        let link = a.mac.link.as_mut().unwrap();
+        let list = link.replica().members().unwrap().map(|(_, m)| (m.keys.clone(), Role::Manage)).collect();
+        link.change(&mut a.mac.vault, &a.mac.s, RNG, list, History::All).unwrap();
+        settle(&mut servers, &mut [&mut a, &mut a2, &mut b]);
+        let share = |d: &mut Desk, role, programs| {
+            let own = d.mac.link.as_ref().unwrap();
+            assert_eq!(d.sharing.share(own, &d.mac.vault, &d.mac.s, RNG, A, contact, role, programs).unwrap(), group);
+        };
+        let at_b = |b: &Desk| (b.received()[0].role, b.received()[0].programs, b.sharing.barred(b.own()).unwrap().len());
+        share(&mut a, Role::Write, true);
+        settle(&mut servers, &mut [&mut a, &mut a2, &mut b]);
+        assert_eq!(at_b(&b), (Some(Role::Write), true, 0));
+        let (one, other) = if swapped { (&mut a2, &mut a) } else { (&mut a, &mut a2) };
+        share(one, Role::Read, true);
+        share(other, Role::Write, false);
+        settle(&mut servers, &mut [&mut a, &mut a2, &mut b]);
+        assert_eq!(at_b(&b), (Some(Role::Read), false, 1));
+        // Whoever has seen that can give it again.
+        share(&mut a2, Role::Write, true);
+        settle(&mut servers, &mut [&mut a, &mut a2, &mut b]);
+        assert_eq!(at_b(&b), (Some(Role::Write), true, 0));
+        // Taken back on one, and changed on the other.
+        a.sharing.take_back(a.mac.link.as_ref().unwrap(), group, contact).unwrap();
+        share(&mut a2, Role::Write, true);
+        settle(&mut servers, &mut [&mut a, &mut a2, &mut b]);
+        assert_eq!((b.received().first().and_then(|r| r.role), b.sharing.barred(b.own()).unwrap().len()), (None, 1));
+    }
 }

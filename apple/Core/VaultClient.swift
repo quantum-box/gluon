@@ -210,7 +210,7 @@ public struct VaultClient: Sendable {
     // MARK: Other people
 
     public func sharing(_ s: Session) throws -> Sharing {
-        var p = try Parts(try call(AgentOp.share.rawValue, [.number(s.number)]), 3)
+        var p = try Parts(try call(AgentOp.share.rawValue, [.number(s.number)]), 4)
         return try Sharing(&p)
     }
     /// What the other person has to read.
@@ -221,7 +221,9 @@ public struct VaultClient: Sendable {
     public func joinPerson(_ s: Session, code: String) throws -> String { try syncText(.shareJoin, [.number(s.number), .text(code)]) }
     public func keepPerson(_ s: Session, name: String) throws { _ = try Parts(try call(AgentOp.shareKeep.rawValue, [.number(s.number), .text(name)]), 0) }
     /// `none` takes it back.
-    public func share(_ s: Session, _ item: Data, with person: Data, _ role: Sharing.Role) throws { _ = try call(.shareItem, s, [.bytes(item), .bytes(person), .number(role.rawValue)]) }
+    public func share(_ s: Session, _ item: Data, with person: Data, _ role: Sharing.Role, programs: Bool = false) throws {
+        _ = try call(.shareItem, s, [.bytes(item), .bytes(person), .number(Sharing.number(role, programs: programs))])
+    }
     /// Gives up what was changed here in an item of someone else.
     public func follow(_ s: Session, _ item: Data) throws { _ = try call(.shareFollow, s, [.bytes(item)]) }
     public func forget(_ s: Session, _ person: Data) throws { _ = try call(.shareForget, s, [.bytes(person)]) }
