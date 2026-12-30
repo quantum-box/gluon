@@ -9,10 +9,13 @@
 //! **Trial.** Only for dummies, as `vault-sync` is.
 
 mod files;
+mod share;
+
+pub use share::{Answering, Contact, Greeting, Incoming, Met, Shared, Sharing, Tended};
 
 use files::Files;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use vault_crypto::{Entropy, intent_digest};
 use vault_format::{ItemPayload, Rule, Sealed, cbor::*};
 use vault_platform::CheckpointStore;
@@ -53,7 +56,20 @@ fn incoming(content: &[u8]) -> Result<ItemPayload, VaultError> {
     Ok(p)
 }
 
+/// Which group a link belongs to, and so what of the vault goes there. A file of one never opens as another's:
+/// otherwise whoever can swap two folders could have the whole vault sent to someone it is shared with.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Scope {
+    /// The devices of the owner. Everything.
+    Own,
+    /// Those of the owner and of one other person. Nothing: they only tell each other what is shared.
+    Contact,
+    /// One item, which has another name in the group than in the vault.
+    Item { here: ItemId, there: ItemId, ours: bool },
+}
+
 struct View<'a, S: Storage, C: CheckpointStore> {
+    scope: Scope,
     vault: &'a Vault<S, C>,
     session: &'a Session,
     id: VaultId,
@@ -61,9 +77,9 @@ struct View<'a, S: Storage, C: CheckpointStore> {
 }
 
 impl<'a, S: Storage, C: CheckpointStore> View<'a, S, C> {
-    fn new(vault: &'a Vault<S, C>, session: &'a Session) -> Result<Self> {
+    fn new(scope: Scope, vault: &'a Vault<S, C>, session: &'a Session) -> Result<Self> {
         let (id, sequence) = (vault.identity(session).map_err(SyncError::Vault)?.vault, vault.sequence(session).map_err(SyncError::Vault)?);
-        Ok(Self { vault, session, id, sequence })
+        Ok(Self { scope, vault, session, id, sequence })
     }
 }
 
@@ -75,9 +91,19 @@ impl<S: Storage, C: CheckpointStore> Local for View<'_, S, C> {
         self.sequence
     }
     fn items(&self) -> Result<Vec<ItemId>, VaultError> {
-        self.vault.items(self.session)
+        let all = self.vault.items(self.session)?;
+        Ok(match self.scope {
+            Scope::Own => all,
+            Scope::Contact => vec![],
+            Scope::Item { here, there, .. } => if all.contains(&here) { vec![there] } else { vec![] },
+        })
     }
     fn read(&self, item: ItemId) -> Result<Zeroizing<Vec<u8>>, VaultError> {
+        let item = match self.scope {
+            Scope::Item { here, there, .. } if item == there => here,
+            Scope::Own => item,
+            _ => return Err(VaultError::NotFound),
+        };
         outgoing(self.vault.read(self.session, item)?.1)
     }
 }
@@ -115,14 +141,24 @@ pub struct Choice {
 }
 
 pub struct Link {
+    scope: Scope,
     client: Client,
     files: Files,
     /// Something could not be saved, so what is here may be ahead of the disk. Only opening again helps.
     broken: bool,
 }
 
-fn context(id: &VaultIdentity) -> Vec<u8> {
+fn context(id: &VaultIdentity, scope: Scope, group: &vault_types::Digest) -> Vec<u8> {
     let mut w = Writer::default();
+    let kind = match scope {
+        Scope::Own => None,
+        Scope::Contact => Some(1),
+        Scope::Item { .. } => Some(2),
+    };
+    if let Some(kind) = kind {
+        w.array(6).text("gluon-share-record").u64(FORMAT).bytes(&id.owner.0).bytes(&id.vault.0).u64(kind).bytes(&group.0);
+        return w.finish_public();
+    }
     w.array(4).text("gluon-sync-record").u64(FORMAT).bytes(&id.owner.0).bytes(&id.vault.0);
     w.finish_public()
 }
@@ -131,28 +167,33 @@ impl Link {
     /// Starts a group with this device alone. `folder` must belong to this vault only.
     pub fn found<S: Storage, C: CheckpointStore>(folder: &Path, vault: &Vault<S, C>, s: &Session, rng: &dyn Entropy) -> Result<Self> {
         let id = vault.identity(s).map_err(SyncError::Vault)?;
-        Self::begin(folder, vault, s, Client::found(rng, Device::generate(rng)?, id.vault)?)
+        Self::begin(folder, vault, s, Scope::Own, Client::found(rng, Device::generate(rng)?, id.vault)?)
     }
 
     /// With the replica that `Joining` ended with. The owner must have compared the digits.
     pub fn join<S: Storage, C: CheckpointStore>(folder: &Path, vault: &Vault<S, C>, s: &Session, replica: Replica) -> Result<Self> {
         let id = vault.identity(s).map_err(SyncError::Vault)?;
-        Self::begin(folder, vault, s, Client::join(replica, id.vault))
+        Self::begin(folder, vault, s, Scope::Own, Client::join(replica, id.vault))
     }
 
-    fn begin<S: Storage, C: CheckpointStore>(folder: &Path, vault: &Vault<S, C>, s: &Session, client: Client) -> Result<Self> {
-        if let Opened::Link(_) = Self::open(folder, vault, s)? {
+    fn begin<S: Storage, C: CheckpointStore>(folder: &Path, vault: &Vault<S, C>, s: &Session, scope: Scope, client: Client) -> Result<Self> {
+        if scope == Scope::Own && matches!(Self::open(folder, vault, s)?, Opened::Link(_)) {
             return Err(SyncError::Vault(VaultError::AlreadyExists));
         }
         vault_store::create_folder(folder).map_err(SyncError::Vault)?;
         let files = Files::new(folder);
         files.remove().map_err(SyncError::Vault)?;
-        let mut link = Self { client, files, broken: false };
+        let mut link = Self { scope, client, files, broken: false };
         link.save(vault, s)?;
         Ok(link)
     }
 
     pub fn open<S: Storage, C: CheckpointStore>(folder: &Path, vault: &Vault<S, C>, s: &Session) -> Result<Opened> {
+        // It names its own group, and there is no other to compare it with.
+        Self::open_as(folder, vault, s, Scope::Own, &vault_types::Digest([0; 32]))
+    }
+
+    fn open_as<S: Storage, C: CheckpointStore>(folder: &Path, vault: &Vault<S, C>, s: &Session, scope: Scope, group: &vault_types::Digest) -> Result<Opened> {
         let id = vault.identity(s).map_err(SyncError::Vault)?;
         let mut files = Files::new(folder);
         let Some(bytes) = files.read_record().map_err(SyncError::Vault)? else { return Ok(Opened::None) };
@@ -171,13 +212,13 @@ impl Link {
         if of != id.vault {
             return Ok(Opened::Outdated);
         }
-        let record = vault.open_beside(s, &context(&id), &sealed).map_err(SyncError::Vault)?;
+        let record = vault.open_beside(s, &context(&id, scope, group), &sealed).map_err(SyncError::Vault)?;
         let client = {
             // `resume` asks for them in order.
             let mut next = files.reader().map_err(SyncError::Vault)?;
             Client::resume(&record, |_| next())?
         };
-        Ok(Opened::Link(Box::new(Self { client, files, broken: false })))
+        Ok(Opened::Link(Box::new(Self { scope, client, files, broken: false })))
     }
 
     /// Stops syncing here. The others and the server do not hear of it: remove this device there too.
@@ -190,7 +231,7 @@ impl Link {
         let mut write = || {
             let id = vault.identity(s)?;
             let record = self.client.record().map_err(|_| VaultError::IntegrityFailure)?;
-            let sealed = vault.seal_beside(s, &context(&id), &record)?;
+            let sealed = vault.seal_beside(s, &context(&id, self.scope, &self.client.replica().group()), &record)?;
             let mut w = Writer::default();
             w.map(5).f(0).u64(FORMAT).f(1).bytes(&id.vault.0);
             w.f(2).bytes(&sealed.nonce).f(3).bytes(&sealed.commitment).f(4).bytes(&sealed.ciphertext);
@@ -234,11 +275,14 @@ impl Link {
     /// stop anywhere: the next time finds what is left.
     pub fn step<S: Storage, C: CheckpointStore>(&mut self, vault: &mut Vault<S, C>, s: &Session, rng: &dyn Entropy) -> Result<Report> {
         self.saving(vault, s, |client, vault| {
-            let mut plan = client.look(&View::new(vault, s)?)?;
+            let mut plan = client.look(&View::new(Scope::Own, vault, s)?)?;
             let mut report = Report::default();
             let mut twins = twins(client, vault, s, &plan)?;
             let mut changes = Vec::new();
             for (item, content) in std::mem::take(&mut plan.bring) {
+                if content.as_ref().is_some_and(|c| share::is_note(c)) {
+                    continue; // about sharing, and not for the vault
+                }
                 // Only for one that is new here: one that is here already simply changes.
                 let new = here(vault, s, item).map_err(SyncError::Vault)?.0.is_none();
                 let twin = content.as_ref().filter(|_| new).and_then(|c| twins.get_mut(&intent_digest(c))?.pop());
@@ -268,9 +312,11 @@ impl Link {
                 vault.bring(s, &all).map_err(SyncError::Vault)?;
             }
             if report.brought > 0 {
-                plan = client.look(&View::new(vault, s)?)?;
+                plan = client.look(&View::new(Scope::Own, vault, s)?)?;
             }
-            report.sending = client.send(rng, &View::new(vault, s)?, &plan)?;
+            report.sending = client.send(rng, &View::new(Scope::Own, vault, s)?, &plan)?;
+            let notes: BTreeSet<_> = client.replica().items()?.filter(|(_, v)| v.iter().any(|v| v.content.as_ref().is_some_and(|c| share::is_note(c)))).map(|(i, _)| *i).collect();
+            plan.conflicts.retain(|i| !notes.contains(i));
             (report.conflicts, report.unreadable) = (plan.conflicts, plan.unreadable);
             Ok(report)
         })
@@ -294,6 +340,7 @@ impl Link {
         seen: &[VersionId],
         wanted: Option<VersionId>,
     ) -> Result<()> {
+        let scope = self.scope;
         self.saving(vault, s, |client, vault| {
             let content = match wanted {
                 Some(id) => {
@@ -302,7 +349,7 @@ impl Link {
                     // Never settle for something that the owner could not have looked at.
                     version.content.as_ref().map(|c| incoming(c).map(|_| c.clone())).transpose().map_err(SyncError::Vault)?
                 }
-                None => match View::new(vault, s)?.read(item) {
+                None => match View::new(scope, vault, s)?.read(item) {
                     Ok(c) => Some(c),
                     Err(VaultError::NotFound) => None,
                     Err(e) => return Err(SyncError::Vault(e)),
@@ -344,7 +391,7 @@ fn twins<S: Storage, C: CheckpointStore>(client: &Client, vault: &Vault<S, C>, s
         return Ok(twins);
     }
     let there: BTreeSet<_> = client.replica().items()?.map(|(i, _)| *i).collect();
-    let view = View::new(vault, s)?;
+    let view = View::new(Scope::Own, vault, s)?;
     for item in plan.send.iter().filter(|i| !there.contains(i)) {
         match view.read(*item) {
             Ok(content) => twins.entry(intent_digest(&content)).or_default().push(*item),

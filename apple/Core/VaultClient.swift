@@ -177,7 +177,7 @@ public struct VaultClient: Sendable {
 
     public func sync(_ s: Session) throws -> SyncState {
         var p = try Parts(try call(AgentOp.sync.rawValue, [.number(s.number)]), 1)
-        var state = try Parts(try p.next(), 7)
+        var state = try Parts(try p.next(), 9)
         return try SyncState(&state)
     }
     public func startSync(_ s: Session) throws { _ = try call(.syncFound, s) }
@@ -206,6 +206,26 @@ public struct VaultClient: Sendable {
     public func choose(_ s: Session, _ item: Data, _ wanted: SyncChoice?, seen: [SyncChoice]) throws {
         _ = try call(.syncChoose, s, [.bytes(item), .list(seen.map(\.id.value)), .maybe(wanted?.id.value)])
     }
+
+    // MARK: Other people
+
+    public func sharing(_ s: Session) throws -> Sharing {
+        var p = try Parts(try call(AgentOp.share.rawValue, [.number(s.number)]), 3)
+        return try Sharing(&p)
+    }
+    /// What the other person has to read.
+    public func invitePerson(_ s: Session) throws -> String { try syncText(.shareInvite, [.number(s.number)]) }
+    /// Waits for them. Returns the digits to compare.
+    public func meetPerson(_ s: Session) throws -> String { try syncText(.shareMeet, [.number(s.number)]) }
+    /// On the other side. Returns the digits to compare.
+    public func joinPerson(_ s: Session, code: String) throws -> String { try syncText(.shareJoin, [.number(s.number), .text(code)]) }
+    public func keepPerson(_ s: Session, name: String) throws { _ = try Parts(try call(AgentOp.shareKeep.rawValue, [.number(s.number), .text(name)]), 0) }
+    /// `none` takes it back.
+    public func share(_ s: Session, _ item: Data, with person: Data, _ role: Sharing.Role) throws { _ = try call(.shareItem, s, [.bytes(item), .bytes(person), .number(role.rawValue)]) }
+    /// Gives up what was changed here in an item of someone else.
+    public func follow(_ s: Session, _ item: Data) throws { _ = try call(.shareFollow, s, [.bytes(item)]) }
+    public func forget(_ s: Session, _ person: Data) throws { _ = try call(.shareForget, s, [.bytes(person)]) }
+
     private func syncText(_ op: AgentOp, _ arguments: [Value]) throws -> String {
         var p = try Parts(try call(op.rawValue, arguments), 1)
         return try p.text()
