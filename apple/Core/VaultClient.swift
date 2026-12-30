@@ -15,6 +15,8 @@ public enum AgentNews: Sendable {
     case changed
     /// The owner chose the settings in the menu bar.
     case settings
+    /// The owner wants the search, from whatever app they are in.
+    case quick
     /// The way to the vault is gone.
     case lost
 }
@@ -149,8 +151,8 @@ public struct VaultClient: Sendable {
     public func paper(_ on: Bool) throws { _ = try Parts(try call(AgentOp.paper.rawValue, [.flag(on)]), 0) }
 
     public func rules() throws -> (rules: Rules, hasTouch: Bool) {
-        var p = try Parts(try call(AgentOp.rules.rawValue, []), 4)
-        return (try Rules(minutes: try p.number(), touch: try p.flag(), menuBar: try p.flag()), try p.flag())
+        var p = try Parts(try call(AgentOp.rules.rawValue, []), 5)
+        return (try Rules(minutes: try p.number(), touch: try p.flag(), menuBar: try p.flag(), quick: try p.number()), try p.flag())
     }
     public func setRules(_ r: Rules) throws { _ = try Parts(try call(AgentOp.setRules.rawValue, r.values), 0) }
 

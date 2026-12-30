@@ -13,9 +13,11 @@ package protocol Listening: AnyObject, Sendable {
     /// Another client saved something in the open vault.
     @MainActor func changed()
     @MainActor func showSettings()
+    @MainActor func showQuick()
 }
 extension Listening {
     package func showSettings() {}
+    package func showQuick() {}
 }
 
 /// Holds the only open vault, and decides on every request whether it may pass.
@@ -140,6 +142,7 @@ extension Listening {
     /// For the menu bar.
     package var isOpen: Bool { open != nil }
     package func showSettings() { for c in clients.values where c.program == .app { c.showSettings() } }
+    package func showQuick() { for c in clients.values where c.program == .app { c.showQuick() } }
 
     // MARK: Locking
 
@@ -284,10 +287,10 @@ extension Listening {
                 return Self.reply()
             case .rules:
                 try m.expect(0)
-                return Self.reply(.number(UInt64(rules.idleMinutes)), .flag(rules.touch), .flag(rules.menuBar), .flag(touch.fingers?.isEmpty == false))
+                return Self.reply(.number(UInt64(rules.idleMinutes)), .flag(rules.touch), .flag(rules.menuBar), .number(UInt64(rules.quick.rawValue)), .flag(touch.fingers?.isEmpty == false))
             case .setRules:
-                try m.expect(3)
-                let new = try Rules(minutes: try m.number(0), touch: try m.number(1) == 1, menuBar: try m.number(2) == 1)
+                try m.expect(4)
+                let new = try Rules(minutes: try m.number(0), touch: try m.number(1) == 1, menuBar: try m.number(2) == 1, quick: try m.number(3))
                 return try await set(new, client)
             case .backups:
                 try m.expect(0)

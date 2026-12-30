@@ -24,6 +24,7 @@ public final class AppModel {
         didSet {
             index = Index(items)
             shown = index.found(search)
+            quick.look()
         }
     }
     @ObservationIgnored private var index = Index([])
@@ -49,6 +50,11 @@ public final class AppModel {
     public private(set) var sharing = Sharing()
     /// Touch ID is there and wanted, but the password has to come first.
     public var touchLater: Bool { !touchID && hasTouch && rules?.touch == true }
+    /// The small search that opens from any app.
+    @ObservationIgnored public private(set) lazy var quick = Quick(self)
+    /// Puts it on the screen.
+    @ObservationIgnored public var showQuick: @MainActor () -> Void = {}
+    func found(_ text: String) -> [Item] { index.found(text) }
     /// The settings were asked for in the menu bar. Whoever opens them puts it back.
     public var wantsSettings = false
     /// Shown once, also after a lock.
@@ -341,6 +347,7 @@ public final class AppModel {
         (session, items, activity, search, selection, examined, sync, sharing) = (nil, [], [], "", nil, false, nil, Sharing())
         (openedByCode, lacksCode, hasUnsaved, copied) = (false, false, false, nil)
         asking.forget()
+        quick.forget()
         hide()
         if phase == .open { phase = .locked }
         if phase == .new { job = Job(.firstRun, self) }
@@ -363,6 +370,8 @@ public final class AppModel {
             losses += 1
         case .settings:
             wantsSettings = true
+        case .quick:
+            showQuick()
         case .ended(let session):
             ended = session
             if session == self.session?.number || examined && self.session == nil { forget() }
@@ -413,14 +422,17 @@ public final class AppModel {
         }
     }
 
-    public func copy(_ part: SecretPart) async throws {
-        guard let item = selected else { return }
+    public func copy(_ part: SecretPart) async throws { if let item = selected { try await copy(part, of: item) } }
+    func copy(_ part: SecretPart, of item: Item) async throws {
         try await run(quietly: true) { try $0.copy($1, item.id, part) }
     }
     /// Returns for how many seconds the code is still good.
     @discardableResult public func copyCode() async throws -> Int? {
         guard let item = selected else { return nil }
-        return try await run(quietly: true) { try $0.copyCode($1, item.id) }
+        return try await copyCode(of: item)
+    }
+    func copyCode(of item: Item) async throws -> Int {
+        try await run(quietly: true) { try $0.copyCode($1, item.id) }
     }
     /// Takes back whatever the agent asks the owner for this window.
     private func withdraw() async {

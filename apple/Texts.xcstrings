@@ -2839,6 +2839,16 @@
         }
       }
     },
+    "Finds an item and copies from it, without leaving the app that you are in.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使っているアプリを離れずに、項目を探してコピーできます。"
+          }
+        }
+      }
+    },
     "Finish what you are doing in the window first. Then check for updates again.": {
       "localizations": {
         "ja": {
@@ -5075,6 +5085,16 @@
         }
       }
     },
+    "Off": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使わない"
+          }
+        }
+      }
+    },
     "On the device that already syncs, choose “Add a Device…” in Gluon’s settings, and copy the code. Paste it here.": {
       "localizations": {
         "ja": {
@@ -5125,6 +5145,16 @@
         }
       }
     },
+    "Please go on in the window of Gluon": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "続きはGluonのウインドウで行ってください"
+          }
+        }
+      }
+    },
     "Remove the device %@": {
       "localizations": {
         "ja": {
@@ -5151,6 +5181,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "Gluonの画面から、%@を、すべての端末で、選んだ版に変更"
+          }
+        }
+      }
+    },
+    "Search from any app": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "どのアプリからでも検索"
+          }
+        }
+      }
+    },
+    "Search…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "検索…"
+          }
+        }
+      }
+    },
+    "Search… (%@)": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "検索…（%@）"
           }
         }
       }
@@ -5271,6 +5331,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "ユーザー名が空です。このままだと、パスワードだけが入力されます。"
+          }
+        }
+      }
+    },
+    "The vault cannot be opened here now": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今は、ここでは保管庫を開けません"
           }
         }
       }

@@ -259,9 +259,9 @@ package enum AgentOp: UInt32, CaseIterable, Sendable {
     /// `[on]` → `[]`. This window shows a new password or code that the owner is about to keep, or no longer does. Meanwhile
     /// idleness locks only after the agent's own limit, although the owner may have chosen less.
     case paper = 1011
-    /// `[]` → `[idle minutes, Touch ID, menu bar, this Mac has Touch ID]`
+    /// `[]` → `[idle minutes, Touch ID, menu bar, keys for the search, this Mac has Touch ID]`
     case rules = 1012
-    /// `[idle minutes, Touch ID, menu bar]` → `[]`. Asks the owner before anything gets looser.
+    /// `[idle minutes, Touch ID, menu bar, keys for the search]` → `[]`. Asks the owner before anything gets looser.
     case setRules = 1013
     /// `[]` → as `Backups` reads it: `[folder, usual, [seconds]?, items, failure or 0, late]`.
     case backups = 1014

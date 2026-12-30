@@ -82,6 +82,7 @@ TEST_RUNNER_GLUON_PICTURES=/tmp/gluon-pictures apple/build.sh test -only-testing
 ```
 
 - The vault stays open when you close the window, and even when you quit Gluon. To close the vault, choose **Lock** (⌘L).
+- ⇧⌥Space opens a small search from any app. Find an item, press ↩ to copy, and you are back where you were. You can change the keys in Settings (⌘,) under **General**, also to ⇧⌘Space as in 1Password.
 - The padlock in the menu bar shows whether the vault is open. You can also lock it from there. It never shows item names.
 - Select one item and press ↩ to copy its password. Switch to another app and back, then press ↩ again to copy its one-time code.
 - Every time you show, copy, edit or delete a secret, Touch ID or your Mac password confirms that it is you. Read the site and item name in the message before you allow it.

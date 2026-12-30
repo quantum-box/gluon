@@ -281,6 +281,7 @@ private final class Ears: NSObject, WindowLink {
     func opened() { act(.opened) }
     func changed() { act(.changed) }
     func showSettings() { act(.settings) }
+    func showQuick() { act(.quick) }
 }
 
 private final class Answer: Sendable {

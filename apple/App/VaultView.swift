@@ -292,7 +292,7 @@ private struct ItemList: View {
     }
 }
 
-private struct ItemRow: View {
+struct ItemRow: View {
     @Environment(\.zoom) private var zoom
     let item: Item
     let on: Bool

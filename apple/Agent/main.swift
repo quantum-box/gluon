@@ -68,6 +68,6 @@ Task {
 }
 NSApplication.shared.setActivationPolicy(.accessory)
 let window = OurWindow()
-let menuBar = MenuBar(agent, window, runout: Runout(of: window.place))
+let menuBar = MenuBar(agent, window, runout: Runout(of: window.place), keys: SystemKeys())
 menuBar.follow()
 NSApplication.shared.run()

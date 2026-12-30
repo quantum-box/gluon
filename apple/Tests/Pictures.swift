@@ -677,6 +677,9 @@ struct AlwaysThere: Registration { // stands in for macOS
             try await alone("70-settings-general", 560, 380, look, SettingsPage { GeneralSettings(model: m, setup: setup, runout: far) })
             try await alone("70-settings-general-near", 560, 440, look, SettingsPage(height: 440) { GeneralSettings(model: m, setup: setup, runout: near) })
             try await shot("70-window-near", 960, 620, look, of: RootView(model: m, setup: setup, runout: near))
+            m.quick.begin()
+            try await alone("80-quick", 560, 400, look, QuickSearch(model: m, acts: QuickActs(model: m)))
+            try await alone("80-quick-found", 560, 400, look, QuickSearch(model: m, acts: QuickActs(model: m)).task { m.quick.search = "mail" })
             try await alone("71-settings-lock", 560, 380, look, SettingsPage { LockSettings(model: m) })
             try await alone("72-settings-browsers", 560, 1200, look, SettingsPage(height: 1200) { BrowserSettings(chrome: page, suggestions: Suggestions(m, NoSuggestions()), placed: true) })
         }
