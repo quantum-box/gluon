@@ -500,13 +500,20 @@ struct BackupSource: View {
             HStack {
                 if let f = job.file { Stored(f.lastPathComponent.visible) } else { Text(L("Please choose a file")).foregroundStyle(Color.soft) }
                 Spacer()
-                SideButton(L("Choose…")) { Task { if let f = await chooser.file(startingIn: job.backupFolder) { job.choose(f) } } }.disabled(chooser.isOpen)
+                Group {
+                    if job.file == nil { MainButton(L("Choose File…"), action: choose) } else { SideButton(L("Choose…"), action: choose) }
+                }
+                .disabled(chooser.isOpen)
+            }
+            if job.file == nil, !job.entry.text.isEmpty { // or nothing says why the button at the bottom cannot be pressed
+                Text(L("First choose the file of the backup. Then you can press “Check”.")).foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true)
             }
             EntryField(L("The password from when the backup was made"), $job.entry, problem: job.problem, submit: submit)
         }
         .disabled(job.busy)
         .onDisappear { chooser.close() }
     }
+    private func choose() { Task { if let f = await chooser.file(startingIn: job.backupFolder) { job.choose(f) } } }
 }
 
 /// One panel of macOS at a time. It does not block the window, so that the automatic lock goes on, and must

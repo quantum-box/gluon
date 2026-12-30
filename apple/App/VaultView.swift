@@ -114,7 +114,7 @@ struct VaultView: View {
         case .rule(let item, let rule): RuleSheet(model: model, item: item, rule: rule)
         case .makeKey(let name): MakeKeySheet(model: model, name: name)
         case .git(let item): GitSheet(model: model, item: item)
-        case .terminal: TerminalSheet(model: model)
+        case .terminal: TerminalSheet(model: model).quittable()
         case .backup: BackupSheet(model: model)
         case .verify: VerifySheet(model: model)
         }
