@@ -259,6 +259,44 @@ fn while_something_conflicts_the_devices_stay_as_they_are() {
     assert!(mac.replica.change(RNG, mac.list(), History::All).is_ok());
 }
 
+/// Not even when another device that may do so makes the new list.
+#[test]
+fn a_list_from_elsewhere_also_waits_until_the_owner_has_looked() {
+    let (mut s, mut mac, phone) = pair();
+    let mut third = mac.add(&mut s, Role::Read, History::All);
+    let (x, y) = (phone.write(A, Some("x")), phone.write(A, Some("y")));
+    third.replica.receive(&x).unwrap();
+    assert_eq!(third.replica.receive(&y), Err(SyncError::Conflicting));
+    let list = mac.list().into_iter().filter(|(_, role)| *role != Role::Write).collect();
+    // The author has seen what the third device has, and so counts it.
+    mac.replica.receive(&x).unwrap();
+    let new = mac.replica.change(RNG, list, History::All).unwrap();
+    assert_eq!(third.replica.receive(&new[0]), Err(SyncError::Conflicting));
+    assert_eq!(third.list().len(), 3);
+    // What is known already can still be read again.
+    s.0.iter().for_each(|m| assert_eq!(third.replica.receive(m), Ok(Received::Nothing)));
+    third.replica.settle();
+    assert_eq!(third.replica.receive(&new[0]), Ok(Received::New));
+    assert_eq!(third.list().len(), 2);
+}
+
+/// What it wrote before it was stopped, and what nobody counted then, does not come back with the right.
+#[test]
+fn writing_again_after_a_pause_does_not_bring_back_what_was_left_out() {
+    let (mut s, mut mac, mut phone) = pair();
+    let late = phone.write(A, Some("late"));
+    for role in [Role::Read, Role::Write] {
+        let list = mac.list().into_iter().map(|(k, r)| if k.id() == phone.id() { (k, role) } else { (k, r) }).collect();
+        mac.change(&mut s, list, History::All);
+    }
+    assert_eq!(mac.replica.receive(&late), Err(SyncError::Refused));
+    assert_eq!(mac.reads(A), ["one"]);
+    phone.pull(&s);
+    phone.put(&mut s, A, "now");
+    mac.pull(&s);
+    assert_eq!(mac.reads(A), ["now"]);
+}
+
 /// [E3], [F2]
 #[test]
 fn a_removed_device_reads_and_writes_nothing_more() {

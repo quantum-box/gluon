@@ -275,6 +275,10 @@ impl Replica {
                 }
             }
         }
+        // Right, but the devices stay as they are until the owner has looked. Then it can be received again.
+        if self.conflicting {
+            return Err(SyncError::Conflicting);
+        }
         self.known.extend(s.members.keys());
         if self.anchor == Some(e.digest) {
             self.anchor = None;
@@ -341,9 +345,9 @@ impl Replica {
         let author = self.state(number).members.get(&h.device).filter(|m| m.role >= Role::Write).ok_or(SyncError::Refused)?;
         e.verify(&author.keys.sign)?;
 
-        // Removed since, or no longer allowed to write. The list said which of its commits count, and those
-        // were all there when the list was accepted.
-        if self.states.last().and_then(|(_, s)| s.role(&h.device)) < Some(Role::Write) {
+        // Removed since, or not allowed to write for a while. That list said which of its commits count, and
+        // those were all there when the list was accepted. Being allowed again brings none of the others back.
+        if self.states[number as usize - 1..].iter().any(|(_, s)| s.role(&h.device) < Some(Role::Write)) {
             return Err(SyncError::Refused);
         }
         let chain = self.chains.get(&h.device);
