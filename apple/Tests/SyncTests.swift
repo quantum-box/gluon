@@ -62,6 +62,8 @@ private actor FakePost: Mailbox {
 @MainActor final class SyncTests: RigCase {
     private let server = FakeServer()
     private let post = FakePost()
+    /// The real ones, for the one test that wants them.
+    private var real: (server: SyncServer, post: RelayMailbox)?
     private var rigs: [Rig] = []
 
     override func tearDown() async throws {
@@ -71,7 +73,7 @@ private actor FakePost: Mailbox {
     }
 
     private func mac(_ name: String) async throws -> (Rig, AppModel) {
-        let r = Rig(root.appending(path: name), syncer: Syncer(server, post, every: .milliseconds(5)))
+        let r = Rig(root.appending(path: name), syncer: real.map { Syncer($0.server, $0.post, every: .milliseconds(500)) } ?? Syncer(server, post, every: .milliseconds(5)))
         rigs.append(r)
         let m = AppModel(r.transport())
         m.readingTime = .zero
@@ -335,6 +337,33 @@ private actor FakePost: Mailbox {
         await assertThrows(.notConfirmed) { try await one.1.keepPerson(name: "Dummy") }
         await one.1.refreshSync()
         XCTAssertEqual(one.1.sharing, Sharing())
+    }
+
+    /// `TEST_RUNNER_GLUON_SYNC=https://… TEST_RUNNER_GLUON_RELAY=https://… apple/build.sh test -only-testing:GluonTests/SyncTests/testTheRealServers`
+    /// leaves some sealed dummies there.
+    func testTheRealServers() async throws {
+        let e = ProcessInfo.processInfo.environment
+        guard let sync = e["GLUON_SYNC"].flatMap(Pair.relay), let relay = e["GLUON_RELAY"].flatMap(Pair.relay) else { throw XCTSkip("no servers") }
+        real = (SyncServer(sync), RelayMailbox(relay))
+        let (one, two) = try await both()
+        try await one.1.add(.login, login("Example", secret: "dummy-to-sync"), request: UUID())
+        await eventually("synced", ticking: [one.0, two.0]) { two.1.items.map(\.title) == ["Example"] }
+        two.1.selection = two.1.items.first?.id
+        try await two.1.reveal(.secret)
+        XCTAssertEqual(two.1.revealed[.secret], "dummy-to-sync")
+
+        // Someone else gets this one item.
+        let other = try await mac("other")
+        try await other.1.startSync()
+        let code = try await one.1.invitePerson()
+        let met = Task { try await one.1.meetPerson() }
+        let there = try await other.1.joinPerson(code: code), here = try await met.value
+        XCTAssertEqual(here, there)
+        try await other.1.keepPerson(name: "Dummy One")
+        try await one.1.keepPerson(name: "Dummy Other")
+        await eventually("met", ticking: [one.0, two.0, other.0]) { one.1.sharing.people.first?.isIn == true }
+        try await one.1.share(try XCTUnwrap(one.1.items.first?.id), with: try XCTUnwrap(one.1.sharing.people.first?.id), .reads)
+        await eventually("shared", ticking: [one.0, two.0, other.0]) { other.1.items.map(\.title) == ["Example"] }
     }
 
     func testABuildWithoutAServerSaysSo() async throws {
