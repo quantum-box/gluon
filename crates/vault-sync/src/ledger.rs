@@ -43,7 +43,7 @@ struct Agreed {
 
 struct Sent {
     message: Vec<u8>,
-    /// What the vault held of the items in it, in their order. Empty for a choice between versions, which says
+    /// What it says of the items in it, in their order, as the vault has it or had it when last agreed. Empty for a choice between versions, which says
     /// nothing about the vault.
     items: Vec<(ItemId, Option<Digest>)>,
 }
@@ -120,11 +120,25 @@ impl Ledger {
         if let Some(s) = &self.sent {
             return Ok(Some(s.message.clone()));
         }
+        // The owner may have gone on since `look`. What is sent now has been seen, so a copy from in between is old.
+        if self.vault != local.vault() || local.sequence() < self.sequence {
+            return Err(SyncError::Refused);
+        }
+        self.sequence = local.sequence();
         let here: BTreeSet<ItemId> = local.items().map_err(SyncError::Vault)?.into_iter().collect();
+        let there: BTreeMap<ItemId, &[Version]> = replica.items()?.map(|(i, v)| (*i, v)).collect();
         let (mut contents, mut size) = (Vec::new(), 0);
         for item in plan.send.iter().take(limits::CHANGE_COUNT) {
-            let content = here.contains(item).then(|| local.read(*item)).transpose().map_err(SyncError::Vault)?;
-            let versions: Vec<_> = self.agreed.get(item).map(|a| &a.versions[..]).unwrap_or_default().iter().take(limits::REPLACES).copied().collect();
+            let agreed = self.agreed.get(item).map(|a| &a.versions[..]).unwrap_or_default();
+            let mut old: Vec<_> = there.get(item).copied().unwrap_or_default().iter().filter(|v| agreed.contains(&v.id)).collect();
+            let content = if old.len() > limits::REPLACES {
+                // All say the same. First make them fewer, or those left over would contradict the new content.
+                old.truncate(limits::REPLACES);
+                old[0].content.clone()
+            } else {
+                here.contains(item).then(|| local.read(*item)).transpose().map_err(SyncError::Vault)?
+            };
+            let versions: Vec<_> = old.iter().map(|v| v.id).collect();
             size += content.as_ref().map_or(0, |c| c.len()) + 64 + versions.len() * 48;
             if size > limits::CHANGES - 64 && !contents.is_empty() {
                 break;
@@ -171,7 +185,10 @@ impl Ledger {
         let commit = Envelope::read(&s.message)?.digest;
         if replica.has(&commit) {
             for (index, (item, content)) in s.items.iter().enumerate() {
-                let versions = vec![VersionId { commit, index: index as u64 }];
+                let heads = replica.items()?.find(|(i, _)| *i == item).map_or(&[][..], |(_, v)| v);
+                let same = heads.iter().filter(|v| v.content.as_ref().map(|c| content_digest(c)) == *content).map(|v| v.id);
+                let sent = VersionId { commit, index: index as u64 };
+                let versions = BTreeSet::from_iter(same.chain([sent])).into_iter().collect();
                 self.agreed.insert(*item, Agreed { versions, content: *content });
             }
             self.sent = None;

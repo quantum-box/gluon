@@ -302,3 +302,38 @@ fn a_ledger_belongs_to_one_group_and_a_later_one_is_not_read() {
     assert_eq!(Ledger::decode(&bytes).err(), Some(SyncError::Unsupported));
     assert_eq!(Ledger::decode(&bytes[..bytes.len() - 1]).err(), Some(SyncError::Unsupported));
 }
+
+/// Many devices, or one that writes the same again and again, can leave any number of equal versions.
+#[test]
+fn an_edit_over_very_many_equal_versions_is_no_conflict() {
+    let (mut s, mut mac, mut other) = pair();
+    for _ in 0..3 {
+        let edits: Vec<_> = (0..50).map(|_| Edit { item: A, replaces: vec![], content: Some(b"same") }).collect();
+        s.push(other.replica.commit(RNG, &edits).unwrap());
+        other.pull(&s);
+    }
+    assert!(mac.sync(&mut s).is_empty());
+    mac.set(A, Some("new"));
+    assert!(mac.sync(&mut s).is_empty() && other.sync(&mut s).is_empty());
+    assert_eq!((mac.get(A), other.get(A)), (Some("new"), Some("new")));
+}
+
+/// The owner went on between looking and sending, and then goes back to a backup from in between.
+#[test]
+fn what_was_sent_counts_as_seen() {
+    let (mut s, mut mac, mut other) = pair();
+    mac.set(A, Some("one"));
+    let backup = mac.vault.clone();
+    let plan = mac.look();
+    mac.set(A, Some("two"));
+    s.push(mac.ledger.next(RNG, &mac.replica, &mac.vault, &plan).unwrap().unwrap());
+    mac.pull(&s);
+    mac.vault = backup;
+    assert_eq!(mac.sync(&mut s), [A]);
+    other.sync(&mut s);
+    assert_eq!(other.replica.items().unwrap().next().unwrap().1.len(), 2);
+    // A plan is for the vault that was looked at.
+    let plan = mac.look();
+    mac.vault.id = VaultId([9; 16]);
+    assert_eq!(mac.ledger.next(RNG, &mac.replica, &mac.vault, &plan).err(), Some(SyncError::Refused));
+}
