@@ -8,6 +8,26 @@ extension View {
     func guarded(closed: @escaping @MainActor () -> Void = {}) -> some View { background(Guard(closed: closed)) }
 }
 
+extension View {
+    /// For a sheet in which nothing is lost. macOS lets no app quit while a sheet is open, unless that sheet allows it.
+    func quittable(_ yes: Bool = true) -> some View { background(Quittable(yes: yes)) }
+}
+
+private struct Quittable: NSViewRepresentable {
+    let yes: Bool
+    func makeNSView(context: Context) -> QuittableView { QuittableView() }
+    func updateNSView(_ view: QuittableView, context: Context) { view.yes = yes }
+}
+
+private final class QuittableView: NSView {
+    var yes = false { didSet { tell() } }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        tell()
+    }
+    private func tell() { window?.preventsApplicationTerminationWhenModal = !yes }
+}
+
 private struct Guard: NSViewRepresentable {
     let closed: @MainActor () -> Void
     func makeNSView(context: Context) -> WindowGuard { WindowGuard() }

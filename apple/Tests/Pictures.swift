@@ -316,7 +316,14 @@ struct AlwaysThere: Registration { // stands in for macOS
         XCTAssertEqual(made.page, .done)
         try await sheet("56-backup-done", h: nil, BackupSheet(model: m, job: made))
         let read = Job(.verify, m)
-        try await sheet("57-verify", h: nil, VerifySheet(model: m, job: read))
+        try await sheet("57-verify", h: nil, VerifySheet(model: m, job: read)) { w in
+            XCTAssertFalse(w.preventsApplicationTerminationWhenModal, "nothing is lost here, so the app may quit")
+        }
+        try await sheet("57-editor-keeps-open", h: nil, EditorSheet(model: m)) { w in
+            XCTAssertTrue(w.preventsApplicationTerminationWhenModal, "what was typed here would be lost")
+        }
+        read.entry.text = password
+        try await sheet("57-verify-no-file", h: nil, VerifySheet(model: m, job: read))
         read.choose(place)
         read.entry.text = password
         await read.next()

@@ -2631,6 +2631,16 @@
         }
       }
     },
+    "First choose the file of the backup. Then you can press “Check”.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先にバックアップのファイルを選んでください。選ぶと「確かめる」を押せます。"
+          }
+        }
+      }
+    },
     "First Steps": {
       "localizations": {
         "ja": {
