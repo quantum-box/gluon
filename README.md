@@ -8,7 +8,7 @@ Gluon is a prototype password vault that aims to replace 1Password. The name is 
 
 The storage format is now fixed as version 1. Later versions will be able to read the vaults, backups and recovery codes you make from now on ([docs/adr/0005](docs/adr/0005-lasting-format.md)). Anything made with the earlier trial format (version 0) was only meant for dummy data and cannot be opened. The files are not deleted, so start again with an empty vault.
 
-The Mac app, `vlt` and the Chrome extension follow the language of your Mac or of Chrome: Japanese, or English for every other language. The documents under `docs/` are in Japanese for now.
+The Mac app, `vlt` and the Chrome extension follow the language of your Mac or of Chrome: Japanese, or English for every other language. The documents under `docs/` are in Japanese for now, except the [cryptographic review brief](docs/crypto-review.md).
 
 ## Try it
 
@@ -338,4 +338,4 @@ The second command tests the Chrome extension. It needs Swift from Xcode, and Pl
 
 [docs/verification.md](docs/verification.md) (in Japanese) describes what the formal verification covers and its limits.
 
-The authoritative design is "Secure Vault Core 詳細設計 v0.3" (detailed design) in our internal Library, and the scope of the prototype is in "1Password代替の試作 設計書 v0.2" (design of the 1Password replacement prototype). Decisions are recorded in [docs/adr](docs/adr) (in Japanese).
+The authoritative design is "Secure Vault Core 詳細設計 v0.3" (detailed design) in our internal Library, and the scope of the prototype is in "1Password代替の試作 設計書 v0.2" (design of the 1Password replacement prototype). Decisions are recorded in [docs/adr](docs/adr) (in Japanese). [docs/crypto-review.md](docs/crypto-review.md) describes the cryptography in English for an outside reviewer.

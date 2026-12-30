@@ -333,4 +333,4 @@ Androidの鍵の試験は`android/test-key.sh`です。空のエミュレータ�
 
 形式検証の範囲と限界は[docs/verification.md](docs/verification.md)にあります。
 
-設計の正本は社内Libraryの「Secure Vault Core 詳細設計 v0.3」、試作の範囲は「1Password代替の試作 設計書 v0.2」です。決めたことは[docs/adr](docs/adr)に残します。
+設計の正本は社内Libraryの「Secure Vault Core 詳細設計 v0.3」、試作の範囲は「1Password代替の試作 設計書 v0.2」です。決めたことは[docs/adr](docs/adr)に残します。外部の専門家に見てもらうための暗号の説明は[docs/crypto-review.md](docs/crypto-review.md)（英語）です。
