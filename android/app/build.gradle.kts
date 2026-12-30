@@ -18,6 +18,7 @@ android {
         for (name in listOf("fcmProject", "fcmApp", "fcmKey", "fcmSender"))
             buildConfigField("String", name, "\"${providers.gradleProperty(name).getOrElse("")}\"")
     }
+    androidResources { generateLocaleConfig = true } // so that the language can be chosen for this app alone
     buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     lint { warningsAsErrors = false; abortOnError = true }

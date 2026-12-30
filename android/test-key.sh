@@ -22,11 +22,15 @@ adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.
 
 if [ -n "$pictures" ]; then
     mkdir -p "$pictures"
-    for screen in start paired question; do
-        adb shell am start -S -W -n $app/.MainActivity --es example $screen
-        sleep 3
-        adb exec-out screencap -p >"$pictures/$screen.png"
+    for language in en ja; do
+        adb shell cmd locale set-app-locales $app --locales $language
+        for screen in start paired question; do
+            adb shell am start -S -W -n $app/.MainActivity --es example $screen
+            sleep 3
+            adb exec-out screencap -p >"$pictures/$screen-$language.png"
+        done
     done
+    adb shell cmd locale set-app-locales $app # the language of the phone again
     adb shell am force-stop $app
 fi
 

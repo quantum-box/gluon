@@ -21,7 +21,7 @@ struct EnclaveKey: PhoneKey {
     func agree(with partners: [P256.KeyAgreement.PublicKey]) async throws -> [SharedSecret] {
         let context = LAContext()
         context.localizedFallbackTitle = "" // the passcode does not count
-        _ = try await context.evaluateAccessControl(try Self.access(), operation: .useKeyKeyExchange, localizedReason: "Macからの確認に「はい」と答えるため")
+        _ = try await context.evaluateAccessControl(try Self.access(), operation: .useKeyKeyExchange, localizedReason: String(localized: "Say yes to your Mac’s question"))
         // The same context, so the enclave does not ask again.
         let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: stored, authenticationContext: context)
         return try partners.map { try key.sharedSecretFromKeyAgreement(with: $0) }

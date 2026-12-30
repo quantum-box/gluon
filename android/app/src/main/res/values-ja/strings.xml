@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="channel">Macからの確認</string>
+    <string name="push">Macから確認が来ています</string>
+    <string name="asked_from">Macからの確認</string>
+    <string name="asked_title">次のことを許可しますか？</string>
+    <string name="asked_care">自分かAIが今、頼んだものですか？ 心当たりがなければ断ってください。</string>
+    <string name="asked_left">残り %1$d:%2$02d</string>
+    <string name="decline">断る</string>
+    <string name="allow">許可</string>
+    <string name="paired_title">Macとつながっています</string>
+    <string name="paired_text">今、待っている確認はありません。AIが秘密を文字で取り出そうとすると、ここに出ます。</string>
+    <string name="paired_no_push">通知を使えません。確認が来たときは、自分でこのアプリを開いてください。</string>
+    <string name="start_title">Macの確認に、このスマホで答える</string>
+    <string name="start_1">1. MacのGluonを開き、ロックを解除します</string>
+    <string name="start_2">2. 設定（⌘,）の「スマホ」で「スマホを追加」を押します</string>
+    <string name="start_3">3. 下のボタンで、Macに出たQRコードを読み取ります</string>
+    <string name="scan">QRコードを読み取る</string>
+    <string name="unpair">つながりを消す</string>
+    <string name="unpair_title">つながりを消しますか？</string>
+    <string name="unpair_text">このスマホでは許可できなくなります。Macの設定でも「外す」を押してください。</string>
+    <string name="unpair_yes">消す</string>
+    <string name="cancel">キャンセル</string>
+    <string name="prompt_title">Macからの確認を許可</string>
+    <string name="prompt_cancel">やめる</string>
+    <string name="told_no_scanner">読み取りを始められません。Google Play開発者サービスを新しくしてから、もう一度試してください</string>
+    <string name="told_wrong_code">GluonのQRコードではありません。Macの「スマホを追加」の画面のものを読み取ってください</string>
+    <string name="told_no_biometrics">このスマホに、指紋か顔を登録してください（Androidの設定 → セキュリティ）。顔は、機種によっては使えません</string>
+    <string name="told_paired">Macに送りました。Macの画面で、登録を許可してください</string>
+    <string name="told_too_late">時間切れです。何も渡していません</string>
+    <string name="told_allowed">「許可」を送りました。結果はMacの「使用の記録」で見られます</string>
+    <string name="told_declined">断りました</string>
+    <string name="told_key_lost">指紋か顔の登録が変わったので、鍵が無効になりました。つながりを消して、もう一度Macとつないでください</string>
+    <string name="told_canceled">取り消しました。まだ答えていません</string>
+    <string name="told_locked_out">何度も失敗したので、生体認証が止まっています。スマホのロックを解除し直してください</string>
+    <string name="told_not_owner">本人を確かめられませんでした。まだ答えていません</string>
+    <string name="told_failed">できませんでした。まだ答えていません</string>
+    <string name="told_no_server">中継サーバーにつながりません。通信を確かめてください</string>
+    <string name="example_question">vltコマンドから、ロック中の保管庫を一度だけ開き、項目「GitHub」の欄「credential」を、ターミナルのプログラムにそのままの文字で出力（呼び出したのは「node」、その親は「claude」。この名前は未確認）</string>
+</resources>

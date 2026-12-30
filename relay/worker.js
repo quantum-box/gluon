@@ -7,7 +7,9 @@ const LETTER_LIFE = 10 * 60 * 1000;
 const PHONE_LIFE = 90 * 24 * 60 * 60 * 1000; // told again whenever the app is opened
 const WAKE_GAP = 3000;
 const SENDER_MAX = 300; // a minute. A phone and a Mac at one address ask about 90 times while a question is open
-const TEXT = "Macから確認が来ています"; // the locked screen shows it, so it says nothing about the question
+// The locked screen shows it, so it says nothing about the question. Each phone has it in its own language:
+// Apple's looks it up under these words, Google's under a name, and only if no text is sent along.
+const TEXT = "Your Mac has a question for you";
 const TOPIC = "com.quantum-box.gluon-dev.phone";
 
 const empty = (status) => new Response(null, { status, headers: { "cache-control": "no-store" } });
@@ -167,7 +169,7 @@ async function wakeAndroid(env, token) {
   return fetch(`https://fcm.googleapis.com/v1/projects/${account.project_id}/messages:send`, {
     method: "POST",
     headers: { authorization: `Bearer ${access}`, "content-type": "application/json" },
-    body: JSON.stringify({ message: { token, notification: { title: "Gluon Dev", body: TEXT }, android: { priority: "high", ttl: "100s", notification: { channel_id: "questions", tag: "question" } } } }),
+    body: JSON.stringify({ message: { token, notification: { title: "Gluon Dev" }, android: { priority: "high", ttl: "100s", notification: { body_loc_key: "push", channel_id: "questions", tag: "question" } } } }),
   });
 }
 
@@ -182,6 +184,6 @@ async function wakeApple(env, token) {
       authorization: `bearer ${bearer}`, "apns-topic": TOPIC, "apns-push-type": "alert", "apns-priority": "10",
       "apns-expiration": String(Math.floor(Date.now() / 1000) + 100), "apns-collapse-id": "question",
     },
-    body: JSON.stringify({ aps: { alert: { title: "Gluon Dev", body: TEXT }, sound: "default" } }),
+    body: JSON.stringify({ aps: { alert: { title: "Gluon Dev", body: TEXT, "loc-key": TEXT }, sound: "default" } }),
   });
 }
