@@ -97,6 +97,8 @@ final class VaultTests: PhoneCase {
         await model.appear()
         XCTAssertEqual(model.step, .open, "a face or a finger opens it")
         XCTAssertEqual(model.items.count, 4)
+        let still = await model.reveal(model.items[2], .secret)
+        XCTAssertEqual(still, "dummy-GitHub-1", "the closing came after the opening")
 
         // The button. Then it waits for the owner.
         await model.lockHere()

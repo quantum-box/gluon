@@ -30,6 +30,8 @@ import UniformTypeIdentifiers
     @ObservationIgnored private var turn = 0
     /// The owner said no to the face or the finger, so it is not asked again without a tap.
     @ObservationIgnored private var declined = false
+    /// Waited for before the next opening. Else it could come after it, and close what was just opened.
+    @ObservationIgnored private var closing: Task<Void, Never>?
 
     init(_ home: Home? = .shared) { (self.home, vault) = (home, home.map(PhoneVault.init)) }
 
@@ -46,6 +48,8 @@ import UniformTypeIdentifiers
         guard let vault, let home else { return step = .stuck(String(localized: "This app was signed without the rights it needs to keep a vault.")) }
         turn += 1
         let mine = turn
+        await closing?.value
+        guard mine == turn else { return } // else it would stay open behind the owner's back
         do {
             let s = try await vault.look()
             guard mine == turn else { return }
@@ -109,7 +113,8 @@ import UniformTypeIdentifiers
         if step == .open || step == .locked { step = .looking }
         let app = UIApplication.shared
         let time = app.beginBackgroundTask()
-        Task {
+        closing = Task { [closing] in
+            await closing?.value
             await vault.close()
             app.endBackgroundTask(time)
         }
@@ -155,6 +160,7 @@ import UniformTypeIdentifiers
         guard let vault, let home, !working else { return }
         await work { [self] mine in
             if step == .open { (items, step) = ([], .locked) }
+            await closing?.value
             _ = try await vault.look()
             // Only one that is complete replaces what is here. Then the old way in opens nothing any more.
             _ = try await vault.bring(b.file, .password(password), newPassword: new)
@@ -170,7 +176,7 @@ import UniformTypeIdentifiers
     func remove() async {
         guard let vault, let home else { return }
         lock()
-        await vault.close()
+        await closing?.value
         do { try home.removeAll() } catch { return step = .stuck(said(Failure.storage)) }
         await look()
     }
