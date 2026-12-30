@@ -919,6 +919,26 @@
         }
       }
     },
+    "A tag can have up to %@ characters": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1つのタグは%@文字までです"
+          }
+        }
+      }
+    },
+    "Add": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "追加"
+          }
+        }
+      }
+    },
     "Add a device": {
       "localizations": {
         "ja": {
@@ -949,6 +969,16 @@
         }
       }
     },
+    "Add to Favorites": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "お気に入りに追加"
+          }
+        }
+      }
+    },
     "After that day Gluon can no longer be opened. Before then, install a newer version. Your vault stays as it is.": {
       "localizations": {
         "ja": {
@@ -959,12 +989,42 @@
         }
       }
     },
+    "All Items": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべての項目"
+          }
+        }
+      }
+    },
+    "an earlier password": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前のパスワード"
+          }
+        }
+      }
+    },
     "an item": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "項目"
+          }
+        }
+      }
+    },
+    "An item can have up to %@ tags": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1つの項目に付けられるタグは%@個までです"
           }
         }
       }
@@ -1395,6 +1455,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "このコードと保管庫の両方を持つ人は、全部を開けます"
+          }
+        }
+      }
+    },
+    "Archive": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アーカイブ"
           }
         }
       }
@@ -2059,6 +2129,16 @@
         }
       }
     },
+    "Closed": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "閉じています"
+          }
+        }
+      }
+    },
     "Closed. %@": {
       "localizations": {
         "ja": {
@@ -2235,6 +2315,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@を読むコマンドをコピー"
+          }
+        }
+      }
+    },
+    "Copy Earlier Password": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前のパスワードをコピー"
           }
         }
       }
@@ -2435,6 +2525,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "サイトを消す"
+          }
+        }
+      }
+    },
+    "delete the earlier passwords of %@, asked for in Gluon’s window": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonの画面から、%@の前のパスワードを削除"
+          }
+        }
+      }
+    },
+    "Delete the Earlier Passwords…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前のパスワードを削除…"
           }
         }
       }
@@ -2659,6 +2769,26 @@
         }
       }
     },
+    "Earlier Password": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前のパスワード"
+          }
+        }
+      }
+    },
+    "Earlier Passwords (%@)": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前のパスワード（%@件）"
+          }
+        }
+      }
+    },
     "Earlier recovery code": {
       "localizations": {
         "ja": {
@@ -2795,6 +2925,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "特大"
+          }
+        }
+      }
+    },
+    "Favorite": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "お気に入り"
+          }
+        }
+      }
+    },
+    "favorite": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "お気に入り"
+          }
+        }
+      }
+    },
+    "Favorites": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "お気に入り"
           }
         }
       }
@@ -3539,6 +3699,16 @@
         }
       }
     },
+    "Hide Earlier Password": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前のパスワードを隠す"
+          }
+        }
+      }
+    },
     "Hide This List": {
       "localizations": {
         "ja": {
@@ -3555,16 +3725,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "入力を隠す"
-          }
-        }
-      }
-    },
-    "History of old passwords": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "古いパスワードの履歴"
           }
         }
       }
@@ -3963,6 +4123,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Macが壊れたときのために、別のディスクにも置いてください。"
+          }
+        }
+      }
+    },
+    "In the archive. It is not filled in, and no program gets it.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アーカイブに入っています。自動入力には出ず、どのプログラムにも渡しません。"
           }
         }
       }
@@ -5015,6 +5185,46 @@
         }
       }
     },
+    "Move to the Archive": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アーカイブに移す"
+          }
+        }
+      }
+    },
+    "Needs Attention": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "見直したいもの"
+          }
+        }
+      }
+    },
+    "Needs Attention (%@)": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "見直したいもの（%@件）"
+          }
+        }
+      }
+    },
+    "New Tag": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しいタグ"
+          }
+        }
+      }
+    },
     "Not added": {
       "localizations": {
         "ja": {
@@ -5095,6 +5305,16 @@
         }
       }
     },
+    "Old passwords beyond the latest 20": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しい20件より古いパスワード"
+          }
+        }
+      }
+    },
     "On the device that already syncs, choose “Add a Device…” in Gluon’s settings, and copy the code. Paste it here.": {
       "localizations": {
         "ja": {
@@ -5151,6 +5371,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "続きはGluonのウインドウで行ってください"
+          }
+        }
+      }
+    },
+    "Remove from Favorites": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "お気に入りから外す"
           }
         }
       }
@@ -5235,6 +5465,46 @@
         }
       }
     },
+    "Show": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "表示"
+          }
+        }
+      }
+    },
+    "Show All Items": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべての項目を表示"
+          }
+        }
+      }
+    },
+    "Show Earlier Password": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前のパスワードを表示"
+          }
+        }
+      }
+    },
+    "Shown: %@": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "表示中: %@"
+          }
+        }
+      }
+    },
     "sites": {
       "localizations": {
         "ja": {
@@ -5265,6 +5535,56 @@
         }
       }
     },
+    "Tags of “%@”": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」のタグ"
+          }
+        }
+      }
+    },
+    "Tags that are too long or too many": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "長すぎるタグ、多すぎるタグ"
+          }
+        }
+      }
+    },
+    "Tags: %@": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タグ: %@"
+          }
+        }
+      }
+    },
+    "Tags…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タグ…"
+          }
+        }
+      }
+    },
+    "Take Out of the Archive": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アーカイブから戻す"
+          }
+        }
+      }
+    },
     "The devices that share your vault contradict each other. Look at the list of devices, and remove any that you do not know": {
       "localizations": {
         "ja": {
@@ -5275,12 +5595,42 @@
         }
       }
     },
+    "The earlier passwords were deleted": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前のパスワードを削除しました"
+          }
+        }
+      }
+    },
     "The items of both devices are brought together. Nothing is deleted.": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "両方の端末の項目が合わさります。何も削除されません。"
+          }
+        }
+      }
+    },
+    "The same password is in %@ other items. If one site leaks it, the others are open too.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同じパスワードを、ほかの%@件でも使っています。どれか1つのサイトから漏れると、ほかも開けられます。"
+          }
+        }
+      }
+    },
+    "The saved site is not encrypted (http). If the site has an https address, save that one.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存したサイトは暗号化されていません（http）。httpsのアドレスがあれば、そちらを保存してください。"
           }
         }
       }
@@ -5345,6 +5695,16 @@
         }
       }
     },
+    "There is nothing in “%@”": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」には何もありません"
+          }
+        }
+      }
+    },
     "These Are All My Devices": {
       "localizations": {
         "ja": {
@@ -5405,6 +5765,16 @@
         }
       }
     },
+    "This password is easy to guess. Make a new one at the site, and save it here.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このパスワードは当てられやすいものです。サイトで新しいものに変えて、ここに保存してください。"
+          }
+        }
+      }
+    },
     "title": {
       "localizations": {
         "ja": {
@@ -5421,6 +5791,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "端末を見るには、先に保管庫を開いてください。"
+          }
+        }
+      }
+    },
+    "Until %@": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@まで"
           }
         }
       }
@@ -8283,16 +8663,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "システム設定 → 一般 → ログイン項目と機能拡張"
-          }
-        }
-      }
-    },
-    "Tags and favorites": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "タグ・お気に入り"
           }
         }
       }
@@ -11237,6 +11607,16 @@
         }
       }
     },
+    "Your other items are still there": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほかの項目は、そのままあります"
+          }
+        }
+      }
+    },
     "Your other items work. While this item is there, no new backup can be made and the keys cannot be replaced.": {
       "localizations": {
         "ja": {
@@ -12095,6 +12475,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "%2$@の「%1$@」"
+          }
+        }
+      }
+    },
+    "“%@” is back among your items": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」をアーカイブから戻しました"
+          }
+        }
+      }
+    },
+    "“%@” is in the archive now. It is no longer filled in anywhere": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」をアーカイブに移しました。自動入力には出なくなります"
           }
         }
       }

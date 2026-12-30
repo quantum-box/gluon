@@ -13,7 +13,7 @@ public final class Quick {
             selection = found.first?.id
         }
     }
-    /// Without a search: what was used last comes first.
+    /// Without a search: what was used last comes first, and then the favorites.
     public private(set) var found: [Item] = []
     public var selection: Data? { didSet { if selection != oldValue { asking.forget() } } }
     /// Only in memory, and gone with a lock.
@@ -84,10 +84,11 @@ public final class Quick {
     public func use(_ item: Item) { used = Array(([item.id] + used.filter { $0 != item.id }).prefix(Self.most)) }
 
     func look() {
-        let all = model.found(search)
+        let all = model.found(search).filter { !$0.shelf.archived }
         guard search.isEmpty else { return found = all }
         let first = used.compactMap { id in all.first { $0.id == id } }
-        found = first + all.filter { !used.contains($0.id) }
+        let rest = all.filter { !used.contains($0.id) }
+        found = first + rest.filter(\.shelf.favorite) + rest.filter { !$0.shelf.favorite }
     }
     func forget() {
         asking.forget()

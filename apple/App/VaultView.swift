@@ -39,6 +39,10 @@ struct VaultView: View {
         .navigationTitle("Gluon")
         .toolbar { tools }
         .focusedSceneValue(\.desk, desk)
+        .task(id: model.items) {
+            try? await Task.sleep(for: .milliseconds(300))
+            if !Task.isCancelled { await model.refreshReviews() }
+        }
         .sheet(item: $desk.sheet) { sheet($0).guarded() }
     }
 
@@ -50,6 +54,8 @@ struct VaultView: View {
             Menu(L("More Actions"), systemImage: "ellipsis") {
                 Button(L("Make an SSH Key for Git…")) { desk.makeKey() }.disabled(!desk.canSave)
                 Button(L("Use in the Terminal and with AI…")) { desk.explainTerminal() }.disabled(desk.busy)
+                Divider()
+                ShelfItems(desk: desk)
                 Divider()
                 Button(L("Delete This Item…"), role: .destructive) { desk.delete() }.disabled(!desk.canSave || model.selected == nil)
                 Divider()
@@ -91,6 +97,8 @@ struct VaultView: View {
                 MainButton(L("Add Your First Item"), "plus", key: "⌘N") { desk.add() }.disabled(!desk.canSave)
                 TextButton(L("Import from 1Password…")) { desk.begin(.importing) }
             }
+        } else if model.shown.isEmpty, model.search.isEmpty {
+            Nothing("tray", L("There is nothing in “\(model.filter.name.short(20))”"), L("Your other items are still there")) { MainButton(L("Show All Items")) { model.filter = .all } }
         } else if model.shown.isEmpty {
             Nothing("magnifyingglass", L("“\(model.search.visible.short(20))” was not found"), L("Searched in names, user names, sites and kinds")) {
                 MainButton(L("Clear Search"), key: "esc") { model.search = "" }
@@ -117,6 +125,7 @@ struct VaultView: View {
         case .terminal: TerminalSheet(model: model).quittable()
         case .backup: BackupSheet(model: model)
         case .verify: VerifySheet(model: model)
+        case .tags(let item): TagSheet(model: model, item: item)
         case .share(let item): ShareSheet(model: model, item: item) { openSettings(.devices) }
         }
     }
@@ -176,8 +185,12 @@ private struct ItemList: View {
         let shown = model.shown
         VStack(spacing: 0) {
             search.padding(.horizontal, 12).padding(.top, 10)
-            Text(model.search.isEmpty ? L("\(model.items.count) items") : L("\(shown.count) of \(model.items.count) found")).monospacedDigit()
-                .styled(.callout).foregroundStyle(Color.soft).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).frame(height: 30 * zoom)
+            HStack(spacing: 8) {
+                FilterMenu(model: model)
+                Spacer(minLength: 0)
+                Text(model.search.isEmpty ? L("\(model.listed) items") : L("\(shown.count) of \(model.listed) found")).monospacedDigit().foregroundStyle(Color.soft).fixedSize()
+            }
+            .styled(.callout).padding(.horizontal, 14).frame(height: 30 * zoom)
             ScrollViewReader { reader in
                 ScrollView {
                     LazyVStack(spacing: 1) {
@@ -306,6 +319,7 @@ struct ItemRow: View {
                 HStack(spacing: 5) {
                     Text(verbatim: item.damaged ? L("Damaged") : item.username.isBlank ? item.kind.name : item.username.visible).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 0)
+                    if item.shelf.favorite { Image(systemName: "star.fill").help(L("Favorite")) }
                     if item.hasCode { Image(systemName: "clock").help(L("Has a one-time code")) }
                     if !item.passkeys.isEmpty, !item.onlyPasskey { Image(systemName: "person.badge.key").help(L("Has a passkey")) }
                 }

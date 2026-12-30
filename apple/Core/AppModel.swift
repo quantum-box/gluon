@@ -23,10 +23,27 @@ public final class AppModel {
     public private(set) var items: [Item] = [] {
         didSet {
             index = Index(items)
-            shown = index.found(search)
+            if case .tag(let t) = filter, !tags.contains(t) { filter = .all }
+            look()
             quick.look()
         }
     }
+    /// What the list shows without a search.
+    public var filter = Filter.all {
+        didSet {
+            guard filter != oldValue else { return }
+            look()
+            if selection == nil || !shown.contains(where: { $0.id == selection }) { selection = search.isEmpty ? nil : shown.first?.id }
+        }
+    }
+    /// The passwords that could be better. Worked out by the vault when the window asks for it.
+    public private(set) var reviews: [Data: Review] = [:] { didSet { if reviews != oldValue, filter == .attention { look() } } }
+    private func look() {
+        listed = items.filter(isListed).count
+        shown = index.found(search).filter(isListed)
+    }
+    /// How many the list would show without a search.
+    public private(set) var listed = 0
     @ObservationIgnored private var index = Index([])
     /// What the search finds. Worked out once for each change, because one key press asks for it many times.
     public private(set) var shown: [Item] = []
@@ -86,7 +103,7 @@ public final class AppModel {
         didSet {
             guard search != oldValue else { return }
             copied = nil
-            shown = index.found(search)
+            look()
             if !search.isEmpty { selection = shown.first?.id }
         }
     }
@@ -306,7 +323,7 @@ public final class AppModel {
 
     private func show(_ session: VaultClient.Session, unless before: Int) async throws {
         let client = client
-        let (items, state) = try await background { (try client.items(session), try client.state(session)) }
+        let (items, state) = try await background { (try client.keptItems(session), try client.state(session)) }
         guard before == locks, ended != session.number else { throw Failure.sessionExpired }
         (self.session, status, origin, lacksCode, self.items) = (session, state.status, state.origin, state.lacksCode, Self.sorted(items))
         phase = .open
@@ -345,6 +362,7 @@ public final class AppModel {
         (job, writing) = (nil, false)
         locks += 1
         (session, items, activity, search, selection, examined, sync, sharing) = (nil, [], [], "", nil, false, nil, Sharing())
+        (filter, reviews) = (.all, [:])
         (openedByCode, lacksCode, hasUnsaved, copied) = (false, false, false, nil)
         asking.forget()
         quick.forget()
@@ -452,7 +470,7 @@ public final class AppModel {
         defer { saving -= 1 }
         let id = try await run { try $0.add($1, request: request, kind, patch) }
         try await refresh()
-        (search, selection) = ("", id)
+        show(id)
     }
     public func edit(_ item: Item, _ patch: Patch) async throws {
         guard patch != Patch() else { return }
@@ -466,9 +484,34 @@ public final class AppModel {
         let at = shown.firstIndex { $0.id == item.id }
         try await run { try $0.delete($1, item) }
         try await refresh()
+        goOn(from: item, at)
+    }
+    /// To the one that is now where it was.
+    private func goOn(from item: Item, _ at: Int?) {
         guard selection == item.id else { return } // the owner has gone on to another one
         let left = shown
         selection = at.flatMap { left.isEmpty ? nil : left[min($0, left.count - 1)].id }
+    }
+    /// Something new, wherever the list was.
+    private func show(_ new: Data) {
+        search = ""
+        if !shown.contains(where: { $0.id == new }) { filter = .all }
+        selection = new
+    }
+    /// The rules of the item stay. `forgetting` deletes its earlier passwords, which the agent asks about.
+    public func arrange(_ item: Item, _ shelf: Shelf, forgetting: Bool = false) async throws {
+        let at = shown.firstIndex { $0.id == item.id }
+        saving += 1
+        defer { saving -= 1 }
+        try await run { try $0.arrange($1, item, shelf, forgetting: forgetting) }
+        if forgetting { hide() }
+        try await refresh()
+        if !shown.contains(where: { $0.id == item.id }) { goOn(from: item, at) }
+    }
+    /// Takes the vault a while when there are many, so the window asks for it after the items are there.
+    public func refreshReviews() async {
+        guard phase == .open, let new = try? await run(quietly: true, { try $0.review($1) }), phase == .open else { return }
+        reviews = new
     }
 
     // MARK: Signing for git
@@ -478,7 +521,7 @@ public final class AppModel {
         defer { saving -= 1 }
         let id = try await run { try $0.makeSSHKey($1, title: title) }
         try await refresh()
-        (search, selection) = ("", id)
+        show(id)
     }
     /// A new rule, or a changed one of the item's. The agent asks the owner with all of it.
     public func allow(_ rule: Rule, for item: Item) async throws {
@@ -502,7 +545,7 @@ public final class AppModel {
     private func refresh(quietly: Bool = false) async throws {
         refreshes += 1
         let mine = refreshes
-        let (items, state) = try await run(quietly: quietly) { (try $0.items($1), try $0.state($1)) }
+        let (items, state) = try await run(quietly: quietly) { (try $0.keptItems($1), try $0.state($1)) }
         guard mine > refreshed else { return } // a later one was faster
         refreshed = mine
         (self.items, status, origin, lacksCode) = (Self.sorted(items), state.status, state.origin, state.lacksCode)

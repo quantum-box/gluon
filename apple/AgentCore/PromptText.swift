@@ -55,6 +55,7 @@ enum PromptText {
         let lost = [(i.passkeys.count, L("\(i.passkeys.count) passkeys")), (i.rules.count, L("\(i.rules.count) automatic rules"))].filter { $0.0 > 0 }.map { $0.1 }
         return lost.isEmpty ? L("delete \(name(i)), asked for in Gluon’s window") : L("delete \(name(i)) together with \(lost.joined(separator: L(" and "))), asked for in Gluon’s window")
     }
+    static func forgetEarlier(_ i: Item) -> String { L("delete the earlier passwords of \(name(i)), asked for in Gluon’s window") }
     /// All of the rule, because nobody is asked again afterwards.
     static func allow(_ i: Item, _ r: Rule) throws -> String {
         let what: String
@@ -214,6 +215,7 @@ enum PromptText {
                 L("extra field number \(at + 1), “\(clean(i.fields[at].name))”") // two may have the same name
             } else { throw Failure.notFound }
         case 4: L("the one-time code")
+        case 6: L("an earlier password")
         default: throw BadMessage()
         }
     }

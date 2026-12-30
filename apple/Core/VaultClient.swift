@@ -124,6 +124,45 @@ public struct VaultClient: Sendable {
         return all
     }
 
+    /// Only of those that have something there.
+    public func shelves(_ s: Session) throws -> [Data: Shelf] {
+        var p = try call(.shelves, s, [], nil), all = [Data: Shelf]()
+        while !p.isEmpty {
+            var i = try Parts(try p.next(), 5), shelf = Shelf()
+            let id = try i.bytes()
+            (shelf.favorite, shelf.archived, shelf.tags) = (try i.flag(), try i.flag(), try i.texts())
+            var times = try Parts(try i.next())
+            while !times.isEmpty { shelf.earlier.append(Date(timeIntervalSince1970: Double(try times.number()))) }
+            all[id] = shelf
+        }
+        return all
+    }
+    /// With how each one is kept.
+    public func keptItems(_ s: Session) throws -> [Item] {
+        let shelves = try shelves(s)
+        return try items(s).map { i in
+            var i = i
+            i.shelf = shelves[i.id] ?? Shelf()
+            return i
+        }
+    }
+    /// The times are not sent: the earlier passwords stay, or all of them go, which the agent asks about.
+    public func arrange(_ s: Session, _ item: Item, _ shelf: Shelf, forgetting: Bool = false) throws {
+        _ = try call(.arrange, s, [
+            .bytes(UUID().data), .bytes(item.id), .bytes(item.revision), .flag(shelf.favorite), .flag(shelf.archived), .list(shelf.tags.map(Value.text)), .flag(!forgetting),
+        ], 3)
+    }
+    /// Only of those that need something.
+    public func review(_ s: Session) throws -> [Data: Review] {
+        var p = try call(.review, s, [], nil), all = [(id: Data, weak: Bool, group: UInt64)]()
+        while !p.isEmpty {
+            var i = try Parts(try p.next(), 3)
+            all.append((try i.bytes(), try i.flag(), try i.number()))
+        }
+        let sizes = Dictionary(all.map { ($0.group, 1) }, uniquingKeysWith: +)
+        return Dictionary(all.map { ($0.id, Review(isWeak: $0.weak, others: $0.group == 0 ? 0 : sizes[$0.group, default: 1] - 1)) }) { $1 }
+    }
+
     public func reveal(_ s: Session, _ item: Data, _ part: SecretPart) throws -> String {
         var p = try call(.reveal, s, [.bytes(item)] + part.values, 1)
         return try p.text()

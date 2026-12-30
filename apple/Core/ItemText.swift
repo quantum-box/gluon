@@ -15,6 +15,7 @@ public extension Item {
         case .secret: hasSecret
         case .notes: hasNotes
         case .field(let i): fields.indices.contains(i)
+        case .earlier(let i): shelf.earlier.indices.contains(i)
         }
     }
 
@@ -23,13 +24,14 @@ public extension Item {
         case .secret: kind.secretName
         case .notes: L("Notes")
         case .field(let i): fields.indices.contains(i) && !fields[i].name.isBlank ? fields[i].name.visible : L("Extra Field")
+        case .earlier: L("Earlier Password")
         }
     }
 
     /// One sentence for a whole row.
     var spoken: String {
         if damaged { return L("Item that cannot be read, damaged") }
-        return ([name, username.visible, kind.name].filter { !$0.isEmpty } + (hasCode ? [L("has a one-time code")] : []) + (passkeys.isEmpty ? [] : [L("has a passkey")])).listed
+        return ([name, username.visible, kind.name].filter { !$0.isEmpty } + (hasCode ? [L("has a one-time code")] : []) + (passkeys.isEmpty ? [] : [L("has a passkey")]) + (shelf.favorite ? [L("favorite")] : [])).listed
     }
 
     /// Lists only what the item has.

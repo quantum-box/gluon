@@ -387,6 +387,28 @@ public struct Item: Identifiable, Equatable, Sendable {
     public var publicKey: String?
     /// Its contents cannot be read. It can only be deleted.
     public var damaged = false
+    public var shelf = Shelf()
+}
+
+/// How the owner keeps an item. Nobody it is shared with sees any of this.
+public struct Shelf: Equatable, Sendable {
+    public static let mostTags = 32, longestTag = 60
+    public var favorite = false
+    /// Out of the way: still to be read here, but filled in nowhere and given to no program.
+    public var archived = false
+    public var tags: [String] = []
+    /// When each earlier password was replaced, the latest first.
+    public var earlier: [Date] = []
+    public init() {}
+}
+
+/// What the owner may want to change about a password. Told by the vault, which says nothing else of it.
+public struct Review: Equatable, Sendable {
+    /// Guessed too easily.
+    public var isWeak = false
+    /// How many other items have the same one.
+    public var others = 0
+    public init(isWeak: Bool = false, others: Int = 0) { (self.isWeak, self.others) = (isWeak, others) }
 }
 
 /// Lets an item be used without a question. Only the owner's yes makes one, and every edit of the item ends it.
@@ -714,11 +736,11 @@ public struct ImportPreview: Equatable, Sendable {
         public var name: String {
             switch reason {
             case 1: L("Files and attachments")
-            case 2: L("History of old passwords")
+            case 2: L("Old passwords beyond the latest 20")
             case 3: L("One-time code setups that could not be read")
             case 4: L("Second and further one-time codes")
             case 5: L("Fields of an unknown kind")
-            case 6: L("Tags and favorites")
+            case 6: L("Tags that are too long or too many")
             case 7: L("Items that are too large")
             case 8: L("Item That Cannot Be Read")
             default: L("Other")

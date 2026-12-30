@@ -216,7 +216,7 @@ extension Listening {
     }
 
     /// What others may want to have. Rules stay on this Mac.
-    private static let changes: Set<UInt32> = Set([Op.add, .edit, .delete, .makeSshKey, .commitImport, .syncFound, .syncRemove, .syncChoose, .syncSettle, .shareItem, .shareFollow, .shareForget].map(\.rawValue) + [FillOp.createPasskey.rawValue])
+    private static let changes: Set<UInt32> = Set([Op.add, .edit, .arrange, .delete, .makeSshKey, .commitImport, .syncFound, .syncRemove, .syncChoose, .syncSettle, .shareItem, .shareFollow, .shareForget].map(\.rawValue) + [FillOp.createPasskey.rawValue])
 
     private func run(_ number: UInt32, _ m: Message, _ file: FileHandle?, _ client: any Listening) async throws -> Data {
         if number == AgentOp.hello.rawValue {
@@ -371,7 +371,7 @@ extension Listening {
             examined = true
             return found
         // Taking a rule away asks nothing: stopping must be easy.
-        case .state, .list, .add, .makeSshKey, .removeRule, .prepareRecovery, .prepareRotation:
+        case .state, .list, .shelves, .review, .add, .makeSshKey, .removeRule, .prepareRecovery, .prepareRotation:
             return try await opened(m) { try $0.call(op, m) }
         case .confirmRecovery, .rotate:
             return try await changeKeys(op, m, client)
@@ -403,6 +403,11 @@ extension Listening {
             try patch.expect(8)
             // Names too: the owner knows an item in every later question by nothing else.
             return try await approved(op.rawValue, m, item: 2, base: 3, client, { try PromptText.edit($0, patch) }) { try $0.call(op, m) }
+        case .arrange:
+            try m.expect(8)
+            // How it is kept is no secret, and can be put back. What is deleted cannot.
+            if try m.number(7) == 1 { return try await opened(m) { try $0.call(op, m) } }
+            return try await approved(op.rawValue, m, item: 2, base: 3, client, PromptText.forgetEarlier) { try $0.call(op, m) }
         case .delete:
             try m.expect(4)
             return try await approved(op.rawValue, m, item: 2, base: 3, client, PromptText.delete) { try $0.call(op, m) }
