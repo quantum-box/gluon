@@ -326,7 +326,7 @@ struct ChoiceSheet: View {
     private func different(_ d: SyncChoice.Differences) -> String {
         let names: [(SyncChoice.Differences, String)] = [
             (.title, L("title")), (.username, L("user name")), (.secret, L("password")), (.code, L("one-time code")), (.sites, L("sites")), (.notes, L("notes")),
-            (.fields, L("other fields")), (.passkeys, L("passkeys")), (.kind, L("kind")),
+            (.fields, L("other fields")), (.passkeys, L("passkeys")), (.kind, L("kind")), (.shelf, L("tags and the like")),
         ]
         return names.filter { d.contains($0.0) }.map(\.1).listed
     }

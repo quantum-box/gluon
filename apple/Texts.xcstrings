@@ -979,6 +979,16 @@
         }
       }
     },
+    "tags and the like": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "お気に入りやタグなど"
+          }
+        }
+      }
+    },
     "The file “%@” cannot be read. Nothing was started": {
       "localizations": {
         "ja": {
