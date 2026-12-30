@@ -3,7 +3,8 @@
 # is in the agent alone.   apple/check.sh <Gluon.app> [team ID]
 set -euo pipefail
 app=$1 team=${2:-}
-base=com.quantum-box.gluon-dev
+. "$(dirname "$0")/edition.sh"
+base=$gluon_id
 fail() { echo "check: $*" >&2; exit 1; }
 signature() { codesign -d --verbose=2 "$1" 2>&1; }
 # The same contents always look the same.
@@ -66,8 +67,17 @@ done
 if [ -n "$team" ]; then
     for p in "${all[@]}"; do
         codesign --verify -R="anchor apple generic and certificate leaf[subject.OU] = \"$team\"" "$app/$p" || fail "$p is not signed by the team"
+        [ "$EDITION" = release ] || continue
+        codesign --verify -R="$developer_id" "$app/$p" || fail "$p is not signed with a Developer ID"
+        # Without it, the signature would end with the certificate, and Apple would not notarize the app.
+        grep -q '^Timestamp=' <<< "$(signature "$app/$p")" || fail "$p has no time from Apple in its signature"
     done
 fi
+
+# Every name inside belongs to this edition, or one Gluon would look for the other's agent or vault.
+for p in "${all[@]}"; do
+    [ "$(LC_ALL=C grep -a -o 'com\.quantum[-_]box\.gluon[a-z0-9_-]*' "$app/$p" | tr _ - | sort -u)" = "$base" ] || fail "$p has names of another edition"
+done
 
 # What macOS may ask the extension for. Everything else would end in a dead end.
 offers=$(plutil -extract NSExtension xml1 -o - "$app/${fill%/MacOS/*}/Info.plist")
@@ -92,8 +102,10 @@ done
 
 # What the owner loads into Chrome runs beside every page, so it is the source and nothing else.
 extension=$app/Contents/Resources/ChromeExtension source=$(dirname "$0")/../chrome/extension
-[ -z "$(find "$extension" -name '.*')" ] && diff -r -x .DS_Store "$source" "$extension" >&2 || fail "the extension for Chrome is not the one in the source"
+grep -qxF "const HOST = '$gluon_chrome';" "$extension/background.js" 2>/dev/null || fail "the extension for Chrome is not the one in the source: it asks another host"
+[ -z "$(find "$extension" -name '.*')" ] && diff -r -x .DS_Store -x background.js "$source" "$extension" >&2 &&
+    sed "s/com\.quantum_box\.gluon_dev/$gluon_chrome/" "$source/background.js" | cmp -s - "$extension/background.js" || fail "the extension for Chrome is not the one in the source"
 
 plist=Contents/Library/LaunchAgents/$base.agent.plist
 [ "$(cd "$app" && find Contents/Library -type f)" = "$plist" ] || fail "launchd would find more than our agent"
-sed "s/TEAM/${team:-UNSIGNED}/" "$(dirname "$0")/agent.plist" | cmp -s - "$app/$plist" || fail "launchd would be told something else"
+sed "s/TEAM/${team:-UNSIGNED}/; s/GLUON_ID/$base/" "$(dirname "$0")/agent.plist" | cmp -s - "$app/$plist" || fail "launchd would be told something else"

@@ -1,17 +1,17 @@
 import Foundation
+import GluonCore
 
 /// Tells Chrome where our host is. For the app, and only after the owner has clicked: it changes a folder
 /// of another program. Neither the host nor the agent uses it.
 public struct ChromeSetup: Sendable {
     public enum Trouble: Error { case noChrome, noHost }
 
-    private static let name = "com.quantum_box.gluon_dev"
     private let host: URL
     /// For the owner to load into Chrome.
     public let extensionFolder: URL
     private let chrome: URL
     private var folder: URL { chrome.appending(path: "NativeMessagingHosts", directoryHint: .isDirectory) }
-    public var file: URL { folder.appending(path: "\(Self.name).json") }
+    public var file: URL { folder.appending(path: "\(Edition.chrome).json") }
 
     /// `app` must already be where it stays, because Chrome keeps the full path.
     public init(app: URL, chrome: URL = .applicationSupportDirectory.appending(path: "Google/Chrome", directoryHint: .isDirectory)) {
@@ -47,7 +47,7 @@ public struct ChromeSetup: Sendable {
         let e = JSONEncoder()
         e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         return try e.encode(Manifest(
-            name: Self.name, description: "Gluon Dev", path: host.path, type: "stdio",
+            name: Edition.chrome, description: Edition.name, path: host.path, type: "stdio",
             allowed_origins: ["chrome-extension://pncglncehonaijjdkgdmelnngjejmcgk/"]))
     }
 }

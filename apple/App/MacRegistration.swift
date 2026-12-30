@@ -3,7 +3,7 @@ import GluonCore
 import ServiceManagement
 
 struct MacRegistration: Registration {
-    private let agent = SMAppService.agent(plistName: "com.quantum-box.gluon-dev.agent.plist")
+    private let agent = SMAppService.agent(plistName: "\(Program.agent.id).plist")
 
     var status: Registered {
         switch agent.status {
@@ -18,4 +18,4 @@ struct MacRegistration: Registration {
 }
 
 /// As the settings of the Mac list us.
-let nameInSettings = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Gluon Dev"
+let nameInSettings = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? Edition.name

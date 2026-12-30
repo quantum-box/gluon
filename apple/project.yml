@@ -4,6 +4,12 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
+    # Which Gluon this is. build.sh sets these from edition.sh; here they are for Xcode by itself.
+    GLUON_EDITION: GLUON_DEV
+    GLUON_ID: com.quantum-box.gluon-dev
+    GLUON_NAME: Gluon Dev
+    GLUON_CHROME: com.quantum_box.gluon_dev
+    OTHER_SWIFT_FLAGS: -D $(GLUON_EDITION) # see Core/Edition.swift
     SWIFT_PACKAGE_NAME: gluon
     ARCHS: arm64
     MARKETING_VERSION: "0.1"
@@ -15,6 +21,11 @@ settings:
     FILL_ENTITLEMENTS: ""
     APP_ENTITLEMENTS: ""
     PHONE_ENTITLEMENTS: ""
+    # Names of the profiles for the Developer ID. Xcode finds the ones for development by itself.
+    APP_PROFILE: ""
+    AGENT_PROFILE: ""
+    FILL_PROFILE: ""
+    TIMESTAMP: ""
     # The server between the Mac and the phone. Without it there is no way to a phone.
     RELAY: ""
     # What the program says to the owner, in every language. Inside it, so that the signature covers it. See Texts.swift.
@@ -86,33 +97,35 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: YES
-        # Dummy data only: the real name is kept for the build that may hold real secrets.
-        PRODUCT_BUNDLE_IDENTIFIER: com.quantum-box.gluon-dev
+        PRODUCT_BUNDLE_IDENTIFIER: $(GLUON_ID)
         CODE_SIGN_ENTITLEMENTS: $(APP_ENTITLEMENTS)
+        PROVISIONING_PROFILE_SPECIFIER: $(APP_PROFILE)
         OTHER_LDFLAGS: $(TEXTS)
-        OTHER_CODE_SIGN_FLAGS: &runtime --options runtime # Xcode leaves it out without an Apple account
+        OTHER_CODE_SIGN_FLAGS: &runtime --options runtime $(TIMESTAMP) # Xcode leaves it out without an Apple account
     info:
       path: App/Info.plist
       properties:
-        CFBundleDisplayName: Gluon Dev
+        CFBundleDisplayName: $(GLUON_NAME)
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en, ja]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.utilities
     postBuildScripts:
-      # For Chrome to load. Whole and unchanged, so that the owner can compare it with the source.
+      # For Chrome to load. Whole and unchanged but for whom it asks, so that the owner can compare it with the source.
       - name: ChromeExtension
         basedOnDependencyAnalysis: false
         script: |
           d="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/ChromeExtension"; rm -rf "$d"; mkdir -p "$d"
           cd "$SRCROOT/../chrome/extension"
           find . -type f ! -name .DS_Store | while read -r f; do mkdir -p "$d/$(dirname "$f")"; install -m 644 "$f" "$d/$f"; done
+          sed -i '' "s/com\.quantum_box\.gluon_dev/$GLUON_CHROME/" "$d/background.js"
       - name: LaunchAgent
         basedOnDependencyAnalysis: false
         script: |
-          d="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchAgents"; mkdir -p "$d"
-          sed "s/TEAM/${DEVELOPMENT_TEAM:-UNSIGNED}/" "$SRCROOT/agent.plist" > "$d/com.quantum-box.gluon-dev.agent.plist"
+          d="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchAgents"
+          rm -rf "$d"; mkdir -p "$d"
+          sed "s/TEAM/${DEVELOPMENT_TEAM:-UNSIGNED}/; s/GLUON_ID/$GLUON_ID/" "$SRCROOT/agent.plist" > "$d/$GLUON_ID.agent.plist"
   # The only program with the vault in it.
   GluonAgent:
     type: application
@@ -121,16 +134,17 @@ targets:
     dependencies: [{target: GluonCore}, {target: GluonAgentCore}, {target: GluonPhoneLink}]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.quantum-box.gluon-dev.agent
+        PRODUCT_BUNDLE_IDENTIFIER: $(GLUON_ID).agent
         OTHER_CODE_SIGN_FLAGS: *runtime
         CODE_SIGN_ENTITLEMENTS: $(AGENT_ENTITLEMENTS)
+        PROVISIONING_PROFILE_SPECIFIER: $(AGENT_PROFILE)
         SKIP_INSTALL: YES
         SWIFT_INCLUDE_PATHS: $(SRCROOT)/../crates/vault-ffi/include
         OTHER_LDFLAGS: $(SRCROOT)/../target/app/release/libvault_ffi.a -framework Security -framework CoreFoundation $(TEXTS)
     info:
       path: Agent/Info.plist
       properties:
-        CFBundleDisplayName: Gluon Dev
+        CFBundleDisplayName: $(GLUON_NAME)
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en, ja]
         CFBundleShortVersionString: $(MARKETING_VERSION)
@@ -156,15 +170,16 @@ targets:
       base:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: YES
-        PRODUCT_BUNDLE_IDENTIFIER: com.quantum-box.gluon-dev.autofill
+        PRODUCT_BUNDLE_IDENTIFIER: $(GLUON_ID).autofill
         OTHER_CODE_SIGN_FLAGS: *runtime
         CODE_SIGN_ENTITLEMENTS: $(FILL_ENTITLEMENTS)
+        PROVISIONING_PROFILE_SPECIFIER: $(FILL_PROFILE)
         OTHER_LDFLAGS: $(TEXTS)
         SKIP_INSTALL: YES
     info:
       path: AutoFill/Info.plist
       properties:
-        CFBundleDisplayName: Gluon Dev
+        CFBundleDisplayName: $(GLUON_NAME)
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en, ja]
         CFBundleShortVersionString: $(MARKETING_VERSION)
@@ -183,7 +198,7 @@ targets:
     settings:
       base:
         PRODUCT_NAME: gluon-chrome-host
-        PRODUCT_BUNDLE_IDENTIFIER: com.quantum-box.gluon-dev.chrome-host
+        PRODUCT_BUNDLE_IDENTIFIER: $(GLUON_ID).chrome-host
         OTHER_CODE_SIGN_FLAGS: *runtime
         SKIP_INSTALL: YES
         # It has no bundle, and the agent lets in nobody without a build number.
@@ -202,7 +217,7 @@ targets:
     settings:
       base:
         PRODUCT_NAME: vlt
-        PRODUCT_BUNDLE_IDENTIFIER: com.quantum-box.gluon-dev.cli
+        PRODUCT_BUNDLE_IDENTIFIER: $(GLUON_ID).cli
         OTHER_LDFLAGS: $(TEXTS)
         OTHER_CODE_SIGN_FLAGS: *runtime
         SKIP_INSTALL: YES
@@ -219,7 +234,7 @@ targets:
     dependencies: [{target: GluonCore}, {target: GluonAgentCore}, {target: GluonPhoneLink}]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.quantum-box.gluon-dev.tests
+        PRODUCT_BUNDLE_IDENTIFIER: $(GLUON_ID).tests
         GENERATE_INFOPLIST_FILE: YES
         ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: YES
         SWIFT_INCLUDE_PATHS: $(SRCROOT)/../crates/vault-ffi/include

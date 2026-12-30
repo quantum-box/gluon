@@ -25,14 +25,17 @@ package let messageMax = 5 * 1024 * 1024
 
 /// The programs that talk to each other. Each one names exactly which other it accepts.
 package enum Program: String, Sendable {
-    case app = "com.quantum-box.gluon-dev"
-    case agent = "com.quantum-box.gluon-dev.agent"
+    case app = ""
+    case agent = ".agent"
     /// The extension that Safari and other apps call through macOS.
-    case autofill = "com.quantum-box.gluon-dev.autofill"
+    case autofill = ".autofill"
     /// Started by Chrome for our extension there.
-    case chromeHost = "com.quantum-box.gluon-dev.chrome-host"
+    case chromeHost = ".chrome-host"
     /// The command `vlt`, started by the owner or by any program.
-    case cli = "com.quantum-box.gluon-dev.cli"
+    case cli = ".cli"
+
+    /// What it is signed as.
+    package var id: String { Edition.id + rawValue }
 
     /// Each kind of client has a service of its own, so that each listener lets in exactly one program.
     private var service: String? {
@@ -44,14 +47,13 @@ package enum Program: String, Sendable {
         case .agent: nil
         }
     }
-    package func service(team: String) -> String? { service.map { "\(team).\(Program.app.rawValue).\($0)" } }
+    package func service(team: String) -> String? { service.map { "\(team).\(Edition.id).\($0)" } }
 
-    /// Dummy data only: a build for real secrets must also require a Developer ID certificate.
-    package func requirement(team: String) -> String {
+    package func requirement(team: String, developerID: Bool = Edition.needsDeveloperID) -> String {
         """
-        anchor apple generic and certificate leaf[subject.OU] = "\(team)" and identifier "\(rawValue)" \
+        anchor apple generic and certificate leaf[subject.OU] = "\(team)" and identifier "\(id)" \
         and info[CFBundleVersion] >= "1" and !(entitlement["com.apple.security.get-task-allow"] exists)
-        """
+        """ + (developerID ? " and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists" : "")
     }
 }
 

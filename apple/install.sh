@@ -227,6 +227,7 @@ main() {
     done
     user_path=$PATH # only the build needs programs from elsewhere
     PATH=/usr/bin:/bin:/usr/sbin:/sbin
+    export EDITION=dev # the other one comes from release.sh, as a file that any Mac can open
     [ "$(id -u)" != 0 ] || stop "sudoを付けずに実行してください"
     team=${DEVELOPMENT_TEAM:-}
     [[ $team =~ ^[A-Z0-9]{10}$ ]] || stop "DEVELOPMENT_TEAMに、10文字のチームIDを入れてください"

@@ -76,8 +76,8 @@ public enum Setup {
     }
 
     /// Asks ssh-keygen for the signature, but only through Gluon: the owner's other keys stay as they are.
-    public static let gitProgram = #"printf '#!/bin/sh\nSSH_AUTH_SOCK="$HOME/.gluon-dev/agent.sock" exec /usr/bin/ssh-keygen "$@"\n' > ~/.gluon-dev/sign && chmod 700 ~/.gluon-dev/sign"#
+    public static let gitProgram = #"printf '#!/bin/sh\nSSH_AUTH_SOCK="$HOME/\#(Edition.folder)/agent.sock" exec /usr/bin/ssh-keygen "$@"\n' > ~/\#(Edition.folder)/sign && chmod 700 ~/\#(Edition.folder)/sign"#
     public static func git(publicKey: String) -> String {
-        #"git config gpg.format ssh && git config gpg.ssh.program "$HOME/.gluon-dev/sign" && git config user.signingkey \#("key::\(publicKey)".shellWord) && git config commit.gpgsign true"#
+        #"git config gpg.format ssh && git config gpg.ssh.program "$HOME/\#(Edition.folder)/sign" && git config user.signingkey \#("key::\(publicKey)".shellWord) && git config commit.gpgsign true"#
     }
 }
