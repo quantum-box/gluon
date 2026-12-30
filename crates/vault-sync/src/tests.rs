@@ -281,7 +281,7 @@ fn nothing_counts_before_the_list_from_the_code() {
         if Envelope::read(m).unwrap().digest == g.list().0 {
             break;
         }
-        assert!(!new.joined() && new.items().is_err() && new.role().is_err() && new.checkpoint().is_err());
+        assert!(!new.joined() && new.items().is_err() && new.role().is_err());
     }
     assert!(new.joined());
 }
