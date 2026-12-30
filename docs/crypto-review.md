@@ -6,7 +6,7 @@ No outside expert has reviewed Gluon yet. Until that has happened, it is a trial
 
 ## The system in one paragraph
 
-Gluon is a local password vault for macOS. One background helper (the agent) holds the vault. A window, a browser extension, an AutoFill extension and a command (`vlt`) ask it for single values. There is no account, no sync and no sharing, so the stored vault uses no public-key cryptography. The core is written in Rust; the agent is Swift and calls it through one narrow C interface.
+Gluon is a local password vault for macOS. One background helper (the agent) holds the vault. A window, a browser extension, an AutoFill extension and a command (`vlt`) ask it for single values. There is no account, and the app does not sync or share, so the stored vault uses no public-key cryptography. (A sync layer exists as a trial that no app uses; see "Not part of this review".) The core is written in Rust; the agent is Swift and calls it through one narrow C interface.
 
 ## What it should guarantee
 
@@ -104,6 +104,10 @@ In order of importance.
 
 Only if the wider scope is agreed: the phone protocol above, including pairing (what can someone do who photographs the QR code and answers first?), and the boundary between the Swift agent, its callers and Rust.
 
+### Not part of this review
+
+Syncing between devices is a trial: a Rust core ([`crates/vault-sync`](../crates/vault-sync/src)), its public-key part ([`hybrid.rs`](../crates/vault-crypto/src/hybrid.rs), behind the feature `hybrid`, which the app does not turn on) and a server ([`sync/`](../sync)) that runs nowhere yet. It uses MLDSA65-Ed25519-SHA512 signatures and HPKE with X-Wing. It leaves the stored format described here unchanged. Its format may still change, so we would have it reviewed separately, before any real secret is synced. The design is in [ADR 0008](adr/0008-sync.md), in Japanese. If something in the construction above would make sync unsafe later, we would like to hear it now.
+
 ## Where to look
 
 | Part | Code |
@@ -118,7 +122,7 @@ Only if the wider scope is agreed: the phone protocol above, including pairing (
 | Phone (wider scope) | [`apple/PhoneLink`](../apple/PhoneLink), [`apple/AgentCore/Phone.swift`](../apple/AgentCore/Phone.swift), [`relay/worker.js`](../relay/worker.js) |
 | ProVerif models | [`verification/proverif`](../verification/proverif) |
 
-The first six crates are about 4,800 lines with their inline tests. `unsafe` is forbidden everywhere except in `vault-ffi`.
+The first six crates are about 5,200 lines with their inline tests, not counting `hybrid.rs`. `unsafe` is forbidden everywhere except in `vault-ffi`.
 
 ```bash
 cargo test --workspace
