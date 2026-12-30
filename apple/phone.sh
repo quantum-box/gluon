@@ -5,6 +5,7 @@
 #   SIMULATOR=<its name> apple/phone.sh test  also runs the tests there
 #   DEVELOPMENT_TEAM=<team ID> apple/phone.sh  signed, for a real iPhone
 #   IPHONE=<its name> DEVELOPMENT_TEAM=<team ID> apple/phone.sh   also puts it on that iPhone, connected and unlocked
+#   SYNC=https://<server> RELAY=https://<server> … apple/phone.sh   with sync, a trial for dummies only
 #
 # Extra arguments go to xcodebuild, as for build.sh. The first time for an iPhone, these contact Apple:
 #   -allowProvisioningUpdates -allowProvisioningDeviceRegistration build
@@ -29,7 +30,7 @@ else
 fi
 xcodegen generate --quiet
 rm -rf "$data/result.xcresult" # xcodebuild does not replace it
-xcodebuild -project Gluon.xcodeproj -scheme GluonPhone -configuration Debug -derivedDataPath "$data" -resultBundlePath "$data/result.xcresult" -quiet "$@" || {
+xcodebuild -project Gluon.xcodeproj -scheme GluonPhone RELAY="${RELAY:-}" SYNC="${SYNC:-}" -configuration Debug -derivedDataPath "$data" -resultBundlePath "$data/result.xcresult" -quiet "$@" || {
     # Quiet, it names the tests that failed but not why.
     xcrun xcresulttool get test-results summary --path "$data/result.xcresult" >&2 || :
     exit 1

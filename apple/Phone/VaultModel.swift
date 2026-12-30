@@ -33,7 +33,13 @@ import UniformTypeIdentifiers
     /// Waited for before the next opening. Else it could come after it, and close what was just opened.
     @ObservationIgnored private(set) var closing: Task<Void, Never>?
 
-    init(_ home: Home? = .shared) { (self.home, vault) = (home, home.map(PhoneVault.init)) }
+    /// Nil if this build knows no sync server.
+    let sync: PhoneSync?
+
+    init(_ home: Home? = .shared, sync: PhoneSync? = .built()) {
+        (self.home, vault, self.sync) = (home, home.map(PhoneVault.init), sync)
+        sync?.arrived = { [weak self] in await self?.reload() }
+    }
 
     // MARK: Opening and closing
 
@@ -98,17 +104,26 @@ import UniformTypeIdentifiers
 
     private func opened(_ mine: Int) async throws {
         guard let vault else { return }
-        let all = try await vault.items()
+        let (all, session) = (try await vault.items(), await vault.current)
         // It was locked in between.
         guard mine == turn else { return await vault.close() }
-        items = all.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        items = Self.sorted(all)
         (step, used, declined) = (.open, Date(), false)
+        sync?.begin(vault, session)
+    }
+    private static func sorted(_ all: [Item]) -> [Item] { all.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending } }
+    /// Another device has changed something.
+    private func reload() async {
+        guard let vault, step == .open else { return }
+        let mine = turn
+        if let all = try? await vault.items(), mine == turn, step == .open { items = Self.sorted(all) }
     }
 
     /// At once on the screen. The file is let go of right after, before iOS puts the app to sleep.
     func lock() {
         guard let vault else { return }
         turn += 1
+        sync?.stop()
         (items, note) = ([], nil)
         if step == .open || step == .locked { step = .looking }
         let app = UIApplication.shared
@@ -129,6 +144,7 @@ import UniformTypeIdentifiers
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(5))
             if step == .open, Date().timeIntervalSince(used) > Self.idle { await lockHere() }
+            sync?.tend()
         }
     }
     func touched() { used = Date() }
@@ -157,17 +173,28 @@ import UniformTypeIdentifiers
 
     /// `password` opens the backup, `new` the vault on this phone.
     func bring(_ b: Backup, password: String, new: String) async {
+        await replace(new) { vault in
+            // Only one that is complete replaces what is here.
+            _ = try await vault.bring(b.file, .password(password), newPassword: new)
+        } then: { [self] in dropBackup() }
+    }
+    /// An empty vault on this phone, to be filled by sync. What was here is gone, but the Mac has it.
+    func startEmpty(password: String) async {
+        await replace(password) { try await $0.startEmpty(password: password) }
+    }
+    private func replace(_ new: String, _ fill: (PhoneVault) async throws -> Void, then: () -> Void = {}) async {
         guard let vault, let home, !working else { return }
         await work { [self] mine in
+            sync?.stop()
             if step == .open { (items, step) = ([], .locked) }
             await closing?.value
             _ = try await vault.look()
-            // Only one that is complete replaces what is here. Then the old way in opens nothing any more.
-            _ = try await vault.bring(b.file, .password(password), newPassword: new)
+            try await fill(vault)
+            // The old way in opens nothing any more.
             Latch.remove(home)
             let kept = try await vault.unlock(password: new)
             do { try Latch(kept).save(home) } catch { Latch.remove(home) }
-            dropBackup()
+            then()
             try await opened(mine)
         }
     }

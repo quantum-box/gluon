@@ -49,7 +49,8 @@ actor PhoneVault {
     }
 
     private let home: Home
-    private var handle: UInt64?
+    /// Only tests look at it from outside.
+    private(set) var handle: UInt64?
     private var session: UInt64 = 0
 
     init(_ home: Home) { self.home = home }
@@ -82,6 +83,15 @@ actor PhoneVault {
         return items
     }
 
+    /// An empty vault, for one that is filled by sync. A backup would not do: its items get new numbers, and then
+    /// every one would be there twice.
+    func startEmpty(password: String) throws {
+        guard let handle else { throw Failure.sessionExpired }
+        _ = try ask(.lock)
+        try VaultClient(Direct(handle: handle)).create(password: password, startingOver: true)
+        dropOthers()
+    }
+
     /// A Mac keeps a vault that was replaced. Here it is only an older copy, and one more thing to steal.
     private func dropOthers() {
         guard var all = try? ask(.listRescuable, [], nil) else { return }
@@ -99,6 +109,14 @@ actor PhoneVault {
     func unlock(_ k: Kept) throws {
         var p = try ask(.unlockKept, [.bytes(k.secret), .bytes(k.box)], 2)
         session = try p.number()
+    }
+
+    /// 0 while it is locked.
+    var current: UInt64 { session }
+    /// For what goes on beside the screens. Only in the session that it began in.
+    func pass(_ s: UInt64, _ op: Op, _ values: [Value]) throws -> Data {
+        guard let handle, s != 0, s == session else { throw Failure.sessionExpired }
+        return try Raw.reply(handle, op.rawValue, Raw.bytes([.number(s)] + values)) { Data($0) }
     }
 
     func items() throws -> [Item] { try VaultClient(Direct(handle: try opened())).items(.init(number: session)) }
@@ -169,20 +187,26 @@ struct Direct: VaultTransport {
 
 enum Raw {
     static func call(_ handle: UInt64, _ op: Op, _ values: [Value]) throws -> Value {
+        try call(handle, op.rawValue, bytes(values))
+    }
+    static func call(_ handle: UInt64, _ op: UInt32, _ request: consuming [UInt8]) throws -> Value {
+        try reply(handle, op, request) { try Value(reading: $0) }
+    }
+    static func bytes(_ values: [Value]) -> [UInt8] {
         let request = Value.list(values)
         var bytes = [UInt8]()
         bytes.reserveCapacity(request.room)
         request.write(to: &bytes)
-        return try call(handle, op.rawValue, bytes)
+        return bytes
     }
-    static func call(_ handle: UInt64, _ op: UInt32, _ request: consuming [UInt8]) throws -> Value {
+    static func reply<T>(_ handle: UInt64, _ op: UInt32, _ request: consuming [UInt8], _ read: (UnsafeRawBufferPointer) throws -> T) throws -> T {
         var bytes = request
         defer { bytes.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
         var out = GlBuf(ptr: nil, len: 0)
         let code = bytes.withUnsafeBufferPointer { gl_call(handle, op, $0.baseAddress, $0.count, &out) }
         defer { gl_buf_free(out) } // wipes it
         guard code == 0, let p = out.ptr else { throw Failure(rawValue: code) ?? .badRequest }
-        return try Value(reading: UnsafeRawBufferPointer(start: p, count: out.len))
+        return try read(UnsafeRawBufferPointer(start: p, count: out.len))
     }
 }
 

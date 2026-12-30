@@ -106,7 +106,8 @@ struct PhoneView: View {
     }
 }
 
-private struct Scanner: UIViewControllerRepresentable {
+/// Reads one QR code.
+struct Scanner: UIViewControllerRepresentable {
     let found: @MainActor (String) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(found) }

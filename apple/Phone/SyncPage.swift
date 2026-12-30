@@ -1,0 +1,124 @@
+import AVFoundation
+import GluonCore
+import SwiftUI
+import VisionKit
+
+/// Joins this phone to the owner's Mac, and shows how it stands.
+struct SyncPage: View {
+    let model: VaultModel
+    let sync: PhoneSync
+    /// Only for pictures of it.
+    var still = false
+    @Environment(\.dismiss) private var dismiss
+    @State private var password = ""
+    @State private var stopping = false
+    @State private var camera = true
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                content
+                if let p = sync.problem ?? model.problem { Section { Problem(text: p) } }
+                Section {} footer: { Text("Syncing is a trial. Until experts have checked the encryption, sync only made-up passwords.") }
+            }
+            .navigationTitle("Sync with your Mac").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(model.working) } }
+        }
+        .interactiveDismissDisabled(model.working || sync.digits != nil)
+        .confirmationDialog("Stop syncing on this iPhone?", isPresented: $stopping, titleVisibility: .visible) {
+            Button("Stop syncing", role: .destructive) { Task { await sync.leave() } }
+        } message: { Text("The items stay here, but no longer change with your Mac. Also remove this iPhone in Settings on your Mac.") }
+        .task {
+            while !still, !Task.isCancelled { // the time of the last exchange goes on by itself
+                await sync.refresh()
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
+        .onDisappear { sync.cancel() }
+        // Otherwise nobody could open it.
+        .onChange(of: model.step) { if model.step == .locked, !model.working { dismiss() } }
+    }
+
+    @ViewBuilder private var content: some View {
+        if model.working || model.step == .looking { waiting("One moment…") } else if model.step == .open {
+            switch sync.state?.situation {
+            case nil: waiting("One moment…")
+            // Joined with items of its own, the Mac would get all of them a second time.
+            case .off: if !model.items.isEmpty { start } else if let d = sync.digits { compare(d) } else { scan }
+            case .waiting:
+                waiting("Waiting for your Mac")
+                Section { Text("Confirm on your Mac that both show the same digits. Leave Gluon open on both.") }
+                stop
+            case .on: if let s = sync.state { status(s) }
+            case .outdated:
+                Section { Text("The keys of this vault were replaced, so it no longer belongs to your other devices. Stop syncing, then connect again.") }
+                stop
+            }
+        } else { start }
+    }
+
+    @ViewBuilder private var start: some View {
+        Section { SecretField(title: "New password for this iPhone", text: $password, inForm: true, submit: begin) } footer: {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("You need it here once every 14 days. In between, Face ID or Touch ID opens the vault.")
+                if model.step == .open { Text("What’s on this iPhone now is replaced by the items of your Mac.") }
+            }
+        }
+        Section { Button("Continue", action: begin).frame(maxWidth: .infinity).disabled(password.isEmpty) }
+    }
+    private func begin() {
+        let typed = password
+        password = ""
+        Task { await model.startEmpty(password: typed) }
+    }
+
+    @ViewBuilder private var scan: some View {
+        if sync.working { waiting("Waiting for your Mac") } else {
+            Section {
+                Text("1. In Gluon’s settings on your Mac, open “Devices”")
+                Text("2. Choose “Start Syncing” if you haven’t yet, then “Add a Device…”")
+                Text("3. Scan the QR code on your Mac")
+            }
+            Section {
+                if !camera { Text("Allow the camera for this app in the iPhone’s Settings, then try again.") } else if DataScannerViewController.isSupported {
+                    Scanner { code in Task { await sync.join(code) } }.frame(height: 320).listRowInsets(EdgeInsets())
+                } else { Text("This iPhone can’t scan codes") }
+            }
+            .task { camera = await AVCaptureDevice.requestAccess(for: .video) }
+        }
+    }
+
+    @ViewBuilder private func compare(_ digits: String) -> some View {
+        Section {
+            Text("Does your Mac show the same digits?")
+            Text(verbatim: "\(digits.prefix(3)) \(digits.dropFirst(3))").font(.system(.largeTitle, design: .monospaced).bold()).frame(maxWidth: .infinity).padding(.vertical, 8)
+                .accessibilityLabel(digits.map { String($0) }.joined(separator: " "))
+        } footer: { Text("If they’re different, somebody may be in between. Cancel, and start again.") }
+        Section {
+            Button("They’re the same") { Task { await sync.confirm() } }.frame(maxWidth: .infinity).disabled(sync.working)
+            Button("Cancel", role: .cancel) { sync.cancel() }.frame(maxWidth: .infinity)
+        }
+    }
+
+    @ViewBuilder private func status(_ s: SyncState) -> some View {
+        Section {
+            LabeledContent("Last exchange") { if let last = s.last { Text(last, format: .dateTime.month().day().hour().minute()) } else { Text("Not yet") } }
+            if let t = s.trouble { Problem(text: said(t)) }
+            if let t = s.sharing { Problem(text: said(t)) }
+            if s.left > 0 { Text("Some items were left out, because they’re damaged or made by a newer Gluon.") }
+            if !s.conflicts.isEmpty { Text("Some items were changed on several devices. Choose on your Mac which version stays.") }
+        } footer: { Text("Gluon syncs while this app is open and your vault is unlocked.") }
+        Section("Devices") {
+            ForEach(s.devices) { d in
+                LabeledContent { if d.isThis { Text("This iPhone") } } label: { Text(verbatim: d.number).monospaced() }
+            }
+        }
+        stop
+    }
+    private var stop: some View {
+        Section { Button("Stop syncing", role: .destructive) { stopping = true }.disabled(sync.working) }
+    }
+    private func waiting(_ what: LocalizedStringKey) -> some View {
+        Section { HStack(spacing: 12) { ProgressView(); Text(what) } }
+    }
+}

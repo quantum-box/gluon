@@ -15,7 +15,7 @@ struct ItemList: View {
             } footer: { if search.isEmpty { TrialNote().padding(.top, 8) } }
         }
         .overlay {
-            if model.items.isEmpty { ContentUnavailableView("No items", systemImage: "key", description: Text("The backup had no items in it.")) } else if found.isEmpty { ContentUnavailableView.search(text: search) }
+            if model.items.isEmpty { ContentUnavailableView("No items", systemImage: "key", description: model.sync == nil ? Text("The backup had no items in it.") : Text("Items from your Mac appear here once you connect it and it’s unlocked.")) } else if found.isEmpty { ContentUnavailableView.search(text: search) }
         }
         .searchable(text: $search, prompt: "Name, user name or site").textInputAutocapitalization(.never).autocorrectionDisabled()
         .onChange(of: search) { model.touched() }

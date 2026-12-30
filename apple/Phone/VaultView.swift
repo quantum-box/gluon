@@ -6,6 +6,7 @@ struct VaultView: View {
     @Bindable var model: VaultModel
     @State private var choosing = false
     @State private var removing = false
+    @State private var connecting = false
 
     var body: some View {
         NavigationStack {
@@ -15,6 +16,7 @@ struct VaultView: View {
         }
         .fileImporter(isPresented: $choosing, allowedContentTypes: [VaultModel.backupType]) { if case .success(let file) = $0 { model.choose(file) } }
         .sheet(item: $model.backup, onDismiss: model.dropBackup) { BringView(model: model, backup: $0) }
+        .sheet(isPresented: $connecting) { if let s = model.sync { SyncPage(model: model, sync: s) } }
         .confirmationDialog("Remove the vault from this iPhone?", isPresented: $removing, titleVisibility: .visible) {
             Button("Remove", role: .destructive) { Task { await model.remove() } }
         } message: { Text("Only the copy on this iPhone is deleted. The vault on your Mac stays as it is.") }
@@ -27,7 +29,9 @@ struct VaultView: View {
     private var menu: some View {
         Menu("Settings", systemImage: "ellipsis.circle") {
             if model.step == .open { Button("Lock", systemImage: "lock") { Task { await model.lockHere() } } }
-            Button("Update from a Mac backup", systemImage: "arrow.down.doc") { choosing = true }
+            if model.sync != nil, model.step == .open { Button("Sync with your Mac", systemImage: "arrow.triangle.2.circlepath") { connecting = true } }
+            // It would replace what is kept in step with the Mac.
+            if model.sync?.isOn != true { Button("Update from a Mac backup", systemImage: "arrow.down.doc") { choosing = true } }
             Button("Remove from this iPhone", systemImage: "trash", role: .destructive) { removing = true }
         }
     }
@@ -51,6 +55,12 @@ struct VaultView: View {
 
     @ViewBuilder private var empty: some View {
         Text("Use your items on this iPhone").font(.title2.bold())
+        if model.sync != nil {
+            Text("Changes on your Mac then arrive here by themselves.").foregroundStyle(.secondary)
+            Button { connecting = true } label: { Label("Sync with your Mac", systemImage: "arrow.triangle.2.circlepath").frame(maxWidth: .infinity) }
+                .buttonStyle(.borderedProminent).tint(Color.fill).controlSize(.large)
+            Text("Or bring a copy once").font(.headline).padding(.top, 12)
+        }
         VStack(alignment: .leading, spacing: 12) {
             Text("1. In Gluon on your Mac, choose “Make a Backup…”")
             Text("2. Send the file to this iPhone with AirDrop")

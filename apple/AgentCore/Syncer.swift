@@ -18,22 +18,6 @@ package protocol SyncServing: Sendable {
     func ask(_ q: SyncQuestion) async throws -> (status: Int, body: Data)
 }
 
-/// Our small server, `sync/worker.js`. It keeps what is sealed, in one order. Nothing it says is believed: the
-/// vault checks all of it.
-package struct SyncServer: SyncServing {
-    private let base: URL
-    private let courier: Courier
-    package init(_ base: URL, _ courier: Courier = Courier()) { (self.base, self.courier) = (base, courier) }
-
-    package func ask(_ q: SyncQuestion) async throws -> (status: Int, body: Data) {
-        var r = URLRequest(url: base.appending(path: "v1/\(q.group)").appending(queryItems: [URLQueryItem(name: "at", value: String(q.at))]))
-        r.setValue("Bearer \(q.pass)", forHTTPHeaderField: "Authorization")
-        if let access = q.send?.access { r.setValue(access, forHTTPHeaderField: "X-Access") }
-        let answer = try await courier.send(.init(r, method: q.send == nil ? "GET" : "POST", body: q.send?.body ?? Data())).result.get()
-        return (answer.status, answer.body)
-    }
-}
-
 /// Keeps the open vault and the sync server together. Decides only when: what is sent, and what becomes of an
 /// answer, is up to the vault. Everything ends with a lock.
 @MainActor package final class Syncer {
