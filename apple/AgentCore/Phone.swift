@@ -73,6 +73,8 @@ struct PhoneHalf {
     private let every: Duration
     private(set) var phone: PhoneRecord?
     private var pairing: Pair?
+    /// Who answered it. The owner may say no by mistake, and the phone says it only once.
+    private var greeted: PhoneRecord?
     /// Removing the last letters. The next ones go to the same places.
     private var tidying: Task<Void, Never>?
 
@@ -91,15 +93,23 @@ struct PhoneHalf {
         pairing = new
         return new.code
     }
+    /// Whether a phone has read it already.
+    func isGreeted() async -> Bool {
+        guard let pair = pairing, let letter = try? await box.take(at: pair.place(.hello)) else { return false }
+        return (try? pair.open(letter, as: .hello)) != nil
+    }
     /// Waits until a phone has read it. Counts for nothing until it is kept.
     func greeting() async throws -> PhoneRecord {
         guard let pair = pairing else { throw Failure.notFound }
+        if let greeted, greeted.pair == pair { return greeted }
         defer { tidy([pair.place(.hello)]) }
         let end = ContinuousClock.now + Self.pairingLimit
         while pairing == pair, ContinuousClock.now < end {
             if let letter = try? await box.take(at: pair.place(.hello)), let bytes = try? pair.open(letter, as: .hello),
                let h = try? JSONDecoder().decode(Hello.self, from: bytes), (try? P256.KeyAgreement.PublicKey(x963Representation: h.key)) != nil {
-                return PhoneRecord(pair: pair, key: h.key, name: PromptText.clean(h.name))
+                let new = PhoneRecord(pair: pair, key: h.key, name: PromptText.clean(h.name))
+                greeted = new
+                return new
             }
             try await Task.sleep(for: every)
         }
@@ -108,12 +118,15 @@ struct PhoneHalf {
     func isPairing(_ r: PhoneRecord) -> Bool { pairing == r.pair }
     func keep(_ r: PhoneRecord) throws {
         try store.save(r)
-        (phone, pairing) = (r, nil)
+        (phone, pairing, greeted) = (r, nil, nil)
+        // If it gets lost, the first question tells the phone as well.
+        Task { [box] in if let letter = try? r.pair.seal(Data(), as: .welcome) { try? await box.put(letter, at: r.pair.place(.welcome)) } }
     }
-    func stopPairing() { pairing = nil }
+    func stopPairing() { (pairing, greeted) = (nil, nil) }
     func remove() throws {
-        pairing = nil
+        stopPairing()
         try store.remove()
+        if let phone { tidy([phone.pair.place(.welcome)]) }
         phone = nil
     }
 

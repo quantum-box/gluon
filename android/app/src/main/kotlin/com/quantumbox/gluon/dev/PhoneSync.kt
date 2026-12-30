@@ -44,6 +44,15 @@ fun interface SyncServing {
 /** What is to be said to the owner, in the owner's words. */
 class Trouble(@param:StringRes val text: Int) : Exception()
 
+/** What the same QR code can bring along: this phone may answer the Mac's questions too. */
+interface Answering {
+    /** Tells the Mac about this phone. Nothing counts yet, and it is no trouble if that fails. */
+    suspend fun offer(code: String)
+    /** The owner has compared the digits. */
+    fun takeUp()
+    fun withdraw()
+}
+
 /** How this vault stands with the other devices of its owner. */
 data class SyncState(val situation: Situation, val devices: List<Device>, val conflicting: Boolean) {
     enum class Situation { Off, On, Waiting, Outdated }
@@ -79,6 +88,7 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
 
     /** The items may be others now. */
     var arrived: suspend () -> Unit = {}
+    var answering: Answering? = null
 
     private class Open(val vault: PhoneVault, val session: Long)
     private var open: Open? = null
@@ -199,6 +209,7 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
                 val bytes = read(code) ?: throw Trouble(R.string.sync_wrong_code)
                 val mine = try { Parts(o.ask(SYNC_JOIN, bytes), 3) } catch (e: Failure) { throw if (e.code == Failure.SYNC_REFUSED) Trouble(R.string.sync_wrong_code) else e }
                 val letter = mine.bytes()
+                answering?.offer(code) // first, so that the Mac knows of it when it shows the digits
                 places = listOf(mine.text(), mine.text())
                 try { withContext(Dispatchers.IO) { box.put(letter, places[0]) } } catch (_: IOException) { throw Trouble(R.string.sync_unreachable) }
                 val reply = withTimeoutOrNull(MEETING) { answer(places[1]) } ?: throw Trouble(R.string.sync_no_answer)
@@ -230,6 +241,7 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
         meeting = scope.launch {
             try {
                 o.ask(op)
+                if (op == SYNC_CONFIRM) answering?.takeUp()
                 digits = null
                 problem = null
                 seen = null
@@ -244,6 +256,7 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
     }
     fun cancel() {
         meeting?.cancel()
+        answering?.withdraw()
         digits = null
         working = false
         problem = null
@@ -289,7 +302,7 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
 
         /** The one that the Mac shows for adding a device. The one for another person begins differently. */
         fun read(code: String): ByteArray? {
-            val c = code.trim()
+            val c = code.trim().split(Regex("\\s+")).first() // what lets this phone answer may follow
             if (!c.startsWith(CODE) || c.length >= 512) return null
             return try { Base64.getDecoder().decode(c.removePrefix(CODE)) } catch (_: IllegalArgumentException) { null }
         }

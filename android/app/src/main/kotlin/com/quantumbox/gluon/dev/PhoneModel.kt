@@ -55,11 +55,20 @@ sealed interface Told {
     data class Bad(@param:StringRes val text: Int) : Told
 }
 
-class PhoneModel(app: Application) : AndroidViewModel(app) {
+class PhoneModel(app: Application) : AndroidViewModel(app), Answering {
     private val kept = app.getSharedPreferences("pair", Context.MODE_PRIVATE)
-    private var pair by mutableStateOf(kept.getString("code", null)?.let(Pair::read)?.takeIf { StoredKey.exists() })
+    private var pair by mutableStateOf<Pair?>(null)
+    /** The Mac's owner has not said yes, as far as this phone knows. */
+    private var waiting: Pair? = null
     private val answered = mutableSetOf<String>()
     private var example = false
+    /** The Mac has heard of it. Counts once the owner has compared the digits. */
+    private var offered: Pair? = null
+
+    init {
+        val old = kept.getString("code", null)?.let(Pair::read)?.takeIf { StoredKey.exists() }
+        if (kept.getBoolean("waits", false)) waiting = old else pair = old
+    }
 
     val isPaired get() = pair != null
     var asked by mutableStateOf<Question?>(null); private set
@@ -71,24 +80,57 @@ class PhoneModel(app: Application) : AndroidViewModel(app) {
     fun pair(code: String) {
         if (working) return
         val new = Pair.read(code) ?: return tell(Told.Bad(R.string.told_wrong_code))
-        if (getApplication<App>().getSystemService(BiometricManager::class.java).canAuthenticate(BIOMETRIC_STRONG) != BiometricManager.BIOMETRIC_SUCCESS)
-            return tell(Told.Bad(R.string.told_no_biometrics))
+        if (!hasBiometrics()) return tell(Told.Bad(R.string.told_no_biometrics))
         work {
-            withContext(Dispatchers.IO) {
-                StoredKey.make()
-                try {
-                    // Asking the owner has no part in this, so no screen is needed.
-                    Approver(new, StoredKey.on(getApplication()), Relay(new.relay)).hello("${Build.MANUFACTURER} ${Build.MODEL}")
-                } catch (e: Exception) {
-                    StoredKey.remove()
-                    throw e
-                }
-            }
-            kept.edit { putString("code", new.code) }
-            pair = new
-            told = Told.Good(R.string.told_paired)
+            greet(new)
+            keep(new)
         }
     }
+    private fun hasBiometrics() = getApplication<App>().getSystemService(BiometricManager::class.java).canAuthenticate(BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS
+    private suspend fun greet(new: Pair) = withContext(Dispatchers.IO) {
+        StoredKey.make()
+        try {
+            // Asking the owner has no part in this, so no screen is needed.
+            Approver(new, StoredKey.on(getApplication()), Relay(new.relay)).hello("${Build.MANUFACTURER} ${Build.MODEL}")
+        } catch (e: Exception) {
+            StoredKey.remove()
+            throw e
+        }
+    }
+    private fun keep(new: Pair, waits: Boolean = false) {
+        kept.edit { putString("code", new.code); putBoolean("waits", waits) }
+        waiting = new.takeIf { waits }
+        pair = new.takeIf { !waits }
+        told = Told.Good(R.string.told_paired)
+    }
+
+    override suspend fun offer(code: String) {
+        offered = null
+        val new = Pair.beside(code) ?: return
+        // Without a finger or a face there is no key, and the vault still comes.
+        if (isPaired || working || !hasBiometrics()) return
+        waiting = null // its key is replaced
+        try {
+            greet(new)
+            if (!isPaired) offered = new
+        } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+    }
+    override fun takeUp() {
+        val new = offered ?: return
+        offered = null
+        if (!isPaired) keep(new, waits = true)
+    }
+    /** The owner may have said no at the Mac, where this phone cannot see it. So it is connected only once the Mac says so. */
+    private suspend fun hear() {
+        val new = waiting ?: return
+        val yes = try {
+            withContext(Dispatchers.IO) { Approver(new, StoredKey.on(getApplication()), Relay(new.relay)).run { question() != null || welcomed() } }
+        } catch (_: IOException) { false }
+        if (!yes || working || waiting !== new) return
+        keep(new)
+        told = Told.Nothing
+    }
+    override fun withdraw() { offered = null }
 
     fun unpair() {
         val old = pair ?: return
@@ -124,6 +166,7 @@ class PhoneModel(app: Application) : AndroidViewModel(app) {
         }
     }
     private suspend fun look() {
+        if (!working && !example) hear()
         val now = pair ?: return
         if (working || example) return
         try {

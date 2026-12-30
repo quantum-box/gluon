@@ -31,6 +31,7 @@ class MainActivity : ComponentActivity() {
         if (example == null) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         window.setHideOverlayWindows(true) // nothing drawn by another app over what is being allowed
         enableEdgeToEdge()
+        vault.sync?.answering = model
         val items = example == null || vault.show(example)
         if (example != null && !items) model.show(example)
         setContent {

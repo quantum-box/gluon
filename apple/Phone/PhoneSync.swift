@@ -3,6 +3,15 @@ import GluonCore
 import GluonPhoneLink
 import Observation
 
+/// What the same QR code can bring along: this phone may answer the Mac's questions too.
+@MainActor protocol Answering: AnyObject {
+    /// Tells the Mac about this phone. Nothing is kept yet, and it is no trouble if that fails.
+    func offer(_ code: String) async
+    /// The owner has compared the digits.
+    func takeUp() async
+    func withdraw()
+}
+
 /// Keeps the vault on this phone in step with the owner's other devices, while the app is on the screen. A trial.
 /// The exchange is the one of the Mac's agent. Here are only the owner's steps.
 @MainActor @Observable final class PhoneSync {
@@ -18,6 +27,7 @@ import Observation
 
     /// The items may be others now.
     @ObservationIgnored var arrived: @MainActor () async -> Void = {}
+    @ObservationIgnored weak var answering: (any Answering)?
     @ObservationIgnored private let syncer: Syncer
     @ObservationIgnored private var open: (vault: PhoneVault, session: UInt64)?
     /// Counts openings and ends.
@@ -89,6 +99,9 @@ import Observation
         cancel()
         let mine = attempt
         working = true
+        // First, so that the Mac knows of it when it shows the digits.
+        await answering?.offer(code)
+        guard mine == attempt else { return }
         do {
             let new = try await syncer.join(.device, code, me, ask(open))
             if mine == attempt { (digits, working) = (new, false) }
@@ -97,11 +110,16 @@ import Observation
     /// The owner has compared the digits.
     func confirm() async {
         guard digits != nil else { return }
-        await act { try await $0(.syncConfirm, []) }
+        await act { [answering] ask in
+            let r = try await ask(.syncConfirm, [])
+            await answering?.takeUp()
+            return r
+        }
     }
     func cancel() {
         attempt += 1
         syncer.part(me)
+        answering?.withdraw()
         (digits, working, problem, held) = (nil, false, nil, nil)
     }
     /// The items stay. The other devices are not told.

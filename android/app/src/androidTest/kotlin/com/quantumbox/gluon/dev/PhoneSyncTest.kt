@@ -88,6 +88,14 @@ class PhoneSyncTest {
         suspend fun titles() = vault.items().map { it.title }.sorted()
     }
 
+    /** The part that answers the Mac's questions. */
+    private class Answers : Answering {
+        val did = java.util.concurrent.CopyOnWriteArrayList<String>()
+        override suspend fun offer(code: String) { did += "offer $code" }
+        override fun takeUp() { did += "take up" }
+        override fun withdraw() { if (did.lastOrNull()?.startsWith("offer") == true) did += "withdraw" }
+    }
+
     private suspend fun eventually(what: String, vararg all: Device, yes: suspend () -> Boolean) = try {
         withTimeout(60_000) {
             while (!yes()) {
@@ -124,14 +132,19 @@ class PhoneSyncTest {
         assertEquals(R.string.sync_wrong_code, phone.sync.problem)
 
         eventually("the group", mac) { mac.sync.last != null }
-        val (code, digits) = invite(mac)
+        val answers = Answers()
+        phone.sync.answering = answers
+        val (first, digits) = invite(mac)
+        val code = "$first gluon-phone:1:x"
         withContext(thread) { phone.sync.join(code) }
         val there = digits()
         eventually("the digits") { phone.sync.digits != null }
         assertEquals(there, phone.sync.digits)
         assertEquals(6, there.length)
+        assertEquals("the Mac knows of it before the digits are there", listOf("offer $code"), answers.did.toList())
         withContext(thread) { phone.sync.confirm() }
         eventually("the wait") { phone.sync.state?.situation == SyncState.Situation.Waiting && !phone.sync.working }
+        assertEquals(listOf("offer $code", "take up"), answers.did.toList())
         assertNull(phone.sync.digits)
         assertTrue("the Mac has not said yes", phone.titles().isEmpty())
         mac.ask(58, 3)
@@ -173,6 +186,8 @@ class PhoneSyncTest {
         mac.open()
         mac.ask(52)
         eventually("the group", mac) { mac.sync.last != null }
+        val answers = Answers()
+        phone.sync.answering = answers
         val (code, digits) = invite(mac)
         withContext(thread) { phone.sync.join(code) }
         assertFalse(phone.sync.working)
@@ -182,6 +197,7 @@ class PhoneSyncTest {
         assertEquals(there, phone.sync.digits)
         withContext(thread) { phone.sync.cancel() }
         assertNull(phone.sync.digits)
+        assertEquals(listOf("offer $code", "withdraw"), answers.did.toList())
         for (d in listOf(mac, phone)) { withContext(thread) { d.sync.stop() }; d.vault.close() }
         assertNull(phone.sync.state)
     }

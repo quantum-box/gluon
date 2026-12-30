@@ -614,6 +614,11 @@ public final class AppModel {
         let client = client
         return try await background { try client.startPairing() }
     }
+    /// Whether a phone has read the code already.
+    public func phoneIsThere() async -> Bool {
+        let client = client
+        return (try? await background { try client.phoneIsThere() }) == true
+    }
     /// Returns once the phone has answered and the owner has said yes on this Mac.
     public func finishPairing() async throws {
         let client = client
