@@ -181,6 +181,16 @@ You can copy the `op://…` reference from **How to refer to a field** on the it
 - The message also shows the name of the program that asked. Any program can claim any name, so treat it only as a hint.
 - A wrong name, two items with the same name, a refusal and a locked vault all give the same answer. There is no command that lists items.
 
+**3. Start a command with secrets in its environment.** Every variable whose whole value is an `op://…` reference gets the secret instead.
+
+```bash
+TOKEN="op://Gluon/ITEM_NAME/credential" vlt run -- npm publish
+```
+
+- With `--env-file .env` before the `--`, the `NAME=value` lines of that file are used too. The file can hold references instead of secrets. `$NAME` is not expanded.
+- Gluon asks once for each reference. If even one is not given, the command is not started.
+- The command, and every program it starts, can see the secrets. So can other programs that run as you on this Mac, because they can read the environment. **If the command prints a secret, it is not hidden.** Let an AI use `vlt http` whenever possible.
+
 ### Your items on your phone
 
 **This is still being built and has only run in a simulator and an emulator.** Build and install the app as in step 3 of the next section. Steps for trying it are in [docs/tryout-phone.md](docs/tryout-phone.md) (in Japanese).

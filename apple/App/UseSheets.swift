@@ -286,6 +286,7 @@ struct TerminalSheet: View {
             Facts([
                 ("vlt http", L("Sends a request with the secret, within what a rule allows. The AI does not see the secret. Make a rule on the page of the item, and give the AI the command that appears.")),
                 ("vlt read", L("Prints a secret as text. You are asked every time, but the program that asked can see it. Let an AI use vlt http whenever possible.")),
+                ("vlt run", L("Starts a command with secrets in its environment, in place of the op://… references. You are asked for each one. The command can see the secrets.")),
             ])
         } buttons: { MainButton(L("Close"), key: "↩") { dismiss() }.keyboardShortcut(.defaultAction) }
         .closedByEscape { dismiss() }
