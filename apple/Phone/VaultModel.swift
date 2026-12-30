@@ -174,7 +174,7 @@ import UniformTypeIdentifiers
 
     /// Only this copy. The vault on the Mac stays.
     func remove() async {
-        guard let vault, let home else { return }
+        guard let home else { return }
         lock()
         await closing?.value
         do { try home.removeAll() } catch { return step = .stuck(said(Failure.storage)) }
