@@ -109,7 +109,7 @@ struct ItemPage: View {
     }
 }
 
-private func row(_ name: Text, @ViewBuilder _ value: () -> some View, @ViewBuilder actions: () -> some View) -> some View {
+@MainActor private func row(_ name: Text, @ViewBuilder _ value: () -> some View, @ViewBuilder actions: () -> some View) -> some View {
     HStack(spacing: 4) {
         VStack(alignment: .leading, spacing: 4) {
             name.font(.subheadline).foregroundStyle(.secondary)
@@ -123,7 +123,7 @@ private func row(_ name: Text, @ViewBuilder _ value: () -> some View, @ViewBuild
 private struct BigIcon: LabelStyle {
     func makeBody(configuration c: Configuration) -> some View { c.icon.frame(width: 44, height: 44).contentShape(.rect) }
 }
-private func copyButton(_ act: @escaping () -> Void) -> some View { Button("Copy", systemImage: "doc.on.doc", action: act) }
+@MainActor private func copyButton(_ act: @escaping () -> Void) -> some View { Button("Copy", systemImage: "doc.on.doc", action: act) }
 private struct Dots: View { var body: some View { Text(verbatim: "••••••••••").accessibilityLabel("Hidden") } }
 
 /// The code changes by itself while it is looked at.
