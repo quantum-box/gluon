@@ -12,6 +12,16 @@ use vault_types::*;
 const VAULT: &str = "CREATE TABLE vault (id INTEGER PRIMARY KEY CHECK (id = 1), bootstrap BLOB NOT NULL, head BLOB NOT NULL) STRICT";
 const OBJECTS: &str = "CREATE TABLE objects (digest BLOB PRIMARY KEY, envelope BLOB NOT NULL) STRICT, WITHOUT ROWID";
 
+/// Writes every object anew, as part of the transaction that deletes some. `secure_delete` alone is not enough:
+/// when SQLite rearranges a page, copies of what it moved stay in the free part of that page, and they are not
+/// wiped when the object itself is deleted later. Emptying the table wipes its pages whole.
+const REWRITE: &str = "CREATE TEMP TABLE kept AS SELECT * FROM objects; DELETE FROM objects;
+    INSERT INTO objects SELECT * FROM kept ORDER BY digest; DROP TABLE kept;";
+
+/// The rewrite holds every envelope in memory, and the file is untrusted: it may be full of objects that the
+/// vault does not know. With more bytes than this, saving goes on without it, with `secure_delete` alone.
+const REWRITE_LIMIT: i64 = 128 * 1024 * 1024;
+
 fn storage(e: rusqlite::Error) -> VaultError {
     match e.sqlite_error_code() {
         Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => VaultError::Busy,
@@ -494,6 +504,11 @@ impl Store {
         for d in c.drop {
             tx.execute("DELETE FROM objects WHERE digest = ?1", [d.0])?;
         }
+        // Asking for a length does not load the envelope.
+        let small = || tx.query_row("SELECT total(length(envelope)) <= ?1 FROM objects", [REWRITE_LIMIT], |r| r.get(0));
+        if !c.drop.is_empty() && small()? {
+            tx.execute_batch(REWRITE)?;
+        }
         if let Some(b) = c.bootstrap {
             tx.execute("UPDATE vault SET bootstrap = ?1 WHERE id = 1", [b])?;
         }
@@ -507,6 +522,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
     use std::io::Write;
 
     #[test]
@@ -528,6 +544,68 @@ mod tests {
         let mut new = Staging::begin(path).unwrap();
         new.finish(b"bootstrap", &Digest([1; 32])).unwrap();
         new.place(path).unwrap();
+    }
+
+    /// Any bytes will do, as long as they do not repeat. The same ones each time, so that a failure repeats too.
+    fn bytes(state: &mut u64, len: usize) -> Vec<u8> {
+        let mut next = || {
+            *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let x = (*state ^ (*state >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            let x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            (x ^ (x >> 31)) as u8
+        };
+        (0..len).map(|_| next()).collect()
+    }
+
+    /// Without the rewrite, more than a third of such runs leave something behind.
+    #[test]
+    fn nothing_of_a_deleted_object_stays_in_the_file() {
+        let mut state = 0;
+        for run in 0..20 {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("vault.db");
+            new_store(&path);
+            let mut store = Store::open(&path).unwrap();
+            let (mut live, mut gone) = (Vec::<Object>::new(), HashSet::new());
+            for step in 1..60 {
+                let len = 300 + usize::from(bytes(&mut state, 1)[0]) * 6;
+                let digest = Digest(bytes(&mut state, 32).try_into().unwrap());
+                let add = [Object { digest, envelope: bytes(&mut state, len) }];
+                let old = (step > 20).then(|| live.swap_remove(usize::from(bytes(&mut state, 1)[0]) % live.len()));
+                let drop: Vec<_> = old.iter().map(|o| o.digest).collect();
+                let (base, head) = (Digest([step; 32]), Digest([step + 1; 32]));
+                store.commit(&Change { base, head, add: &add, drop: &drop, bootstrap: None }).unwrap();
+                live.extend(add);
+                gone.extend(old.iter().flat_map(|o| o.envelope.as_chunks::<24>().0).copied());
+                let file = fs::read(&path).unwrap();
+                assert!(!file.array_windows::<24>().any(|w| gone.contains(w)), "run {run}, step {step}");
+            }
+            let count: usize = store.db.query_row("SELECT count(*) FROM objects", [], |r| r.get(0)).unwrap();
+            assert_eq!(count, live.len());
+            assert!(live.iter().all(|o| store.object(&o.digest, o.envelope.len()).unwrap() == o.envelope));
+        }
+    }
+
+    #[test]
+    fn a_file_too_large_to_rewrite_can_still_be_saved_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.db");
+        new_store(&path);
+        let mut store = Store::open(&path).unwrap();
+        let small = |n| Object { digest: Digest([n; 32]), envelope: vec![n; 500] };
+        let head = |n| Digest([n; 32]);
+        // How many rows a save touched shows whether it wrote the others anew.
+        let mut save = |n: u8, add: &[Object], drop: &[Digest]| {
+            let before = store.db.total_changes();
+            store.commit(&Change { base: head(n), head: head(n + 1), add, drop, bootstrap: None }).unwrap();
+            store.db.total_changes() - before
+        };
+        save(1, &[small(10), small(11), small(12)], &[]);
+        assert!(save(2, &[], &[Digest([10; 32])]) > 2);
+        let huge = Object { digest: Digest([99; 32]), envelope: vec![0; REWRITE_LIMIT as usize] };
+        save(3, &[huge], &[]);
+        assert_eq!(save(4, &[], &[Digest([11; 32])]), 2);
+        assert!(!store.contains(&Digest([11; 32])).unwrap() && store.contains(&Digest([12; 32])).unwrap());
     }
 
     /// The programs in use now are the ones that will meet a database which a later version keeps differently.
