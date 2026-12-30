@@ -64,6 +64,9 @@ public struct Draft: Equatable, Sendable {
 
     public var isComplete: Bool { !title.trimmingCharacters(in: .whitespaces).isEmpty }
 
+    /// Allowed, as some sites ask for a password alone, but easily missed: only the password would be filled in.
+    public var lacksUsername: Bool { kind == .login && username.isBlank && !removesSecret && (!secret.isEmpty || before?.hasSecret == true) }
+
     public var patch: Patch {
         var p = Patch()
         if title != before?.title { p.title = title }

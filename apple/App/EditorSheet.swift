@@ -118,7 +118,12 @@ struct EditorSheet: View {
 
     @ViewBuilder private var username: some View {
         if draft.kind == .login || draft.kind == .sshKey || !draft.username.isEmpty || item?.username.isEmpty == false {
-            EditRow(L("User Name")) { Plain(L("User Name"), $draft.username) }
+            EditRow(L("User Name")) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Plain(L("User Name"), $draft.username)
+                    if draft.lacksUsername { Text(L("The user name is empty. Only the password will be filled in.")).styled(.callout).foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true) }
+                }
+            }
         }
     }
 

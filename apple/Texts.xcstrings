@@ -5165,6 +5165,16 @@
         }
       }
     },
+    "The user name is empty. Only the password will be filled in.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ユーザー名が空です。このままだと、パスワードだけが入力されます。"
+          }
+        }
+      }
+    },
     "These Are All My Devices": {
       "localizations": {
         "ja": {
