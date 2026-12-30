@@ -5,9 +5,9 @@
   if ([...location.ancestorOrigins].some((origin) => origin !== self.origin)) return;
   const TEXT = ['text', 'email', 'tel'];
   // In the language of Chrome. All at once, because an extension that was reloaded can no longer ask for them.
-  const TEXTS = Object.fromEntries(['openGluon', 'notFound', 'reload', 'changed', 'failed', 'fillPassword', 'fillCode', 'unlockAndFill']
+  const TEXTS = Object.fromEntries(['openGluon', 'notFound', 'reload', 'update', 'changed', 'failed', 'fillPassword', 'fillCode', 'unlockAndFill']
     .map((name) => [name, chrome.i18n.getMessage(name)]));
-  const PROBLEM = { openGluon: TEXTS.openGluon, notFound: TEXTS.notFound, reload: TEXTS.reload };
+  const PROBLEM = { openGluon: TEXTS.openGluon, notFound: TEXTS.notFound, reload: TEXTS.reload, update: TEXTS.update };
   // A form control named "action" hides form.action, so read it through the prototype.
   const actionOf = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'action').get;
   const STEADY = 500; // milliseconds
@@ -304,7 +304,7 @@
       return;
     }
     const state = (await available(kind))?.state;
-    if (!['yes', 'locked', 'openGluon', 'reload'].includes(state) || !possible()) return;
+    if (!['yes', 'locked', 'openGluon', 'reload', 'update'].includes(state) || !possible()) return;
     if (PROBLEM[state]) return show(el, PROBLEM[state], () => {}); // no notice: the page could tell by how it goes away
     const label = kind === 'otp' ? TEXTS.fillCode : TEXTS.fillPassword;
     show(el, state === 'locked' ? TEXTS.unlockAndFill : label, () => fill(el, kind), true);

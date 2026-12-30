@@ -12,7 +12,7 @@ fail() { echo "release-test: $name: $*" >&2; cat "$tmp/out" >&2; exit 1; }
 mkdir -p "$tmp/built/Gluon.app/Contents/MacOS"
 printf '<plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>9.8</string></dict></plist>' > "$tmp/built/Gluon.app/Contents/Info.plist"
 echo program > "$tmp/built/Gluon.app/Contents/MacOS/Gluon"
-out=$tmp/places/Gluon-9.8.dmg
+out=$tmp/places/Gluon-9.8
 
 release() ( # what else to replace
     # Loaded, not run: a normal run has no way to get here.
@@ -27,6 +27,13 @@ release() ( # what else to replace
     log() { echo "log $1"; }
     staple() { echo "staple ${1##*/}" >> "$tmp/calls"; }
     sign() { echo "sign ${1##*/}" >> "$tmp/calls"; }
+    gluon_update_key=made-up-key
+    public_key() { echo made-up-key; }
+    list() {
+        [ "$2" = https://github.com/quantum-box/gluon/releases/download/v9.8 ] && [ -f "$1/Gluon-9.8.dmg" ] || return 1
+        echo "<sparkle:bundleIdentifier>com.quantum-box.gluon</sparkle:bundleIdentifier> url=\"$2/Gluon-9.8.dmg\" sparkle:edSignature=\"x\"" > "$1/appcast.xml"
+    }
+    listed() { [ -f "$1" ]; }
     opens() { [ -d "$1/Gluon.app" ] && [ -f "$2" ]; }
     "$1"
     main
@@ -50,6 +57,12 @@ not_built() { build() { return 1; }; }
 bad_app() { check() { return 1; }; }
 no_ticket() { staple() { return 1; }; }
 unsigned() { sign() { return 1; }; }
+no_key() { gluon_update_key=; }
+other_key() { public_key() { echo another; }; }
+lost_key() { public_key() { return 1; }; }
+no_list() { list() { return 1; }; }
+unsigned_list() { listed() { return 1; }; }
+list_without() { list() { echo '<sparkle:bundleIdentifier>com.quantum-box.gluon</sparkle:bundleIdentifier>' > "$1/appcast.xml"; }; }
 does_not_open() { opens() { return 1; }; }
 
 refused "changes that are not committed" "コミットしていない" dirty
@@ -65,20 +78,28 @@ refused "bad app" "検査に通りません" bad_app
 refused "no ticket" "公証の印" no_ticket
 refused "no signature" "署名できません" unsigned
 refused "macOS would not open it" "開かせません" does_not_open
+refused "no key for updates" "まだありません" no_key
+refused "another key for updates" "公開鍵と合いません" other_key
+refused "a lost key for updates" "公開鍵と合いません" lost_key
+[ ! -s "$tmp/calls" ] || fail "asked Apple first"
+refused "no list" "一覧を作れません" no_list
+refused "a list that is not signed" "正しい署名がありません" unsigned_list
+refused "a list without the version" "足りないもの" list_without
 
 begin "all is well"
 release nothing || fail "stopped"
 [ "$(tr '\n' ' ' < "$tmp/calls")" = "submit Gluon.zip staple Gluon.app sign Gluon.dmg submit Gluon.dmg staple Gluon.dmg " ] || fail "another order: $(cat "$tmp/calls")"
 mkdir "$tmp/mount"
-hdiutil attach -quiet -readonly -nobrowse -mountpoint "$tmp/mount" "$out" || fail "the image does not open"
+hdiutil attach -quiet -readonly -nobrowse -mountpoint "$tmp/mount" "$out/Gluon-9.8.dmg" || fail "the image does not open"
 mounted=$tmp/mount
 diff -r "$tmp/built/Gluon.app" "$mounted/Gluon.app" || fail "another app is inside"
 [ "$(readlink "$mounted/Applications")" = /Applications ] || fail "nowhere to drag it to"
 hdiutil detach -quiet "$mounted" && mounted=''
+[ "$(ls "$out")" = "$(printf 'Gluon-9.8.dmg\nappcast.xml')" ] || fail "leaves something else: $(ls "$out")"
 
 name="a version that was made before"
-before=$(shasum "$out")
+before=$(cat "$out"/* | shasum)
 if release nothing; then fail "went on"; fi
 grep -q "もうあります" "$tmp/out" || fail "stopped for another reason"
-[ "$(shasum "$out")" = "$before" ] || fail "changed the file"
+[ "$(cat "$out"/* | shasum)" = "$before" ] || fail "changed the file"
 echo "release-test: only a good release leaves a file"

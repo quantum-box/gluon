@@ -48,6 +48,6 @@ public struct ChromeSetup: Sendable {
         e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         return try e.encode(Manifest(
             name: Edition.chrome, description: Edition.name, path: host.path, type: "stdio",
-            allowed_origins: ["chrome-extension://pncglncehonaijjdkgdmelnngjejmcgk/"]))
+            allowed_origins: [Edition.chromeExtension]))
     }
 }

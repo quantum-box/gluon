@@ -144,6 +144,33 @@ agent_says_more() { perl -pi -e 's/unlock the vault to sign in/UNLOCK THE VAULT 
 cli_silent() { bare "$1/$cli" "$(plutil -extract CFBundleVersion raw "$1/Contents/Info.plist")" cli; seal "$1"; }
 names_of_another_edition() { perl -pi -e 's/com\.quantum-box\.gluon-dev/com.quantum-box.gluon-xxx/g' "$1/$host"; sign --options runtime --identifier "$base.chrome-host" "$1/$host"; seal "$1"; }
 nothing() { :; }
+comes_from_elsewhere() { plutil -replace SUFeedURL -string https://example.com/ "$1/Contents/Info.plist"; seal "$1"; }
+host_of_another_extension() { perl -pi -e "s/$gluon_extension/${gluon_extension//[a-p]/a}/g" "$1/$host"; sign --options runtime --identifier "$base.chrome-host" "$1/$host"; seal "$1"; }
+
+if [ "$EDITION" = release ]; then
+    # Only what this edition has more than the other one.
+    sparkle=Contents/Frameworks/Sparkle.framework
+    seal_all() { seal "$1/$sparkle/Versions/B"; seal "$1"; }
+    unsigned_list() { plutil -remove SURequireSignedFeed "$1/Contents/Info.plist"; seal "$1"; }
+    other_key() { plutil -replace SUPublicEDKey -string AAAA "$1/Contents/Info.plist"; seal "$1"; }
+    sparkle_missing() { rm -r "${1:?}/$sparkle"; seal "$1"; }
+    sparkle_more() { cp /usr/bin/true "$1/$sparkle/Versions/B/more"; seal "$1/$sparkle/Versions/B/more"; seal_all "$1"; }
+    sparkle_soft() { sign "$1/$sparkle/Versions/B/Autoupdate"; seal_all "$1"; }
+    sparkle_debuggable() { sign --options runtime --entitlements "$tmp/debug.plist" "$1/$sparkle/Versions/B/Autoupdate"; seal_all "$1"; }
+    sparkle_of_another_version() { plutil -replace CFBundleShortVersionString -string 2.9.0 "$1/$sparkle/Versions/B/Resources/Info.plist"; seal_all "$1"; }
+
+    refused "versions from elsewhere" "come in another way" comes_from_elsewhere
+    refused "a list that nobody signed" "come in another way" unsigned_list
+    refused "versions signed with another key" "come in another way" other_key
+    refused "no Sparkle" "not the Sparkle" sparkle_missing
+    refused "another version of Sparkle" "not the Sparkle" sparkle_of_another_version
+    refused "one more program in Sparkle" "unexpected programs" sparkle_more
+    refused "Sparkle without hardened runtime" "Autoupdate runs without the hardened runtime" sparkle_soft
+    refused "debuggable Sparkle" "Autoupdate has other entitlements" sparkle_debuggable
+    refused "link" "a link" link
+    echo "check-test: every bad app for other people was refused"
+    exit
+fi
 
 refused "debuggable agent" "other entitlements" debuggable
 refused "no hardened runtime" "hardened runtime" soft
@@ -206,6 +233,8 @@ refused "a window that cannot take names back" "cannot take back the names" wind
 refused "question of the agent changed" "GluonAgent says something else" agent_says_more
 refused "command without its texts" "vlt says something else" cli_silent
 refused "names of another edition" "chrome-host has names of another edition" names_of_another_edition
+refused "new versions for the one to try things out" "come in another way" comes_from_elsewhere
+refused "host for another extension" "lets in another extension" host_of_another_extension
 refused "extension that asks another Gluon" "asks another host" extension_of_another_edition
 for how in changed more hidden less missing; do refused "Chrome extension: $how" "not the one in the source" "extension_$how"; done
 echo "check-test: every bad app was refused"

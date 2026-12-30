@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
 
-const folders = ['Agent', 'AgentCore', 'App', 'AutoFill', 'ChromeHost', 'ChromeHost/App', 'CLI', 'Core', 'PhoneLink'];
+const folders = ['Agent', 'AgentCore', 'App', 'AutoFill', 'ChromeHost', 'ChromeHost/App', 'CLI', 'Core', 'PhoneLink', 'Updates'];
 const read = (name) => readFileSync(new URL(name, import.meta.url), 'utf8');
 const { strings } = JSON.parse(read('Texts.xcstrings'));
 const japanese = /[\u3000-\u30ff\u4e00-\u9fff\uff00-\uffef]/;

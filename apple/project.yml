@@ -9,6 +9,8 @@ settings:
     GLUON_ID: com.quantum-box.gluon-dev
     GLUON_NAME: Gluon Dev
     GLUON_CHROME: com.quantum_box.gluon_dev
+    GLUON_FEED: ""
+    GLUON_UPDATE_KEY: ""
     OTHER_SWIFT_FLAGS: -D $(GLUON_EDITION) # see Core/Edition.swift
     SWIFT_PACKAGE_NAME: gluon
     ARCHS: arm64

@@ -17,16 +17,28 @@ cli=Contents/Helpers/vlt
 fill=Contents/PlugIns/GluonAutoFill.appex/Contents/MacOS/GluonAutoFill
 all=("$window" "$agent" "$host" "$cli" "$fill")
 # Whatever could be run, also a script.
-programs=$(cd "$app" && { find . -type f -exec file {} + | sed -n 's/^\.\/\(.*\): *Mach-O.*/\1/p'; find . -type f -perm +111 | sed 's/^\.\///'; } | sort -u)
-[ "$programs" = "$(printf '%s\n' "${all[@]}" | sort)" ] || fail "unexpected programs: $programs"
-[ -z "$(find "$app" -type l)" ] || fail "a link could lead to other programs"
+programs=$(cd "$app" && { find . -type f -exec file {} + | sed -n '/ (for architecture /d; s/^\.\/\(.*\): *Mach-O.*/\1/p'; find . -type f -perm +111 | sed 's/^\.\///'; } | LC_ALL=C sort -u)
+# What others wrote. Only the Gluon for other people has it; see sparkle.sh.
+sparkle=() links=
+if [ "$EDITION" = release ]; then
+    framework=Contents/Frameworks/Sparkle.framework
+    sparkle=("$framework/Versions/B/Autoupdate" "$framework/Versions/B/Sparkle" "$framework/Versions/B/Updater.app/Contents/MacOS/Updater")
+    links="Autoupdate -> Versions/Current/Autoupdate
+Resources -> Versions/Current/Resources
+Sparkle -> Versions/Current/Sparkle
+Updater.app -> Versions/Current/Updater.app
+Versions/Current -> B"
+    [ "$(plutil -extract CFBundleShortVersionString raw "$app/$framework/Versions/B/Resources/Info.plist" 2>/dev/null)" = 2.11.2 ] || fail "this is not the Sparkle that was looked at"
+fi
+[ "$programs" = "$(printf '%s\n' "${all[@]}" ${sparkle[@]+"${sparkle[@]}"} | LC_ALL=C sort)" ] || fail "unexpected programs: $programs"
+[ "$(find "$app" -type l | while read -r l; do echo "${l#"$app/${framework:-}/"} -> $(readlink "$l")"; done | LC_ALL=C sort)" = "$links" ] || fail "a link could lead to other programs"
 
 codesign --verify --deep --strict "$app" || fail "the signature is not valid"
 
 # A name can be stripped, so each part of the vault also has a text that it cannot work without. `vlt-v1-`
 # is in the encryption itself: every program that can open a vault has it, however it was built.
 holds() { [ "$(nm "$app/$1" 2>/dev/null | grep -c "$2")" != 0 ] || [ "$(grep -a -c "$3" "$app/$1")" != 0 ]; }
-for p in "$window" "$host" "$cli" "$fill"; do
+for p in "$window" "$host" "$cli" "$fill" ${sparkle[@]+"${sparkle[@]}"}; do
     holds "$p" ' _gl_call$' 'gluon-checkpoint\|note-kept-in-a-file\|vlt-v1-' && fail "$p contains the vault"
 done
 for text in gluon-checkpoint vlt-v1-; do # or looking for it above would prove nothing
@@ -64,8 +76,12 @@ for p in "${all[@]}"; do
     done
     [ "$(plain <<< "$rights")" = "$(plain <<< "<plist version=\"1.0\"><dict>$entitled</dict></plist>")" ] || fail "$p has other entitlements: $rights"
 done
+for p in ${sparkle[@]+"${sparkle[@]}"}; do
+    grep -q '^CodeDirectory .*flags=0x[0-9a-f]*([a-z,]*runtime' <<< "$(signature "$app/$p")" || fail "$p runs without the hardened runtime"
+    [ -z "$(codesign -d --entitlements - --xml "$app/$p" 2>/dev/null)" ] || fail "$p has other entitlements"
+done
 if [ -n "$team" ]; then
-    for p in "${all[@]}"; do
+    for p in "${all[@]}" ${sparkle[@]+"${sparkle[@]}"}; do
         codesign --verify -R="anchor apple generic and certificate leaf[subject.OU] = \"$team\"" "$app/$p" || fail "$p is not signed by the team"
         [ "$EDITION" = release ] || continue
         codesign --verify -R="$developer_id" "$app/$p" || fail "$p is not signed with a Developer ID"
@@ -78,6 +94,21 @@ fi
 for p in "${all[@]}"; do
     [ "$(LC_ALL=C grep -a -o 'com\.quantum[-_]box\.gluon[a-z0-9_-]*' "$app/$p" | tr _ - | sort -u)" = "$base" ] || fail "$p has names of another edition"
 done
+
+# How new versions come. Each of these rules keeps out a false one, so none may be missing.
+rules=$(plutil -convert json -o - "$app/Contents/Info.plist" | tr '{,' '\n\n' | sed -n 's/^"\(SU[A-Za-z]*\)":\(.*[^}]\)}*$/\1=\2/p' | sed 's/\\\//\//g' | LC_ALL=C sort)
+wanted=
+[ "$EDITION" = dev ] || wanted="SUAllowsAutomaticUpdates=false
+SUAllowsKeyRotationBeforeExtraction=false
+SUAllowsPackageUpdates=false
+SUFeedURL=\"$gluon_feed\"
+SUPublicEDKey=\"$gluon_update_key\"
+SURequireFeedBundleIdentifier=true
+SURequireSignedFeed=true
+SUShowReleaseNotes=false
+SUSignedFeedFailureExpirationInterval=0
+SUVerifyUpdateBeforeExtraction=true"
+[ "$rules" = "$wanted" ] || fail "new versions would come in another way: $rules"
 
 # What macOS may ask the extension for. Everything else would end in a dead end.
 offers=$(plutil -extract NSExtension xml1 -o - "$app/${fill%/MacOS/*}/Info.plist")
@@ -100,6 +131,9 @@ for p in "$window" "$agent" "$cli" "$fill"; do
     segedit "$app/$p" -extract __TEXT __texts "$said" 2>/dev/null && cmp -s "$said" "$(dirname "$0")/Texts.xcstrings" || fail "$p says something else than the source"
 done
 
+for p in "$window" "$host"; do
+    [ "$(LC_ALL=C grep -a -o 'chrome-extension://[a-p]*/' "$app/$p" | sort -u)" = "chrome-extension://$gluon_extension/" ] || fail "$p lets in another extension of Chrome"
+done
 # What the owner loads into Chrome runs beside every page, so it is the source and nothing else.
 extension=$app/Contents/Resources/ChromeExtension source=$(dirname "$0")/../chrome/extension
 grep -qxF "const HOST = '$gluon_chrome';" "$extension/background.js" 2>/dev/null || fail "the extension for Chrome is not the one in the source: it asks another host"

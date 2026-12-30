@@ -15,7 +15,6 @@ import { buildHost } from './build-host.mjs';
 const path = (relative) => fileURLToPath(new URL(relative, import.meta.url));
 const id = readFileSync(path('../extension-id.txt'), 'utf8').trim();
 const caller = `chrome-extension://${id}/`;
-const { version } = JSON.parse(readFileSync(path('../extension/manifest.json'), 'utf8'));
 // Whatever language this browser has, it shows the texts of that one.
 const MESSAGES = Object.fromEntries(['en', 'ja'].map((l) => [l, JSON.parse(readFileSync(path(`../extension/_locales/${l}/messages.json`), 'utf8'))]));
 let language;
@@ -200,7 +199,7 @@ afterEach(async () => { for (const f of [hold, `${hold}-available`]) rmSync(f, {
 test('focus shows a hint without a username and releases nothing', async () => {
   await visit('/login');
   assert.equal((await hintFor('pass')).text, text('fillPassword'));
-  assert.deepEqual(calls(), [{ caller, op: 'available', origin: base, kind: 'password', version }]);
+  assert.deepEqual(calls(), [{ caller, op: 'available', origin: base, kind: 'password', talk: '1' }]);
   assert.equal(await values(), '|');
 });
 
@@ -223,7 +222,7 @@ test('a click fills the username and password, and nothing else learns them', as
   await hintFor('pass');
   await clickHint();
   await until(async () => (await values()) === `dummy-user|${PASSWORD}`, 'the values');
-  assert.deepEqual(calls('fill'), [{ caller, op: 'fill', origin: base, kind: 'password', version }]);
+  assert.deepEqual(calls('fill'), [{ caller, op: 'fill', origin: base, kind: 'password', talk: '1' }]);
   assert.deepEqual(await page.run('seen'), ['input', 'change', 'input', 'change'].map((n) => [n, null, null]));
   assert.equal(await page.run('document.documentElement.outerHTML.includes("dummy-") || localStorage.length + sessionStorage.length > 0'), false);
   assert.deepEqual(page.logs(), []);
@@ -819,19 +818,21 @@ test('a key too must wait until the button has stood still for a while', async (
   await until(async () => (await values()) === `dummy-user|${PASSWORD}`, 'the values');
 });
 
-test('an extension that is not of this app says so and fills nothing', async () => {
-  answer({ version: '99.0' });
-  await visit('/login');
-  assert.equal((await hintFor('pass')).text, text('reload'));
-  await clickHint();
-  assert.equal(await fills(), 0);
-  assert.equal(await values(), '|');
-});
+for (const [talk, word] of [[99, 'reload'], [0.5, 'update']]) {
+  test(`an extension and an app that talk differently say so and fill nothing: ${word}`, async () => {
+    answer({ talk });
+    await visit('/login');
+    assert.equal((await hintFor('pass')).text, text(word));
+    await clickHint();
+    assert.equal(await fills(), 0);
+    assert.equal(await values(), '|');
+  });
+}
 
 test('an app that is replaced between the button and the click fills nothing', async () => {
   await visit('/login');
   await hintFor('pass');
-  answer({ version: '99.0' });
+  answer({ talk: 99 });
   await clickHint();
   await notice('reload');
   assert.equal(await values(), '|');

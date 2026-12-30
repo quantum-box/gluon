@@ -99,6 +99,7 @@ extension FocusedValues { @Entry var desk: Desk? }
 struct VaultCommands: Commands {
     let model: AppModel
     let setup: AgentSetup
+    var updates: (any Updates)?
     let openSettings: (SettingsTab) -> Void
     @FocusedValue(\.desk) private var desk
     @AppStorage(FirstSteps.key) private var list = FirstSteps()
@@ -106,6 +107,7 @@ struct VaultCommands: Commands {
     var body: some Commands {
         let item = desk?.item
         CommandGroup(replacing: .newItem) {}
+        CommandGroup(after: .appInfo) { if let updates { Button(L("Check for Updates…")) { updates.check() } } }
         CommandGroup(replacing: .appTermination) {
             if model.phase == .open {
                 Button(L("Quit Gluon (Does Not Lock)")) { NSApplication.shared.terminate(nil) }.keyboardShortcut("q")

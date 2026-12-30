@@ -4,6 +4,7 @@
   "openGluon": { "message": "Open Gluon and unlock it" },
   "notFound": { "message": "No item for this page" },
   "reload": { "message": "Reload the Gluon extension" },
+  "update": { "message": "Update the Gluon app" },
   "changed": { "message": "Not filled in: the page changed" },
   "failed": { "message": "Could not fill this in" },
   "fillPassword": { "message": "Fill in with Gluon" },

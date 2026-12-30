@@ -1,8 +1,6 @@
 import { hostRequest, LIMIT, pageReply } from './policy.js';
 
 const HOST = 'com.quantum_box.gluon_dev';
-// Of the files that Chrome has loaded, whatever is in their folder by now.
-const US = { id: chrome.runtime.id, version: chrome.runtime.getManifest().version };
 const FRESH = 3000; // milliseconds that an answer to `available` counts
 const LOOKING = 4; // hosts that may look for items at a time for one tab
 const looks = new Set();
@@ -60,7 +58,7 @@ chrome.runtime.onConnect.addListener((page) => {
     if (asked || gone) return;
     asked = true;
     const answer = (reply) => { stop = null; if (!gone) page.postMessage(reply); };
-    const request = hostRequest(message, page.sender, US);
+    const request = hostRequest(message, page.sender, chrome.runtime.id);
     if (!request) return answer({ error: 'refused' });
     const tab = page.sender.tab.id;
     if (request.op === 'available') return look(request, tab, answer);

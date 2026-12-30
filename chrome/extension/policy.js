@@ -1,6 +1,9 @@
 const LOOPBACK = ['localhost', '127.0.0.1', '[::1]'];
 const ANSWER = { password: ['user', 'password'], otp: ['code'] };
 const TEXT_MAX = 10000;
+// Of what we and the app say to each other, as in Host.swift, where it says when to raise it. The app may be older or
+// newer than this extension. It answers `reload` if we are the older one, and `update` if it is.
+const TALK = '1';
 // Milliseconds. For a fill a little more than the host takes to give up.
 export const LIMIT = { available: 10_000, fill: 140_000 };
 
@@ -14,18 +17,17 @@ export function trustedOrigin(sender, extensionId) {
   return allowed && origin === sender.origin ? origin : null;
 }
 
-// The host is always of the app that is installed now. Chrome may still run an older one of us.
-export function hostRequest(message, sender, { id: extensionId, version }) {
+export function hostRequest(message, sender, extensionId) {
   const origin = trustedOrigin(sender, extensionId);
   const { op, kind } = message ?? {};
   if (!origin || !['available', 'fill'].includes(op) || !Object.hasOwn(ANSWER, kind)) return null;
-  return { op, origin, kind, version };
+  return { op, origin, kind, talk: TALK };
 }
 
 // Passes on only the expected fields, so nothing else the host says can reach a page.
 export function pageReply({ op, kind }, reply) {
-  if (op === 'available') return { state: ['yes', 'locked', 'openGluon', 'reload'].includes(reply?.state) ? reply.state : 'no' };
-  if (['openGluon', 'notFound', 'reload'].includes(reply?.error)) return { error: reply.error };
+  if (op === 'available') return { state: ['yes', 'locked', 'openGluon', 'reload', 'update'].includes(reply?.state) ? reply.state : 'no' };
+  if (['openGluon', 'notFound', 'reload', 'update'].includes(reply?.error)) return { error: reply.error };
   const keys = ANSWER[kind];
   const fits = (key) => Object.hasOwn(reply, key) && typeof reply[key] === 'string' && reply[key].length <= TEXT_MAX;
   if (!reply || reply.error || !keys.every(fits) || (kind === 'otp' && !/^[0-9]+$/.test(reply.code))) return { error: 'refused' };

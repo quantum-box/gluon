@@ -885,6 +885,26 @@ final class PromptTextTests: XCTestCase {
         XCTAssertEqual(s.step, .trouble(.impostor), "a warning is not covered up")
     }
 
+    /// While the app is exchanged, an agent of the old one must not come back.
+    func testAStoppedAgentStaysAwayUntilTheAppGoesOn() async {
+        let mac = FakeMac(), s = setup(mac)
+        mac.status = .yes
+        await s.goOn()
+        XCTAssertEqual(mac.calls, [], "it was not stopped")
+        await s.look()
+        XCTAssertTrue(s.worked)
+        await s.stop()
+        await s.look()
+        await s.reach(for: .milliseconds(5), every: .milliseconds(1))
+        await s.register()
+        await s.registerAgain()
+        XCTAssertEqual(mac.calls, ["unregister"])
+        XCTAssertEqual([s.step == .looking, s.worked], [true, false])
+        await s.goOn()
+        XCTAssertEqual(mac.calls, ["unregister", "register"])
+        XCTAssertEqual(s.step, .ready)
+    }
+
     func testAWrongPlaceOrAMissingSignatureStopsFirst() async {
         let mac = FakeMac()
         mac.status = .yes

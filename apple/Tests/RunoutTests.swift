@@ -65,6 +65,24 @@ import XCTest
         XCTAssertTrue(says("期限が切れました", w))
     }
 
+    private final class MadeUpUpdates: Updates {
+        var (automatic, checks) = (false, 0)
+        func set(automatic: Bool) { self.automatic = automatic }
+        func look() {}
+        func check() { checks += 1 }
+    }
+    func testTheSettingsOfferNewVersionsOnlyWhereThereAreAny() async throws {
+        let m = try await opened(), setup = AgentSetup(AlwaysThere(), signed: true, placed: true, greet: {})
+        await setup.look()
+        var w = try await show(SettingsPage { GeneralSettings(model: m, setup: setup) })
+        XCTAssertFalse(says("GitHub", w))
+        let updates = MadeUpUpdates()
+        w = try await show(SettingsPage(height: 600) { GeneralSettings(model: m, setup: setup, updates: updates) })
+        XCTAssertTrue(says("GitHub", w))
+        press("アップデートを確認…", in: w)
+        await eventually { updates.checks == 1 }
+    }
+
     func testTheSettingsTellTheDay() async throws {
         let m = try await opened(), setup = AgentSetup(AlwaysThere(), signed: true, placed: true, greet: {})
         await setup.look()
