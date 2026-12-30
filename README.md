@@ -1,28 +1,32 @@
 # Gluon
 
-1Passwordの代わりを目指す、パスワード保管庫の試作です。名前は仮です。
+English | [日本語](README.ja.md)
 
-**今は試用版です。入れるのは、替えのきく秘密だけにしてください。** 漏れても消えても、発行し直せるものです。同じものを、1Passwordにも残してください。暗号の作りは、まだ専門家の確認を受けていません。毎日使う大事な秘密は、確認が済んでからにしてください。
+Gluon is a prototype password vault that aims to replace 1Password. The name is provisional.
 
-保存の形は、版1に決めました。これから作る保管庫、バックアップ、復旧コードは、後の版でも読めるようにします（[docs/adr/0005](docs/adr/0005-lasting-format.md)）。決まる前の試作版（版0）で作ったものは、ダミーを入れるためのものだったので、開けません。ファイルは消えないので、空の保管庫で新しく始めてください。
+**This is a trial version. Only put in secrets that you can replace:** ones that you could issue again if they leaked or were lost. Keep a copy of the same secrets in 1Password too. No expert has reviewed the cryptography yet. Wait for that review before you add the important secrets you use every day.
 
-## 試す
+The storage format is now fixed as version 1. Later versions will be able to read the vaults, backups and recovery codes you make from now on ([docs/adr/0005](docs/adr/0005-lasting-format.md)). Anything made with the earlier trial format (version 0) was only meant for dummy data and cannot be opened. The files are not deleted, so start again with an empty vault.
 
-`vlt-dev`は、保管庫のファイルを直接開く開発用の道具です。Macアプリに入っている`vlt`とは別のもので、Gluonの保管庫には使えません。ダミーだけを入れてください。復旧コードを打ち直させるのも、この道具だけです。
+The Mac app and the documents under `docs/` are in Japanese for now. Where this page names something on the app's screen, the Japanese name follows in parentheses.
+
+## Try it
+
+`vlt-dev` is a development tool that opens the vault file directly. It is not the `vlt` that comes with the Mac app, and it does not work with Gluon's own vault. Only put dummy data in it. It is also the only tool that makes you type your recovery code back in.
 
 ```bash
 cargo run -p vlt-dev -- --dir ./demo init
 ```
 
 ```bash
-cargo run -p vlt-dev -- --dir ./demo add テスト
+cargo run -p vlt-dev -- --dir ./demo add test
 ```
 
 ```bash
-cargo run -p vlt-dev -- --dir ./demo show テスト
+cargo run -p vlt-dev -- --dir ./demo show test
 ```
 
-復旧コード（合鍵）とバックアップも作れます。
+You can also make a recovery code (a spare key) and a backup.
 
 ```bash
 cargo run -p vlt-dev -- --dir ./demo recovery
@@ -32,96 +36,99 @@ cargo run -p vlt-dev -- --dir ./demo recovery
 cargo run -p vlt-dev -- --dir ./demo backup ./demo/backup.vlt
 ```
 
-コマンドが終わるたびに、鍵はメモリから消えてロック状態に戻ります。
+Each time a command ends, the keys are cleared from memory and the vault is locked again.
 
-## Macアプリ
+## Mac app
 
-画面、保管庫を預かる「Gluonの常駐」、Safariなどの拡張、Chrome用の小さなプログラム、コマンド`vlt`の5つに分かれています。作成、解錠（Touch IDも）、検索、追加、編集、削除、ワンタイムコード、復旧コード、バックアップ、復元、鍵の入れ替え、1Passwordの書き出し（.1pux）の取り込み、SafariとChromeへの入力、パスキー、Gitのコミットの署名、ターミナルとAIからの利用（`vlt`）を作りました。**署名した版は、まだ実機で試していません。** XcodeとXcodeGen、Appleの開発者アカウントが要ります。
+The app has five parts: the window, Gluon’s background helper, which holds the vault, an extension for Safari and other apps, a small program for Chrome, and the `vlt` command. It can create, unlock (also with Touch ID), search, add, edit and delete. It handles one-time codes, recovery codes, backups, restoring, key replacement, importing a 1Password export (.1pux), filling in Safari and Chrome, passkeys, signing Git commits, and use from the terminal and by AI (`vlt`). **The signed version has not been tried on a real Mac yet.** You need Xcode, XcodeGen and an Apple developer account.
 
 ```bash
-DEVELOPMENT_TEAM=チームID apple/install.sh
+DEVELOPMENT_TEAM=YOUR_TEAM_ID apple/install.sh
 ```
 
-作って検査し、「アプリケーション」フォルダに入れて開きます。そのMacで初めて署名するときは、最後に`-allowProvisioningUpdates build`を付けます（Appleに接続します）。入れずに作るだけなら、`apple/build.sh`を使います。
+This builds and checks the app, puts it in the Applications folder and opens it. The first time you sign on a Mac, add `-allowProvisioningUpdates build` at the end (this connects to Apple). To build without installing, use `apple/build.sh`.
 
-始めるまでは、2ページです。
+Getting started takes two pages.
 
-1. マスターパスワードを決めます。打つのは1回だけです。強さが、その場で出ます。
-2. 復旧コードをファイルに保存します。「あとで」でも進めます。
+1. Choose a master password. You type it only once. Its strength is shown as you type.
+2. Save your recovery code to a file. You can also go on with **Later** (あとで).
 
-これで、空の保管庫が開きます。Safari、Chrome、最初の項目、1Passwordからの引っ越しは、「はじめにしておくこと」の一覧から、好きな順にできます。一覧は隠せます。macOSがGluonの常駐を止めているときだけ、許可のページが先に出ます。
+An empty vault then opens. Safari, Chrome, your first item and moving from 1Password are in the **First Steps** (はじめにしておくこと) list, and you can do them in any order. You can hide the list. A page about permission comes first only when macOS is blocking Gluon’s background helper.
 
-新しい版への入れ替えも、同じコマンドです（入れ替えの試験は、作り物のアプリでしています。署名した本物では、まだ試していません）。
+Use the same command to update to a new version. (Updating has been tested with a stand-in app, but not yet with the real signed one.)
 
-- 作り終えてから、Gluonの画面を終了し、保管庫をロックして常駐を終え、一度に入れ替えます。画面に入力中のものは、先に保存してください。
-- 途中で失敗したとき、Ctrl-Cで止めたとき、新しい版が動かないときは、前の版に戻します。
-- 入れ替えの途中で強制終了や停電にあったときは、次に同じコマンドを実行したときに、今ある版が動くかを先に確かめます。動かなければ、残しておいた前の版に戻して終わります。新しい版の常駐が終わらず、すぐに戻せなかったときも同じです。Macを再起動してから、もう一度実行してください。
-- 保管庫、キーチェーンの控え、ログイン項目には触りません。入れ替えた後は、マスターパスワードで開きます。
-- 今の保管庫が試作版（版0）のものなら、先に知らせて止まります。進めるなら`--leave-trial-vault`を付けます。保管庫のファイルは残りますが、新しい版では開けません。
-- 同じ場所に、ほかのアプリや、別のチームで署名したGluonがあるときは、何もしません。
-- 開発用の署名には期限があります（長くて約1年）。過ぎると、Gluonは開けなくなります。期限は設定（⌘,）の「一般」に出ます。30日前から、画面とメニューバーの錠前でも知らせます。同じコマンドで入れ直してください。
+- Once the build is finished, the command quits Gluon's window, locks the vault, stops the background helper and swaps everything at once. Save anything you are typing in the window first.
+- If something fails on the way, if you stop it with Ctrl-C, or if the new version does not work, it goes back to the previous version.
+- If the swap was cut short by a forced quit or a power failure, the next run of the same command first checks that the version in place works. If it does not, the command puts back the previous version it had kept, and ends. It does the same if the new version's background helper would not stop and the previous version could not be put back right away. Restart the Mac, then run the command again.
+- It does not touch the vault, the record in the keychain or the login items. After the update, open the vault with your master password.
+- If your current vault is in the trial format (version 0), it tells you and stops before changing anything. To go ahead, add `--leave-trial-vault`. The vault file stays, but the new version cannot open it.
+- If another app, or a Gluon signed by a different team, is in the same place, it does nothing.
+- A development signature expires (after about a year at most). After that, Gluon will not open. The date is in Settings (⌘,) under **General** (一般). From 30 days before, the window and the padlock in the menu bar also remind you. Run the same command to install it again.
 
-署名しない版は、テスト用です。開いても、保管庫は使えません。
+The unsigned version is for tests. It opens, but you cannot use a vault with it.
 
-署名した版を実機で確かめる手順は、[docs/tryout.md](docs/tryout.md)にあります。
+The steps for checking the signed version on a real Mac are in [docs/tryout.md](docs/tryout.md) (in Japanese).
 
 ```bash
 apple/build.sh build test
 ```
 
-画面を絵にして見比べるときは、テストに描かせます。アプリは開きません。
+To compare the screens as pictures, have the tests draw them. The app does not open.
 
 ```bash
 TEST_RUNNER_GLUON_PICTURES=/tmp/gluon-pictures apple/build.sh test -only-testing:GluonTests/Pictures
 ```
 
-- ウインドウを閉じても、Gluonを終了しても、保管庫は開いたままです。閉じるには「ロック」（⌘L）を押します。
-- メニューバーの錠前で、開いているかどうかが分かります。そこからロックもできます。項目の名前は出しません。
-- 1つ選んで↩を押すと、パスワードをコピーします。別のアプリに行って戻り、もう一度↩を押すと、ワンタイムコードをコピーします。
-- 秘密の表示、コピー、編集、削除のたびに、Touch IDかMacのパスワードで本人を確かめます。確認の文にあるサイトと項目名を読んでから許可してください。
-- Touch IDで開けるのは、マスターパスワードで開いた後だけです。保管庫を作った後と復元した後の、最初のロックでは、一度パスワードを打ちます。Macの再起動、14日の経過、5回の失敗、指の登録の変更で、またパスワードが要ります。
-- Touch IDが一時的に使えないだけなら（ふたを閉じたときなど）、使えるようになればまた開けます。
-- スリープ、画面ロック、ユーザー切り替え、10分の無操作、最後の本人確認から8時間のどれかで、自動でロックします。無操作の時間は、設定（⌘,）で1〜10分から選べます。長くするときと、Touch IDをまた使うときだけ、本人を確かめます。
-- コピーした秘密は60秒後かロック時に消します。ほかの端末には送りません。
-- 控えがない、壊れている、昔の状態に戻された、のどれかなら、保管庫をそのままでは開きません。中身を確かめてから、鍵が全部新しい保管庫へ移せます。
-- 1Passwordの書き出しを取り込むときは、入れる項目を自分で選びます。最初は1つも選ばれていません。試用版の間は、全部は入れないでください。
-- 時間のかかる作業（復旧コード、鍵の入れ替え、復元など）は、ウインドウ全体で1段ずつ進みます。どの段でも、ここでやめたらどうなるかを出します。
-- パスワードを忘れても、バックアップから復元するか、空の保管庫で新しく始められます。どの方法でも、元の保管庫のファイルは消しません。
-- 1件だけ壊れていても、ほかの項目は使えます。壊れた項目は、削除だけできます。移すときは、読めない件数を先に知らせます。
+- The vault stays open when you close the window, and even when you quit Gluon. To close the vault, choose **Lock** (ロック, ⌘L).
+- The padlock in the menu bar shows whether the vault is open. You can also lock it from there. It never shows item names.
+- Select one item and press ↩ to copy its password. Switch to another app and back, then press ↩ again to copy its one-time code.
+- Every time you show, copy, edit or delete a secret, Touch ID or your Mac password confirms that it is you. Read the site and item name in the message before you allow it.
+- Touch ID can open the vault only after you have opened it with your master password. The first time it locks after you create or restore a vault, you type the password once. You also need the password again after the Mac restarts, after 14 days, after five failed attempts, or when the enrolled fingerprints change.
+- If Touch ID is only unavailable for a while (with the lid closed, for example), it can open the vault again once it is back.
+- The vault locks by itself on sleep, on screen lock, when you switch users, after 10 minutes without use, or 8 hours after you last confirmed that it is you. You can set the time without use to 1 to 10 minutes in Settings (⌘,). You are asked to confirm that it is you only when you make it longer or turn Touch ID back on.
+- A copied secret is cleared after 60 seconds or when the vault locks. It is not sent to your other devices.
+- If the record kept outside the vault is missing or damaged, or the vault has been put back to an older state, Gluon does not open the vault as it is. You can check what is inside, then move it to a vault in which every key is new.
+- When you import a 1Password export, you choose the items yourself. None are selected at first. Do not import everything while this is a trial version.
+- Longer jobs (recovery code, key replacement, restoring and so on) use the whole window and go one step at a time. Every step tells you what happens if you stop there.
+- If you forget your password, you can restore from a backup or start again with an empty vault. Neither deletes the original vault file.
+- If one item is damaged, you can still use the others. A damaged item can only be deleted. Before a move, Gluon tells you how many items it cannot read.
 
-### ブラウザへの入力
+### Filling in browsers
 
-自動テストだけで確かめた段階です。**本物のSafariと、普段のChromeでは、まだ試していません。**
+This has only been checked by automated tests. **It has not been tried in the real Safari or in an everyday Chrome yet.**
 
-- 入力できるのは、ログイン項目のユーザー名とパスワード、ワンタイムコードです。項目の「サイト」と、入力するページが合うときだけです。`http`のページは、このMacの中（`localhost`など）だけです。
-- 入力のたびに、Gluonの常駐がTouch IDかMacのパスワードで確かめます。文の中のサイトと項目名を読んでから許可してください。
-- ロック中でも、Touch IDが使えれば開いて入力できます。その後は、画面も「開いている」に変わります。入力しなくても開いたままなので、要らなければロックしてください。
-- パスキーも作れて、ログインに使えます。Safariでも、Chromeでも、macOSの同じ設定を使います。Chromeが頼むのはmacOSで、macOSがGluonを呼びます。確認用の拡張がChromeから呼ばれるところまでは見ましたが、Gluonそのものでは、まだ試していません。毎回、サイトとユーザー名を出して確かめます。ロック中は、開くときと使うときの2回聞きます。
-- 新しいパスキーは、いつも新しい項目に入ります。今ある項目は変えません。同じサイトで登録し直すと、新しい鍵で新しい項目を作ります。前の項目は残るので、要らなければ消してください。見分けられるように、新しい項目の名前には「`example.com 2`」のように番号が付きます。登録の返事が届かなかったときだけ、5分以内で一度も使っていなければ、同じパスキーをもう一度渡します。項目の画面に、サイトとユーザー名が出ます。
-- Safariなどのログイン欄の下に、ユーザー名の候補を出せます。そのために、**サイトのアドレス、ユーザー名、項目を見分ける番号（パスキーでは、その番号も）をmacOSに渡します。** macOSはこれを保管庫の外に覚え、ロックしても残します。パスワード、コード、項目の名前は渡しません。最初はオンです。設定の「ブラウザ」でオフにすると、渡したものをすべて消します。Macの設定でGluonがオフの間は消せないので、オンに戻してGluonを開いたときに消します。候補を選んでも、Gluonの常駐の確認は毎回出ます。
-- Chromeでは、欄の近くに出るボタンを押すか、欄にいるまま⌥↓（option＋下向き矢印）を押します。ユーザー名とパスワードが別のページにあるログイン、1桁ずつの欄に分かれたコード、同じサイトの埋め込み枠にも使えます。
+- Gluon can fill in the username, password and one-time code of a login item, and only when the item's site matches the page. `http` pages work only on this Mac itself (such as `localhost`).
+- Each time, Gluon’s background helper confirms with Touch ID or your Mac password. Read the site and item name in the message before you allow it.
+- Even when the vault is locked, you can open it and fill in if Touch ID is available. The window then also shows the vault as open. It stays open even if you do not fill anything in, so lock it if you do not need it.
+- You can also create passkeys and sign in with them. Safari and Chrome both use the same macOS setting. Chrome asks macOS, and macOS calls Gluon. We have seen Chrome reach a test extension this way, but have not tried it with Gluon itself yet. Gluon shows the site and username and confirms every time. When the vault is locked, it asks twice: once to open it and once to use the passkey.
+- A new passkey always goes into a new item. Existing items are not changed. If you register again on the same site, Gluon makes a new item with a new key. The earlier item stays, so delete it if you do not need it. To tell them apart, the new item's name gets a number, such as `example.com 2`. Only when the reply to a registration did not arrive does Gluon hand over the same passkey again, within 5 minutes and if it has never been used. The item's page shows the site and username.
+- Usernames can be suggested under the login fields in Safari and other apps. To do this, Gluon **gives macOS the site's address, the username and a number that identifies the item (for a passkey, its own number too).** macOS keeps these outside the vault, and they stay when the vault locks. Passwords, codes and item names are not given. This is on at first. If you turn it off in Settings under **Browsers** (ブラウザ), everything that was given is deleted. That cannot be done while Gluon is turned off in the Mac's settings, so it is deleted when you turn Gluon back on there and open it. Gluon’s background helper still confirms every time you choose a suggestion.
+- In Chrome, press the button that appears near the field, or press ⌥↓ (Option and the down arrow) while you are in the field. It also works when the username and password are on separate pages, when a code is split into one box per digit, and in embedded frames from the same site.
 
-準備は、設定（⌘,）の「ブラウザ」にまとめてあります。
+To set it up, go to Settings (⌘,) and open **Browsers** (ブラウザ).
 
-- Safari: 「Macの設定を開く」を押し、Gluon Devをオンにします。パスワードとパスキーの両方に効きます。
-- Chrome: 拡張はGluonの中に入っています。画面の3つの手順のとおりにChromeに読み込み、「登録する」を押します。「デベロッパー モード」は、オンのままにします。Gluonを新しくしたら、Chromeの拡張機能の画面で再読み込みを押し、開いていたページも読み込み直してください。拡張の版が変わったのに押していなければ、ボタンの代わりにそう出ます。ただし、拡張の0.1.0は版を伝えないので、何も出ず、ボタンも出ません。ソースのフォルダから読み込んだ拡張は、再読み込みしてもそのフォルダのままなので、手順の2をもう一度行ってください。書く場所と内容は、押す前に見られます。書くのは1つのファイルだけで、「登録を消す」で元に戻せます。詳しくは[chrome/README.md](chrome/README.md)にあります。
+- Safari: press **Open macOS Settings** (Macの設定を開く) and turn on Gluon Dev. This covers both passwords and passkeys.
+- Chrome: the extension comes inside Gluon. Follow the three steps on the screen to load it into Chrome, then press **Register** (登録する). Leave Chrome's Developer mode on.
+  - After you update Gluon, press reload on Chrome's extensions page, and reload any pages that were open. If the extension's version has changed and you have not done this, a message says so in place of the button. Version 0.1.0 of the extension does not report its version, so with it you see neither the message nor the button.
+  - An extension loaded from a source folder keeps using that folder even after a reload, so do step 2 again.
+  - You can see what will be written, and where, before you press the button. Only one file is written, and **Remove Registration** (登録を消す) undoes it. See [chrome/README.md](chrome/README.md) (in Japanese) for details.
 
-### Gitのコミットに署名する
+### Signing Git commits
 
-コミットに「この鍵の持ち主が作った」という印を付けます。先に許した範囲（ルール）の中なら、指を使わずに署名するので、AIの仕事が止まりません。自動テストだけで確かめた段階です。
+This marks a commit as made by the owner of a key. Within limits that you allow in advance (an automatic rule), Gluon signs without asking for your finger, so an AI's work does not stop. This has only been checked by automated tests.
 
-1. ウインドウの右上のメニュー（…）から「Git用のSSH鍵を作る…」を選び、鍵を作ります。
-2. 鍵の画面で「Gitの署名を許す…」を押します。
-3. 「Gitの設定の手順…」を押すと、下と同じコマンドが、公開鍵を入れた形で出ます。写して、自分で実行します。Gluonは、Gitの設定を書き換えません。
+1. From the menu at the top right of the window (…), choose **Make an SSH Key for Git…** (Git用のSSH鍵を作る…) and make a key.
+2. On the key's page, press **Allow Git Signatures…** (Gitの署名を許す…).
+3. Press **How to Set Up Git…** (Gitの設定の手順…) to see the same commands as below with your public key filled in. Copy them and run them yourself. Gluon does not change your Git settings.
 
-- ルールには、名前と、1時間の回数（最初の案は120回）を付けます。作るときと変えるときは、全部を見せて本人を確かめます。
-- ルールがない鍵は、使えず、あることも教えません。ロック中は、すぐに断ります。
-- ルールをやめる、項目を編集する、消す、ロックする、のどれでもすぐに止まります。
-- 救出やバックアップからの復元をすると、ルールは全部外れます。使い続けるものは、もう一度許してください。
-- 使えるのは、Ed25519の鍵で、Gitの署名だけです。サーバーへのログインには使えません。
-- **ルールは、リポジトリを選べません。** 署名するデータには、中身から計算した短い値しか入っていないためです。どのプログラムが頼んだかも、確かには分かりません。コミットのほか、タグと、署名付きpush（`git push --signed`）にも署名できます。署名付きpushで人を見分けるサーバーや、タグの署名で自動でリリースする仕組みには、別の鍵を使ってください。
+- A rule has a name and a number of uses per hour (120 is suggested at first). When you create or change one, Gluon shows all of it and confirms that it is you.
+- A key without a rule cannot be used, and Gluon does not reveal that it exists. While the vault is locked, requests are refused at once.
+- Removing the rule, editing the item, deleting it or locking the vault each stops the signing at once.
+- After a rescue or a restore from a backup, all rules are removed. Allow the ones you want to keep using again.
+- Only Ed25519 keys work, and only for Git signatures. They cannot be used to log in to servers.
+- **A rule cannot be limited to one repository.** The data to be signed holds only a short value computed from the contents. Gluon also cannot tell for certain which program asked. Besides commits, a rule can sign tags and signed pushes (`git push --signed`). Use a different key for servers that identify people by signed pushes, and for systems that release automatically on a signed tag.
 
-まず1つのリポジトリで試します。普段のSSHの設定は変わりません。`公開鍵`は、`ssh-ed25519 …`で始まる1行です。
+Try it in one repository first. Your usual SSH settings do not change. In the second command, replace `公開鍵` ("public key") with your own public key, the single line that starts with `ssh-ed25519 …`.
 
 ```bash
 printf '#!/bin/sh\nSSH_AUTH_SOCK="$HOME/.gluon-dev/agent.sock" exec /usr/bin/ssh-keygen "$@"\n' > ~/.gluon-dev/sign && chmod 700 ~/.gluon-dev/sign
@@ -131,177 +138,177 @@ printf '#!/bin/sh\nSSH_AUTH_SOCK="$HOME/.gluon-dev/agent.sock" exec /usr/bin/ssh
 git config gpg.format ssh && git config gpg.ssh.program "$HOME/.gluon-dev/sign" && git config user.signingkey 'key::公開鍵' && git config commit.gpgsign true
 ```
 
-GitHubには、同じ公開鍵を「Signing Key」として登録します。
+On GitHub, add the same public key as a Signing Key.
 
-### ターミナルとAIから使う（`vlt`）
+### Using it from the terminal and AI (`vlt`)
 
-`vlt`は、Gluonの常駐に頼むだけのコマンドです。アプリの中の`Contents/Helpers/vlt`にあり、保管庫も鍵も持ちません。自動テストだけで確かめた段階です。
+`vlt` is a command that only asks Gluon’s background helper to do things. It is inside the app at `Contents/Helpers/vlt`, and holds neither the vault nor any keys. This has only been checked by automated tests.
 
-準備は、項目の画面の「ターミナルとAIで使う」でします。
+To set it up, open **Use in the Terminal and with AI** (ターミナルとAIで使う) on an item's page.
 
-1. 「vltを使えるようにする…」で、`vlt`の場所をターミナルに教えるコマンドを写し、自分で実行します。Gluonは、設定を書き換えません。
-2. 「ルールを作る…」で、送り先と、パスと、許す操作を決めます。
-3. 出てきた「AIに渡すコマンド」を写して、AIに渡します。
+1. Under **Set Up vlt…** (vltを使えるようにする…), copy the command that tells your terminal where `vlt` is, and run it yourself. Gluon does not change your settings.
+2. Under **Make a Rule…** (ルールを作る…), choose the destination, the path and the operations to allow.
+3. Copy the **Command to give to an AI** (AIに渡すコマンド) that appears, and give it to your AI.
 
-何に使われたかは、設定（⌘,）の「使用の記録」に出ます。直近の200回だけで、常駐のメモリにだけあります。ロックすると画面から消え、常駐が止まると全部なくなります。
+Settings (⌘,) shows what was used under **Activity** (使用の記録). It covers only the last 200 uses, and is kept only in the background helper's memory. It disappears from the screen when the vault locks, and is lost when the background helper stops.
 
-**1. 秘密を見せずに、APIを使う。** Gluonの常駐が秘密を付けて送り、答えだけを返します。頼んだAIは、秘密を一度も見ません。
-
-```bash
-vlt http ルール名 GET /v1/me
-```
-
-- 先に、ルールを許しておきます。決めるのは、送り先（`https`だけ）、ポート、メソッド、パス、秘密の付け方、本文の大きさ、1時間の回数です。1つでも外れたら送りません。
-- パスは、`/v1/me`のように1つか、`/v1/*`のように「その下の全部」です。**`?`の後ろは制限しません。** 取り消せない操作があるAPIでは、パスとメソッドを狭くしてください。
-- 転送（リダイレクト）は追いません。答えに秘密が入っていたら渡しません。
-- 使えるのは、推測できない秘密だけです（ランダムな16文字以上が目安）。短いパスワードや、覚えやすいパスワードには、ルールを作れません。
-- 相手が答えずに切ると、GETだけは、macOSが2、3回送ることがあります。送った回数だけ、ルールの回数を使います。
-- 回数、ロック、編集で止まること、使った記録は、Gitの署名のルールと同じです。
-- 送り先には、名前だけが使えます。`127.0.0.1`のような番号と`localhost`は使えません。
-
-**2. 秘密を文字で取り出す。**
+**1. Use an API without showing the secret.** Gluon’s background helper adds the secret, sends the request and returns only the answer. The AI that asked never sees the secret.
 
 ```bash
-vlt read "op://Gluon/項目の名前/password"
+vlt http RULE_NAME GET /v1/me
 ```
 
-`op://…`は、項目の画面の「欄の指し方」で写せます。
+- Allow a rule first. It sets the destination (`https` only), port, methods, paths, how the secret is attached, the size of the body and the number of uses per hour. If any one of these does not match, nothing is sent.
+- A path is either a single one, like `/v1/me`, or everything below a point, like `/v1/*`. **Anything after `?` is not restricted.** For an API with operations that cannot be undone, keep the paths and methods narrow.
+- Redirects are not followed. If the answer contains the secret, it is not passed on.
+- Only secrets that cannot be guessed can be used (as a guide, 16 or more random characters). You cannot make a rule for a password that is short or easy to remember.
+- If the other side disconnects without answering, macOS may send a GET request two or three times. Each one sent counts toward the rule's limit.
+- The hourly limit, stopping on lock or edit, and the record of uses all work as they do for Git signing rules.
+- The destination must be a name. Numeric addresses such as `127.0.0.1` and `localhost` cannot be used.
 
-- 毎回、Gluonの常駐が確認を出します。ルールで省くことはできません。
-- 出した文字は、ターミナルの履歴や、頼んだプログラムに残ります。AIには、できるだけ`vlt http`を使わせてください。
-- 確認には、呼び出したプログラムの名前も出ます。名前は誰でも名乗れるので、手がかりにとどめてください。
-- 名前が違う、同じ名前が2つある、断った、ロック中は、どれも同じ答えになります。項目の一覧を出すコマンドはありません。
+**2. Get a secret as text.**
 
-### スマホで許可する（AndroidかiPhone）
+```bash
+vlt read "op://Gluon/ITEM_NAME/password"
+```
 
-`vlt read`の確認に、離れた場所からスマホの指紋や顔で答えられます。**試作の途中です。中継サーバーは公開しましたが、本物のスマホではまだ試していません。**
+You can copy the `op://…` reference from **How to refer to a field** (欄の指し方) on the item's page.
 
-- 確認は、Macとスマホに同時に出ます。先に答えた方が効きます。スマホで待つのは100秒までです。
-- Macがロック中でも、スマホで許可すると、頼まれた1件だけを渡してすぐ閉じます。ほかのプログラムには、ロックされたままに見えます。
-- ロック中に許可できるのは、スマホをつないだ後にマスターパスワードで開いてから14日間で、常駐が動いている間だけです。
-- スマホで答えられるのは`vlt read`だけです。Macの画面での表示や編集、ブラウザへの入力には使えません。
-- Androidは12以降で、「強い」と認められた指紋か顔が要ります。顔は、機種によっては使えません。
+- Gluon’s background helper asks you every time. A rule cannot skip this.
+- The text stays in your terminal's history and in the program that asked. Have an AI use `vlt http` whenever you can.
+- The message also shows the name of the program that asked. Any program can claim any name, so treat it only as a hint.
+- A wrong name, two items with the same name, a refusal and a locked vault all give the same answer. There is no command that lists items.
 
-準備は4つです。
+### Approving from your phone (Android or iPhone)
 
-1. 中継サーバーを決めます。Quantum Boxのものは`https://gluon-relay-dev.txcloud.app`で、`main`に入ると新しくなります（Tachyon Cloud App、`tachyon.yml`）。自分のCloudflareに置くなら、次のようにします。
+When you are away from the Mac, you can answer a `vlt read` request with the fingerprint or face on your phone. **This is still being built. The relay server is public, but none of this has been tried on a real phone yet.**
+
+- The request appears on the Mac and the phone at the same time. The first answer counts. The phone waits for up to 100 seconds.
+- Even when the Mac is locked, approving on the phone hands over only the one secret that was asked for, then closes at once. To other programs, the vault still looks locked.
+- You can approve while locked only for 14 days after you open the vault with your master password, once the phone is connected, and only while the background helper is running.
+- The phone can only answer `vlt read`. It cannot be used to show or edit items on the Mac, or to fill in browsers.
+- Android needs version 12 or later, and a fingerprint or face that Android rates as strong. On some models, face unlock cannot be used.
+
+There are four steps to set it up.
+
+1. Choose a relay server. Quantum Box runs one at `https://gluon-relay-dev.txcloud.app`, which is updated whenever something lands on `main` (Tachyon Cloud App, `tachyon.yml`). To run it on your own Cloudflare account:
 
 ```bash
 cd relay && npx wrangler deploy
 ```
 
-2. その場所を入れて、Macアプリを作ります。入れなければ、スマホの機能はないまま、ほかは同じに動きます。
+2. Build the Mac app with that address. Without it, the app has no phone feature, and everything else works the same.
 
 ```bash
-RELAY=https://中継サーバーの名前 DEVELOPMENT_TEAM=チームID apple/build.sh
+RELAY=https://YOUR_RELAY_SERVER DEVELOPMENT_TEAM=YOUR_TEAM_ID apple/build.sh
 ```
 
-3. スマホのアプリを作って入れます。iPhoneは`apple/phone.sh`です。
+3. Build and install the phone app. For iPhone, use `apple/phone.sh`.
 
 ```bash
 cd android && ./gradlew installDebug
 ```
 
-4. Macの設定（⌘,）の「スマホ」で「スマホを追加…」を押し、出たQRコードをスマホで読み取ります。最後に、Macで本人を確かめます。
+4. On the Mac, go to Settings (⌘,), open **Phone** (スマホ), press **Add a Phone…** (スマホを追加…) and scan the QR code with your phone. Finally, confirm on the Mac that it is you.
 
-通知には、FirebaseかAppleの鍵を中継サーバーに置く必要があります（[docs/adr/0007](docs/adr/0007-phone.md)）。なければ、確認が来たときに自分でスマホのアプリを開きます。
+Notifications need a Firebase or Apple key on the relay server ([docs/adr/0007](docs/adr/0007-phone.md)). Without one, open the phone app yourself when a request comes in.
 
-## しくみ
+## How it works
 
-金庫が入れ子になっています。
+Think of safes inside safes.
 
-1. **マスターパスワード**から、箱を開ける鍵を作ります。
-2. その鍵で箱を開けると、**親鍵**が入っています。親鍵はパスワードから作らず、乱数で作ります。
-3. 親鍵から作った鍵で、**項目ごとの鍵**を開けます。
-4. 項目ごとの鍵で、**その版だけの鍵**を開け、最後に中身を開けます。
+1. Your **master password** makes a key that opens a box.
+2. Inside the box is the **root key**. It is random, not made from your password.
+3. A key made from the root key opens the **key for each item**.
+4. The item's key opens the **key for that one version**, and that finally opens the contents.
 
-鍵を分けるのは、後で1項目だけを人に共有したり、パスワードだけを変えたりするためです。
+The keys are separate so that, later on, you can share a single item with someone, or change only your password.
 
-| 心配なこと | 守り方 | 技術の名前 |
+| Concern | Protection | Technical name |
 | --- | --- | --- |
-| ファイルを盗まれ、パスワードを総当たりされる | 1回試すたびに64MBのメモリと時間を使わせる | Argon2id |
-| 中身を読まれる、1文字だけ変えられる | 封をする。変えられた封筒は開かない | XChaCha20-Poly1305 |
-| 封筒の中身をほかの項目と入れ替えられる | 「どの項目の、どの版か」を封に刻む | 認証付き追加データ（AAD） |
-| 何通りもの鍵で開く封筒を作り、パスワードをまとめて試される | 封に「この鍵だけ」の印を付ける | 鍵コミットメント（HMAC-SHA256） |
-| 封筒の大きさから、秘密の長さを当てられる | 小さい項目は全部同じ大きさにそろえる | パディング（Padmé） |
-| 同じ鍵を別の目的に使い回してしまう | 用途ごとに別の鍵を作る | HKDF-SHA256 |
-| 倉庫ごと、昔のものに差し替えられる | 最後に見た状態を倉庫の外に控える | TrustCheckpoint |
-| 中継サーバーに、スマホへの確認を読まれる、書き換えられる | QRコードで直接渡した鍵で封をする | ChaCha20-Poly1305 |
-| スマホの「はい」を真似される、別の確認に使い回される | スマホから取り出せない鍵と、確認ごとの使い捨ての鍵から、その文だけに効く答えを作る | 鍵共有（ECDH、P-256） |
+| Someone steals the file and tries every password | Each attempt costs 64 MB of memory and time | Argon2id |
+| Someone reads the contents, or changes a single character | The contents are sealed. An envelope that was changed does not open | XChaCha20-Poly1305 |
+| Someone swaps an envelope's contents with another item's | The seal records which item and which version it is | Additional authenticated data (AAD) |
+| Someone makes an envelope that opens with many keys, to test many passwords at once | The seal is marked for one key only | Key commitment (HMAC-SHA256) |
+| Someone guesses a secret's length from the envelope's size | Small items are all padded to the same size | Padding (Padmé) |
+| The same key is reused for another purpose | Each purpose has its own key | HKDF-SHA256 |
+| The whole store is replaced with an older one | The last state seen is recorded outside the store | TrustCheckpoint |
+| The relay server reads or changes a request to the phone | Requests are sealed with a key passed directly by QR code | ChaCha20-Poly1305 |
+| Someone fakes the phone's "yes", or reuses it for another request | A key that cannot leave the phone and a one-time key for each request make an answer that works only for that message | Key agreement (ECDH, P-256) |
 
-## パスワードを忘れたとき
+## If you forget your password
 
-復旧コードは、親鍵の箱に付ける2つ目の鍵穴です。58文字の乱数なので、総当たりでは破れません。
+The recovery code is a second keyhole on the box that holds the root key. It is 58 random characters, so it cannot be broken by trying every combination.
 
-- **マスターパスワードとは別のものです。** パスワードは自分で決めて、毎日使います。復旧コードはGluonが作り、忘れたときだけ使います。
-- 1ページのPDFとして保存します。アプリはファイルを読み返し、そのコードで保管庫が開くことを確かめてから登録します。保存をやめたり失敗したりすれば、前のコードが使えるままです。マスターパスワードは、PDFに入りません。
-- **PDFと保管庫の両方を持つ人は、全部の秘密を開けます。** 印刷するかUSBメモリに移してから、このMacのファイルは消してください。
-- 印刷することも、画面を見て手で書くこともできます。打ち直しは求めないので、**手で書いたときの書き間違いには、アプリは気づけません。** 紙が正しく刷れたかも分かりません。
-- 復旧コードを作るまでは、パスワードを忘れると全部を失います。画面にも、そう出しています。
-- バックアップは、作った直後にファイルだけから全件を開け直します。開けなければ残しません。
-- Macアプリは、バックアップを自動でも作ります。保管庫を開いている間に、変わったところがあれば作り、読み返して確かめ、30日分を残します。最初の置き場所はこのMacの中なので、Macが壊れると一緒になくなります。設定（⌘,）の「バックアップ」で、外付けディスクのフォルダに変えられます（[docs/adr/0006](docs/adr/0006-automatic-backups.md)）。
-- 復元では、元の保管庫に触らず、鍵が全部新しい別の保管庫を作ります。1件でも壊れていれば、何も作りません。
+- **It is not your master password.** You choose the password and use it every day. Gluon makes the recovery code, and you use it only if you forget the password.
+- It is saved as a one-page PDF. The app reads the file back and checks that the code opens the vault before it registers the code. If you cancel or saving fails, the previous code keeps working. Your master password is not in the PDF.
+- **Anyone who has both the PDF and the vault can open every secret.** Print it or move it to a USB drive, then delete the file from this Mac.
+- You can also print it, or copy it by hand from the screen. You are not asked to type it back in, so **the app cannot notice a mistake you make when writing it by hand.** It also cannot tell whether the paper printed correctly.
+- Until you make a recovery code, forgetting your password means losing everything. The app says so on screen too.
+- Right after a backup is made, every item is opened again from the backup file alone. If that fails, the backup is not kept.
+- The Mac app also makes backups by itself. While the vault is open, it makes one if anything has changed, reads it back to check it, and keeps 30 days' worth. At first they are stored on this Mac, so if the Mac breaks they are lost with it. In Settings (⌘,) under **Backups** (バックアップ), you can change this to a folder on an external disk ([docs/adr/0006](docs/adr/0006-automatic-backups.md)).
+- Restoring does not touch the original vault. It makes a separate vault in which every key is new. If even one item is damaged, it makes nothing.
 
-コードとバックアップを両方なくし、パスワードも忘れると、誰にも開けられません。
+If you lose both the code and your backups, and also forget your password, nobody can open the vault.
 
-## パスワードや復旧コードが漏れたとき
+## If your password or recovery code leaks
 
-`rotate`で、親鍵、項目ごとの鍵、パスワード、復旧コードを全部替えます。玄関の錠だけでなく、中の箱の鍵も全部替える引っ越しです。
+`rotate` replaces the root key, the key for each item, the password and the recovery code. It is like moving house: not only the lock on the front door but every key to the boxes inside is replaced.
 
 ```bash
 cargo run -p vlt-dev -- --dir ./demo rotate
 ```
 
-- 隣に新しい保管庫を完成させ、全件を見比べてから、一度に差し替えます。途中で止まっても、古い保管庫が残ります。
-- 「完了しました」と出るまでは、古い復旧コードを捨てないでください。
-- 途中で止まると、次に開けたときに知らせます。やり直すか取りやめるまで、保存はできません。
-- 前に作ったバックアップは、古いパスワードで開けるままです。新しく作り直してから消してください。アプリの自動バックアップだけは、新しいパスワードで開いて新しいものを確かめた後に、前のものが消えます。
-- すでに盗まれた写しの中身は取り戻せません。中のパスワードは、それぞれのサービスでも変えてください。
+- It completes a new vault next to the old one, compares every item, then swaps them at once. If it stops on the way, the old vault is still there.
+- Do not throw away the old recovery code until it says that the replacement is complete (完了しました).
+- If it stops on the way, you are told the next time you open the vault. You cannot save anything until you either run it again or cancel it.
+- Backups you made before still open with the old password. Make a new one, then delete them. Only the app's automatic backups are handled for you: once you have opened the vault with the new password and a new backup has been checked, the earlier ones are deleted.
+- You cannot take back the contents of a copy that was already stolen. Change the passwords inside it on each service too.
 
-## 部品
+## Parts
 
-| 名前 | 役割 |
+| Name | Role |
 | --- | --- |
-| `vault-types` | 番号、上限、エラー |
-| `vault-format` | 保存する形。書き方が1通りでないものは断る |
-| `vault-crypto` | 鍵と暗号 |
-| `vault-store` | 封をしたものだけを置く倉庫（SQLite）。鍵も中身も扱わない |
-| `vault-platform` | 倉庫の外に置く控え |
-| `vault-protocol` | 作成、解錠、読み書き、復旧、バックアップ。鍵を持つのはここだけ |
-| `vault-import` | 1Passwordの書き出しファイルを読む |
-| `vault-use` | どのサイトに使ってよいかの判定、パスキーの署名、Gitの署名、HTTPで送ってよいか、ルールの回数 |
-| `vault-service` | 保管庫の操作を、番号とバイト列で受け付ける窓口 |
-| `vault-ffi` | Swiftとの継ぎ目。`unsafe`を使ってよい唯一の場所 |
-| `vlt-dev` | 保管庫のファイルを直接開く、開発用のコマンド |
-| `apple/` | Macアプリの画面と常駐、Safariなどの拡張、Chrome用のプログラム、コマンド`vlt`。保管庫が入っているのは常駐だけ |
-| `chrome/` | Chromeの拡張 |
-| `android/` | Androidのアプリ。確認に答えるだけで、保管庫は持たない。iPhone用は`apple/Phone` |
-| `relay/` | Macとスマホの間の中継サーバー。封をした手紙を数分だけ預かる |
+| `vault-types` | Numbers, limits and errors |
+| `vault-format` | The stored format. Refuses anything that could be written in more than one way |
+| `vault-crypto` | Keys and encryption |
+| `vault-store` | A store (SQLite) that holds only sealed data. Handles neither keys nor contents |
+| `vault-platform` | The record kept outside the store |
+| `vault-protocol` | Creating, unlocking, reading and writing, recovery and backups. The only part that holds keys |
+| `vault-import` | Reads 1Password export files |
+| `vault-use` | Decides which sites an item may be used on and whether an HTTP request may be sent, signs for passkeys and Git, and counts the uses of rules |
+| `vault-service` | Takes vault operations as numbers and bytes |
+| `vault-ffi` | The seam with Swift. The only place where `unsafe` is allowed |
+| `vlt-dev` | A development command that opens the vault file directly |
+| `apple/` | The Mac app's window and background helper, the extension for Safari and other apps, the program for Chrome, and the `vlt` command. Only the background helper contains the vault |
+| `chrome/` | The Chrome extension |
+| `android/` | The Android app. It only answers requests and holds no vault. The iPhone app is in `apple/Phone` |
+| `relay/` | The relay server between the Mac and the phone. It keeps sealed messages for a few minutes |
 
-## まだ守れないこと
+## What it cannot protect against yet
 
-- `vlt-dev`の控えは普通のファイルです。倉庫と控えを両方差し替えられると気づけません。Macアプリの控えは、Gluonの常駐だけが使えるキーチェーンに置きます。
-- Macアプリの画面が乗っ取られると、開いている間の項目名と、許可して表示した値は読まれます。確認の文を読まずに許可すると、別の秘密も渡ります。
-- ブラウザに入力した秘密は、そのページのものになります。乗っ取られたサイトや、ほかの拡張には読まれます。Chromeの拡張は隠された欄を避けますが、すべての隠し方は見分けられません。
-- Safariがホスト名しか伝えないページでは、`https`かどうかも、ポート番号も分かりません。確認の文にそう出ます。
-- ログイン欄の下の候補から選んだときは、どのページに入力するのかがGluonに分かりません。候補がそのページに合うかは、macOSが決めます。確認の文に出るのは、項目を保存したサイトです。
-- パスキーを頼んだページがそのサイトのものかどうかは、ブラウザが確かめます。Gluonには見えません。確認の文にあるサイトと、自分が今したことが合うかを見てください。
-- パスキーの入った項目を消すと、そのアカウントに入れなくなることがあります。先に、ほかの入り方を用意してください。
-- Gitの署名のルールがあって解錠中の間は、このMacで動くどのプログラムも、回数の中でなら、どのリポジトリのコミットとタグにも署名を得られます。
-- HTTPのルールがあって解錠中の間は、このMacで動くどのプログラムも、ルールの中の送信を頼めます。送り先のサーバーが秘密を別の形に変えて返すと、見つけられないことがあります。
-- 解錠中のMacが乗っ取られると、中身を読まれます。
-- スマホの確認を読まずに許可すると、頼んでいない秘密が渡ります。離れた場所からは、Macで何が起きているか見えません。心当たりがなければ断ってください。
-- 中継サーバーの持ち主は、確認が来た時刻と、Macとスマホのアドレスを知ることができます。止めることもできます。中身は読めません。
-- スマホをつないでいる間、Macの常駐は、ロック中も「スマホの鍵と合わせると開く、封をした鍵」をメモリに持ちます。
-- 鍵を消しても、OSがメモリの写しをディスクに残す場合までは防げません。
-- メニューバーの錠前は、設定で隠せます。隠すと、画面を閉じた後に、開いているかどうかを見るものはありません。
-- 簡単なマスターパスワードは、いずれ破られます。
-- 復旧コードかパスワードと、当時の保管庫の写しを両方盗まれると、その後の秘密も読まれ、偽物も作られます。気づいたら、`rotate`（アプリでは「鍵の入れ替え」）で鍵を入れ替えてください。盗まれた写しの中身は取り戻せません（[docs/adr/0003](docs/adr/0003-root-rotation.md)）。
-- アプリの画面やクリップボードに出した秘密は、macOSがメモリに写しを残します。消せるのは、Rust側が使い終えて返したメモリだけです。
-- 同じMacで動く悪いアプリは、保管庫を消したり、写しを取ったりできます。
-- 書き込み中の電源断は、記録した書き込みから作った模型で試験しました。実物の電源は切っていません。
+- The record that `vlt-dev` keeps is an ordinary file. If someone replaces both the store and the record, it cannot tell. The Mac app keeps its record in a keychain that only Gluon’s background helper can use.
+- If the Mac app's window is taken over, the item names and any values you allowed to be shown can be read while the vault is open. If you allow a request without reading the message, a different secret can be handed over.
+- A secret filled into a browser belongs to that page. A compromised site or another extension can read it. The Chrome extension avoids hidden fields, but cannot recognize every way of hiding one.
+- On pages where Safari gives only the host name, Gluon cannot tell whether the page is `https`, or its port number. The message says so.
+- When you choose a suggestion under a login field, Gluon does not know which page it will be filled into. macOS decides whether the suggestion fits the page. The message shows the site saved in the item.
+- The browser checks whether the page asking for a passkey really belongs to the site. Gluon cannot see this. Check that the site in the message matches what you just did.
+- If you delete an item that contains a passkey, you may no longer be able to get into that account. Set up another way to sign in first.
+- While a Git signing rule exists and the vault is unlocked, any program running on this Mac can get signatures for commits and tags in any repository, up to the hourly limit.
+- While an HTTP rule exists and the vault is unlocked, any program running on this Mac can ask for requests within the rule. If the destination server returns the secret in a different form, Gluon may not detect it.
+- If the Mac is taken over while the vault is unlocked, the contents can be read.
+- If you approve a request on your phone without reading it, a secret you did not ask for is handed over. From a distance you cannot see what is happening on the Mac. If you do not recognize the request, refuse it.
+- The owner of the relay server can learn when requests come in, and the addresses of the Mac and the phone. They can also stop the requests. They cannot read the contents.
+- While a phone is connected, the Mac's background helper keeps a sealed key in memory, even when the vault is locked. It opens only together with the phone's key.
+- Keys are cleared, but Gluon cannot prevent the OS from leaving a copy of memory on disk.
+- You can hide the padlock in the menu bar in Settings. If you do, nothing shows whether the vault is open once you close the window.
+- A simple master password will be broken sooner or later.
+- If someone steals both your recovery code or password and a copy of the vault from that time, they can also read later secrets and make forgeries. If you notice this, replace the keys with `rotate` (**Replace the keys**, 鍵の入れ替え, in the app). You cannot take back the contents of the stolen copy ([docs/adr/0003](docs/adr/0003-root-rotation.md)).
+- macOS keeps copies in memory of secrets shown in the app's window or put on the clipboard. Only the memory that the Rust side has finished with and returned can be cleared.
+- A malicious app running on the same Mac can delete the vault or make a copy of it.
+- Power loss during a write was tested with a model built from recorded writes. The power was not cut on a real machine.
 
-## 開発
+## Development
 
 ```bash
 cargo test --workspace
@@ -319,10 +326,10 @@ cd relay && npm ci && npm test
 cd android && ./gradlew testDebugUnitTest lintDebug
 ```
 
-Androidの鍵の試験は`android/test-key.sh`です。空のエミュレーターを起動しておくと、試験用のPINと指紋を登録して、センサーに触るところまで自動でします。CIでも毎回動かします。
+The test for the Android key is `android/test-key.sh`. With an empty emulator running, it registers a test PIN and fingerprint and does everything automatically, including touching the sensor. CI runs it every time as well.
 
-2つ目はChromeの拡張の試験で、XcodeのSwiftと、Playwrightの試験用Chromiumが要ります。CIでは、GitHubのMacに最初から入っている試験用Chromeを使います。
+The second command tests the Chrome extension. It needs Swift from Xcode, and Playwright's Chromium for testing. CI uses the Chrome for Testing that is already on GitHub's Macs.
 
-形式検証の範囲と限界は[docs/verification.md](docs/verification.md)にあります。
+[docs/verification.md](docs/verification.md) (in Japanese) describes what the formal verification covers and its limits.
 
-設計の正本は社内Libraryの「Secure Vault Core 詳細設計 v0.3」、試作の範囲は「1Password代替の試作 設計書 v0.2」です。決めたことは[docs/adr](docs/adr)に残します。
+The authoritative design is "Secure Vault Core 詳細設計 v0.3" (detailed design) in our internal Library, and the scope of the prototype is in "1Password代替の試作 設計書 v0.2" (design of the 1Password replacement prototype). Decisions are recorded in [docs/adr](docs/adr) (in Japanese).
