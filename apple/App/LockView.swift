@@ -28,39 +28,41 @@ struct LockView: View {
     }
 
     private var page: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                Mark(size: 56)
-                Text(L("Locked")).styled(.title, .semibold).padding(.top, 14).accessibilityAddTraits(.isHeader)
-                if model.touchLater { Text(L("Please open it with your master password this time. After that, you can also use Touch ID.")).help().multilineTextAlignment(.center).padding(.top, 8) }
-                if let notice = model.notice {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Image(systemName: "info.circle").foregroundStyle(Color.mark)
-                        Text(notice).styled(.callout).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+        GeometryReader { g in
+            ScrollView {
+                VStack(spacing: 0) {
+                    Mark(size: 56)
+                    Text(L("Locked")).styled(.title, .semibold).padding(.top, 14).accessibilityAddTraits(.isHeader)
+                    if model.touchLater { Text(L("Please open it with your master password this time. After that, you can also use Touch ID.")).help().multilineTextAlignment(.center).padding(.top, 8) }
+                    if let notice = model.notice {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Image(systemName: "info.circle").foregroundStyle(Color.mark)
+                            Text(notice).styled(.callout).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.top, 14).accessibilityElement(children: .combine)
                     }
-                    .padding(.top, 14).accessibilityElement(children: .combine)
-                }
-                Group {
-                    if useCode { CodeField(text: $text, first: true, submit: open) } else {
-                        SecretField(prompt: L("Master password"), text: $text, shown: $visible, first: true, submit: open)
+                    Group {
+                        if useCode { CodeField(text: $text, first: true, submit: open) } else {
+                            SecretField(prompt: L("Master password"), text: $text, shown: $visible, first: true, submit: open)
+                        }
                     }
+                    .padding(.top, 20).disabled(opening)
+                    if let hint { Text(hint).help().frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6) }
+                    MainButton(title, byTouch && !opening ? "touchid" : nil, key: opening ? nil : "↩", wide: true, busy: opening, action: open)
+                        .disabled(text.isEmpty && !byTouch).padding(.top, 10)
+                    switch problem {
+                    case .cancelled: Text(Self.cancelled).help().padding(.top, 14).onAppear { announce(Self.cancelled) }
+                    case .failed(let title, let detail): Problem(title, detail).padding(.top, 14)
+                    case nil: EmptyView()
+                    }
+                    HStack(spacing: 20) {
+                        TextButton(useCode ? L("Open with Password") : L("Open with Recovery Code")) { (useCode, text, problem) = (!useCode, "", nil) }
+                        TextButton(L("If You Cannot Open It…")) { (stuck, text) = (true, "") }
+                    }
+                    .disabled(opening).opacity(opening ? 0.4 : 1).padding(.top, 20)
                 }
-                .padding(.top, 20).disabled(opening)
-                if let hint { Text(hint).help().frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6) }
-                MainButton(title, byTouch && !opening ? "touchid" : nil, key: opening ? nil : "↩", wide: true, busy: opening, action: open)
-                    .disabled(text.isEmpty && !byTouch).padding(.top, 10)
-                switch problem {
-                case .cancelled: Text(Self.cancelled).help().padding(.top, 14).onAppear { announce(Self.cancelled) }
-                case .failed(let title, let detail): Problem(title, detail).padding(.top, 14)
-                case nil: EmptyView()
-                }
-                HStack(spacing: 20) {
-                    TextButton(useCode ? L("Open with Password") : L("Open with Recovery Code")) { (useCode, text, problem) = (!useCode, "", nil) }
-                    TextButton(L("If You Cannot Open It…")) { (stuck, text) = (true, "") }
-                }
-                .disabled(opening).opacity(opening ? 0.4 : 1).padding(.top, 20)
+                .frame(width: 330).padding(.vertical, 24).frame(maxWidth: .infinity, minHeight: g.size.height) // in the middle, and longer texts scroll
             }
-            .frame(width: 330).padding(.vertical, 24).frame(maxWidth: .infinity).containerRelativeFrame(.vertical) { h, _ in h }
         }
         .background(Color.page)
         .task(id: opening) { if !opening { await model.refreshTouchID() } }

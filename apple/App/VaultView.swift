@@ -175,7 +175,7 @@ private struct ItemList: View {
         let shown = model.shown
         VStack(spacing: 0) {
             search.padding(.horizontal, 12).padding(.top, 10)
-            Text(model.search.isEmpty ? L("\(model.items.count) items") : L("\(shown.count) of \(model.items.count) chosen")).monospacedDigit()
+            Text(model.search.isEmpty ? L("\(model.items.count) items") : L("\(shown.count) of \(model.items.count) found")).monospacedDigit()
                 .styled(.callout).foregroundStyle(Color.soft).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).frame(height: 30 * zoom)
             ScrollViewReader { reader in
                 ScrollView {

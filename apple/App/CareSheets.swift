@@ -16,7 +16,7 @@ struct BackupSheet: View {
 
     var body: some View {
         if let report = job.report {
-            SheetPage(title: L("The Backup Was Made"), width: 520) {
+            SheetPage(title: L("The backup was made"), width: 520) {
                 VStack(spacing: 0) {
                     Hairline()
                     FieldRow(L("Contents")) { Text(L("\(report.items) items. Read back and checked")) }
@@ -62,7 +62,7 @@ struct VerifySheet: View {
 
     var body: some View {
         if let report = job.report {
-            SheetPage(title: L("\(report.items) Items Could Be Read"), width: 520) {
+            SheetPage(title: L("\(report.items) items could be read"), width: 520) {
                 Text(report.freshness.message).fixedSize(horizontal: false, vertical: true)
                 if model.items.contains(where: \.damaged) { Text(L("This does not show whether it contains damaged items.")).help() }
             } buttons: { MainButton(L("Close"), key: "↩") { dismiss() }.keyboardShortcut(.defaultAction) }

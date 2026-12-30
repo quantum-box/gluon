@@ -19,7 +19,7 @@ struct JobView: View {
             .animation(still ? nil : .easeInOut(duration: 0.2), value: job.page)
             .navigationTitle(job.kind == .firstRun ? L("Setting Up Gluon") : "Gluon")
             .sheet(isPresented: $stopping) {
-                AskPage(title: job.isMade ? L("Leave the recovery code for later?") : L("Stop here?"), text: job.ifStopped, danger: job.isMade ? L("Later") : L("Cancel"), safe: L("Continue")) {
+                AskPage(title: job.isMade ? L("Leave the recovery code for later?") : L("Stop here?"), text: job.ifStopped, danger: job.isMade ? L("Later") : L("Stop"), safe: L("Continue")) {
                     if job.isMade { job.later() } else { job.stop() }
                 }.guarded()
             }
@@ -210,7 +210,7 @@ struct JobView: View {
     }
 
     private var checked: some View {
-        step(L("\(job.report?.items ?? 0) Items Could Be Read"), stop: sentences(L("Nothing changes."), job.hadVault ? L("Your current vault stays as it is too.") : "")) {
+        step(L("\(job.report?.items ?? 0) items could be read"), stop: sentences(L("Nothing changes."), job.hadVault ? L("Your current vault stays as it is too.") : "")) {
             VStack(spacing: 0) {
                 Hairline()
                 FieldRow(L("File")) { Stored(job.file?.lastPathComponent.visible ?? "") }

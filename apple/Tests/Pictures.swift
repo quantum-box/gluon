@@ -204,8 +204,9 @@ struct AlwaysThere: Registration { // stands in for macOS
             try await Task.sleep(for: .milliseconds(300))
             type("DUMMY-CODE-AAAA-BBBB", in: w)
         }
-        m.notice = "鍵を入れ替えました。新しいパスワードで開いてください。前に作ったバックアップは、昔のパスワードのままです。新しいバックアップを作り、新しいパスワードで開けることを確かめてから、前のバックアップと前の復旧コードを捨ててください。"
+        m.notice = AppModel.outcome(.rotate, .success(true))
         try await shot("03-locked-after-replacement", 760, 480, of: v)
+        try await shot("03-locked-after-replacement-largest", 900, 660, size: .largest, of: v)
     }
 
     func testItems() async throws {
@@ -290,7 +291,7 @@ struct AlwaysThere: Registration { // stands in for macOS
         for title in ["Example Mail", "自宅サーバー", "旅行の予約番号", "新しいノートPC"] {
             let item = m.items.first { $0.title == title }!
             try await sheet("22-edit-\(item.kind)\(item.onlyPasskey ? "-passkey" : "")", h: 576, EditorSheet(model: m, item: item))
-            try await sheet("25-delete-\(item.kind)\(item.onlyPasskey ? "-passkey" : "")", h: 300, AskPage(title: "「\(item.title)」を削除しますか？", text: item.lostByDeleting, danger: "削除", safe: "やめる") {})
+            try await sheet("25-delete-\(item.kind)\(item.onlyPasskey ? "-passkey" : "")", h: 300, AskPage(title: L("Delete “\(item.title)”?"), text: item.lostByDeleting, danger: L("Delete Item"), safe: L("Cancel")) {})
         }
         let mail = m.items.first { $0.title == "Example Mail" }!
         try await sheet("22-edit-removing", h: 576, EditorSheet(model: m, item: mail)) { w in
@@ -322,7 +323,7 @@ struct AlwaysThere: Registration { // stands in for macOS
         XCTAssertEqual(read.page, .done)
         try await sheet("58-verify-done", h: nil, VerifySheet(model: m, job: read))
         try await sheet("92-large-text-editor-minimum", room: 616, size: .largest, h: 616, EditorSheet(model: m))
-        try await sheet("26-discard", .dark, h: 200, AskPage(title: "入力した内容を捨てますか？", text: "まだ保存していません。", danger: "捨てる", safe: "編集に戻る") {})
+        try await sheet("26-discard", .dark, h: 200, AskPage(title: L("Discard what you typed?"), text: L("It has not been saved yet."), danger: L("Discard"), safe: L("Keep Editing")) {})
     }
 
     /// Rules, keys and `vlt`.
@@ -419,7 +420,7 @@ struct AlwaysThere: Registration { // stands in for macOS
         }
         await eventually { m.items.contains { $0.title == "example.com 2" } }
         try await page("15-passkey-twins", "example.com 2", 960, 620)
-        try await sheet("25-delete-twin", h: 340, AskPage(title: "「example.com 2」を削除しますか？", text: item("example.com 2").lostByDeleting, danger: "削除", safe: "やめる") {})
+        try await sheet("25-delete-twin", h: 340, AskPage(title: L("Delete “\("example.com 2")”?"), text: item("example.com 2").lostByDeleting, danger: L("Delete Item"), safe: L("Cancel")) {})
 
         func activity(_ name: String, _ look: Look = .light, size: TextSize = .normal) async throws {
             try await shot(name, 560 * size.zoom, 480 * size.zoom, look, size: size, tools: false, of: SettingsPage(height: 480) { ActivitySettings(model: m) }.tint(nil as Color?).background(Color(nsColor: .windowBackgroundColor)))
@@ -720,7 +721,7 @@ struct AlwaysThere: Registration { // stands in for macOS
         func alone(_ name: String, _ w: CGFloat, _ h: CGFloat, size: TextSize = .normal, _ v: some View) async throws {
             try await shot(name, w, h, .light, size: size, tools: false, of: v)
         }
-        try await alone("95-long-name-delete", 340, 260, AskPage(title: "「\(long.shortName)」を削除しますか？", text: long.lostByDeleting, danger: "削除", safe: "やめる") {})
+        try await alone("95-long-name-delete", 340, 260, AskPage(title: L("Delete “\(long.shortName)”?"), text: long.lostByDeleting, danger: L("Delete Item"), safe: L("Cancel")) {})
         try await alone("95-long-name-edit", 580, 560, EditorSheet(model: m, item: long))
         try await alone("95-add-largest", 780, 700, size: .largest, EditorSheet(model: m))
         m.selection = m.items.first { $0.name == L("No Name") }?.id

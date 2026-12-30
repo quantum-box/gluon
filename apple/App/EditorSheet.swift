@@ -152,7 +152,7 @@ struct EditorSheet: View {
                         if let makeKey, onlyNamed { TextButton(L("Make a New Key for Git Instead…")) { makeKey(draft.title) } }
                     }
                 } else {
-                    NewSecret(text: $draft.secret, prompt: draft.kind == .login ? L("Password for the site") : title, makes: draft.kind == .login, focus: $focus)
+                    NewSecret(text: $draft.secret, prompt: draft.kind == .login ? L("Site password") : title, makes: draft.kind == .login, focus: $focus)
                 }
             }
         }

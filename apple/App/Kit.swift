@@ -91,7 +91,7 @@ struct TrialNotice: View {
             Button { explaining = true } label: {
                 HStack(spacing: 8) {
                     Text(L("Trial version")).fontWeight(.semibold)
-                    Text(L("Only secrets that you can replace. Keep them in 1Password too"))
+                    Text(L("Only secrets you can replace. Keep 1Password too"))
                     HStack(spacing: 3) { Text(L("Reason")).underline(); Image(systemName: "chevron.down").imageScale(.small) }.accessibilityHidden(true)
                 }
                 .styled(.small).lineLimit(1).frame(maxWidth: .infinity).frame(height: 24 * zoom).contentShape(.rect)

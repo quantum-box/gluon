@@ -91,7 +91,7 @@ struct StoppedPage: View {
                             Text(L("These are the dates of the files. They are a hint for telling them apart, not a proof.")).help()
                         }
                         if let problem { Problem(L("It could not be examined"), problem) }
-                        EntryField(L("Master password you have used so far"), $job.entry, problem: job.problem, submit: examine) {
+                        EntryField(L("Your master password"), $job.entry, problem: job.problem, submit: examine) {
                             MainButton(L("Examine the contents"), key: "↩", busy: job.busy, action: examine).disabled(!job.ready || chosen == nil).fixedSize()
                         }
                     }

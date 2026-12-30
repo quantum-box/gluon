@@ -664,7 +664,7 @@ public final class AppModel {
     }
 
     /// Tells the owner which password and which recovery code count now.
-    private static func outcome(_ op: Op, _ result: Result<Bool, any Error>) -> String {
+    static func outcome(_ op: Op, _ result: Result<Bool, any Error>) -> String {
         switch (op, result) {
         case (.rotate, .success(true)):
             L("The keys were replaced. Open the vault with your new password. Backups that you made yourself still have the old password. Make a new backup and check that it opens with the new password. Only then throw away the old backups and the old recovery code. Automatic backups with the old password are deleted once a new one has been checked. Those on a disk that is not connected stay until you connect it.")

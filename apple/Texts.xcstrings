@@ -179,7 +179,7 @@
         }
       }
     },
-    "%@ Items Could Be Read": {
+    "%@ items could be read": {
       "localizations": {
         "en": {
           "variations": {
@@ -187,13 +187,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%@ Item Could Be Read"
+                  "value": "%@ item could be read"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%@ Items Could Be Read"
+                  "value": "%@ items could be read"
                 }
               }
             }
@@ -548,6 +548,16 @@
       }
     },
     "%@ of %@ chosen": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%2$@件のうち%1$@件"
+          }
+        }
+      }
+    },
+    "%@ of %@ found": {
       "localizations": {
         "ja": {
           "stringUnit": {
@@ -4517,7 +4527,7 @@
         }
       }
     },
-    "Master password you have used so far": {
+    "Your master password": {
       "localizations": {
         "ja": {
           "stringUnit": {
@@ -5235,7 +5245,7 @@
         }
       }
     },
-    "Only secrets that you can replace. Keep them in 1Password too": {
+    "Only secrets you can replace. Keep 1Password too": {
       "localizations": {
         "ja": {
           "stringUnit": {
@@ -5605,7 +5615,7 @@
         }
       }
     },
-    "Password for the site": {
+    "Site password": {
       "localizations": {
         "ja": {
           "stringUnit": {
@@ -7179,7 +7189,7 @@
         }
       }
     },
-    "The Backup Was Made": {
+    "The backup was made": {
       "localizations": {
         "ja": {
           "stringUnit": {
