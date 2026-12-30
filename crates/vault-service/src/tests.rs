@@ -722,6 +722,35 @@ fn only_what_was_chosen_is_imported() {
     assert_eq!(commit(2, &[1]), Err(Code::NotFound), "nothing that was read is kept after it");
 }
 
+/// The largest import there can be. Its list must still fit into one message, and what is imported stays whole.
+#[test]
+fn long_names_are_cut_only_in_a_list_that_would_be_too_large() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let slot = guard(&bed.service.slots).get(&bed.handle).cloned().unwrap();
+    let long = "鍵".repeat(limits::SHORT_FIELD / 3);
+    let show = |n: usize| {
+        let item = || {
+            let mut p = ItemPayload::new(ItemKind::Login, &long);
+            p.username = long.clone();
+            p.urls.push(Site { url: long.clone(), whole_site: false });
+            p
+        };
+        let items = std::iter::repeat_with(item).take(n).collect();
+        let shown = keep_import(&slot, s, Import { items, ..Import::default() }).unwrap();
+        assert!(shown.len() <= MESSAGE_MAX, "{}", shown.len());
+        let mut r = Request::new(&shown).unwrap();
+        r.tuple(3).unwrap();
+        assert_eq!(r.array(limits::ITEMS).unwrap(), n);
+        r.tuple(3).unwrap();
+        [(); 3].map(|_| r.text(limits::SHORT_FIELD).unwrap().to_owned())
+    };
+    assert_eq!(show(1), [(); 3].map(|_| long.clone()));
+    assert_eq!(show(limits::ITEMS), [(); 3].map(|_| "鍵".repeat(53)));
+    let whole = |p: &ItemPayload| p.title == *long && p.username == *long && p.urls[0].url == *long;
+    assert!(guard(&slot).import.as_ref().unwrap().iter().all(whole));
+}
+
 /// The owner is told that a code is missing, until there is one.
 #[test]
 fn the_state_tells_whether_a_recovery_code_is_missing() {

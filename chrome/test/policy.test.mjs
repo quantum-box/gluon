@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { hostRequest, pageReply, trustedOrigin } from '../extension/policy.js';
@@ -58,11 +60,35 @@ test('a frame is named by its own origin', () => {
   assert.equal(trustedOrigin(sender({ frameId: 3, origin: 'null' }), id), null);
 });
 
+const messages = (language) => JSON.parse(read(`../extension/_locales/${language}/messages.json`));
+
+test('every text is there in every language, and none is in the code', () => {
+  const script = read('../extension/content.js');
+  const listed = /const TEXTS = Object\.fromEntries\(\[([^\]]*)\]/.exec(script)[1].match(/\w+/g);
+  const names = ['name', 'description', ...listed].sort();
+  for (const language of readdirSync(new URL('../extension/_locales/', import.meta.url)).filter((n) => n !== '.DS_Store')) {
+    const all = messages(language);
+    assert.deepEqual(Object.keys(all).sort(), names, language);
+    // Chrome would take $ for a place to put something, and nothing is put anywhere.
+    for (const [name, { message }] of Object.entries(all)) assert.match(message, /^[^\s$][^$\n]*[^\s$]$/, `${language}: ${name}`);
+  }
+  const used = [...script.matchAll(/TEXTS\.(\w+)/g)].map((m) => m[1]);
+  assert.deepEqual([...new Set(used)].sort(), listed.sort());
+  assert.deepEqual([manifest.name, manifest.description, manifest.default_locale], ['__MSG_name__', '__MSG_description__', 'en']);
+  // What pages call their fields is in regular expressions, not in quotes.
+  for (const file of ['content.js', 'background.js', 'policy.js', 'manifest.json']) {
+    assert.doesNotMatch(read(`../extension/${file}`), /(['"`])(?:(?!\1).)*[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}](?:(?!\1).)*\1/u, file);
+  }
+  assert.ok(Object.values(messages('en')).every(({ message }) => /^[ -~]+$/.test(message)), 'English in the English file');
+});
+
 // The host can tell the owner that Chrome still runs older files only if other files have another version.
 test('the version is the one of these files', () => {
   const folder = new URL('../extension/', import.meta.url);
   const hash = createHash('sha256');
-  for (const name of readdirSync(folder).filter((n) => n !== '.DS_Store').sort()) hash.update(`${name}\0`).update(readFileSync(new URL(name, folder))).update('\0');
+  const files = readdirSync(folder, { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && f.name !== '.DS_Store')
+    .map((f) => relative(fileURLToPath(folder), join(f.parentPath, f.name)));
+  for (const name of files.sort()) hash.update(`${name}\0`).update(readFileSync(new URL(name, folder))).update('\0');
   assert.equal(read('../extension-version.txt').trim(), `${manifest.version} ${hash.digest('hex')}`,
     'the extension changed: raise the version in manifest.json and Host.swift, then write this line to extension-version.txt');
 });

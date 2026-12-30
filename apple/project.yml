@@ -99,7 +99,8 @@ targets:
         basedOnDependencyAnalysis: false
         script: |
           d="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/ChromeExtension"; rm -rf "$d"; mkdir -p "$d"
-          for f in "$SRCROOT"/../chrome/extension/*; do install -m 644 "$f" "$d/"; done
+          cd "$SRCROOT/../chrome/extension"
+          find . -type f ! -name .DS_Store | while read -r f; do mkdir -p "$d/$(dirname "$f")"; install -m 644 "$f" "$d/$f"; done
       - name: LaunchAgent
         basedOnDependencyAnalysis: false
         script: |

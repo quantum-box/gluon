@@ -499,17 +499,26 @@ fn preview_import(slot: &Mutex<Slot>, mut r: Request<'_>) -> Outcome<Reply> {
     keep_import(slot, claimed, import)
 }
 
+/// What the list of an import says of an item: title, username and site, each with at most `max` bytes.
+fn names(p: &ItemPayload, max: usize) -> [&str; 3] {
+    [p.title.as_str(), &p.username, p.urls.first().map_or("", |u| &u.url)].map(|s| &s[..s.floor_char_boundary(max)])
+}
+
 /// Only for the session that asked: after a lock, nothing that was read may stay.
 fn keep_import(slot: &Mutex<Slot>, claimed: u64, import: Import) -> Outcome<Reply> {
     let Import { items, left, archived } = import;
-    let names: usize = items.iter().map(|p| p.title.len() + p.username.len() + p.urls.first().map_or(0, |u| u.url.len()) + 16).sum();
+    let shown = |max: usize| items.iter().map(|p| names(p, max).map(str::len).iter().sum::<usize>() + 16).sum::<usize>();
+    // An answer that is too large reaches nobody. What is imported stays whole.
+    let max = if shown(limits::SHORT_FIELD) <= MESSAGE_MAX - 1024 { limits::SHORT_FIELD } else { 160 };
+    let room = shown(max) + 256;
     let mut slot = guard(slot);
     slot.current(claimed)?;
     let items = slot.import.insert(items);
-    reply(3, names + 256, |w| {
+    reply(3, room, |w| {
         w.array(items.len());
         for p in items.iter() {
-            w.array(3).text(&p.title).text(&p.username).text(p.urls.first().map_or("", |u| &u.url));
+            let [title, username, site] = names(p, max);
+            w.array(3).text(title).text(username).text(site);
         }
         w.u64(archived as u64).array(left.len());
         for (what, n) in &left {

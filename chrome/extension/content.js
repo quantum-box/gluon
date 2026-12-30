@@ -4,7 +4,10 @@
   // Not location.origin: that of a sandboxed frame does not tell that it is one.
   if ([...location.ancestorOrigins].some((origin) => origin !== self.origin)) return;
   const TEXT = ['text', 'email', 'tel'];
-  const PROBLEM = { openGluon: 'Gluon を開いてロックを解除してください', notFound: 'このページに合う項目がありません', reload: '拡張機能 Gluon を再読み込みしてください' };
+  // In the language of Chrome. All at once, because an extension that was reloaded can no longer ask for them.
+  const TEXTS = Object.fromEntries(['openGluon', 'notFound', 'reload', 'changed', 'failed', 'fillPassword', 'fillCode', 'unlockAndFill']
+    .map((name) => [name, chrome.i18n.getMessage(name)]));
+  const PROBLEM = { openGluon: TEXTS.openGluon, notFound: TEXTS.notFound, reload: TEXTS.reload };
   // A form control named "action" hides form.action, so read it through the prototype.
   const actionOf = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'action').get;
   const STEADY = 500; // milliseconds
@@ -219,19 +222,17 @@
     return () => { for (const name of ['input', 'change']) field.dispatchEvent(new Event(name, { bubbles: true })); };
   };
   const pause = (time) => new Promise((resolve) => { setTimeout(resolve, time); });
-  const CHANGED = '画面が変わったため入力しませんでした';
-  const FAILED = '入力できませんでした';
 
   // Returns what went wrong, if anything did.
   const fillNow = async (targets, kind) => {
     const reply = targets.every(unchanged) ? await ask('fill', kind) : null;
-    if (!reply || reply.error) return PROBLEM[reply?.error] ?? FAILED;
-    if (!targets.every(unchanged)) return CHANGED;
+    if (!reply || reply.error) return PROBLEM[reply?.error] ?? TEXTS.failed;
+    if (!targets.every(unchanged)) return TEXTS.changed;
     if (kind === 'otp' && targets.length > 1) {
-      if (reply.code.length !== targets.length) return FAILED;
+      if (reply.code.length !== targets.length) return TEXTS.failed;
       // One after the other: the page moves on by itself, and may need a moment to remember each digit.
       for (const [i, { el: field }] of targets.entries()) {
-        if (!targets.slice(i).every(unchanged)) return CHANGED;
+        if (!targets.slice(i).every(unchanged)) return TEXTS.changed;
         put(field, reply.code[i])();
         await pause(0);
       }
@@ -240,7 +241,7 @@
     // All values first: the events run page code, which could change the form before the next field.
     const told = targets.filter(({ key }) => reply[key]).map(({ key, el: field }) => put(field, reply[key]));
     for (const tell of told) tell();
-    return told.length ? null : FAILED;
+    return told.length ? null : TEXTS.failed;
   };
   const fill = async (el, kind) => {
     close();
@@ -268,8 +269,8 @@
     const state = (await available(kind))?.state;
     if (!['yes', 'locked', 'openGluon', 'reload'].includes(state) || !possible()) return;
     if (PROBLEM[state]) return show(el, PROBLEM[state], () => {}); // no notice: the page could tell by how it goes away
-    const label = kind === 'otp' ? 'Gluon で確認コードを入力' : 'Gluon でパスワードを入力';
-    show(el, state === 'locked' ? 'Gluon のロックを解除して入力' : label, () => fill(el, kind), true);
+    const label = kind === 'otp' ? TEXTS.fillCode : TEXTS.fillPassword;
+    show(el, state === 'locked' ? TEXTS.unlockAndFill : label, () => fill(el, kind), true);
   };
 
   document.addEventListener('focusin', (e) => offer(e.target));

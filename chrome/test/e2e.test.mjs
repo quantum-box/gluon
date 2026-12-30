@@ -16,6 +16,10 @@ const path = (relative) => fileURLToPath(new URL(relative, import.meta.url));
 const id = readFileSync(path('../extension-id.txt'), 'utf8').trim();
 const caller = `chrome-extension://${id}/`;
 const { version } = JSON.parse(readFileSync(path('../extension/manifest.json'), 'utf8'));
+// Whatever language this browser has, it shows the texts of that one.
+const MESSAGES = Object.fromEntries(['en', 'ja'].map((l) => [l, JSON.parse(readFileSync(path(`../extension/_locales/${l}/messages.json`), 'utf8'))]));
+let language;
+const text = (name) => MESSAGES[language][name].message;
 const PASSWORD = 'dummy-password-not-secret';
 const ANSWERS = { state: 'yes', fill: { password: { user: 'dummy-user', password: PASSWORD }, otp: { code: '123456' } } };
 const LOGIN = '<input id=user autocomplete=username><input id=pass type=password autocomplete=current-password>';
@@ -150,8 +154,7 @@ const noHintAfterAnswer = async (field) => {
   assert.equal(await page.hint(), null);
 };
 const fillAnswered = async () => { await until(async () => (await seen()).answers, 'the answer'); await settled(); };
-const NOTHING = '入力できませんでした';
-const notice = (text) => until(async () => (await page.hint())?.text === text, `the notice ${text}`);
+const notice = (name) => until(async () => (await page.hint())?.text === text(name), `the notice ${name}`);
 const running = (program) => { try { return execFileSync('pgrep', ['-f', `${program}.*${dir}`]).length > 0; } catch { return false; } };
 // Clicks the hint, changes the page while the host is still working, then lets the host answer.
 const changeDuringFill = async (change) => {
@@ -184,6 +187,7 @@ before(async () => {
   worker = await browser.worker(`${caller}background.js`);
   await until(() => worker('Boolean(globalThis.chrome?.runtime?.onConnect?.hasListeners())'), 'the background part');
   await worker(RECORDER);
+  language = (await worker('chrome.i18n.getUILanguage()')).startsWith('ja') ? 'ja' : 'en';
 });
 after(async () => {
   await browser?.stop();
@@ -195,9 +199,21 @@ afterEach(async () => { for (const f of [hold, `${hold}-available`]) rmSync(f, {
 
 test('focus shows a hint without a username and releases nothing', async () => {
   await visit('/login');
-  assert.equal((await hintFor('pass')).text, 'Gluon でパスワードを入力');
+  assert.equal((await hintFor('pass')).text, text('fillPassword'));
   assert.deepEqual(calls(), [{ caller, op: 'available', origin: base, kind: 'password', version }]);
   assert.equal(await values(), '|');
+});
+
+// Every button has the same size, whatever it says: 310 wide, with 15 on each side for padding and border.
+test('every text has room on the button, in every language', async () => {
+  await visit('/login');
+  for (const [l, { name, description, ...all }] of Object.entries(MESSAGES)) {
+    for (const [key, { message }] of Object.entries(all)) {
+      const width = await page.run(`(() => { const s = document.createElement('span'); s.style = 'font:14px system-ui;white-space:nowrap;position:fixed';
+        s.textContent = ${JSON.stringify(/^(fill|unlock)/.test(key) ? `${message}　⌥↓` : message)}; document.body.append(s); return s.getBoundingClientRect().width; })()`);
+      assert.ok(width > 0 && width <= 280, `${l}: ${key} is ${width} wide`);
+    }
+  }
 });
 
 test('a click fills the username and password, and nothing else learns them', async () => {
@@ -270,7 +286,7 @@ test('a login inside a modal dialog is filled', async () => {
 
 test('a one-time code is filled', async () => {
   await visit('/otp');
-  assert.equal((await hintFor('otp')).text, 'Gluon で確認コードを入力');
+  assert.equal((await hintFor('otp')).text, text('fillCode'));
   await clickHint();
   await until(async () => (await values()) === '123456', 'the code');
   assert.deepEqual(calls().map((c) => c.kind), ['otp', 'otp']);
@@ -281,19 +297,19 @@ test('a refused fill leaves the fields empty and says so', async () => {
   await visit('/login');
   await hintFor('pass');
   await clickHint();
-  await until(async () => (await page.hint())?.text === '入力できませんでした', 'the notice');
+  await notice('failed');
   assert.equal(await values(), '|');
   await page.run('pass.blur(); pass.focus()'); // as when an approval prompt closes
   await settled();
-  assert.equal((await page.hint())?.text, '入力できませんでした');
+  assert.equal((await page.hint())?.text, text('failed'));
 });
 
 test('a locked vault offers to unlock', async () => {
   answer({ state: 'locked', fill: { password: { error: 'locked' } } });
   await visit('/login');
-  assert.equal((await hintFor('pass')).text, 'Gluon のロックを解除して入力');
+  assert.equal((await hintFor('pass')).text, text('unlockAndFill'));
   await clickHint();
-  await until(async () => (await page.hint())?.text === '入力できませんでした', 'the notice');
+  await notice('failed');
   assert.equal(await values(), '|');
 });
 
@@ -366,12 +382,12 @@ const CHANGES = {
   'the form points to another port': ["document.forms[0].action = 'http://localhost:1/'", true],
   'a button points to another host': ["go.setAttribute('formaction', 'https://example.com/')", true],
 };
-for (const [name, [script, notice]] of Object.entries(CHANGES)) {
+for (const [name, [script, said]] of Object.entries(CHANGES)) {
   test(`nothing is filled if ${name} before the answer`, async () => {
     await visit('/login');
     await page.run("window.first = [...document.querySelectorAll('input')]");
     await changeDuringFill(() => page.run(`{ ${script} }`));
-    if (notice) await until(async () => (await page.hint())?.text === '画面が変わったため入力しませんでした', 'the notice');
+    if (said) await notice('changed');
     else await fillAnswered();
     assert.equal(await page.run("first.concat(...document.querySelectorAll('input')).map((i) => i.value).join('')"), '', 'also not in fields that were taken out');
   });
@@ -597,7 +613,7 @@ test('a page cannot tell from the button what Gluon said', async () => {
 for (const [name, start] of [['/digits', 'd1'], ['/six', 'd1'], ['/six', 'd4']]) {
   test(`a code is spread over six boxes (${name}, from ${start})`, async () => {
     await visit(name);
-    assert.equal((await hintFor(start)).text, 'Gluon で確認コードを入力');
+    assert.equal((await hintFor(start)).text, text('fillCode'));
     await clickHint();
     await until(async () => (await values()) === '1|2|3|4|5|6', 'the code');
     if (name === '/six') assert.equal(await page.run('sent'), '123456');
@@ -609,7 +625,7 @@ test('a code of another length is not spread over the boxes', async () => {
   await visit('/six');
   await hintFor('d1');
   await clickHint();
-  await notice(NOTHING);
+  await notice('failed');
   assert.equal(await values(), '|||||');
 });
 
@@ -619,7 +635,7 @@ test('no more digits go into boxes that the page points elsewhere on the way', a
   await hintFor('d1');
   await clickHint();
   await until(async () => (await values()).startsWith('1|2|3'), 'the first digits');
-  await notice('画面が変わったため入力しませんでした');
+  await notice('changed');
   assert.equal(await values(), '1|2|3|||');
 });
 
@@ -654,7 +670,7 @@ for (const name of ['/root-password', '/hotpepper', '/made-up-id', '/made-up-uui
   test(`a login whose names look like a code by chance is filled as a login (${name})`, async () => {
     for (const field of ['user', 'pass']) {
       await visit(name);
-      assert.equal((await hintFor(field)).text, 'Gluon でパスワードを入力');
+      assert.equal((await hintFor(field)).text, text('fillPassword'));
       await page.close();
     }
     await visit(name);
@@ -668,7 +684,7 @@ test('names that mean a code are known, however they are written', async () => {
   await visit('/code-names');
   for (let i = 0; i < 6; i++) {
     await hintFor(`c${i}`);
-    assert.equal((await page.hint()).text, 'Gluon で確認コードを入力', `c${i}`);
+    assert.equal((await page.hint()).text, text('fillCode'), `c${i}`);
     await page.run('document.activeElement.blur()');
   }
 });
@@ -757,7 +773,7 @@ test('a key too must wait until the button has stood still for a while', async (
 test('an extension that is not of this app says so and fills nothing', async () => {
   answer({ version: '99.0' });
   await visit('/login');
-  assert.equal((await hintFor('pass')).text, '拡張機能 Gluon を再読み込みしてください');
+  assert.equal((await hintFor('pass')).text, text('reload'));
   await clickHint();
   assert.equal(await fills(), 0);
   assert.equal(await values(), '|');
@@ -768,7 +784,7 @@ test('an app that is replaced between the button and the click fills nothing', a
   await hintFor('pass');
   answer({ version: '99.0' });
   await clickHint();
-  await notice('拡張機能 Gluon を再読み込みしてください');
+  await notice('reload');
   assert.equal(await values(), '|');
 });
 
@@ -807,7 +823,7 @@ test('a host that disappears before the click fills nothing and says so', async 
   await hintFor('pass');
   rmSync(manifest);
   await clickHint();
-  await notice(NOTHING);
+  await notice('failed');
   assert.equal(await values(), '|');
 });
 
@@ -820,7 +836,7 @@ for (const [name, reply] of Object.entries({
     await visit('/login');
     await hintFor('pass');
     await clickHint();
-    await notice(NOTHING);
+    await notice('failed');
     assert.equal(await values(), '|');
   });
 }
@@ -831,7 +847,7 @@ for (const [name, command] of Object.entries({ 'talks nonsense': "printf 'nonsen
     await hintFor('pass');
     runHost(command);
     await clickHint();
-    await notice(NOTHING);
+    await notice('failed');
     assert.equal(await values(), '|');
   });
 }
@@ -853,14 +869,14 @@ test('the real host fills a password for the page that the browser named', async
 test('the real host fills a one-time code', async () => {
   swiftHost({ ready: 2 });
   await visit('/otp');
-  assert.equal((await hintFor('otp')).text, 'Gluon のロックを解除して入力');
+  assert.equal((await hintFor('otp')).text, text('unlockAndFill'));
   await clickHint();
   await until(async () => (await values()) === '123456', 'the code');
 });
 
-for (const [name, failure, text] of [
-  ['refuses', 101, NOTHING], ['locks meanwhile', 24, NOTHING], ['finds nothing', 26, 'このページに合う項目がありません'],
-  ['needs the master password', 112, 'Gluon を開いてロックを解除してください'],
+for (const [name, failure, said] of [
+  ['refuses', 101, 'failed'], ['locks meanwhile', 24, 'failed'], ['finds nothing', 26, 'notFound'],
+  ['needs the master password', 112, 'openGluon'],
 ]) {
   test(`nothing is filled if the owner or the agent ${name}`, async () => {
     swiftHost({ ready: 2 });
@@ -868,7 +884,7 @@ for (const [name, failure, text] of [
     await hintFor('pass');
     swiftHost({ failure });
     await clickHint();
-    await notice(text);
+    await notice(said);
     assert.equal(await values(), '|');
   });
 }
@@ -876,7 +892,7 @@ for (const [name, failure, text] of [
 test('a vault that only the master password opens is said, and nothing can be clicked', async () => {
   swiftHost({ ready: 3 });
   await visit('/login');
-  assert.equal((await hintFor('pass')).text, 'Gluon を開いてロックを解除してください');
+  assert.equal((await hintFor('pass')).text, text('openGluon'));
   await clickHint();
   assert.equal(await fills(), 0);
   assert.equal(agentCalls().length, 1);

@@ -8,7 +8,7 @@ enum ChromeHost {
     static let caller = "chrome-extension://pncglncehonaijjdkgdmelnngjejmcgk/"
     /// Of the extension in the same app, as in its manifest. After an update Chrome goes on with the files it
     /// has loaded, until the owner has it load them again.
-    static let version = "0.2.0"
+    static let version = "0.3.0"
     static let messageMax = 4096
 
     /// Answers once. A caller who should not be here learns nothing but `refused`.
