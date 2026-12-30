@@ -58,7 +58,7 @@ final class Painted: VaultTransport {
 /// A Japanese text of ours as it is in the language that the tests run in, for the pictures in English.
 func here(_ text: String) -> [String] {
     guard Texts.now.language != "ja" else { return [text] }
-    return Texts("ja").keys(of: text)
+    return Texts("ja").keys(of: text) + [text] // or it is in that language already
 }
 @MainActor func press(_ name: String, in w: NSWindow, line: UInt = #line) {
     let all = spoken(w.contentView), names = here(name)
@@ -294,7 +294,7 @@ struct AlwaysThere: Registration { // stands in for macOS
         }
         let mail = m.items.first { $0.title == "Example Mail" }!
         try await sheet("22-edit-removing", h: 576, EditorSheet(model: m, item: mail)) { w in
-            for name in ["コードを消す", "パスキーを消す", "パスワードを変える", "メモを変える"] { press(name, in: w) }
+            for name in [L("Delete \(L("Code"))"), L("Delete \(L("Passkey"))"), L("Change \(L("Password"))"), L("Change \(L("Notes"))")] { press(name, in: w) }
         }
         try await sheet("23-edit-conflict", h: 576, EditorSheet(model: m, item: mail)) { w in
             var other = Draft(mail)
