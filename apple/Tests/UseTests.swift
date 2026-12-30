@@ -480,8 +480,9 @@ import XCTest
         try await type("status", w)
         try await fill(w, ["api.example.com": "api.example.test", "/v1/me": "/v1/me"])
         rig.touch.owner = .silent
+        let asked = rig.touch.texts.count
         press("保存", in: w)
-        try await settle()
+        await eventually { rig.touch.texts.count == asked + 1 } // half a second is not always enough
         XCTAssertTrue(m.hasUnsaved)
         await m.locked()
         // The window cannot know whether the yes had just come, so it does not say that nothing was saved.
