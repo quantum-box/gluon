@@ -34,7 +34,7 @@ fun SyncPage(model: VaultModel, sync: PhoneSync, scan: () -> Unit) = Page {
     val digits = sync.digits
     when {
         model.working -> Waiting(R.string.sync_moment)
-        model.step != VaultModel.Step.Open -> if (sync.holds) Start(model) else Scan(scan)
+        model.step != VaultModel.Step.Open -> if (sync.holds) Start(model) else ScanMac(scan)
         state == null -> Waiting(R.string.sync_moment)
         state.situation == SyncState.Situation.Off -> when {
             // Joined with items of its own, the Mac would get some of them a second time.
@@ -47,7 +47,7 @@ fun SyncPage(model: VaultModel, sync: PhoneSync, scan: () -> Unit) = Page {
                 OutlinedButton({ sync.cancel() }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(stringResource(R.string.cancel)) }
             }
             sync.working -> Waiting(R.string.sync_waiting)
-            else -> Scan(scan)
+            else -> ScanMac(scan)
         }
         state.situation == SyncState.Situation.Waiting -> {
             Waiting(R.string.sync_waiting)
@@ -77,7 +77,7 @@ fun SyncPage(model: VaultModel, sync: PhoneSync, scan: () -> Unit) = Page {
 }
 
 @Composable
-private fun Scan(scan: () -> Unit) {
+private fun ScanMac(scan: () -> Unit) {
     Text(stringResource(R.string.sync_1))
     Text(stringResource(R.string.sync_2))
     Text(stringResource(R.string.sync_3))
