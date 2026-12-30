@@ -58,7 +58,8 @@ struct Latch: Codable {
     func save(_ home: Home) throws {
         Self.remove(home)
         let new: [CFString: Any] = [kSecValueData: try JSONEncoder().encode(self), kSecAttrAccessible: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
-        guard SecItemAdd(Self.item(home).merging(new) { $1 } as CFDictionary, nil) == errSecSuccess else { throw CocoaError(.fileWriteUnknown) }
+        let status = SecItemAdd(Self.item(home).merging(new) { $1 } as CFDictionary, nil)
+        guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
     }
     static func remove(_ home: Home) { SecItemDelete(item(home) as CFDictionary) }
     func countFailure(_ home: Home) {

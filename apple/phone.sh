@@ -25,10 +25,15 @@ else
     cargo build --release --locked -p vault-ffi --features file-notes --target aarch64-apple-ios-sim --target-dir ../target/phone
     to='generic/platform=iOS Simulator'
     [ -z "${SIMULATOR:-}" ] || to="platform=iOS Simulator,name=$SIMULATOR"
-    set -- -destination "$to" "${@:-build}"
+    set -- -destination "$to" PHONE_ENTITLEMENTS=Phone/Simulator.entitlements "${@:-build}"
 fi
 xcodegen generate --quiet
-xcodebuild -project Gluon.xcodeproj -scheme GluonPhone -configuration Debug -derivedDataPath "$data" -quiet "$@"
+rm -rf "$data/result.xcresult" # xcodebuild does not replace it
+xcodebuild -project Gluon.xcodeproj -scheme GluonPhone -configuration Debug -derivedDataPath "$data" -resultBundlePath "$data/result.xcresult" -quiet "$@" || {
+    # Quiet, it names the tests that failed but not why.
+    xcrun xcresulttool get test-results summary --path "$data/result.xcresult" >&2 || :
+    exit 1
+}
 app=$data/Build/Products/Debug-$kind/GluonPhone.app
 if [ "$kind" = iphoneos ] && [ -n "${IPHONE:-}" ]; then xcrun devicectl device install app --device "$IPHONE" "$app"; fi
 echo "$app"
