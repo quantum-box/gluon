@@ -283,7 +283,7 @@ cargo run -p vlt-dev -- --dir ./demo rotate
 | `chrome/` | Chromeの拡張 |
 | `android/` | Androidのアプリ。確認に答えるだけで、保管庫は持たない。iPhone用は`apple/Phone` |
 | `relay/` | Macとスマホの間の中継サーバー。封をした手紙を数分だけ預かる |
-| `sync/` | 同期のサーバー。封をした変更を、届いた順に預かる。まだどこにも公開していない |
+| `sync/` | 同期のサーバー。封をした変更を、届いた順に預かる。Quantum Boxが、ダミーだけの試作用に1つ動かす（`tachyon.yml`） |
 
 ## まだ守れないこと
 

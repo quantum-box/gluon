@@ -288,7 +288,7 @@ cargo run -p vlt-dev -- --dir ./demo rotate
 | `chrome/` | The Chrome extension |
 | `android/` | The Android app. It only answers requests and holds no vault. The iPhone app is in `apple/Phone` |
 | `relay/` | The relay server between the Mac and the phone. It keeps sealed messages for a few minutes |
-| `sync/` | The server for syncing. It keeps sealed changes in order. Not running anywhere yet |
+| `sync/` | The server for syncing. It keeps sealed changes in order. Quantum Box runs one for trials with dummies only (`tachyon.yml`) |
 
 ## What it cannot protect against yet
 
