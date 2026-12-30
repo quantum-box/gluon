@@ -329,7 +329,8 @@ extension Listening {
         switch op {
         case .open, .close, .unlockEnrolling, .unlockDevice, .forgetDevice, .siteOrigin, .pageOrigin, .match, .fill,
              .passkeyCheck, .passkeyMatch, .passkeySign, .passkeyPlan, .passkeyCreate, .sshAnswer, .ruleCheck, .httpPrepare, .httpCheck, .locate, .keepBackup,
-             .syncState, .syncRequest, .syncAnswered, .syncStep, .syncInvite, .syncApplicant, .syncAdmit, .syncJoin, .syncJoined, .syncConfirm:
+             .syncState, .syncRequest, .syncAnswered, .syncStep, .syncInvite, .syncApplicant, .syncAdmit, .syncJoin, .syncJoined, .syncConfirm,
+             .shareState, .shareGreet, .shareGreeted, .shareAnswer, .shareAnswered, .shareKeep, .shareItem, .shareFollow, .shareForget:
             throw Failure.notAllowed
         case .checkPassword, .suggestPassword:
             return try await vault(op, m)

@@ -2,14 +2,24 @@
 
 use super::*;
 use zeroize::Zeroize;
-use vault_link::{Link, Opened};
+use std::collections::{BTreeSet, VecDeque};
+use vault_link::{Answering, Greeting, Link, Met, Opened, Sharing};
 use vault_sync::{Applicant, History, Invitation, Joining, Outcome as Answer, Replica, Role, SyncError, VersionId};
 
 /// Everything between two operations. Nothing of it outlives a lock, except what the link has on disk.
 #[derive(Default)]
 pub(crate) struct Syncing {
     link: Option<Box<Link>>,
-    asked: Option<vault_sync::Request>,
+    /// With the group of an item or a person, or none for the own devices.
+    asked: Option<(Option<Digest>, vault_sync::Request)>,
+    /// Whom to ask in this round, the own devices first.
+    round: VecDeque<Option<Digest>>,
+    /// Those that got no further in this round. Asking again at once would not help.
+    stuck: BTreeSet<Digest>,
+    sharing: Option<Sharing>,
+    greeting: Option<Greeting>,
+    answering: Option<Answering>,
+    met: Option<Met>,
     invitation: Option<Invitation>,
     applicant: Option<Applicant>,
     joining: Option<Joining>,
@@ -47,6 +57,22 @@ fn outcome_number(o: Answer) -> u64 {
         Answer::Unknown => 3,
         Answer::Shut => 4,
         Answer::Full => 5,
+    }
+}
+
+/// Go on, without anything having arrived.
+const NEXT: u64 = 6;
+
+impl Syncing {
+    /// What belongs to other people, once the own devices are known.
+    fn people(&mut self, folder: &Path, vault: &Vault<Store, Checkpoints>, session: &Session) -> Outcome<Option<(&mut Link, &mut Sharing)>> {
+        let Some(link) = self.link.as_mut().filter(|l| l.replica().joined()) else { return Ok(None) };
+        if self.sharing.is_none() {
+            let mut sharing = Sharing::new(folder);
+            sharing.load(link, vault, session)?;
+            self.sharing = Some(sharing);
+        }
+        Ok(self.sharing.as_mut().map(|s| (&mut **link, s)))
     }
 }
 
@@ -90,6 +116,7 @@ impl Slot {
         let expects = |n: usize| if count == n { Ok(()) } else { Err(Code::BadRequest) };
         let place = self.registry.current()?.ok_or(Code::NotFound)?;
         let folder = place_folder(&self.root, place).join("sync");
+        let shared = place_folder(&self.root, place).join("share");
         let (_, session) = self.session.as_ref().ok_or(Code::SessionExpired)?;
         let vault = self.vault.as_mut().ok_or(Code::NotFound)?;
         let sync = &mut self.sync;
@@ -101,6 +128,7 @@ impl Slot {
             r.end()?;
             *sync = Syncing::default();
             Link::leave(&folder)?;
+            Sharing::leave(&shared)?;
             return done();
         }
         let mut outdated = false;
@@ -135,6 +163,7 @@ impl Slot {
             Op::SyncFound => {
                 expects(1)?;
                 r.end()?;
+                Sharing::leave(&shared)?; // from before, and of no use any more
                 sync.link = Some(Box::new(Link::found(&folder, vault, session, &OsEntropy)?));
                 return done();
             }
@@ -163,10 +192,23 @@ impl Slot {
                 expects(1)?;
                 r.end()?;
                 let replica = sync.joined.take().ok_or(Code::NotFound)?;
+                Sharing::leave(&shared)?;
                 sync.link = Some(Box::new(Link::join(&folder, vault, session, replica)?));
                 return done();
             }
             _ => {}
+        }
+        if op as u32 >= Op::ShareState as u32 {
+            return share(op, count, r, sync, &shared, vault, session);
+        }
+        if op == Op::SyncRequest && sync.round.is_empty() {
+            // What is with other people must not keep the own devices apart.
+            let others: Vec<_> = sync.people(&shared, vault, session).ok().flatten().map_or(vec![], |(_, s)| s.links().map(|(g, _)| Some(g)).collect());
+            sync.round = [None].into_iter().chain(others).collect();
+            sync.stuck.clear();
+        }
+        if matches!(op, Op::SyncChoices | Op::SyncChoose) {
+            sync.people(&shared, vault, session)?;
         }
         let link = sync.link.as_mut().ok_or(Code::NotFound)?;
         let list = |link: &Link| -> Outcome<Vec<_>> { Ok(link.replica().members()?.map(|(_, m)| (m.keys.clone(), m.role)).collect()) };
@@ -174,7 +216,24 @@ impl Slot {
             Op::SyncRequest => {
                 expects(1)?;
                 r.end()?;
-                let q = sync.asked.insert(link.request()?);
+                let mut q = None;
+                while let (None, Some(whom)) = (&q, sync.round.front()) {
+                    let one = match (whom, &mut sync.sharing) {
+                        (Some(g), Some(s)) => s.links().find(|(l, _)| l == g).and_then(|(_, l)| l.request().ok()),
+                        (Some(_), None) => None,
+                        (None, _) => Some(link.request()?),
+                    };
+                    match one {
+                        Some(one) => q = Some((*whom, one)),
+                        None => _ = sync.round.pop_front(),
+                    }
+                }
+                // The last ones may be gone, and then the own devices are asked once more.
+                let q = match q {
+                    Some(q) => q,
+                    None => (None, link.request()?),
+                };
+                let q = &sync.asked.insert(q).1;
                 let room = q.send.as_ref().map_or(0, |p| p.body.len() + p.access.as_ref().map_or(0, String::len));
                 if room > MESSAGE_MAX - 1024 {
                     return Err(Code::ResourceLimit);
@@ -194,9 +253,36 @@ impl Slot {
                 expects(3)?;
                 let (status, body) = (u16::try_from(r.u64()?).map_err(|_| Code::BadRequest)?, r.anything()?);
                 r.end()?;
-                let asked = sync.asked.take().ok_or(Code::NotFound)?;
-                let outcome = link.answered(vault, session, &asked, status, body)?;
-                reply(1, 8, |w| _ = w.u64(outcome_number(outcome)))
+                let (whom, asked) = sync.asked.take().ok_or(Code::NotFound)?;
+                let outcome = match whom {
+                    None => {
+                        let done = link.answered(vault, session, &asked, status, body);
+                        if !matches!(done, Ok(Answer::More | Answer::Quiet)) {
+                            sync.round.clear();
+                        }
+                        done?
+                    }
+                    Some(g) => {
+                        let theirs = sync.sharing.as_mut().and_then(|s| s.links().find(|(l, _)| *l == g)).ok_or(Code::NotFound)?.1;
+                        match theirs.answered(vault, session, &asked, status, body) {
+                            Ok(o @ (Answer::More | Answer::Quiet)) => o,
+                            Ok(Answer::Later) => {
+                                sync.round.clear();
+                                Answer::Later
+                            }
+                            // Not let in yet, or no longer, or wrong. The others go on.
+                            _ => {
+                                sync.stuck.insert(g);
+                                Answer::Quiet
+                            }
+                        }
+                    }
+                };
+                if outcome == Answer::Quiet {
+                    sync.round.pop_front();
+                }
+                let more = outcome == Answer::Quiet && !sync.round.is_empty();
+                reply(1, 8, |w| _ = w.u64(if more { NEXT } else { outcome_number(outcome) }))
             }
             Op::SyncStep => {
                 expects(1)?;
@@ -204,14 +290,28 @@ impl Slot {
                 if !link.replica().joined() {
                     return Err(Code::SyncNotAllowed);
                 }
-                let p = link.step(vault, session, &OsEntropy)?;
-                let room = (p.conflicts.len() + p.unreadable.len() + p.unusable.len()) * 18 + 64;
-                reply(5, room, |w| {
+                let mut p = link.step(vault, session, &OsEntropy)?;
+                // A trouble with someone else is told, and does not stop the own devices.
+                let told = sync.people(&shared, vault, session).and_then(|both| match both {
+                    Some((own, sharing)) => Ok(sharing.tend(own, vault, session, &OsEntropy)?),
+                    None => Ok(vault_link::Tended::default()),
+                });
+                let (told, trouble) = match told {
+                    Ok(t) => (t, 0),
+                    Err(e) => (vault_link::Tended::default(), e as u64),
+                };
+                p.brought += told.brought;
+                p.conflicts.extend(told.conflicts);
+                p.unusable.extend(told.unusable);
+                p.sending |= told.sending.iter().any(|g| !sync.stuck.contains(g));
+                let room = (p.conflicts.len() + p.unreadable.len() + p.unusable.len() + told.kept.len()) * 18 + 64;
+                reply(7, room, |w| {
                     w.u64(p.brought as u64);
                     items(w, &p.conflicts);
                     items(w, &p.unreadable);
                     items(w, &p.unusable);
-                    w.u64(p.sending.into());
+                    items(w, &told.kept);
+                    w.u64(trouble).u64(p.sending.into());
                 })
             }
             Op::SyncInvite => {
@@ -263,7 +363,10 @@ impl Slot {
                 expects(2)?;
                 let item = ItemId(r.id()?);
                 r.end()?;
-                let choices = link.choices(item)?;
+                let mut choices = link.choices(item)?;
+                if let Some(others) = with_someone(&choices, sync.sharing.as_ref(), item) {
+                    choices = others;
+                }
                 let mine = match vault.read(session, item) {
                     Ok((_, p)) => Some(p),
                     Err(VaultError::NotFound) => None,
@@ -298,7 +401,10 @@ impl Slot {
                 let seen = (0..r.array(VERSIONS)?).map(|_| version(&mut r)).collect::<Outcome<Vec<_>>>()?;
                 let wanted = r.some(version)?;
                 r.end()?;
-                link.choose(vault, session, &OsEntropy, item, &seen, wanted)?;
+                match sync.sharing.as_mut() {
+                    Some(s) if with_someone(&link.choices(item)?, Some(s), item).is_some() => s.choose(vault, session, &OsEntropy, item, &seen, wanted)?,
+                    _ => link.choose(vault, session, &OsEntropy, item, &seen, wanted)?,
+                }
                 done()
             }
             Op::SyncSettle => {
@@ -308,6 +414,143 @@ impl Slot {
                 done()
             }
             _ => Err(Code::BadRequest),
+        }
+    }
+}
+
+/// The versions between two people, if the own devices agree on the item.
+fn with_someone(own: &[vault_link::Choice], sharing: Option<&Sharing>, item: ItemId) -> Option<Vec<vault_link::Choice>> {
+    sharing.filter(|_| own.len() < 2)?.choices(item).ok().filter(|c| c.len() > 1)
+}
+
+/// The operations for sharing with other people (docs/adr/0009-sharing.md).
+fn share(op: Op, count: usize, mut r: Request<'_>, sync: &mut Syncing, folder: &Path, vault: &mut Vault<Store, Checkpoints>, session: &Session) -> Outcome<Reply> {
+    let expects = |n: usize| if count == n { Ok(()) } else { Err(Code::BadRequest) };
+    let done = || reply(0, 8, |_| ());
+    if op == Op::ShareAnswered {
+        expects(2)?;
+        let letter = r.anything()?;
+        r.end()?;
+        let met = sync.answering.take().ok_or(Code::NotFound)?.finish(letter)?;
+        let met = sync.met.insert(met);
+        return reply(1, 16, |w| _ = w.text(&met.digits));
+    }
+    if op == Op::ShareGreeted {
+        expects(2)?;
+        let letter = r.anything()?;
+        r.end()?;
+        let (met, answer) = sync.greeting.take().ok_or(Code::NotFound)?.answer(&OsEntropy, letter)?;
+        let met = sync.met.insert(met);
+        return reply(2, answer.len() + 32, |w| _ = w.text(&met.digits).bytes(&answer));
+    }
+    if op == Op::ShareKeep {
+        expects(2)?;
+        let name = r.text(limits::SHORT_FIELD)?;
+        r.end()?;
+        let met = sync.met.take().ok_or(Code::NotFound)?;
+        let (own, sharing) = sync.people(folder, vault, session)?.ok_or(Code::SyncNotAllowed)?;
+        sharing.keep(own, vault, session, met, name)?;
+        return done();
+    }
+    let (own, sharing) = sync.people(folder, vault, session)?.ok_or(Code::SyncNotAllowed)?;
+    match op {
+        Op::ShareState => {
+            expects(1)?;
+            r.end()?;
+            let (contacts, shared, received) = (sharing.contacts(own)?, sharing.shared(own)?, sharing.received(own)?);
+            let room = contacts.iter().map(|c| c.name.len() + 64).sum::<usize>() + (shared.len() + received.len()) * 96 + 64;
+            reply(3, room, |w| {
+                w.array(contacts.len());
+                for c in &contacts {
+                    w.array(3).bytes(&c.group.0).text(&c.name).u64(sharing.devices(own, c.group) as u64);
+                }
+                for all in [
+                    shared.iter().map(|s| (s.item, s.contact, s.role)).collect::<Vec<_>>(),
+                    received.iter().map(|s| (s.item, s.contact, s.role)).collect(),
+                ] {
+                    w.array(all.len());
+                    for (item, contact, role) in all {
+                        w.array(3).bytes(&item.0).bytes(&contact.0).u64(role.map_or(0, role_number));
+                    }
+                }
+            })
+        }
+        Op::ShareGreet => {
+            expects(1)?;
+            r.end()?;
+            let new = sharing.greet(own, vault, session, &OsEntropy)?;
+            (sync.met, sync.answering) = (None, None);
+            let new = sync.greeting.insert(new);
+            let (code, places) = (new.code(), new.places());
+            reply(3, code.len() + 128, |w| _ = w.bytes(&code).text(&places.request).text(&places.reply))
+        }
+        Op::ShareAnswer => {
+            expects(2)?;
+            let code = r.anything()?;
+            r.end()?;
+            let (new, letter) = sharing.answer(own, &OsEntropy, code)?;
+            (sync.met, sync.greeting) = (None, None);
+            let places = sync.answering.insert(new).places();
+            reply(3, letter.len() + 128, |w| _ = w.bytes(&letter).text(&places.request).text(&places.reply))
+        }
+        Op::ShareItem => {
+            expects(4)?;
+            let (item, contact, role) = (ItemId(r.id()?), r.digest()?, r.u64()?);
+            r.end()?;
+            let role = match role {
+                0 => None,
+                1 => Some(Role::Read),
+                2 => Some(Role::Write),
+                _ => return Err(Code::BadRequest),
+            };
+            match role {
+                Some(role) => _ = sharing.share(own, vault, session, &OsEntropy, item, contact, role)?,
+                None => {
+                    let these: Vec<_> = sharing.shared(own)?.into_iter().filter(|s| (s.item, s.contact) == (item, contact)).collect();
+                    if these.is_empty() {
+                        return Err(Code::NotFound);
+                    }
+                    for s in these {
+                        sharing.take_back(own, s.group, contact)?;
+                    }
+                }
+            }
+            done()
+        }
+        Op::ShareFollow => {
+            expects(2)?;
+            let item = ItemId(r.id()?);
+            r.end()?;
+            sharing.follow(vault, session, item)?;
+            done()
+        }
+        Op::ShareForget => {
+            expects(2)?;
+            let contact = r.digest()?;
+            r.end()?;
+            sharing.forget(own, contact)?;
+            done()
+        }
+        _ => Err(Code::BadRequest),
+    }
+}
+
+impl Slot {
+    /// What other people share. No program may use it: only its owner could allow that, and cannot yet. An
+    /// error if it cannot be told.
+    pub(crate) fn shared_by_others(&mut self) -> Outcome<Vec<ItemId>> {
+        let place = self.registry.current()?.ok_or(Code::NotFound)?;
+        let place = place_folder(&self.root, place);
+        let (_, session) = self.session.as_ref().ok_or(Code::SessionExpired)?;
+        let vault = self.vault.as_ref().ok_or(Code::NotFound)?;
+        if self.sync.link.is_none()
+            && let Opened::Link(link) = Link::open(&place.join("sync"), vault, session)?
+        {
+            self.sync.link = Some(link);
+        }
+        match self.sync.people(&place.join("share"), vault, session)? {
+            Some((own, sharing)) => Ok(sharing.received(own)?.into_iter().map(|r| r.item).collect()),
+            None => Ok(vec![]),
         }
     }
 }

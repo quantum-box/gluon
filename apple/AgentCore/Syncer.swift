@@ -178,6 +178,7 @@ package struct SyncServer: SyncServing {
             // Until the other device has let this one in, that is all the server can say.
             case 4: if try await look(ask).situation == .waiting { return Self.soon } else { throw Failure.syncShut }
             case 5: throw Failure.syncFull
+            case 6: continue // the next of several groups
             default: throw BadMessage()
             }
             let now = try await see()
@@ -186,10 +187,11 @@ package struct SyncServer: SyncServing {
             let change = try Message(try await ask(.state, [])).number(1)
             try still()
             if arrived || change != seen {
-                var p = try Parts(try await ask(.syncStep, []).withUnsafeBytes { try Value(reading: $0) }, 5)
+                var p = try Parts(try await ask(.syncStep, []).withUnsafeBytes { try Value(reading: $0) }, 7)
                 try still()
                 let (brought, conflicts) = (try p.number(), try p.ids())
                 let left = try p.ids().count + p.ids().count
+                _ = (try p.ids(), try p.number()) // about other people, whom no window knows yet
                 let more = try p.flag()
                 (seen, arrived) = (change, false) // what it brought is one more change, and is looked at once more
                 let different = conflicts != self.conflicts || left != self.left

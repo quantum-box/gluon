@@ -66,6 +66,15 @@ package enum Op: UInt32, CaseIterable, Sendable {
     case syncChoose = 64
     case syncSettle = 65
     case syncLeave = 66
+    case shareState = 67
+    case shareGreet = 68
+    case shareGreeted = 69
+    case shareAnswer = 70
+    case shareAnswered = 71
+    case shareKeep = 72
+    case shareItem = 73
+    case shareFollow = 74
+    case shareForget = 75
 }
 
 public enum Failure: Int32, Error, CaseIterable, Sendable {

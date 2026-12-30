@@ -101,6 +101,11 @@ impl Ledger {
             if conflict {
                 plan.conflicts.push(item);
             }
+            // Written again without a change, for someone who came later. What was agreed still is.
+            if let Some(a) = self.agreed.get_mut(&item) {
+                let again = versions.iter().zip(&digests).filter(|(v, d)| **d == a.content && !a.versions.contains(&v.id));
+                a.versions.extend(again.map(|(v, _)| v.id).collect::<Vec<_>>());
+            }
             if !same.is_empty() {
                 self.agreed.insert(item, Agreed { versions: same, content: mine });
             } else if self.agreed.get(&item).and_then(|a| a.content) != mine {
@@ -159,11 +164,20 @@ impl Ledger {
     /// The owner has looked at these versions of an item and wants this instead. Once it has arrived, `look`
     /// brings it into the vault. `NotAllowed` while another message is on its way.
     pub fn choose(&mut self, rng: &dyn Entropy, replica: &Replica, choice: Edit<'_>) -> Result<Vec<u8>> {
+        self.alone(replica, |r| r.commit(rng, &[choice]))
+    }
+
+    /// See `Replica::reissue`. It says nothing about the vault either.
+    pub fn reissue(&mut self, rng: &dyn Entropy, replica: &Replica, items: &[ItemId]) -> Result<Vec<u8>> {
+        self.alone(replica, |r| r.reissue(rng, items))
+    }
+
+    fn alone(&mut self, replica: &Replica, make: impl FnOnce(&Replica) -> Result<Vec<u8>>) -> Result<Vec<u8>> {
         self.arrived(replica)?;
         if self.sent.is_some() {
             return Err(SyncError::NotAllowed);
         }
-        let message = replica.commit(rng, &[choice])?;
+        let message = make(replica)?;
         self.sent = Some(Sent { message: message.clone(), items: vec![] });
         Ok(message)
     }

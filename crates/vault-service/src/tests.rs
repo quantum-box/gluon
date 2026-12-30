@@ -1051,6 +1051,12 @@ fn damaged_requests_are_refused_and_change_nothing() {
             Op::State | Op::List | Op::CancelRotation => head(w, 1),
             Op::SyncState | Op::SyncFound | Op::SyncRequest | Op::SyncStep | Op::SyncInvite => head(w, 1),
             Op::SyncConfirm | Op::SyncSettle | Op::SyncLeave => head(w, 1),
+            Op::ShareState | Op::ShareGreet => head(w, 1),
+            Op::ShareGreeted | Op::ShareAnswer | Op::ShareAnswered => { head(w, 2); w.bytes(b"letter"); }
+            Op::ShareKeep => { head(w, 2); w.text("Dummy"); }
+            Op::ShareItem => { head(w, 4); w.bytes(&item).bytes(&[1; 32]).u64(1); }
+            Op::ShareFollow => { head(w, 2); w.bytes(&item); }
+            Op::ShareForget => { head(w, 2); w.bytes(&[1; 32]); }
             Op::SyncAnswered => { head(w, 3); w.u64(200).bytes(b"body"); }
             Op::SyncApplicant | Op::SyncJoin | Op::SyncJoined => { head(w, 2); w.bytes(b"letter"); }
             Op::SyncAdmit => { head(w, 2); w.u64(2); }
@@ -1110,7 +1116,7 @@ fn the_app_uses_the_same_numbers() {
             })
             .collect()
     };
-    for (s, r, n) in [("enum Op:", "pub enum Op {", 64), ("enum Failure:", "pub enum Code {", 35)] {
+    for (s, r, n) in [("enum Op:", "pub enum Op {", 73), ("enum Failure:", "pub enum Code {", 35)] {
         let (s, r) = (numbers(swift, s, "case "), numbers(rust, r, ""));
         assert_eq!(s, r);
         assert_eq!(r.len(), n);
@@ -1697,8 +1703,11 @@ fn a_reference_leads_to_one_field_or_nowhere() {
 mod syncing {
     use super::*;
 
+    /// Of each group.
     #[derive(Default)]
-    struct Server {
+    struct Server(HashMap<String, Kept>);
+    #[derive(Default)]
+    struct Kept {
         messages: Vec<Vec<u8>>,
         access: String,
     }
@@ -1728,7 +1737,9 @@ mod syncing {
         fn exchange(&self, s: u64, server: &mut Server) -> u64 {
             let b = self.one(Op::SyncRequest, s).unwrap();
             let mut r = parts(&b, 4);
-            assert_eq!(r.text(64).unwrap().len(), 64);
+            let group = r.text(64).unwrap();
+            assert_eq!(group.len(), 64);
+            let server = server.0.entry(group.into()).or_default();
             let (at, pass) = (r.u64().unwrap() as usize, r.text(64).unwrap());
             let bytes: Vec<u8> = (0..32).map(|i| u8::from_str_radix(&pass[2 * i..2 * i + 2], 16).unwrap()).collect();
             let who: String = vault_crypto::intent_digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
@@ -1760,16 +1771,17 @@ mod syncing {
             let mut brought = 0;
             loop {
                 match self.exchange(s, server) {
-                    0 => continue,
+                    0 | 6 => continue,
                     1 => {}
                     n => panic!("{n}"),
                 }
                 let b = self.one(Op::SyncStep, s).unwrap();
-                let mut r = parts(&b, 5);
+                let mut r = parts(&b, 7);
                 brought += r.u64().unwrap();
                 let conflicts = r.array(10).unwrap();
                 (0..conflicts).for_each(|_| _ = r.id().unwrap());
-                assert_eq!((r.array(10).unwrap(), r.array(10).unwrap()), (0, 0));
+                assert_eq!([0; 3].map(|_| r.array(10).unwrap()), [0; 3]);
+                assert_eq!(r.u64().unwrap(), 0);
                 if !r.flag().unwrap() {
                     return (brought, conflicts);
                 }
@@ -1901,6 +1913,169 @@ mod syncing {
         assert_eq!(mac.sync_all(s, &mut server), (1, 0));
         assert_eq!(other.sync_all(o, &mut server), (0, 0));
         assert_eq!((mac.reveal(s, item, 1, 0).unwrap(), other.reveal(o, item, 1, 0).unwrap()), ("other".into(), "other".into()));
+    }
+
+    type Items = Vec<([u8; 16], Digest, u64)>;
+
+    impl Bed {
+        /// Whom the owner knows, what goes to them and what came.
+        fn share_state(&self, s: u64) -> (Vec<(Digest, String, u64)>, Items, Items) {
+            let b = self.one(Op::ShareState, s).unwrap();
+            let mut r = parts(&b, 3);
+            let people = (0..r.array(9).unwrap()).map(|_| {
+                r.tuple(3).unwrap();
+                (r.digest().unwrap(), r.text(99).unwrap().to_owned(), r.u64().unwrap())
+            });
+            let people = people.collect();
+            let mut items = || {
+                let one = |r: &mut Request<'_>| {
+                    r.tuple(3).unwrap();
+                    (r.id().unwrap(), r.digest().unwrap(), r.u64().unwrap())
+                };
+                (0..r.array(99).unwrap()).map(|_| one(&mut r)).collect()
+            };
+            (people, items(), items())
+        }
+        fn share(&self, s: u64, item: [u8; 16], with: Digest, role: u64) -> Outcome<Reply> {
+            self.call(Op::ShareItem, |w| _ = w.array(4).u64(s).bytes(&item).bytes(&with.0).u64(role))
+        }
+    }
+
+    fn people() -> (Server, (Bed, u64), (Bed, u64), Digest) {
+        let (a, b, mut server) = (Bed::new(), Bed::new(), Server::default());
+        let (s, o) = (a.unlock(), b.unlock());
+        assert_eq!(a.one(Op::ShareGreet, s), Err(Code::SyncNotAllowed), "needs sync");
+        a.one(Op::SyncFound, s).unwrap();
+        b.one(Op::SyncFound, o).unwrap();
+        let c = a.one(Op::ShareGreet, s).unwrap();
+        let mut r = parts(&c, 3);
+        let (code, places) = (r.anything().unwrap(), [r.text(64).unwrap(), r.text(64).unwrap()]);
+        assert!(b.bytes(Op::SyncJoin, o, code).is_err());
+        let c = b.bytes(Op::ShareAnswer, o, code).unwrap();
+        let mut r = parts(&c, 3);
+        let letter = r.anything().unwrap();
+        assert!(letter.len() <= 16 * 1024, "as much as the relay takes");
+        assert_eq!(places, [r.text(64).unwrap(), r.text(64).unwrap()]);
+        let keep = |bed: &Bed, s, name| bed.call(Op::ShareKeep, |w| _ = w.array(2).u64(s).text(name));
+        assert_eq!(keep(&a, s, "Dummy B"), Err(Code::NotFound));
+        let c = a.bytes(Op::ShareGreeted, s, letter).unwrap();
+        let mut r = parts(&c, 2);
+        let (digits, answer) = (r.text(6).unwrap(), r.anything().unwrap());
+        let c = b.bytes(Op::ShareAnswered, o, answer).unwrap();
+        assert_eq!(parts(&c, 1).text(6).unwrap(), digits);
+        keep(&a, s, "Dummy B").unwrap();
+        keep(&b, o, "Dummy A").unwrap();
+        for _ in 0..3 {
+            a.sync_all(s, &mut server);
+            b.sync_all(o, &mut server);
+        }
+        let state = a.share_state(s);
+        assert_eq!((&state.0[0].1[..], state.0[0].2, b.share_state(o).0[0].2), ("Dummy B", 1, 1));
+        (server, (a, s), (b, o), state.0[0].0)
+    }
+
+    #[test]
+    fn an_item_goes_to_another_person_and_no_program_there_may_use_it() {
+        let (mut server, (a, s), (b, o), who) = people();
+        let (item, base) = a.add(s, [1; 16], [Some("t"), Some("me"), Some(TOKEN), None, None]).unwrap();
+        a.add(s, [2; 16], [Some("private"), None, Some("dummy 2"), None, None]).unwrap();
+        a.share(s, item, who, 1).unwrap();
+        let mut brought = 0;
+        for _ in 0..4 {
+            a.sync_all(s, &mut server);
+            brought += b.sync_all(o, &mut server).0;
+        }
+        assert_eq!(brought, 1);
+        assert_eq!(a.share_state(s).1, [(item, who, 1)]);
+        let theirs = b.share_state(o).2;
+        assert_eq!((theirs.len(), theirs[0].1, theirs[0].2), (1, who, 1));
+        let there = theirs[0].0;
+        assert_eq!(b.reveal(o, there, 1, 0).unwrap(), TOKEN);
+
+        // Also right after an unlock, before anything was exchanged.
+        b.call(Op::Lock, |w| _ = w.array(0)).unwrap();
+        let o = b.unlock();
+        let locate = |bed: &Bed, s| bed.call(Op::Locate, |w| _ = w.array(2).u64(s).text("op://Gluon/t/password"));
+        locate(&a, s).unwrap();
+        assert_eq!(locate(&b, o), Err(Code::NotFound));
+        let revision = {
+            let slot = guard(&b.service.slots)[&b.handle].clone();
+            let slot = guard(&slot);
+            slot.vault.as_ref().unwrap().revision(slot.current(o).unwrap(), ItemId(there)).unwrap().0
+        };
+        let rule = |bed: &Bed, s, item: [u8; 16], base: [u8; 16]| {
+            bed.call(Op::SetRule, |w| {
+                w.array(5).u64(s).bytes(&[7; 16]).bytes(&item).bytes(&base);
+                web(w, &[], "r", "/*");
+            })
+        };
+        rule(&a, s, item, base).unwrap();
+        assert_eq!(rule(&b, o, there, revision), Err(Code::SyncNotAllowed));
+
+        a.share(s, item, who, 0).unwrap();
+        for _ in 0..4 {
+            a.sync_all(s, &mut server);
+            b.sync_all(o, &mut server);
+        }
+        assert!(a.share_state(s).1.is_empty() && b.share_state(o).2.is_empty());
+        assert_eq!(b.reveal(o, there, 1, 0).unwrap(), TOKEN, "what was seen stays");
+        assert_eq!(a.share(s, item, who, 0), Err(Code::NotFound));
+        a.bytes(Op::ShareForget, s, &who.0).unwrap();
+        a.sync_all(s, &mut server);
+        assert!(a.share_state(s).0.is_empty());
+    }
+
+    #[test]
+    fn both_people_change_it_and_one_chooses() {
+        let (mut server, (a, s), (b, o), who) = people();
+        let (item, base) = a.add(s, [1; 16], [Some("t"), Some("me"), Some("one"), None, None]).unwrap();
+        a.share(s, item, who, 2).unwrap();
+        for _ in 0..4 {
+            a.sync_all(s, &mut server);
+            b.sync_all(o, &mut server);
+        }
+        let there = b.share_state(o).2[0].0;
+        let revision = {
+            let slot = guard(&b.service.slots)[&b.handle].clone();
+            let slot = guard(&slot);
+            slot.vault.as_ref().unwrap().revision(slot.current(o).unwrap(), ItemId(there)).unwrap().0
+        };
+        for (bed, s, item, base, secret) in [(&a, s, item, base, "by a"), (&b, o, there, revision, "by b")] {
+            bed.call(Op::Edit, |w| {
+                w.array(5).u64(s).bytes(&[3; 16]).bytes(&item).bytes(&base);
+                simple(w, [None, None, Some(secret), None, None]);
+            })
+            .unwrap();
+        }
+        a.sync_all(s, &mut server);
+        assert_eq!(b.sync_all(o, &mut server), (0, 1));
+        assert_eq!(a.sync_all(s, &mut server), (0, 1));
+        let c = a.bytes(Op::SyncChoices, s, &item).unwrap();
+        let mut r = Request::new(&c).unwrap();
+        let mut choices = vec![];
+        for _ in 0..r.array(9).unwrap() {
+            r.tuple(7).unwrap();
+            r.tuple(2).unwrap();
+            let id = (r.digest().unwrap(), r.u64().unwrap());
+            r.digest().unwrap();
+            r.u64().unwrap();
+            (0..3).for_each(|_| _ = r.text(9).unwrap());
+            choices.push((r.u64().unwrap(), id));
+        }
+        choices.sort_by_key(|c| c.0);
+        assert_eq!(choices.iter().map(|c| c.0).collect::<Vec<_>>(), [0, 4]);
+        a.call(Op::SyncChoose, |w| {
+            w.array(4).u64(s).bytes(&item).array(2);
+            for (_, (commit, index)) in &choices {
+                w.array(2).bytes(&commit.0).u64(*index);
+            }
+            let (commit, index) = &choices[1].1;
+            w.array(1).array(2).bytes(&commit.0).u64(*index);
+        })
+        .unwrap();
+        assert_eq!(a.sync_all(s, &mut server), (1, 0));
+        b.sync_all(o, &mut server);
+        assert_eq!((a.reveal(s, item, 1, 0).unwrap(), b.reveal(o, there, 1, 0).unwrap()), ("by b".into(), "by b".into()));
     }
 
     #[test]
