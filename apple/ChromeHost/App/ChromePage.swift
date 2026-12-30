@@ -1,4 +1,5 @@
 import Foundation
+import GluonCore
 import Observation
 
 /// What the settings say about Chrome, and the two things the owner can do there.

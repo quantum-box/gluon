@@ -1,4 +1,5 @@
 import AppKit
+import GluonCore
 
 /// The same colours as in the window, whose catalogue the agent does not have.
 private extension NSColor {

@@ -1,4 +1,5 @@
 import AppKit
+import GluonCore
 import PDFKit
 
 /// The one page that holds a recovery code: made on this Mac, and read again on this Mac. Never holds the
