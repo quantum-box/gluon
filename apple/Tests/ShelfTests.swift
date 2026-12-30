@@ -78,18 +78,33 @@ import XCTest
 
     func testWeakAndRepeatedPasswordsNeedAttention() async throws {
         let m = try await filled()
-        for t in ["One", "Two"] { try await m.add(.login, login(t, secret: "qW8$zRt5&pLm3@", site: t == "One" ? "http://example.com" : "http://localhost:3000"), request: UUID()) }
+        for t in ["One", "Two"] { try await m.add(.login, login(t, secret: "qW8$zRt5&pLm3@", site: "https://\(t.lowercased()).example.com"), request: UUID()) }
         try await m.add(.login, login("Weak", secret: "password1", site: "https://example.com"), request: UUID())
         await m.refreshReviews()
         XCTAssertEqual(m.reviews[try item(m, "One").id], Review(others: 1))
         XCTAssertEqual(m.reviews[try item(m, "Weak").id], Review(isWeak: true))
         XCTAssertNil(m.reviews[try item(m, "Alpha").id])
-        XCTAssertNotNil(try item(m, "One").openSite)
-        XCTAssertNil(try item(m, "Two").openSite, "stays on this Mac")
         m.filter = .attention
         XCTAssertEqual(m.shown.map(\.title), ["One", "Two", "Weak"])
         await m.locked()
         XCTAssertEqual(m.reviews, [:])
         XCTAssertEqual(m.filter, .all)
+    }
+
+    /// The vault takes no such site from the window, but an import may bring one.
+    func testASiteWithoutEncryptionNeedsAttention() async throws {
+        let m = try await opened()
+        func imported(_ sites: String..., hasSecret: Bool = true) -> Item {
+            Item(id: Data(), revision: Data(), kind: .login, title: "t", username: "me", sites: sites.map { Site(url: $0) }, hasSecret: hasSecret, hasNotes: false, hasCode: false, fields: [], passkeys: [])
+        }
+        XCTAssertEqual(imported("https://example.com", "http://example.com").openSite?.url, "http://example.com")
+        for site in ["https://example.com", "http://localhost:3000", "http://a.localhost", "http://127.0.0.1", "example.com"] {
+            XCTAssertNil(imported(site).openSite, site)
+        }
+        XCTAssertNil(imported("http://example.com", hasSecret: false).openSite, "nothing to lose")
+        var i = imported("http://example.com")
+        XCTAssertTrue(m.needsAttention(i))
+        i.shelf.archived = true
+        XCTAssertFalse(m.needsAttention(i))
     }
 }
