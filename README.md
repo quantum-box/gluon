@@ -181,6 +181,15 @@ You can copy the `op://…` reference from **How to refer to a field** on the it
 - The message also shows the name of the program that asked. Any program can claim any name, so treat it only as a hint.
 - A wrong name, two items with the same name, a refusal and a locked vault all give the same answer. There is no command that lists items.
 
+### Your items on an iPhone
+
+**This is still being built and has only run in a simulator.** Build and install the app as in step 3 of the next section. Steps for trying it are in [docs/tryout-phone.md](docs/tryout-phone.md) (in Japanese).
+
+- On the Mac, choose **Make a Backup…**, send the file to the iPhone with AirDrop, and open it with Gluon.
+- The iPhone holds a copy for reading, with its own password. Changes on the Mac arrive when you bring a new backup. Real syncing is being built.
+- After you open it with the password, Face ID or Touch ID opens it for 14 days. It locks as soon as you leave the app.
+- To fill in passwords, one-time codes and passkeys in Safari and other apps, turn on Gluon Dev in Settings → General → AutoFill & Passwords.
+
 ### Approving from your phone (Android or iPhone)
 
 When you are away from the Mac, you can answer a `vlt read` request with the fingerprint or face on your phone. **This is still being built. The relay server is public, but none of this has been tried on a real phone yet.** The steps for trying it are in [docs/tryout-phone.md](docs/tryout-phone.md) (in Japanese).
@@ -286,7 +295,8 @@ cargo run -p vlt-dev -- --dir ./demo rotate
 | `vlt-dev` | A development command that opens the vault file directly |
 | `apple/` | The Mac app's window and background helper, the extension for Safari and other apps, the program for Chrome, and the `vlt` command. Only the background helper contains the vault |
 | `chrome/` | The Chrome extension |
-| `android/` | The Android app. It only answers requests and holds no vault. The iPhone app is in `apple/Phone` |
+| `android/` | The Android app. It only answers requests and holds no vault |
+| `apple/Phone`, `PhoneVault`, `PhoneFill` | The iPhone app: a copy of the vault, AutoFill, and the answers to requests |
 | `relay/` | The relay server between the Mac and the phone. It keeps sealed messages for a few minutes |
 | `sync/` | The server for syncing. It keeps sealed changes in order. Not running anywhere yet |
 
