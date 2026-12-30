@@ -149,9 +149,9 @@ fn full_item() -> ItemPayload {
         user_name: "u".into(),
         private_key: [3; 32],
     });
-    p.rules.push(Rule { id: RuleId([4; 16]), name: "規則".into(), per_hour: 120, allows: Allows::SignGit });
+    p.rules.push(Rule { id: RuleId([4; 16]), name: "規則".into(), per_hour: 120, allows: Allows::SignGit, until: None });
     for auth in [Auth::Bearer, Auth::Basic, Auth::Header("X-Key".into())] {
-        p.rules.insert(0, Rule { id: RuleId([5; 16]), name: "h".into(), per_hour: 1, allows: Allows::Http(http(auth)) });
+        p.rules.insert(0, Rule { id: RuleId([5; 16]), name: "h".into(), per_hour: 1, allows: Allows::Http(http(auth)), until: None });
     }
     p
 }
@@ -160,6 +160,31 @@ fn shelved() -> ItemPayload {
     let mut p = full_item();
     p.shelf = Shelf { favorite: true, archived: false, tags: vec!["札".into(), "b".into()], earlier: vec![Earlier { secret: "old".into(), until: 300 }] };
     p
+}
+
+/// One rule with an end among others without, and nothing on the shelf.
+fn ending() -> ItemPayload {
+    let mut p = full_item();
+    p.rules[1].until = Some(1_800_000_000);
+    p
+}
+
+/// An older program must not take a rule with an end for one without.
+#[test]
+fn the_end_of_a_rule_needs_a_number_of_its_own() {
+    let p = ending();
+    let b = p.encode().unwrap();
+    assert_eq!(p.schema(), 3);
+    assert!(ItemPayload::decode(3, &b).unwrap().rules == p.rules);
+    for schema in [1, 2] {
+        assert!(ItemPayload::decode(schema, &b).is_err());
+    }
+    let mut both = ending();
+    both.shelf = shelved().shelf.clone();
+    let back = ItemPayload::decode(3, &both.encode().unwrap()).unwrap();
+    assert!(back.shelf == both.shelf && back.rules == both.rules);
+    // What needs less must not come under this number, or it would have two encodings.
+    assert!(ItemPayload::decode(3, &shelved().encode().unwrap()).is_err());
 }
 
 #[test]
@@ -204,7 +229,7 @@ fn http(auth: Auth) -> Http {
 
 #[test]
 fn items_have_one_encoding() {
-    for p in [full_item(), shelved()] {
+    for p in [full_item(), shelved(), ending()] {
         let (schema, good) = (p.schema(), p.encode().unwrap());
         assert!(*ItemPayload::decode(schema, &good).unwrap().encode().unwrap() == *good);
         for i in 0..good.len() * 8 {
@@ -278,9 +303,9 @@ fn the_largest_lists_fit_their_reserved_buffer() {
         path: "p".repeat(limits::HTTP_PATH),
         ..http(Auth::Header("n".repeat(limits::HTTP_HEADER_NAME)))
     };
-    p.rules = vec![Rule { id: RuleId([4; 16]), name: "規".repeat(limits::RULE_NAME), per_hour: limits::RULE_PER_HOUR, allows: Allows::Http(widest) }; limits::RULES];
+    p.rules = vec![Rule { id: RuleId([4; 16]), name: "規".repeat(limits::RULE_NAME), per_hour: limits::RULE_PER_HOUR, allows: Allows::Http(widest), until: Some(u64::MAX) }; limits::RULES];
     let b = p.encode().unwrap();
-    assert!(ItemPayload::decode(format::FIRST_SCHEMA, &b).is_ok());
+    assert!(ItemPayload::decode(3, &b).is_ok());
     let mut q = full_item();
     p.fields.append(&mut q.fields);
     assert!(p.encode().is_err());
@@ -290,7 +315,7 @@ fn the_largest_lists_fit_their_reserved_buffer() {
 #[test]
 fn a_stored_rule_without_a_sensible_limit_is_refused() {
     let mut p = ItemPayload::new(ItemKind::SshKey, "x");
-    p.rules.push(Rule { id: RuleId([7; 16]), name: "r".into(), per_hour: 23, allows: Allows::SignGit });
+    p.rules.push(Rule { id: RuleId([7; 16]), name: "r".into(), per_hour: 23, allows: Allows::SignGit, until: None });
     let mut b = p.encode().unwrap().to_vec();
     // The number, then the last field.
     let at = b.len() - 5;

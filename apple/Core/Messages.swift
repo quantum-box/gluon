@@ -478,6 +478,8 @@ public struct Rule: Identifiable, Equatable, Sendable {
         }
     }
     public static let usualPerHour = 120
+    /// How long a yes lasts. The vault has the same number.
+    public static let days = 30
 
     /// Empty until it is saved.
     public let id: Data
@@ -485,6 +487,8 @@ public struct Rule: Identifiable, Equatable, Sendable {
     /// In any hour, 1 to 1000.
     public var perHour: Int
     public var allows: Allows
+    /// The vault sets it with every yes, `days` from then. Nil also for one from before there was an end.
+    public package(set) var until: Date?
 
     public init(name: String, perHour: Int = Rule.usualPerHour, allows: Allows) {
         (id, self.name, self.perHour, self.allows) = (Data(), name, perHour, allows)
@@ -498,6 +502,11 @@ public struct Rule: Identifiable, Equatable, Sendable {
         default: throw BadMessage()
         }
         guard what.isEmpty else { throw BadMessage() }
+        // The window hears of the end. Nobody asks for one.
+        guard !p.isEmpty else { return }
+        var end = try Parts(try p.next())
+        if !end.isEmpty { until = Date(timeIntervalSince1970: Double(try end.number())) }
+        guard end.isEmpty else { throw BadMessage() }
     }
 
     var value: Value {
@@ -528,12 +537,14 @@ public struct Use: Equatable, Sendable {
         case read = 12
         case noSuchField = 13
         case notConfirmed = 14
+        /// From the vault.
+        case ended = 15
 
         /// Nothing left the vault.
         public var refused: Bool {
             switch self {
             case .signed, .sent, .withheld, .noAnswer, .read: false
-            case .notForGit, .noRule, .tooMany, .notUnderstood, .locked, .failed, .notInRule, .noSuchField, .notConfirmed: true
+            case .notForGit, .noRule, .tooMany, .notUnderstood, .locked, .failed, .notInRule, .noSuchField, .notConfirmed, .ended: true
             }
         }
         public var message: String {
@@ -552,6 +563,7 @@ public struct Use: Equatable, Sendable {
             case .read: L("Allowed, and the contents were handed over")
             case .noSuchField: L("Refused, because no item or field has that name, or more than one does")
             case .notConfirmed: L("Not allowed, so the contents were not handed over")
+            case .ended: L("Refused, because the \(Rule.days) days of the rule are over. It can be renewed on the page of the item")
             }
         }
     }

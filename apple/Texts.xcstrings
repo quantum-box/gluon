@@ -565,6 +565,34 @@
         }
       }
     },
+    "%@ more days": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%@ more day"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%@ more days"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "あと%@日"
+          }
+        }
+      }
+    },
     "%@ of %@": {
       "localizations": {
         "ja": {
@@ -959,12 +987,120 @@
         }
       }
     },
+    "Allows the same for %@ days from now": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同じ内容を、今から%@日間許します"
+          }
+        }
+      }
+    },
+    "Ended. It does not work until you renew it": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切れています。延長するまで使えません"
+          }
+        }
+      }
+    },
+    "It works for %@ days from each time you say yes.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「はい」のたびに、そこから%@日間使えます。"
+          }
+        }
+      }
+    },
+    "Lasts": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "期限"
+          }
+        }
+      }
+    },
     "Line %@ of “%@” cannot be read as NAME=value. Nothing was started": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "「%2$@」の%1$@行目を「名前=値」として読めません。何も動かしていません"
+          }
+        }
+      }
+    },
+    "No end, because it was allowed before rules had one": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "なし（期限ができる前に許したルール）"
+          }
+        }
+      }
+    },
+    "Refused, because the %@ days of the rule are over. It can be renewed on the page of the item": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ルールの%@日の期限が切れているので断りました。項目の画面で延長できます"
+          }
+        }
+      }
+    },
+    "Renew the rule “%@”": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ルール「%@」を延長"
+          }
+        }
+      }
+    },
+    "Renew…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "延長…"
+          }
+        }
+      }
+    },
+    "save the rule “%@” of %@, which allows %@, without asking, for %@ days, up to %@ times an hour, asked for in Gluon’s window": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "save the rule “%@” of %@, which allows %@, without asking, for %@ days, up to %@ time an hour, asked for in Gluon’s window"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "save the rule “%@” of %@, which allows %@, without asking, for %@ days, up to %@ times an hour, asked for in Gluon’s window"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonの画面から、%2$@のルール「%1$@」を保存し、%3$@を、%4$@日間、確認なしで1時間に%5$@回まで許可"
           }
         }
       }
@@ -995,6 +1131,64 @@
           "stringUnit": {
             "state": "translated",
             "value": "ファイル「%@」を読めません。何も動かしていません"
+          }
+        }
+      }
+    },
+    "The rule “%@” has ended. Renew it below if you still need it, or stop it.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ルール「%@」の期限が切れました。まだ使うなら、下で延長してください。使わないなら、やめてください。"
+          }
+        }
+      }
+    },
+    "The rule “%@” is allowed for %@ days. It stops earlier if you press “Stop” or edit the item": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ルール「%1$@」を%2$@日間許しました。「やめる」を押すか、項目を編集すると、その前に止まります"
+          }
+        }
+      }
+    },
+    "The rule “%@” works for %@ more days. Renew it below if you still need it.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The rule “%@” works for %@ more day. Renew it below if you still need it."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The rule “%@” works for %@ more days. Renew it below if you still need it."
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ルール「%1$@」は、あと%2$@日で使えなくなります。まだ使うなら、下で延長してください。"
+          }
+        }
+      }
+    },
+    "The rule “%@” works for another %@ days": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ルール「%1$@」を、今から%2$@日間に延ばしました"
           }
         }
       }
@@ -9857,16 +10051,6 @@
         }
       }
     },
-    "The rule “%@” is allowed. It works until you press “Stop” or edit the item": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ルール「%@」を許しました。「やめる」を押すか、項目を編集するまで使えます"
-          }
-        }
-      }
-    },
     "The rule “%@” may still work.": {
       "localizations": {
         "ja": {
@@ -12171,34 +12355,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "「%@」を外す"
-          }
-        }
-      }
-    },
-    "save the rule “%@” of %@, which allows %@, without asking, up to %@ times an hour, asked for in Gluon’s window": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gluonの画面から、%2$@のルール「%1$@」を保存し、%3$@を、確認なしで1時間に%4$@回まで許可"
-          }
-        },
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "save the rule “%@” of %@, which allows %@, without asking, up to %@ time an hour, asked for in Gluon’s window"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "save the rule “%@” of %@, which allows %@, without asking, up to %@ times an hour, asked for in Gluon’s window"
-                }
-              }
-            }
           }
         }
       }

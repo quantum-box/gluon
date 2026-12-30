@@ -132,6 +132,7 @@ This marks a commit as made by the owner of a key. Within limits that you allow 
 
 - A rule has a name and a number of uses per hour (120 is suggested at first). When you create or change one, Gluon shows all of it and confirms that it is you.
 - A key without a rule cannot be used, and Gluon does not reveal that it exists. While the vault is locked, requests are refused at once.
+- **A rule ends 30 days after you allowed it.** From 7 days before that, the item is listed under **Needs Attention**. Press **Renew…** on the item's page and confirm that it is you, and the rule works for another 30 days. A rule allowed before rules had an end keeps working; **Renew…** gives it one.
 - Removing the rule, editing the item, deleting it or locking the vault each stops the signing at once.
 - After a rescue or a restore from a backup, all rules are removed. Allow the ones you want to keep using again.
 - Only Ed25519 keys work, and only for Git signatures. They cannot be used to log in to servers.
@@ -172,7 +173,7 @@ vlt http RULE_NAME GET /v1/me
 - Redirects are not followed. If the answer contains the secret, it is not passed on.
 - Only secrets that cannot be guessed can be used (as a guide, 16 or more random characters). You cannot make a rule for a password that is short or easy to remember.
 - If the other side disconnects without answering, macOS may send a GET request two or three times. Each one sent counts toward the rule's limit.
-- The hourly limit, stopping on lock or edit, and the record of uses all work as they do for Git signing rules.
+- The hourly limit, the end after 30 days, stopping on lock or edit, and the record of uses all work as they do for Git signing rules.
 - The destination must be a name. Numeric addresses such as `127.0.0.1` and `localhost` cannot be used.
 
 **2. Get a secret as text.**

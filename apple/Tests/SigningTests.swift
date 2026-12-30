@@ -159,7 +159,7 @@ import XCTest
         rig.touch.owner = .no
         await assertThrows(.notConfirmed) { try await m.allow(rule, for: m.items[0]) }
         XCTAssertEqual(rig.touch.texts, [
-            "Gluonの画面から、「Dummy key」のルール「AI『x』」を保存し、どのプログラムからでも、どのリポジトリにも、Gitのすべての署名（コミット、タグ、署名付きpushなど）を、確認なしで1時間に7回まで許可",
+            "Gluonの画面から、「Dummy key」のルール「AI『x』」を保存し、どのプログラムからでも、どのリポジトリにも、Gitのすべての署名（コミット、タグ、署名付きpushなど）を、30日間、確認なしで1時間に7回まで許可",
         ])
         XCTAssertEqual(rig.engine.count(.setRule), 0)
         rig.touch.owner = .yes
@@ -172,7 +172,16 @@ import XCTest
         try await m.allow(changed, for: m.items[0])
         XCTAssertTrue(rig.touch.texts.last?.contains("ルール「AI」を保存し") ?? false)
         XCTAssertTrue(rig.touch.texts.last?.contains("1時間に1000回まで") ?? false)
-        XCTAssertEqual(m.items[0].rules, [changed])
+        let kept = try XCTUnwrap(m.items[0].rules.first)
+        XCTAssertEqual([kept.id, changed.id], [changed.id, changed.id])
+        XCTAssertEqual([kept.name, "\(kept.perHour)"], ["AI", "1000"])
+        XCTAssertEqual(kept.daysLeft(), 30)
+        // To renew is the same question with the same rule, and the days begin again.
+        let before = rig.touch.texts.last
+        await m.renewAsked(kept, of: m.items[0])
+        XCTAssertEqual(rig.touch.texts.last, before)
+        XCTAssertEqual(m.items[0].rules.map(\.id), [kept.id])
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(m.items[0].rules[0].until), try XCTUnwrap(kept.until))
 
         // What it takes with it is said before the item changes or goes.
         rig.touch.owner = .no

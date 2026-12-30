@@ -125,6 +125,27 @@ import XCTest
         XCTAssertEqual(said(Rule(name: "r", perHour: 1, allows: .signGit)), ["できること: Gitのコミット、タグ、署名付きpushへの署名。リポジトリは選べません", "回数: 1時間に1回まで"])
     }
 
+    func testTheDaysOfARuleAreCounted() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000), day = 86400.0
+        func rule(_ days: Double?) -> Rule {
+            var r = Rule(name: "r", allows: .signGit)
+            r.until = days.map { now + $0 * day }
+            return r
+        }
+        for (days, left, ending) in [(30.0, 30, false), (7.1, 8, false), (7, 7, true), (0.1, 1, true), (0, 0, true), (-3, 0, true), (45, 0, true)] {
+            XCTAssertEqual(rule(days).daysLeft(now), left, "\(days)")
+            XCTAssertEqual(rule(days).isEnding(now), ending, "\(days)")
+        }
+        XCTAssertNil(rule(nil).daysLeft(now))
+        XCTAssertFalse(rule(nil).isEnding(now))
+        var r = Rule(name: "r", perHour: 1, allows: .signGit)
+        r.until = Date.now + 2.5 * day
+        XCTAssertEqual(r.facts.last.map { "\($0): \($1)" }, "期限: あと3日")
+        r.until = .distantPast
+        XCTAssertEqual(r.facts.last.map { "\($0): \($1)" }, "期限: 切れています。延長するまで使えません")
+        XCTAssertTrue(Use.Result.ended.refused)
+    }
+
     func testARecordSaysWhoseSecretItWas() {
         func said(_ rule: String?, _ about: String?) -> String? { Use(time: Date(), process: 1, programs: [], rule: rule, about: about, result: .signed).target }
         XCTAssertEqual(said("Git", "「Work」"), "「Work」のルール「Git」")

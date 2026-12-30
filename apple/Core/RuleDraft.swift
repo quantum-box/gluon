@@ -181,8 +181,27 @@ public extension Rule {
     var http: Http? { if case .http(let h) = allows { h } else { nil } }
     var shortName: String { name.visible.short(60) }
 
+    /// Whole days that are left, 0 once it has ended, nil if it has no end. A clock that was put back gives no
+    /// more time, as in the vault.
+    func daysLeft(_ now: Date = .now) -> Int? {
+        guard let until else { return nil }
+        let left = (until.timeIntervalSince(now) / 86400).rounded(.up)
+        return left > Double(Self.days + 1) ? 0 : Int(max(0, left))
+    }
+    /// Soon or already without use.
+    func isEnding(_ now: Date = .now) -> Bool { daysLeft(now).map { $0 <= 7 } ?? false }
+    /// Nil for one that is not saved yet.
+    var lasts: String? {
+        switch daysLeft() {
+        case nil: id.isEmpty ? nil : L("No end, because it was allowed before rules had one")
+        case 0: L("Ended. It does not work until you renew it")
+        case let left?: L("\(left) more days")
+        }
+    }
+
     /// All of it, a line for each thing.
-    var facts: [(String, String)] {
+    var facts: [(String, String)] { limits + (lasts.map { [(L("Lasts"), $0)] } ?? []) }
+    private var limits: [(String, String)] {
         let times = (L("Limit"), L("up to \(perHour) times an hour"))
         guard let h = http else { return [(L("Allows"), L("Signatures for Git commits, tags and signed pushes. It cannot be limited to a repository")), times] }
         let body = h.methods.isSubset(of: [.get, .head]) ? [] : [(L("Content"), h.maxBody == 0 ? L("Not allowed") : L("up to \(h.maxBody.asSize)"))]

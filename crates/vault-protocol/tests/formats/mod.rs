@@ -63,6 +63,13 @@ pub fn shelf() -> Shelf {
     Shelf { favorite: true, archived: true, tags: vec!["仕事".into(), "example/a".into()], earlier: vec![earlier("dummy-before-2", 1_800_000_000), earlier("dummy-before-1", 0)] }
 }
 
+/// What schema 3 added: a rule with an end, here beside one from before.
+pub fn ending() -> Vec<Rule> {
+    let rule = |n, name: &str, allows, until| Rule { id: RuleId([n; 16]), name: name.into(), per_hour: 60, allows, until };
+    let http = Http { host: "api.example.test".into(), port: 443, methods: 1, path: "/v1/me".into(), auth: Auth::Bearer, max_body: 0 };
+    vec![rule(1, "ends", Allows::Http(http.clone()), Some(1_800_000_000)), rule(2, "from before", Allows::Http(http), None)]
+}
+
 /// Everything that version 1 can store.
 pub fn contents() -> Vec<ItemPayload> {
     let mut login = ItemPayload::new(ItemKind::Login, "Example ログイン");
@@ -93,6 +100,7 @@ pub fn contents() -> Vec<ItemPayload> {
         name: format!("rule {n}"),
         per_hour: 1000,
         allows: Allows::Http(Http { host: "api.example.test".into(), port: 443, methods: 63, path: path.into(), auth, max_body: 1 << 20 }),
+        until: None,
     };
     // One for each method alone, by its name, or nobody would notice if the bits changed their meaning.
     let alone = |(n, method): (usize, &str)| {
@@ -106,6 +114,6 @@ pub fn contents() -> Vec<ItemPayload> {
     token.rules.extend(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"].into_iter().enumerate().map(alone));
     let mut key = ItemPayload::new(ItemKind::SshKey, "Git");
     key.secret = "dummy private key".into();
-    key.rules = vec![Rule { id: RuleId([4; 16]), name: "Git".into(), per_hour: 120, allows: Allows::SignGit }];
+    key.rules = vec![Rule { id: RuleId([4; 16]), name: "Git".into(), per_hour: 120, allows: Allows::SignGit, until: None }];
     vec![login, note, token, key]
 }
