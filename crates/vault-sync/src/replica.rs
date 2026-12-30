@@ -148,6 +148,10 @@ impl Replica {
     pub fn device(&self) -> &Device {
         &self.device
     }
+    /// How this device is named in the list.
+    pub fn me(&self) -> Digest {
+        self.me
+    }
     pub fn group(&self) -> Digest {
         self.group
     }

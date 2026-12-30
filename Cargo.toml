@@ -22,6 +22,7 @@ vault-import = { path = "crates/vault-import" }
 vault-use = { path = "crates/vault-use" }
 vault-protocol = { path = "crates/vault-protocol" }
 vault-sync = { path = "crates/vault-sync" }
+vault-link = { path = "crates/vault-link" }
 argon2 = { version = "=0.5.3", default-features = false, features = ["alloc", "zeroize"] }
 chacha20poly1305 = { version = "=0.10.1", default-features = false, features = ["alloc"] }
 hkdf = "=0.12.4"

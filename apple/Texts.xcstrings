@@ -4587,6 +4587,36 @@
         }
       }
     },
+    "The devices that share your vault contradict each other. Look at the list of devices, and remove any that you do not know": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保管庫を共有している端末の記録が、互いに食い違っています。端末の一覧を確かめて、知らない端末を外してください。"
+          }
+        }
+      }
+    },
+    "This device cannot change that now. Wait until syncing has finished, or use the device that manages the list": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末では、今は変更できません。同期が終わるのを待つか、一覧を管理している端末で操作してください。"
+          }
+        }
+      }
+    },
+    "What came from the sync server does not fit together. Nothing was taken from it. Your vault is not affected": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同期サーバーから届いたものが、つじつまの合わない内容でした。何も取り込んでいません。保管庫に影響はありません。"
+          }
+        }
+      }
+    },
     "Your master password": {
       "localizations": {
         "ja": {

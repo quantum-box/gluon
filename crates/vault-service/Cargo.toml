@@ -19,6 +19,8 @@ vault-store.workspace = true
 vault-import.workspace = true
 vault-use.workspace = true
 vault-protocol.workspace = true
+vault-sync.workspace = true
+vault-link.workspace = true
 zeroize.workspace = true
 zxcvbn.workspace = true
 

@@ -7,6 +7,7 @@ mod http;
 mod kept;
 mod password;
 mod signing;
+mod sync;
 mod wire;
 
 use std::collections::HashMap;
@@ -79,6 +80,12 @@ pub enum Code {
     /// Made by a trial version, from before the format was fixed. It only ever held dummies, and nothing is
     /// lost by leaving it.
     TrialFormat = 32,
+    /// What came from the sync server, or from another device, cannot be right. Nothing was taken from it.
+    SyncRefused = 33,
+    /// Two things that devices have signed cannot both be true. The owner must look at the list of devices.
+    SyncConflicting = 34,
+    /// This device may not do that, or something else must be sent first.
+    SyncNotAllowed = 35,
 }
 
 impl From<VaultError> for Code {
@@ -253,17 +260,63 @@ pub enum Op {
     /// replacement of the keys: 0 none, 1 at least one, 2 unknown, because it could not be looked at.
     /// `IntegrityFailure` means that the vault itself holds something damaged.
     KeepBackup = 48,
+    /// Sync between devices (docs/adr/0008-sync.md), from here to `SyncLeave`. A trial, for dummies only. 49 and 50
+    /// are used elsewhere.
+    ///
+    /// `[session]` → `[situation, [[device, role, this one]...], conflicting]`. Situations: 0 this vault does not
+    /// sync, 1 it does, 2 not let in yet, 3 its keys were replaced, so it must be added again as a new device.
+    /// Roles: 1 reads, 2 writes, 3 also manages the devices.
+    SyncState = 51,
+    /// `[session]` → `[]`: starts a group with this device alone.
+    SyncFound = 52,
+    /// `[session]` → `[group, at, password, [access?, body]?]`, to be sent to the sync server.
+    SyncRequest = 53,
+    /// `[session, status, body]` → `[outcome]`: the answer to the latest `SyncRequest`. Outcomes: 0 ask again
+    /// now, 1 nothing more, 2 ask later, 3 no such group, 4 not let in, 5 the server is full.
+    SyncAnswered = 54,
+    /// `[session]` → `[items changed here, [conflict...], [damaged here...], [unusable...], something to send]`,
+    /// after the outcome 1.
+    SyncStep = 55,
+    /// `[session]` → `[code, place of the request, place of the reply]`. The code is for the screen only.
+    SyncInvite = 56,
+    /// `[session, request]` → `[digits, reply]`. Uses the code up.
+    SyncApplicant = 57,
+    /// `[session, role]` → `[]`: adds the device whose digits the owner has just compared, so only a caller who has
+    /// asked the owner may ask.
+    SyncAdmit = 58,
+    /// `[session, code]` → `[request, place of the request, place of the reply]`, on the new device.
+    SyncJoin = 59,
+    /// `[session, reply]` → `[digits]`
+    SyncJoined = 60,
+    /// `[session]` → `[]`: the owner has compared the digits here as well.
+    SyncConfirm = 61,
+    /// `[session, device]` → `[]`
+    SyncRemove = 62,
+    /// `[session, item]` → `[[version, device, state, title, username, site, differences]...]`: what the owner can
+    /// choose from. States: 0 deleted, 1 readable, 2 not readable here. Differences from the item in the vault
+    /// are the sum of 1 title, 2 user name, 4 secret, 8 one-time code, 16 sites, 32 notes, 64 fields, 128
+    /// passkeys, 256 kind, or 512 if there is none in the vault.
+    SyncChoices = 63,
+    /// `[session, item, [version...], version?]` → `[]`: these were seen, and this one is wanted, or the one
+    /// in the vault.
+    SyncChoose = 64,
+    /// `[session]` → `[]`: the owner has looked at the devices after `SyncConflicting`, and trusts them.
+    SyncSettle = 65,
+    /// `[session]` → `[]`: stops here. The other devices are not told.
+    SyncLeave = 66,
 }
 
 impl Op {
-    pub const ALL: [Op; 48] = [
+    pub const ALL: [Op; 64] = [
         Op::Open, Op::Close, Op::Create, Op::Unlock, Op::Lock, Op::State, Op::List, Op::Reveal, Op::OneTimeCode, Op::Add, Op::Edit,
         Op::Delete, Op::PrepareRecovery, Op::ConfirmRecovery, Op::PrepareRotation, Op::Rotate, Op::CancelRotation, Op::Backup,
         Op::VerifyBackup, Op::Restore, Op::PreviewImport, Op::CommitImport, Op::CheckPassword, Op::SuggestPassword,
         Op::ListRescuable, Op::Examine, Op::Rescue, Op::UnlockEnrolling, Op::UnlockDevice, Op::ForgetDevice, Op::SiteOrigin,
         Op::PageOrigin, Op::Match, Op::Fill, Op::PasskeyCheck, Op::PasskeyMatch, Op::PasskeySign, Op::PasskeyPlan, Op::PasskeyCreate,
         Op::SshAnswer, Op::SetRule, Op::RemoveRule, Op::MakeSshKey, Op::RuleCheck, Op::HttpPrepare, Op::HttpCheck, Op::Locate,
-        Op::KeepBackup,
+        Op::KeepBackup, Op::SyncState, Op::SyncFound, Op::SyncRequest, Op::SyncAnswered, Op::SyncStep, Op::SyncInvite,
+        Op::SyncApplicant, Op::SyncAdmit, Op::SyncJoin, Op::SyncJoined, Op::SyncConfirm, Op::SyncRemove, Op::SyncChoices,
+        Op::SyncChoose, Op::SyncSettle, Op::SyncLeave,
     ];
 
     fn from_number(n: u32) -> Option<Self> {
@@ -284,6 +337,8 @@ struct Slot {
     import: Option<Vec<ItemPayload>>,
     /// What the owner was shown before a rescue, and where.
     found: Option<(Option<PlaceId>, Found)>,
+    /// Has the keys of this device, so it goes with the session.
+    sync: sync::Syncing,
     uses: Arc<Mutex<Uses>>,
     fresh: Arc<Mutex<Fresh>>,
     /// The vault in use was not accepted, and no unlock has succeeded since. A wrong password in
@@ -435,7 +490,7 @@ impl Service {
     }
 
     fn start(&self, root: PathBuf, registry: Box<dyn Registry>) -> Outcome<Reply> {
-        let mut slot = Slot { root, registry, vault: None, session: None, recovery: None, rotation: None, import: None, found: None, uses: self.uses.clone(), fresh: self.fresh.clone(), refused: false };
+        let mut slot = Slot { root, registry, vault: None, session: None, recovery: None, rotation: None, import: None, found: None, sync: Default::default(), uses: self.uses.clone(), fresh: self.fresh.clone(), refused: false };
         let situation = slot.load()? as u64;
         let handle = self.last.fetch_add(1, Ordering::Relaxed) + 1;
         guard(&self.slots).insert(handle, Arc::new(Mutex::new(slot)));
@@ -674,6 +729,7 @@ impl Slot {
 
     fn forget(&mut self) {
         (self.session, self.recovery, self.rotation, self.import) = (None, None, None, None);
+        self.sync = Default::default();
     }
 
     fn lock(&mut self) {
@@ -787,6 +843,9 @@ impl Slot {
         let (now, session) = self.session.as_ref().ok_or(Code::SessionExpired)?;
         if *now != claimed {
             return Err(Code::SessionExpired);
+        }
+        if op as u32 >= Op::SyncState as u32 {
+            return self.sync(op, count, r);
         }
         let vault = self.vault.as_mut().ok_or(Code::NotFound)?;
         match op {
