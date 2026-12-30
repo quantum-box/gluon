@@ -1,0 +1,356 @@
+//! Ties an open vault to its group of devices (docs/adr/0008-sync.md): what the others changed goes into the
+//! vault, what changed here goes out, and everything needed to go on is kept in a folder beside the vault.
+//!
+//! The network is left to the caller: send `request` to the server, and hand its answer to `answered`. After
+//! `Outcome::Quiet` call `step`; if that leaves something to send, go on with `request`.
+//!
+//! Drop the link when the vault is locked. It holds the keys of this device and the contents of the items.
+//!
+//! **Trial.** Only for dummies, as `vault-sync` is.
+
+mod files;
+
+use files::Files;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use vault_crypto::{Entropy, intent_digest};
+use vault_format::{ItemPayload, Rule, Sealed, cbor::*};
+use vault_platform::CheckpointStore;
+use vault_protocol::{Session, Vault};
+use vault_store::Storage;
+use vault_sync::*;
+use vault_types::{ItemId, RevisionId, VaultError, VaultId, VaultIdentity, format};
+use zeroize::Zeroizing;
+
+/// In one step of the vault. Each step writes the whole list of items again, so not one by one.
+const AT_ONCE: usize = 500;
+
+/// The contents go through the server with the number that says how to read them. The rules for programs stay
+/// out: what a program may do without asking is allowed on the device where it happens, and nowhere else.
+fn outgoing(mut p: ItemPayload) -> Result<Zeroizing<Vec<u8>>, VaultError> {
+    p.rules.clear();
+    let plain = p.encode()?;
+    let mut w = Writer::with_capacity(plain.len() + 32);
+    w.array(2).u64(p.schema()).bytes(&plain);
+    Ok(w.finish())
+}
+
+/// Written in the one way that `outgoing` would, or it would look changed as soon as it is in the vault.
+fn incoming(content: &[u8]) -> Result<ItemPayload, VaultError> {
+    let mut r = Reader::new(content, limits::CHANGES)?;
+    if r.array(2)? != 2 {
+        return Err(VaultError::IntegrityFailure);
+    }
+    let (schema, plain) = (r.u64()?, r.bytes(vault_types::limits::ITEM_PLAIN)?);
+    r.end()?;
+    if schema > format::SCHEMA {
+        return Err(VaultError::UnsupportedFormat);
+    }
+    let p = ItemPayload::decode(schema, plain)?;
+    if !p.rules.is_empty() || p.schema() != schema || **p.encode()? != *plain {
+        return Err(VaultError::IntegrityFailure);
+    }
+    Ok(p)
+}
+
+struct View<'a, S: Storage, C: CheckpointStore> {
+    vault: &'a Vault<S, C>,
+    session: &'a Session,
+    id: VaultId,
+    sequence: u64,
+}
+
+impl<'a, S: Storage, C: CheckpointStore> View<'a, S, C> {
+    fn new(vault: &'a Vault<S, C>, session: &'a Session) -> Result<Self> {
+        let (id, sequence) = (vault.identity(session).map_err(SyncError::Vault)?.vault, vault.sequence(session).map_err(SyncError::Vault)?);
+        Ok(Self { vault, session, id, sequence })
+    }
+}
+
+impl<S: Storage, C: CheckpointStore> Local for View<'_, S, C> {
+    fn vault(&self) -> VaultId {
+        self.id
+    }
+    fn sequence(&self) -> u64 {
+        self.sequence
+    }
+    fn items(&self) -> Result<Vec<ItemId>, VaultError> {
+        self.vault.items(self.session)
+    }
+    fn read(&self, item: ItemId) -> Result<Zeroizing<Vec<u8>>, VaultError> {
+        outgoing(self.vault.read(self.session, item)?.1)
+    }
+}
+
+pub enum Opened {
+    Link(Box<Link>),
+    /// This vault does not sync.
+    None,
+    /// The keys of the vault were replaced. Those of this device were kept with the old ones, so whoever has
+    /// the old ones may have them too. Remove this device on another one, and add it again as a new one.
+    Outdated,
+}
+
+#[derive(Default, Debug, PartialEq, Eq)]
+pub struct Report {
+    /// How many items changed in the vault.
+    pub brought: usize,
+    /// Changed on several devices. The vault keeps its own version until the owner chooses.
+    pub conflicts: Vec<ItemId>,
+    /// Damaged in this vault. They stay as they are.
+    pub unreadable: Vec<ItemId>,
+    /// Another device sent what this program cannot read: it is too old, or the other one is broken.
+    pub unusable: Vec<ItemId>,
+    /// `request` has something to send.
+    pub sending: bool,
+}
+
+/// One of the versions of an item, for the owner to look at.
+pub struct Choice {
+    pub id: VersionId,
+    /// The device that wrote it.
+    pub author: vault_types::Digest,
+    /// `None`: deleted there. An error if this program cannot read it.
+    pub content: Result<Option<ItemPayload>, VaultError>,
+}
+
+pub struct Link {
+    client: Client,
+    files: Files,
+    /// Something could not be saved, so what is here may be ahead of the disk. Only opening again helps.
+    broken: bool,
+}
+
+fn context(id: &VaultIdentity) -> Vec<u8> {
+    let mut w = Writer::default();
+    w.array(4).text("gluon-sync-record").u64(FORMAT).bytes(&id.owner.0).bytes(&id.vault.0);
+    w.finish_public()
+}
+
+impl Link {
+    /// Starts a group with this device alone. `folder` must belong to this vault only.
+    pub fn found<S: Storage, C: CheckpointStore>(folder: &Path, vault: &Vault<S, C>, s: &Session, rng: &dyn Entropy) -> Result<Self> {
+        let id = vault.identity(s).map_err(SyncError::Vault)?;
+        Self::begin(folder, vault, s, Client::found(rng, Device::generate(rng)?, id.vault)?)
+    }
+
+    /// With the replica that `Joining` ended with. The owner must have compared the digits.
+    pub fn join<S: Storage, C: CheckpointStore>(folder: &Path, vault: &Vault<S, C>, s: &Session, replica: Replica) -> Result<Self> {
+        let id = vault.identity(s).map_err(SyncError::Vault)?;
+        Self::begin(folder, vault, s, Client::join(replica, id.vault))
+    }
+
+    fn begin<S: Storage, C: CheckpointStore>(folder: &Path, vault: &Vault<S, C>, s: &Session, client: Client) -> Result<Self> {
+        if let Opened::Link(_) = Self::open(folder, vault, s)? {
+            return Err(SyncError::Vault(VaultError::AlreadyExists));
+        }
+        vault_store::create_folder(folder).map_err(SyncError::Vault)?;
+        let files = Files::new(folder);
+        files.remove().map_err(SyncError::Vault)?;
+        let mut link = Self { client, files, broken: false };
+        link.save(vault, s)?;
+        Ok(link)
+    }
+
+    pub fn open<S: Storage, C: CheckpointStore>(folder: &Path, vault: &Vault<S, C>, s: &Session) -> Result<Opened> {
+        let id = vault.identity(s).map_err(SyncError::Vault)?;
+        let mut files = Files::new(folder);
+        let Some(bytes) = files.read_record().map_err(SyncError::Vault)? else { return Ok(Opened::None) };
+        let read = || {
+            let mut r = Reader::new(&bytes, usize::MAX)?;
+            let fields = r.map_len(usize::MAX)?;
+            if r.f(0)?.u64()? != FORMAT {
+                return Err(VaultError::UnsupportedFormat);
+            }
+            let vault: [u8; 16] = r.f(1)?.fixed()?;
+            let sealed = Sealed { nonce: r.f(2)?.fixed()?, commitment: r.f(3)?.fixed()?, ciphertext: r.f(4)?.bytes(usize::MAX)?.to_vec() };
+            r.end()?;
+            if fields == 5 { Ok((VaultId(vault), sealed)) } else { Err(VaultError::IntegrityFailure) }
+        };
+        let (of, sealed) = read().map_err(SyncError::Vault)?;
+        if of != id.vault {
+            return Ok(Opened::Outdated);
+        }
+        let record = vault.open_beside(s, &context(&id), &sealed).map_err(SyncError::Vault)?;
+        let client = {
+            // `resume` asks for them in order.
+            let mut next = files.reader().map_err(SyncError::Vault)?;
+            Client::resume(&record, |_| next())?
+        };
+        Ok(Opened::Link(Box::new(Self { client, files, broken: false })))
+    }
+
+    /// Stops syncing here. The others and the server do not hear of it: remove this device there too.
+    pub fn leave(folder: &Path) -> Result<()> {
+        Files::new(folder).remove().map_err(SyncError::Vault)
+    }
+
+    fn save<S: Storage, C: CheckpointStore>(&mut self, vault: &Vault<S, C>, s: &Session) -> Result<()> {
+        self.broken = true;
+        let mut write = || {
+            let id = vault.identity(s)?;
+            let record = self.client.record().map_err(|_| VaultError::IntegrityFailure)?;
+            let sealed = vault.seal_beside(s, &context(&id), &record)?;
+            let mut w = Writer::default();
+            w.map(5).f(0).u64(FORMAT).f(1).bytes(&id.vault.0);
+            w.f(2).bytes(&sealed.nonce).f(3).bytes(&sealed.commitment).f(4).bytes(&sealed.ciphertext);
+            self.files.save(&self.client.fresh(), &w.finish_public())
+        };
+        write().map_err(SyncError::Vault)?;
+        self.broken = false;
+        Ok(())
+    }
+
+    /// Whatever `change` did is saved, also if it ended with an error: it may have come some of the way.
+    fn saving<S: Storage, C: CheckpointStore, T>(
+        &mut self,
+        vault: &mut Vault<S, C>,
+        s: &Session,
+        change: impl FnOnce(&mut Client, &mut Vault<S, C>) -> Result<T>,
+    ) -> Result<T> {
+        if self.broken {
+            return Err(SyncError::Vault(VaultError::Storage));
+        }
+        let done = change(&mut self.client, vault);
+        self.save(vault, s)?;
+        done
+    }
+
+    /// The devices, the invitations, and whether something contradicts itself.
+    pub fn replica(&self) -> &Replica {
+        self.client.replica()
+    }
+
+    pub fn request(&self) -> Result<Request> {
+        if self.broken { Err(SyncError::Vault(VaultError::Storage)) } else { self.client.request() }
+    }
+
+    /// See `Client::answered`.
+    pub fn answered<S: Storage, C: CheckpointStore>(&mut self, vault: &mut Vault<S, C>, s: &Session, request: &Request, status: u16, body: &[u8]) -> Result<Outcome> {
+        self.saving(vault, s, |client, _| client.answered(request, status, body))
+    }
+
+    /// Compares the vault with what the devices have, brings in what is new, and prepares what to send. Can
+    /// stop anywhere: the next time finds what is left.
+    pub fn step<S: Storage, C: CheckpointStore>(&mut self, vault: &mut Vault<S, C>, s: &Session, rng: &dyn Entropy) -> Result<Report> {
+        self.saving(vault, s, |client, vault| {
+            let mut plan = client.look(&View::new(vault, s)?)?;
+            let mut report = Report::default();
+            let mut twins = twins(client, vault, s, &plan)?;
+            let mut changes = Vec::new();
+            for (item, content) in std::mem::take(&mut plan.bring) {
+                // Only for one that is new here: one that is here already simply changes.
+                let new = here(vault, s, item).map_err(SyncError::Vault)?.0.is_none();
+                let twin = content.as_ref().filter(|_| new).and_then(|c| twins.get_mut(&intent_digest(c))?.pop());
+                let payload = match content.map(|c| incoming(&c)).transpose() {
+                    Ok(p) => p,
+                    Err(_) => {
+                        report.unusable.push(item);
+                        continue;
+                    }
+                };
+                changes.push((item, twin, payload));
+            }
+            for some in changes.chunks_mut(AT_ONCE) {
+                report.brought += some.len();
+                let mut all = Vec::with_capacity(some.len());
+                for (item, twin, payload) in some {
+                    let (base, rules) = here(vault, s, twin.unwrap_or(*item)).map_err(SyncError::Vault)?;
+                    if let Some(twin) = twin {
+                        all.push((*twin, base, None));
+                    }
+                    let payload = payload.take().map(|mut p| {
+                        p.rules = rules;
+                        p
+                    });
+                    all.push((*item, base.filter(|_| twin.is_none()), payload));
+                }
+                vault.bring(s, &all).map_err(SyncError::Vault)?;
+            }
+            if report.brought > 0 {
+                plan = client.look(&View::new(vault, s)?)?;
+            }
+            report.sending = client.send(rng, &View::new(vault, s)?, &plan)?;
+            (report.conflicts, report.unreadable) = (plan.conflicts, plan.unreadable);
+            Ok(report)
+        })
+    }
+
+    /// What the owner can choose from when an item was changed on several devices.
+    pub fn choices(&self, item: ItemId) -> Result<Vec<Choice>> {
+        let versions = self.replica().items()?.find(|(i, _)| **i == item).map_or(&[][..], |(_, v)| v);
+        let choice = |v: &Version| Choice { id: v.id, author: v.author, content: v.content.as_ref().map(|c| incoming(c)).transpose() };
+        Ok(versions.iter().map(choice).collect())
+    }
+
+    /// The owner wants this version, and has seen the others in `seen`. With `None` it is the one in the vault.
+    /// The vault follows with the next `step` after it was sent. `NotAllowed` while something else is on its way.
+    pub fn choose<S: Storage, C: CheckpointStore>(
+        &mut self,
+        vault: &mut Vault<S, C>,
+        s: &Session,
+        rng: &dyn Entropy,
+        item: ItemId,
+        seen: &[VersionId],
+        wanted: Option<VersionId>,
+    ) -> Result<()> {
+        self.saving(vault, s, |client, vault| {
+            let content = match wanted {
+                Some(id) => {
+                    let versions = client.replica().items()?.find(|(i, _)| **i == item).map_or(&[][..], |(_, v)| v);
+                    let version = versions.iter().find(|v| v.id == id).ok_or(SyncError::Refused)?;
+                    // Never settle for something that the owner could not have looked at.
+                    version.content.as_ref().map(|c| incoming(c).map(|_| c.clone())).transpose().map_err(SyncError::Vault)?
+                }
+                None => match View::new(vault, s)?.read(item) {
+                    Ok(c) => Some(c),
+                    Err(VaultError::NotFound) => None,
+                    Err(e) => return Err(SyncError::Vault(e)),
+                },
+            };
+            client.choose(rng, Edit { item, replaces: seen.to_vec(), content: content.as_ref().map(|c| &c[..]) })
+        })
+    }
+
+    /// Adds, removes or changes devices: this is the whole new list. See `Client::change`.
+    pub fn change<S: Storage, C: CheckpointStore>(&mut self, vault: &mut Vault<S, C>, s: &Session, rng: &dyn Entropy, members: Vec<(PublicKeys, Role)>, history: History) -> Result<()> {
+        self.saving(vault, s, |client, _| client.change(rng, members, history))
+    }
+
+    /// See `Client::settle`.
+    pub fn settle<S: Storage, C: CheckpointStore>(&mut self, vault: &mut Vault<S, C>, s: &Session) -> Result<()> {
+        self.saving(vault, s, |client, _| {
+            client.settle();
+            Ok(())
+        })
+    }
+}
+
+/// The revision in the vault, and the rules that the owner has allowed on this device. They stay with the item.
+fn here<S: Storage, C: CheckpointStore>(vault: &Vault<S, C>, s: &Session, item: ItemId) -> Result<(Option<RevisionId>, Vec<Rule>), VaultError> {
+    match vault.read(s, item) {
+        Ok((base, mut old)) => Ok((Some(base), std::mem::take(&mut old.rules))),
+        Err(VaultError::NotFound) => Ok((None, vec![])),
+        Err(e) => Err(e),
+    }
+}
+
+/// Items that no other device has ever seen, by their contents. A vault from a backup has new names for all of
+/// its items, so everything would be there twice after it joins its old group. One that says exactly the same
+/// as an item that arrives gives way to it.
+fn twins<S: Storage, C: CheckpointStore>(client: &Client, vault: &Vault<S, C>, s: &Session, plan: &Plan) -> Result<BTreeMap<[u8; 32], Vec<ItemId>>> {
+    let mut twins = BTreeMap::<_, Vec<_>>::new();
+    if plan.bring.is_empty() {
+        return Ok(twins);
+    }
+    let there: BTreeSet<_> = client.replica().items()?.map(|(i, _)| *i).collect();
+    let view = View::new(vault, s)?;
+    for item in plan.send.iter().filter(|i| !there.contains(i)) {
+        match view.read(*item) {
+            Ok(content) => twins.entry(intent_digest(&content)).or_default().push(*item),
+            Err(VaultError::NotFound) => {} // deleted here
+            Err(e) => return Err(SyncError::Vault(e)),
+        }
+    }
+    Ok(twins)
+}

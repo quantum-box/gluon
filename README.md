@@ -299,7 +299,8 @@ cargo run -p vlt-dev -- --dir ./demo rotate
 | `vault-use` | Decides which sites an item may be used on and whether an HTTP request may be sent, signs for passkeys and Git, and counts the uses of rules |
 | `vault-service` | Takes vault operations as numbers and bytes |
 | `vault-ffi` | The seam with Swift. The only place where `unsafe` is allowed |
-| `vault-sync` | The rules for syncing between devices, with old and post-quantum cryptography together. A trial that no app uses yet ([docs/adr/0008](docs/adr/0008-sync.md)) |
+| `vault-sync` | The rules for syncing between devices, with old and post-quantum cryptography together. A trial that no screen uses yet ([docs/adr/0008](docs/adr/0008-sync.md)) |
+| `vault-link` | Ties an open vault to `vault-sync`, and keeps on disk what is needed to go on. No screen uses it yet |
 | `vlt-dev` | A development command that opens the vault file directly |
 | `apple/` | The Mac app's window and background helper, the extension for Safari and other apps, the program for Chrome, and the `vlt` command. Only the background helper contains the vault |
 | `chrome/` | The Chrome extension |

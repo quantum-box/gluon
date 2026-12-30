@@ -87,6 +87,9 @@ impl<'a> Request<'a> {
     pub fn credential(&mut self) -> Outcome<&'a [u8]> {
         self.0.bytes(limits::CREDENTIAL_ID).map_err(bad)
     }
+    pub fn digest(&mut self) -> Outcome<Digest> {
+        self.0.fixed().map(Digest).map_err(bad)
+    }
     /// 32 bytes, as every hash of what the browser asks to have signed.
     pub fn hash(&mut self) -> Outcome<[u8; 32]> {
         self.0.fixed().map_err(bad)

@@ -1086,6 +1086,14 @@ fn damaged_requests_are_refused_and_change_nothing() {
             Op::PasskeyPlan => { head(w, 7); w.u64(0).text("a.test"); wish(w, "me", b"handle", &[&[1; 16]]); }
             Op::PasskeyCreate => { head(w, 8); w.u64(0).text("a.test"); wish(w, "me", b"handle", &[]); w.array(0); }
             Op::State | Op::List | Op::CancelRotation => head(w, 1),
+            Op::SyncState | Op::SyncFound | Op::SyncRequest | Op::SyncStep | Op::SyncInvite => head(w, 1),
+            Op::SyncConfirm | Op::SyncSettle | Op::SyncLeave => head(w, 1),
+            Op::SyncAnswered => { head(w, 3); w.u64(200).bytes(b"body"); }
+            Op::SyncApplicant | Op::SyncJoin | Op::SyncJoined => { head(w, 2); w.bytes(b"letter"); }
+            Op::SyncAdmit => { head(w, 2); w.u64(2); }
+            Op::SyncRemove => { head(w, 2); w.bytes(&[1; 32]); }
+            Op::SyncChoices => { head(w, 2); w.bytes(&item); }
+            Op::SyncChoose => { head(w, 4); w.bytes(&item).array(1).array(2).bytes(&[1; 32]).u64(0).array(1).array(2).bytes(&[1; 32]).u64(0); }
             Op::Reveal => { head(w, 4); w.bytes(&item).u64(1).u64(0); }
             Op::OneTimeCode => { head(w, 3); w.bytes(&item).u64(0); }
             Op::Add => { head(w, 4); w.bytes(&[2; 16]).u64(1); simple(w, [Some("x"); 5]); }
@@ -1139,7 +1147,7 @@ fn the_app_uses_the_same_numbers() {
             })
             .collect()
     };
-    for (s, r, n) in [("enum Op:", "pub enum Op {", 50), ("enum Failure:", "pub enum Code {", 32)] {
+    for (s, r, n) in [("enum Op:", "pub enum Op {", 66), ("enum Failure:", "pub enum Code {", 35)] {
         let (s, r) = (numbers(swift, s, "case "), numbers(rust, r, ""));
         assert_eq!(s, r);
         assert_eq!(r.len(), n);
@@ -1721,4 +1729,228 @@ fn a_reference_leads_to_one_field_or_nowhere() {
         assert_eq!(find(s, none), Err(Code::NotFound), "{none}");
     }
     assert_eq!(find(s + 1, "op://Gluon/a/password"), Err(Code::SessionExpired));
+}
+
+/// Two vaults and a server, only through messages.
+mod syncing {
+    use super::*;
+
+    #[derive(Default)]
+    struct Server {
+        messages: Vec<Vec<u8>>,
+        access: String,
+    }
+
+    fn parts(b: &[u8], n: usize) -> Request<'_> {
+        let mut r = Request::new(b).unwrap();
+        r.tuple(n).unwrap();
+        r
+    }
+
+    impl Bed {
+        fn one(&self, op: Op, s: u64) -> Outcome<Reply> {
+            self.call(op, |w| _ = w.array(1).u64(s))
+        }
+        /// The situation, and the devices with their roles.
+        fn sync_state(&self, s: u64) -> (u64, Vec<(Digest, u64, bool)>) {
+            let b = self.one(Op::SyncState, s).unwrap();
+            let mut r = parts(&b, 3);
+            let situation = r.u64().unwrap();
+            let n = r.array(32).unwrap();
+            let one = |r: &mut Request<'_>| {
+                r.tuple(3).unwrap();
+                (r.digest().unwrap(), r.u64().unwrap(), r.flag().unwrap())
+            };
+            (situation, (0..n).map(|_| one(&mut r)).collect())
+        }
+        fn exchange(&self, s: u64, server: &mut Server) -> u64 {
+            let b = self.one(Op::SyncRequest, s).unwrap();
+            let mut r = parts(&b, 4);
+            assert_eq!(r.text(64).unwrap().len(), 64);
+            let (at, pass) = (r.u64().unwrap() as usize, r.text(64).unwrap());
+            let bytes: Vec<u8> = (0..32).map(|i| u8::from_str_radix(&pass[2 * i..2 * i + 2], 16).unwrap()).collect();
+            let who: String = vault_crypto::intent_digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+            let known = server.access.is_empty() || server.access.contains(&who);
+            let (mut status, mut body) = (200, vec![]);
+            if !known {
+                status = 403;
+            } else if r.array(1).unwrap() == 0 {
+                body = server.messages[at..].iter().flat_map(|m| [&(m.len() as u32).to_be_bytes()[..], m].concat()).collect();
+            } else if at != server.messages.len() {
+                status = 409;
+            } else {
+                r.tuple(2).unwrap();
+                if let Some(a) = r.some(|r| r.text(4096)).unwrap() {
+                    server.access = a.into();
+                }
+                let mut b = r.anything().unwrap();
+                while let Some((n, rest)) = b.split_first_chunk::<4>() {
+                    let (m, rest) = rest.split_at(u32::from_be_bytes(*n) as usize);
+                    server.messages.push(m.into());
+                    b = rest;
+                }
+            }
+            let b = self.call(Op::SyncAnswered, |w| _ = w.array(3).u64(s).u64(status).bytes(&body)).unwrap();
+            parts(&b, 1).u64().unwrap()
+        }
+        /// What came in, and how many conflicts there are.
+        fn sync_all(&self, s: u64, server: &mut Server) -> (u64, usize) {
+            let mut brought = 0;
+            loop {
+                match self.exchange(s, server) {
+                    0 => continue,
+                    1 => {}
+                    n => panic!("{n}"),
+                }
+                let b = self.one(Op::SyncStep, s).unwrap();
+                let mut r = parts(&b, 5);
+                brought += r.u64().unwrap();
+                let conflicts = r.array(10).unwrap();
+                (0..conflicts).for_each(|_| _ = r.id().unwrap());
+                assert_eq!((r.array(10).unwrap(), r.array(10).unwrap()), (0, 0));
+                if !r.flag().unwrap() {
+                    return (brought, conflicts);
+                }
+            }
+        }
+        fn bytes(&self, op: Op, s: u64, b: &[u8]) -> Outcome<Reply> {
+            self.call(op, |w| _ = w.array(2).u64(s).bytes(b))
+        }
+    }
+
+    fn pair() -> (Server, (Bed, u64), (Bed, u64)) {
+        let (mac, other, mut server) = (Bed::new(), Bed::new(), Server::default());
+        let (s, o) = (mac.unlock(), other.unlock());
+        assert_eq!(mac.sync_state(s).0, 0);
+        mac.one(Op::SyncFound, s).unwrap();
+        assert_eq!(mac.one(Op::SyncFound, s), Err(Code::AlreadyExists));
+        mac.sync_all(s, &mut server);
+
+        let b = mac.one(Op::SyncInvite, s).unwrap();
+        let mut r = parts(&b, 3);
+        let (code, places) = (r.anything().unwrap(), [r.text(64).unwrap(), r.text(64).unwrap()]);
+        assert_ne!(places[0], places[1]);
+        let b = other.bytes(Op::SyncJoin, o, code).unwrap();
+        let mut r = parts(&b, 3);
+        let letter = r.anything().unwrap();
+        assert!(letter.len() <= 16 * 1024, "as much as the relay takes");
+        assert_eq!(places, [r.text(64).unwrap(), r.text(64).unwrap()]);
+        assert_eq!(places.map(str::len), [32, 32]);
+        assert_eq!(mac.call(Op::SyncAdmit, |w| _ = w.array(2).u64(s).u64(3)), Err(Code::NotFound));
+        let b = mac.bytes(Op::SyncApplicant, s, letter).unwrap();
+        let mut r = parts(&b, 2);
+        let (digits, answer) = (r.text(6).unwrap(), r.anything().unwrap());
+        assert!(answer.len() <= 16 * 1024);
+        let b = other.bytes(Op::SyncJoined, o, answer).unwrap();
+        assert_eq!(parts(&b, 1).text(6).unwrap(), digits);
+        assert_eq!(other.sync_state(o).0, 0);
+        other.one(Op::SyncConfirm, o).unwrap();
+        assert_eq!(other.sync_state(o).0, 2);
+        assert_eq!(other.one(Op::SyncStep, o), Err(Code::SyncNotAllowed));
+        assert_eq!(other.exchange(o, &mut server), 4, "not in the list yet");
+        mac.call(Op::SyncAdmit, |w| _ = w.array(2).u64(s).u64(3)).unwrap();
+        mac.sync_all(s, &mut server);
+        other.sync_all(o, &mut server);
+        (server, (mac, s), (other, o))
+    }
+
+    #[test]
+    fn two_vaults_share_their_items() {
+        let (mut server, (mac, s), (other, o)) = pair();
+        assert_eq!(mac.sync_state(s).1.iter().map(|d| (d.1, d.2)).filter(|d| *d == (3, true)).count(), 1);
+        assert_eq!(other.sync_state(o).1.len(), 2);
+        let (item, _) = mac.add(s, [1; 16], [Some("t"), Some("me"), Some("dummy"), None, None]).unwrap();
+        mac.sync_all(s, &mut server);
+        assert_eq!(other.sync_all(o, &mut server), (1, 0));
+        assert_eq!(other.reveal(o, item, 1, 0).unwrap(), "dummy");
+        // A lock lets go of everything, and the files have it all.
+        other.call(Op::Lock, |w| _ = w.array(0)).unwrap();
+        assert_eq!(other.one(Op::SyncRequest, o), Err(Code::SessionExpired));
+        let o = other.unlock();
+        assert_eq!(other.sync_state(o).0, 1);
+        assert_eq!(other.sync_all(o, &mut server), (0, 0));
+        assert_eq!(other.bytes(Op::SyncAnswered, o, b""), Err(Code::BadRequest));
+        assert_eq!(other.call(Op::SyncAnswered, |w| _ = w.array(3).u64(o).u64(200).bytes(b"")), Err(Code::NotFound), "nothing was asked");
+    }
+
+    #[test]
+    fn a_damaged_link_can_still_be_left() {
+        let (_, (mac, _), _) = pair();
+        mac.call(Op::Lock, |w| _ = w.array(0)).unwrap();
+        let s = mac.unlock();
+        let record = mac.place().join("sync").join("record");
+        let whole = std::fs::read(&record).unwrap();
+        std::fs::write(&record, &whole[..whole.len() / 2]).unwrap();
+        assert!(mac.one(Op::SyncState, s).is_err());
+        mac.one(Op::SyncLeave, s).unwrap();
+        assert_eq!(mac.sync_state(s).0, 0);
+        mac.one(Op::SyncFound, s).unwrap();
+    }
+
+    #[test]
+    fn the_owner_chooses_between_two_versions() {
+        let (mut server, (mac, s), (other, o)) = pair();
+        let (item, base) = mac.add(s, [1; 16], [Some("t"), Some("me"), Some("one"), None, None]).unwrap();
+        mac.sync_all(s, &mut server);
+        other.sync_all(o, &mut server);
+        let edit = |bed: &Bed, s, base: [u8; 16], user, secret| {
+            bed.call(Op::Edit, |w| {
+                w.array(5).u64(s).bytes(&[2; 16]).bytes(&item).bytes(&base);
+                simple(w, [None, user, Some(secret), None, None]);
+            })
+            .unwrap();
+        };
+        let theirs = {
+            let slot = guard(&other.service.slots)[&other.handle].clone();
+            let slot = guard(&slot);
+            slot.vault.as_ref().unwrap().revision(slot.current(o).unwrap(), ItemId(item)).unwrap().0
+        };
+        edit(&mac, s, base, None, "mac");
+        edit(&other, o, theirs, Some("you"), "other");
+        mac.sync_all(s, &mut server);
+        assert_eq!(other.sync_all(o, &mut server), (0, 1));
+        assert_eq!(mac.sync_all(s, &mut server), (0, 1));
+
+        let b = mac.bytes(Op::SyncChoices, s, &item).unwrap();
+        let mut r = Request::new(&b).unwrap();
+        let mut choices = vec![];
+        for _ in 0..r.array(9).unwrap() {
+            r.tuple(7).unwrap();
+            r.tuple(2).unwrap();
+            let id = (r.digest().unwrap(), r.u64().unwrap());
+            r.digest().unwrap();
+            assert_eq!((r.u64().unwrap(), r.text(9).unwrap()), (1, "t"));
+            let user = r.text(9).unwrap().to_owned();
+            r.text(9).unwrap();
+            choices.push((id, user, r.u64().unwrap()));
+        }
+        choices.sort_by_key(|c| c.2);
+        assert_eq!(choices.iter().map(|c| (c.1.as_str(), c.2)).collect::<Vec<_>>(), [("me", 0), ("you", 2 + 4)]);
+        assert!(!b.windows(5).any(|w| w == b"other"), "no secret in the list");
+        mac.call(Op::SyncChoose, |w| {
+            w.array(4).u64(s).bytes(&item).array(2);
+            for ((commit, index), ..) in &choices {
+                w.array(2).bytes(&commit.0).u64(*index);
+            }
+            let (commit, index) = &choices[1].0;
+            w.array(1).array(2).bytes(&commit.0).u64(*index);
+        })
+        .unwrap();
+        assert_eq!(mac.sync_all(s, &mut server), (1, 0));
+        assert_eq!(other.sync_all(o, &mut server), (0, 0));
+        assert_eq!((mac.reveal(s, item, 1, 0).unwrap(), other.reveal(o, item, 1, 0).unwrap()), ("other".into(), "other".into()));
+    }
+
+    #[test]
+    fn a_removed_device_is_let_in_no_more() {
+        let (mut server, (mac, s), (other, o)) = pair();
+        let theirs = mac.sync_state(s).1.iter().find(|d| !d.2).unwrap().0;
+        assert_eq!(mac.bytes(Op::SyncRemove, s, &[9; 32]), Err(Code::NotFound));
+        mac.bytes(Op::SyncRemove, s, &theirs.0).unwrap();
+        mac.sync_all(s, &mut server);
+        assert_eq!(mac.sync_state(s).1.len(), 1);
+        assert_eq!(other.exchange(o, &mut server), 4);
+        other.one(Op::SyncLeave, o).unwrap();
+        assert_eq!(other.sync_state(o).0, 0);
+    }
 }

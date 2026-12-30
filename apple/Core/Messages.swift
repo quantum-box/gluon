@@ -52,6 +52,22 @@ package enum Op: UInt32, CaseIterable, Sendable {
     case keepBackup = 48
     case unlockKeeping = 49
     case unlockKept = 50
+    case syncState = 51
+    case syncFound = 52
+    case syncRequest = 53
+    case syncAnswered = 54
+    case syncStep = 55
+    case syncInvite = 56
+    case syncApplicant = 57
+    case syncAdmit = 58
+    case syncJoin = 59
+    case syncJoined = 60
+    case syncConfirm = 61
+    case syncRemove = 62
+    case syncChoices = 63
+    case syncChoose = 64
+    case syncSettle = 65
+    case syncLeave = 66
 }
 
 public enum Failure: Int32, Error, CaseIterable, Sendable {
@@ -87,6 +103,9 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
     case storage = 30
     case checkpointUnavailable = 31
     case trialFormat = 32
+    case syncRefused = 33
+    case syncConflicting = 34
+    case syncNotAllowed = 35
 
     // From the agent, or from the way to it. The vault does not know these.
     case notConfirmed = 101
@@ -145,6 +164,9 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
         case .randomUnavailable: L("No secure random numbers could be made. Nothing was changed. Please try again")
         case .storage: L("The disk cannot be read or written. Check that there is free space, and then try again")
         case .checkpointUnavailable: L("The record of the latest state cannot be checked now. The vault is not damaged. Wait a moment, and then try again")
+        case .syncRefused: L("What came from the sync server does not fit together. Nothing was taken from it. Your vault is not affected")
+        case .syncConflicting: L("The devices that share your vault contradict each other. Look at the list of devices, and remove any that you do not know")
+        case .syncNotAllowed: L("This device cannot change that now. Wait until syncing has finished, or use the device that manages the list")
         case .badFolder: L("This folder cannot be written to. A folder inside the vault’s own folder cannot be chosen. For any other folder, check that the disk is connected and that Gluon is allowed under “Files & Folders” in “Privacy & Security” in System Settings")
         case .notConfirmed: L("It could not be confirmed that it is you, so nothing was done")
         case .promptOpen: L("Another question is open. Please finish that one first")

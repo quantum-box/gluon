@@ -51,6 +51,21 @@ fn digits(request: &[u8], number: &[u8; 32]) -> String {
     format!("{:06}", n % 1_000_000)
 }
 
+/// Where the two letters wait for each other: names that only someone with the code can know. The server that
+/// keeps letters for a few minutes for a phone (`relay/`) does the same for these.
+pub struct Places {
+    pub request: String,
+    pub reply: String,
+}
+
+fn places(secret: &Key<PairSecret>) -> Places {
+    let name = |letter: &str| {
+        let h = hash("gluon-sync-pair-place", &[&*secret.expose(), letter.as_bytes()]);
+        h.0[..16].iter().map(|b| format!("{b:02x}")).collect()
+    };
+    Places { request: name("request"), reply: name("reply") }
+}
+
 /// Held by the device that manages the list, while its code is on the screen.
 pub struct Invitation {
     secret: Key<PairSecret>,
@@ -80,6 +95,10 @@ impl Invitation {
     /// For the screen only. Must not be stored or sent.
     pub fn code(&self) -> Zeroizing<Vec<u8>> {
         Zeroizing::new([&[FORMAT as u8][..], &*self.secret.expose(), &commitment(&self.number, &self.group, &self.anchor).0].concat())
+    }
+
+    pub fn places(&self) -> Places {
+        places(&self.secret)
     }
 
     /// Takes one answer and gives the letter to send back. The code is used up, even if the answer was wrong:
@@ -137,6 +156,10 @@ impl Joining {
         let request = w.finish();
         let letter = seal(rng, &secret, "request", &request)?;
         Ok((Self { device, secret, commitment, request }, letter))
+    }
+
+    pub fn places(&self) -> Places {
+        places(&self.secret)
     }
 
     /// The replica opens nothing until it has been given the list that the code vouched for.
