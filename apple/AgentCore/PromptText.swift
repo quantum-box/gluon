@@ -33,10 +33,13 @@ enum PromptText {
     static func keep(_ name: String, _ digits: String) -> String {
         L("know the person whose device shows the digits \(spaced(digits)) as “\(clean(name))”, so that you can share single items with each other, asked for in Gluon’s window")
     }
-    static func share(_ i: Item, with name: String, _ role: Sharing.Role) -> String {
-        role == .changes
-            ? L("give \(self.name(i)) to “\(clean(name))”, who can then see all of it and change it, asked for in Gluon’s window")
-            : L("give \(self.name(i)) to “\(clean(name))”, who can then see all of it, asked for in Gluon’s window")
+    static func share(_ i: Item, with name: String, _ role: Sharing.Role, programs: Bool) -> String {
+        switch (role == .changes, programs) {
+        case (false, false): L("give \(self.name(i)) to “\(clean(name))”, who can then see all of it, asked for in Gluon’s window")
+        case (true, false): L("give \(self.name(i)) to “\(clean(name))”, who can then see all of it and change it, asked for in Gluon’s window")
+        case (false, true): L("give \(self.name(i)) to “\(clean(name))”, who can then see all of it and let programs use it, asked for in Gluon’s window")
+        case (true, true): L("give \(self.name(i)) to “\(clean(name))”, who can then see all of it, change it and let programs use it, asked for in Gluon’s window")
+        }
     }
     static func follow(_ i: Item) -> String {
         L("replace \(name(i)) with the version of the person who shares it, and give up what was changed on this Mac, asked for in Gluon’s window")

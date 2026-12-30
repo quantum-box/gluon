@@ -449,11 +449,11 @@ extension Listening {
         case .shareItem:
             try m.expect(4)
             // Taking it back must be easy.
-            guard let role = Sharing.Role(rawValue: try m.number(3)) else { throw Failure.badRequest }
+            guard let (role, programs) = Sharing.read(try m.number(3)) else { throw Failure.badRequest }
             if role == .none { return try await opened(m) { try $0.call(op, m) } }
             // The name comes from the vault, not from the window.
             guard let open, let person = try await sharing(open.session).person(try m.data(2)) else { throw Failure.notFound }
-            return try await approved(op.rawValue, m, item: 1, client, { PromptText.share($0, with: person.name, role) }) { try $0.call(op, m) }
+            return try await approved(op.rawValue, m, item: 1, client, { PromptText.share($0, with: person.name, role, programs: programs) }) { try $0.call(op, m) }
         case .shareFollow:
             try m.expect(2)
             return try await approved(op.rawValue, m, item: 1, client, { PromptText.follow($0) }) { try $0.call(op, m) }
@@ -476,7 +476,7 @@ extension Listening {
     }
 
     private func sharing(_ session: UInt64) async throws -> Sharing {
-        var p = try Parts(try await toVault(session)(.shareState, []).withUnsafeBytes { try Value(reading: $0) }, 3)
+        var p = try Parts(try await toVault(session)(.shareState, []).withUnsafeBytes { try Value(reading: $0) }, 4)
         return try Sharing(&p)
     }
 

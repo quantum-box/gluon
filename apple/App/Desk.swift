@@ -77,7 +77,7 @@ final class Desk {
 
     /// One for git is enough, and only a login or a token can be sent to a server.
     func mayAddRule(to item: Item) -> Bool {
-        guard model.sharing.received(item.id) == nil else { return false }
+        guard !model.sharing.barred.contains(item.id) else { return false }
         return switch item.kind {
         case .sshKey: item.publicKey != nil && item.rules.isEmpty
         case .login, .token: item.hasSecret && item.rules.count < Rule.most

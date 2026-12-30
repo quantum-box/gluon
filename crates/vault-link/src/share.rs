@@ -21,6 +21,9 @@ const NAME: usize = 200;
 /// Notes and offers begin with this, items with another byte, so an older program takes neither for an item.
 const NOTE: u8 = 0x86;
 
+/// Added to the number of a role.
+const PROGRAMS: u64 = 4;
+
 pub(crate) fn is_note(content: &[u8]) -> bool {
     content.first() == Some(&NOTE)
 }
@@ -45,6 +48,8 @@ pub struct Shared {
     pub contact: Digest,
     /// `Read` or `Write`. `None`: it is being taken back.
     pub role: Option<Role>,
+    /// Their programs may use it too, if they allow it there.
+    pub programs: bool,
     list: Digest,
 }
 
@@ -57,11 +62,29 @@ pub struct Incoming {
     pub item: ItemId,
     /// `None`: it has not arrived yet, or was taken back.
     pub role: Option<Role>,
+    /// Its owner lets programs here use it.
+    pub programs: bool,
+}
+
+/// That an item came from someone else. It is in the own group before the item is, so that no device of the owner
+/// ever takes it for an own one. Stays until that person is forgotten, also if they take the item back.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct Foreign {
+    group: Digest,
+    contact: Digest,
 }
 
 enum Note {
     Contact(Contact),
     Shared(Shared),
+    Foreign(Foreign),
+}
+
+/// All of them that make sense.
+struct Notes {
+    contacts: BTreeMap<Digest, Contact>,
+    shared: Vec<Shared>,
+    foreign: Vec<Foreign>,
 }
 
 fn write_note(kind: u64, group: &Digest, list: &Digest, contact: &Digest, number: u64, rest: &[u8]) -> Zeroizing<Vec<u8>> {
@@ -116,13 +139,28 @@ impl Shared {
     fn place(&self) -> ItemId {
         named("gluon-share-item", &[&self.group.0, &self.contact.0])
     }
+    /// The role and the programs each on their own, as either may be what was taken back.
+    fn or_less(self, other: Self) -> Self {
+        let programs = self.programs && other.programs;
+        Self { programs, ..if other.role < self.role { other } else { self } }
+    }
     fn write(&self) -> Zeroizing<Vec<u8>> {
         let role = match self.role {
             Some(Role::Read) => 1,
             Some(Role::Write) => 2,
             _ => 0,
         };
-        write_note(2, &self.group, &self.list, &self.contact, role, &self.item.0)
+        let programs = if self.programs && role > 0 { PROGRAMS } else { 0 };
+        write_note(2, &self.group, &self.list, &self.contact, role + programs, &self.item.0)
+    }
+}
+
+impl Foreign {
+    fn place(&self) -> ItemId {
+        foreign_place(&self.group)
+    }
+    fn write(&self) -> Zeroizing<Vec<u8>> {
+        write_note(4, &self.group, &Digest([0; 32]), &self.contact, 0, &[])
     }
 }
 
@@ -138,25 +176,31 @@ impl Note {
                 Ok(Self::Contact(Contact { group: p.group, name, list: p.list, first }))
             }
             2 => {
-                let role = match p.number {
-                    0 => None,
-                    1 => Some(Role::Read),
-                    2 => Some(Role::Write),
+                let (role, programs) = match p.number {
+                    0 => (None, false),
+                    1 => (Some(Role::Read), false),
+                    2 => (Some(Role::Write), false),
+                    5 => (Some(Role::Read), true),
+                    6 => (Some(Role::Write), true),
                     _ => return Err(VaultError::UnsupportedFormat),
                 };
                 let item = ItemId(p.rest.try_into().map_err(|_| VaultError::IntegrityFailure)?);
-                Ok(Self::Shared(Shared { item, group: p.group, contact: p.contact, role, list: p.list }))
+                Ok(Self::Shared(Shared { item, group: p.group, contact: p.contact, role, programs, list: p.list }))
             }
+            4 => Ok(Self::Foreign(Foreign { group: p.group, contact: p.contact })),
             _ => Err(VaultError::UnsupportedFormat),
         }
     }
 }
 
+fn foreign_place(group: &Digest) -> ItemId {
+    named("gluon-share-foreign", &[&group.0])
+}
 fn offer_place(group: &Digest) -> ItemId {
     named("gluon-share-offer", &[&group.0])
 }
-fn write_offer(group: &Digest, list: &Digest) -> Zeroizing<Vec<u8>> {
-    write_note(3, group, list, &Digest([0; 32]), 0, &[])
+fn write_offer(group: &Digest, list: &Digest, programs: bool) -> Zeroizing<Vec<u8>> {
+    write_note(3, group, list, &Digest([0; 32]), programs.into(), &[])
 }
 /// In its group every shared item has the same name for everybody.
 fn inside(group: &Digest) -> ItemId {
@@ -252,7 +296,13 @@ pub struct Sharing {
     contacts: BTreeMap<Digest, Link>,
     items: BTreeMap<Digest, Link>,
     /// Notes that the own group does not have yet. Something else may take their place there first.
-    wanted: BTreeMap<ItemId, Option<Zeroizing<Vec<u8>>>>,
+    wanted: BTreeMap<ItemId, Wanted>,
+}
+
+struct Wanted {
+    content: Option<Zeroizing<Vec<u8>>>,
+    /// What was there when the owner decided it.
+    seen: Vec<VersionId>,
 }
 
 fn hex(d: &Digest) -> String {
@@ -277,7 +327,7 @@ impl Sharing {
     pub fn load<S: Storage, C: CheckpointStore>(&mut self, own: &Link, vault: &Vault<S, C>, s: &Session) -> Result<()> {
         // Those of the people first: they tell of the items that came from them.
         for _ in 0..2 {
-            let (contacts, shared) = self.notes(own)?;
+            let Notes { contacts, shared, .. } = self.notes(own)?;
             self.open(own, vault, s, &contacts, &shared)?;
         }
         Ok(())
@@ -295,40 +345,46 @@ impl Sharing {
     }
 
     /// Notes that make no sense are passed over: a later version may have written them.
-    fn notes(&self, own: &Link) -> Result<(BTreeMap<Digest, Contact>, Vec<Shared>)> {
+    fn notes(&self, own: &Link) -> Result<Notes> {
         let mut all = BTreeMap::new();
         for (item, versions) in own.replica().items()? {
             // Changed on two devices at once: taking something back wins over giving it, and less over more.
             let read = versions.iter().filter_map(|v| Note::read(v.content.as_ref().filter(|c| is_note(c))?).ok());
-            let first = read.min_by_key(|n| if let Note::Shared(s) = n { s.role } else { None });
-            if let Some(n) = first {
+            let less = read.reduce(|a, b| match (a, b) {
+                (Note::Shared(a), Note::Shared(b)) => Note::Shared(a.or_less(b)),
+                (Note::Shared(_), b) => b,
+                (a, _) => a,
+            });
+            if let Some(n) = less {
                 all.insert(*item, n);
             }
         }
-        for (item, content) in &self.wanted {
-            match content.as_ref().map(|c| Note::read(c)) {
+        for (item, w) in &self.wanted {
+            match w.content.as_ref().map(|c| Note::read(c)) {
                 Some(Ok(n)) => _ = all.insert(*item, n),
                 Some(Err(_)) => {}
                 None => _ = all.remove(item),
             }
         }
-        let (mut contacts, mut shared) = (BTreeMap::new(), vec![]);
+        let (mut contacts, mut shared, mut foreign) = (BTreeMap::new(), vec![], vec![]);
         for (item, n) in all {
             match n {
                 Note::Contact(c) if c.place() == item => _ = contacts.insert(c.group, c),
                 Note::Shared(s) if s.place() == item => shared.push(s),
+                Note::Foreign(f) if f.place() == item => foreign.push(f),
                 _ => {}
             }
         }
         shared.retain(|s| contacts.contains_key(&s.contact));
-        Ok((contacts, shared))
+        foreign.retain(|f| contacts.contains_key(&f.contact));
+        Ok(Notes { contacts, shared, foreign })
     }
 
     pub fn contacts(&self, own: &Link) -> Result<Vec<Contact>> {
-        Ok(self.notes(own)?.0.into_values().collect())
+        Ok(self.notes(own)?.contacts.into_values().collect())
     }
     pub fn shared(&self, own: &Link) -> Result<Vec<Shared>> {
-        Ok(self.notes(own)?.1)
+        Ok(self.notes(own)?.shared)
     }
 
     fn offers(&self, own: &Link, contacts: &BTreeMap<Digest, Contact>) -> Result<Vec<(Incoming, Digest)>> {
@@ -337,17 +393,18 @@ impl Sharing {
             let Some(link) = self.contacts.get(contact).filter(|l| l.replica().joined()) else { continue };
             let theirs = |v: &&Version| !own.replica().knew(&v.author);
             let read = link.replica().items()?.filter_map(|(item, versions)| {
-                let p = versions.iter().filter(theirs).find_map(|v| read_note(v.content.as_ref()?).ok())?;
-                (p.kind == 3 && offer_place(&p.group) == *item).then_some((p.group, p.list))
+                // Without permission wins, if there are several.
+                let p = versions.iter().filter(theirs).filter_map(|v| read_note(v.content.as_ref()?).ok()).min_by_key(|p| p.number)?;
+                (p.kind == 3 && offer_place(&p.group) == *item).then_some((p.group, p.list, p.number == 1))
             });
             // The first ones stay, whatever else they may offer.
             let mut read: Vec<_> = read.collect();
-            read.sort_by_key(|(g, _)| (!self.items.contains_key(g), *g));
-            for (group, list) in read.into_iter().take(OFFERS) {
+            read.sort_by_key(|(g, ..)| (!self.items.contains_key(g), *g));
+            for (group, list, programs) in read.into_iter().take(OFFERS) {
                 let known = group == own.replica().group() || contacts.contains_key(&group);
                 if !known {
                     let role = self.items.get(&group).filter(|l| l.replica().joined()).and_then(|l| l.replica().role().ok()?);
-                    all.entry(group).or_insert((Incoming { group, contact: *contact, item: arrived_as(&group), role }, list));
+                    all.entry(group).or_insert((Incoming { group, contact: *contact, item: arrived_as(&group), role, programs }, list));
                 }
             }
         }
@@ -355,9 +412,24 @@ impl Sharing {
     }
 
     pub fn received(&self, own: &Link) -> Result<Vec<Incoming>> {
-        let (contacts, shared) = self.notes(own)?;
+        let Notes { contacts, shared, .. } = self.notes(own)?;
         let ours: BTreeSet<_> = shared.iter().map(|s| s.group).collect();
         Ok(self.offers(own, &contacts)?.into_iter().map(|(r, _)| r).filter(|r| !ours.contains(&r.group)).collect())
+    }
+
+    /// Items here that are, or were, someone else's. Also those of which this device knows only from another one.
+    pub fn foreign(&self, own: &Link) -> Result<BTreeSet<ItemId>> {
+        let noted = self.notes(own)?.foreign.into_iter().map(|f| arrived_as(&f.group));
+        Ok(noted.chain(self.received(own)?.into_iter().map(|r| r.item)).collect())
+    }
+
+    /// Those that no program may use. Only their owner can allow it. What this device cannot tell, it does not allow.
+    pub fn barred(&self, own: &Link) -> Result<BTreeSet<ItemId>> {
+        let mut all = self.foreign(own)?;
+        for r in self.received(own)?.iter().filter(|r| r.programs && r.role.is_some()) {
+            all.remove(&r.item);
+        }
+        Ok(all)
     }
 
     fn may_manage(own: &Link) -> Result<()> {
@@ -381,7 +453,7 @@ impl Sharing {
 
     /// The owner has compared the digits. Returns the group of the new contact.
     pub fn keep<S: Storage, C: CheckpointStore>(&mut self, own: &Link, vault: &Vault<S, C>, s: &Session, met: Met, name: &str) -> Result<Digest> {
-        let contacts = self.notes(own)?.0;
+        let contacts = self.notes(own)?.contacts;
         if contacts.len() >= PEOPLE || name.is_empty() || name.len() > NAME {
             return Err(SyncError::Vault(VaultError::ResourceLimit));
         }
@@ -397,13 +469,14 @@ impl Sharing {
         };
         let link = Link::begin(&self.folder.join(hex(&contact.group)), vault, s, Scope::Contact, client)?;
         self.contacts.insert(contact.group, link);
-        self.wanted.insert(contact.place(), Some(contact.write()));
+        self.want(own, contact.place(), Some(contact.write()))?;
         Ok(contact.group)
     }
 
     // What the owner decides. `tend` carries it out.
 
-    /// Also changes the role of someone who has it already.
+    /// Also changes the role of someone who has it already. With `programs`, what they allow their programs may
+    /// use it as well. That is a request to the program there: whoever can read it could do so anyway.
     #[allow(clippy::too_many_arguments)]
     pub fn share<S: Storage, C: CheckpointStore>(
         &mut self,
@@ -414,14 +487,15 @@ impl Sharing {
         item: ItemId,
         contact: Digest,
         role: Role,
+        programs: bool,
     ) -> Result<Digest> {
         Self::may_manage(own)?;
-        let (contacts, shared) = self.notes(own)?;
+        let Notes { contacts, shared, .. } = self.notes(own)?;
         if role == Role::Manage || !contacts.contains_key(&contact) {
             return Err(SyncError::NotAllowed);
         }
         // What came from someone else is theirs to pass on.
-        if self.offers(own, &contacts)?.iter().any(|(r, _)| r.item == item) {
+        if self.foreign(own)?.contains(&item) {
             return Err(SyncError::NotAllowed);
         }
         vault.revision(s, item).map_err(SyncError::Vault)?;
@@ -448,17 +522,18 @@ impl Sharing {
                 (group, list)
             }
         };
-        let note = Shared { item, group, contact, role: Some(role), list };
-        self.wanted.insert(note.place(), Some(note.write()));
+        let note = Shared { item, group, contact, role: Some(role), programs, list };
+        self.want(own, note.place(), Some(note.write()))?;
         Ok(group)
     }
 
     /// They keep what they have seen. Whoever shares it should change it where it is used.
     pub fn take_back(&mut self, own: &Link, group: Digest, contact: Digest) -> Result<()> {
         Self::may_manage(own)?;
-        let mut note = self.notes(own)?.1.into_iter().find(|s| s.group == group && s.contact == contact).ok_or(SyncError::Refused)?;
+        let mut note = self.notes(own)?.shared.into_iter().find(|s| s.group == group && s.contact == contact).ok_or(SyncError::Refused)?;
         note.role = None;
-        self.wanted.insert(note.place(), Some(note.write()));
+        note.programs = false;
+        self.want(own, note.place(), Some(note.write()))?;
         Ok(())
     }
 
@@ -466,16 +541,39 @@ impl Sharing {
     /// something is shared with them.
     pub fn forget(&mut self, own: &Link, contact: Digest) -> Result<()> {
         Self::may_manage(own)?;
-        let (contacts, shared) = self.notes(own)?;
+        let Notes { contacts, shared, foreign } = self.notes(own)?;
         let place = contacts.get(&contact).ok_or(SyncError::Refused)?.place();
         if shared.iter().any(|s| s.contact == contact) {
             return Err(SyncError::NotAllowed);
         }
-        self.wanted.insert(place, None);
+        self.want(own, place, None)?;
+        for f in foreign.iter().filter(|f| f.contact == contact) {
+            self.want(own, f.place(), None)?;
+        }
         Ok(())
     }
 
     // Keeping everything as it should be.
+
+    fn want(&mut self, own: &Link, place: ItemId, content: Option<Zeroizing<Vec<u8>>>) -> Result<()> {
+        let seen = heads(own, place)?.iter().map(|v| v.id).collect();
+        self.wanted.insert(place, Wanted { content, seen });
+        Ok(())
+    }
+
+    /// If another device was faster, the owner has not seen its note yet: what that one took back stays so.
+    fn still_wanted(&mut self, own: &Link, place: ItemId) -> Result<Option<Zeroizing<Vec<u8>>>> {
+        let Some(w) = self.wanted.get_mut(&place) else { return Ok(None) };
+        let there = heads(own, place)?;
+        for v in there.iter().filter(|v| v.author != own.replica().me() && !w.seen.contains(&v.id)) {
+            let read = |c: &Option<Zeroizing<Vec<u8>>>| c.as_ref().and_then(|c| Note::read(c).ok());
+            if let (Some(Note::Shared(a)), Some(Note::Shared(b))) = (read(&w.content), read(&v.content)) {
+                w.content = Some(a.or_less(b).write());
+            }
+        }
+        w.seen = there.iter().map(|v| v.id).collect();
+        Ok(w.content.clone())
+    }
 
     fn wants(own: &Link, item: ItemId, content: Option<&[u8]>) -> Result<bool> {
         let have = heads(own, item)?;
@@ -490,7 +588,8 @@ impl Sharing {
             return Ok(told);
         }
         // First the notes, so that the other devices of the owner know before anyone else does.
-        while let Some((item, content)) = self.wanted.iter().next().map(|(i, c)| (*i, c.clone())) {
+        while let Some(item) = self.wanted.keys().next().copied() {
+            let content = self.still_wanted(own, item)?;
             let content = content.as_ref().map(|c| &c[..]);
             if !Self::wants(own, item, content)? {
                 self.wanted.remove(&item);
@@ -502,7 +601,7 @@ impl Sharing {
             told.sending.push(own.replica().group());
             break;
         }
-        let (contacts, shared) = self.notes(own)?;
+        let Notes { contacts, shared, .. } = self.notes(own)?;
         told.sending.extend(self.open(own, vault, s, &contacts, &shared)?);
 
         let manages = own.replica().role()? == Some(Role::Manage);
@@ -513,6 +612,16 @@ impl Sharing {
                 Self::look_after(own, link, vault, s, rng, c, &mine, &shared)?;
             }
             told.sending.extend(link.client.busy().then_some(*group));
+        }
+        // The own group has to know first, or another device of the owner could get the item without the note.
+        if own.replica().role()? >= Some(Role::Write) {
+            for (r, _) in self.offers(own, &contacts)?.into_iter().filter(|(r, _)| shared.iter().all(|s| s.group != r.group)) {
+                let note = Foreign { group: r.group, contact: r.contact };
+                if Self::wants(own, note.place(), Some(&note.write()))? {
+                    self.want(own, note.place(), Some(note.write()))?;
+                    told.sending.push(own.replica().group());
+                }
+            }
         }
         self.look_after_items(own, vault, s, rng, manages, &mine, &shared, &mut told)?;
         // The owner has deleted it, and the group knows: there is nothing left to share.
@@ -612,7 +721,7 @@ impl Sharing {
             return Ok(());
         }
         for n in shared.iter().filter(|n| n.contact == contact.group) {
-            let offer = n.role.is_some().then(|| write_offer(&n.group, &n.list));
+            let offer = n.role.is_some().then(|| write_offer(&n.group, &n.list, n.programs));
             // Only the one who made it writes it again for those who came since: from anybody else it means nothing.
             let old = offer.is_some() && link.unread(offer_place(&n.group))?;
             if old || Self::wants(link, offer_place(&n.group), offer.as_ref().map(|o| &o[..]))? {
@@ -657,6 +766,10 @@ impl Sharing {
                     told.sending.push(*group);
                     continue;
                 }
+            }
+            // The own group could not take the note yet. Brought now, the item would get there before it.
+            if !ours && self.wanted.contains_key(&foreign_place(group)) {
+                continue;
             }
             let r = link.step_item(vault, s, rng)?;
             told.brought += r.brought;

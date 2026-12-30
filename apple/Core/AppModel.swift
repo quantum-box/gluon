@@ -720,7 +720,9 @@ public final class AppModel {
     public func joinPerson(code: String) async throws -> String { try await run(quietly: true) { try $0.joinPerson($1, code: code) } }
     public func keepPerson(name: String) async throws { try await changingSync { try $0.keepPerson($1, name: name) } }
     public func forget(_ p: Sharing.Person) async throws { try await changingSync { try $0.forget($1, p.id) } }
-    public func share(_ item: Data, with person: Data, _ role: Sharing.Role) async throws { try await changingSync { try $0.share($1, item, with: person, role) } }
+    public func share(_ item: Data, with person: Data, _ role: Sharing.Role, programs: Bool = false) async throws {
+        try await changingSync { try $0.share($1, item, with: person, role, programs: programs) }
+    }
     public func follow(_ item: Data) async throws { try await changingSync { try $0.follow($1, item) } }
 
     private func changingSync(_ work: @escaping @Sendable (VaultClient, VaultClient.Session) throws -> Void) async throws {

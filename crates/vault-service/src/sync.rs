@@ -458,21 +458,25 @@ fn share(op: Op, count: usize, mut r: Request<'_>, sync: &mut Syncing, folder: &
         Op::ShareState => {
             expects(1)?;
             r.end()?;
-            let (contacts, shared, received) = (sharing.contacts(own)?, sharing.shared(own)?, sharing.received(own)?);
-            let room = contacts.iter().map(|c| c.name.len() + 64).sum::<usize>() + (shared.len() + received.len()) * 96 + 64;
-            reply(3, room, |w| {
+            let (contacts, shared, received, barred) = (sharing.contacts(own)?, sharing.shared(own)?, sharing.received(own)?, sharing.barred(own)?);
+            let room = contacts.iter().map(|c| c.name.len() + 64).sum::<usize>() + (shared.len() + received.len() + barred.len()) * 96 + 64;
+            reply(4, room, |w| {
                 w.array(contacts.len());
                 for c in &contacts {
                     w.array(3).bytes(&c.group.0).text(&c.name).u64(sharing.devices(own, c.group) as u64);
                 }
                 for all in [
-                    shared.iter().map(|s| (s.item, s.contact, s.role)).collect::<Vec<_>>(),
-                    received.iter().map(|s| (s.item, s.contact, s.role)).collect(),
+                    shared.iter().map(|s| (s.item, s.contact, s.role, s.programs)).collect::<Vec<_>>(),
+                    received.iter().map(|s| (s.item, s.contact, s.role, s.programs)).collect(),
                 ] {
                     w.array(all.len());
-                    for (item, contact, role) in all {
-                        w.array(3).bytes(&item.0).bytes(&contact.0).u64(role.map_or(0, role_number));
+                    for (item, contact, role, programs) in all {
+                        w.array(3).bytes(&item.0).bytes(&contact.0).u64(role.map_or(0, |r| role_number(r) + if programs { 4 } else { 0 }));
                     }
+                }
+                w.array(barred.len());
+                for item in &barred {
+                    w.bytes(&item.0);
                 }
             })
         }
@@ -500,12 +504,12 @@ fn share(op: Op, count: usize, mut r: Request<'_>, sync: &mut Syncing, folder: &
             r.end()?;
             let role = match role {
                 0 => None,
-                1 => Some(Role::Read),
-                2 => Some(Role::Write),
+                1 | 5 => Some((Role::Read, role > 4)),
+                2 | 6 => Some((Role::Write, role > 4)),
                 _ => return Err(Code::BadRequest),
             };
             match role {
-                Some(role) => _ = sharing.share(own, vault, session, &OsEntropy, item, contact, role)?,
+                Some((role, programs)) => _ = sharing.share(own, vault, session, &OsEntropy, item, contact, role, programs)?,
                 None => {
                     let these: Vec<_> = sharing.shared(own)?.into_iter().filter(|s| (s.item, s.contact) == (item, contact)).collect();
                     if these.is_empty() {
@@ -537,9 +541,8 @@ fn share(op: Op, count: usize, mut r: Request<'_>, sync: &mut Syncing, folder: &
 }
 
 impl Slot {
-    /// What other people share. No program may use it: only its owner could allow that, and cannot yet. An
-    /// error if it cannot be told.
-    pub(crate) fn shared_by_others(&mut self) -> Outcome<Vec<ItemId>> {
+    /// What other people share, and do not let programs use. An error if it cannot be told.
+    pub(crate) fn barred(&mut self) -> Outcome<Vec<ItemId>> {
         let place = self.registry.current()?.ok_or(Code::NotFound)?;
         let place = place_folder(&self.root, place);
         let (_, session) = self.session.as_ref().ok_or(Code::SessionExpired)?;
@@ -550,7 +553,7 @@ impl Slot {
             self.sync.link = Some(link);
         }
         match self.sync.people(&place.join("share"), vault, session)? {
-            Some((own, sharing)) => Ok(sharing.received(own)?.into_iter().map(|r| r.item).collect()),
+            Some((own, sharing)) => Ok(sharing.barred(own)?.into_iter().collect()),
             None => Ok(vec![]),
         }
     }

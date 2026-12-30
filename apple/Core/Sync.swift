@@ -92,7 +92,14 @@ public struct Sharing: Equatable, Sendable {
         public let item: Data
         public let person: Data
         public let role: Role
-        package init(item: Data, person: Data, role: Role) { (self.item, self.person, self.role) = (item, person, role) }
+        /// Programs of the one who gets it may use it too, if they allow that there.
+        public let programs: Bool
+        package init(item: Data, person: Data, role: Role, programs: Bool = false) { (self.item, self.person, self.role, self.programs) = (item, person, role, programs) }
+    }
+    package static func number(_ role: Role, programs: Bool) -> UInt64 { role.rawValue + (programs && role != .none ? 4 : 0) }
+    package static func read(_ number: UInt64) -> (role: Role, programs: Bool)? {
+        guard let role = Role(rawValue: number & ~4) else { return nil }
+        return role == .none && number > 0 ? nil : (role, number > 4)
     }
     /// The vault takes no more during the trial.
     public static let mostPeople = 8
@@ -102,18 +109,23 @@ public struct Sharing: Equatable, Sendable {
     public let people: [Person]
     public let given: [Share]
     public let received: [Share]
+    /// Came from others, also earlier, and no program here may use them.
+    public let barred: Set<Data>
 
-    package init(people: [Person] = [], given: [Share] = [], received: [Share] = []) { (self.people, self.given, self.received) = (people, given, received) }
+    package init(people: [Person] = [], given: [Share] = [], received: [Share] = [], barred: Set<Data> = []) {
+        (self.people, self.given, self.received, self.barred) = (people, given, received, barred)
+    }
     package init(_ p: inout Parts) throws {
         people = try p.each(parts: 3) { Person(id: try $0.bytes(), name: try $0.text(), isIn: try $0.number() > 0) }
         func shares(_ p: inout Parts) throws -> [Share] {
             try p.each(parts: 3) {
                 let (item, person, number) = (try $0.bytes(), try $0.bytes(), try $0.number())
-                guard let role = Role(rawValue: number) else { throw BadMessage() }
-                return Share(item: item, person: person, role: role)
+                guard let (role, programs) = Self.read(number) else { throw BadMessage() }
+                return Share(item: item, person: person, role: role, programs: programs)
             }
         }
         (given, received) = (try shares(&p), try shares(&p))
+        barred = Set(try p.ids())
     }
 
     public func person(_ id: Data) -> Person? { people.first { $0.id == id } }
