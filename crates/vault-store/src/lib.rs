@@ -18,6 +18,10 @@ const OBJECTS: &str = "CREATE TABLE objects (digest BLOB PRIMARY KEY, envelope B
 const REWRITE: &str = "CREATE TEMP TABLE kept AS SELECT * FROM objects; DELETE FROM objects;
     INSERT INTO objects SELECT * FROM kept ORDER BY digest; DROP TABLE kept;";
 
+/// The rewrite holds every envelope in memory, and the file is untrusted: it may be full of objects that the
+/// vault does not know. With more bytes than this, saving goes on without it, with `secure_delete` alone.
+const REWRITE_LIMIT: i64 = 128 * 1024 * 1024;
+
 fn storage(e: rusqlite::Error) -> VaultError {
     match e.sqlite_error_code() {
         Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => VaultError::Busy,
@@ -500,7 +504,9 @@ impl Store {
         for d in c.drop {
             tx.execute("DELETE FROM objects WHERE digest = ?1", [d.0])?;
         }
-        if !c.drop.is_empty() {
+        // Asking for a length does not load the envelope.
+        let small = || tx.query_row("SELECT total(length(envelope)) <= ?1 FROM objects", [REWRITE_LIMIT], |r| r.get(0));
+        if !c.drop.is_empty() && small()? {
             tx.execute_batch(REWRITE)?;
         }
         if let Some(b) = c.bootstrap {
@@ -578,6 +584,28 @@ mod tests {
             assert_eq!(count, live.len());
             assert!(live.iter().all(|o| store.object(&o.digest, o.envelope.len()).unwrap() == o.envelope));
         }
+    }
+
+    #[test]
+    fn a_file_too_large_to_rewrite_can_still_be_saved_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.db");
+        new_store(&path);
+        let mut store = Store::open(&path).unwrap();
+        let small = |n| Object { digest: Digest([n; 32]), envelope: vec![n; 500] };
+        let head = |n| Digest([n; 32]);
+        // How many rows a save touched shows whether it wrote the others anew.
+        let mut save = |n: u8, add: &[Object], drop: &[Digest]| {
+            let before = store.db.total_changes();
+            store.commit(&Change { base: head(n), head: head(n + 1), add, drop, bootstrap: None }).unwrap();
+            store.db.total_changes() - before
+        };
+        save(1, &[small(10), small(11), small(12)], &[]);
+        assert!(save(2, &[], &[Digest([10; 32])]) > 2);
+        let huge = Object { digest: Digest([99; 32]), envelope: vec![0; REWRITE_LIMIT as usize] };
+        save(3, &[huge], &[]);
+        assert_eq!(save(4, &[], &[Digest([11; 32])]), 2);
+        assert!(!store.contains(&Digest([11; 32])).unwrap() && store.contains(&Digest([12; 32])).unwrap());
     }
 
     /// The programs in use now are the ones that will meet a database which a later version keeps differently.
