@@ -66,6 +66,7 @@ extension Listening {
         }
     }
     private let keep: @MainActor (Rules) -> Void
+    private let trust: (any TrustKeeping)?
     /// Nil if this build has no way to a phone.
     private let phone: PhoneLine?
     private let phoneLimit: Duration
@@ -110,11 +111,15 @@ extension Listening {
         folder: URL, group: String, build: String, engine: any VaultEngine, touch: any Touch, around: any Surroundings, clipboard: any Clipboard,
         courier: Courier = Courier(), promptLimit: Duration = .seconds(30), clock: @escaping @Sendable () -> ContinuousClock.Instant = { .now }, time: @escaping @Sendable () -> Date = { Date() },
         rules: Rules = Rules(), keep: @escaping @MainActor (Rules) -> Void = { _ in },
+        trust: (any TrustKeeping)? = nil,
         keeper: Keeper? = nil,
         // Shorter than the two minutes that programs like to wait for a command.
         phone: PhoneLine? = nil, phoneLimit: Duration = .seconds(100),
         syncer: Syncer? = nil
     ) {
+        var rules = rules
+        rules.asks = trust?.load() != true
+        self.trust = trust
         (self.rules, self.keep, self.keeper, self.phone, self.phoneLimit, self.syncer) = (rules, keep, keeper, phone, phoneLimit, syncer)
         (self.folder, self.group, self.build, self.engine, self.touch) = (folder, group, build, engine, touch)
         (self.around, self.clipboard, self.courier, self.clock, self.time) = (around, clipboard, courier, clock, time)
@@ -287,10 +292,10 @@ extension Listening {
                 return Self.reply()
             case .rules:
                 try m.expect(0)
-                return Self.reply(.number(UInt64(rules.idleMinutes)), .flag(rules.touch), .flag(rules.menuBar), .number(UInt64(rules.quick.rawValue)), .flag(touch.fingers?.isEmpty == false))
+                return Self.reply(.number(UInt64(rules.idleMinutes)), .flag(rules.touch), .flag(rules.menuBar), .number(UInt64(rules.quick.rawValue)), .flag(rules.asks), .flag(touch.fingers?.isEmpty == false))
             case .setRules:
-                try m.expect(4)
-                let new = try Rules(minutes: try m.number(0), touch: try m.number(1) == 1, menuBar: try m.number(2) == 1, quick: try m.number(3))
+                try m.expect(5)
+                let new = try Rules(minutes: try m.number(0), touch: try m.number(1) == 1, menuBar: try m.number(2) == 1, quick: try m.number(3), asks: try m.number(4) == 1)
                 return try await set(new, client)
             case .backups:
                 try m.expect(0)
@@ -390,11 +395,11 @@ extension Listening {
         case .reveal:
             try m.expect(4)
             let (part, index) = (try m.number(2), try m.number(3))
-            return try await approved(op.rawValue, m, item: 1, client, { try PromptText.reveal($0, part, index) }) { try $0.call(op, m) }
+            return try await shown(op.rawValue, m, client, { try PromptText.reveal($0, part, index) }) { try $0.call(op, m) }
         case .oneTimeCode:
             try m.expect(3)
             // Ours, so that nobody collects codes for later, and of the moment of the yes, or it could be over.
-            return try await approved(op.rawValue, m, item: 1, client, { try PromptText.reveal($0, 4, 0) }) { [time] in
+            return try await shown(op.rawValue, m, client, { try PromptText.reveal($0, 4, 0) }) { [time] in
                 try $0.call(op, try m.with([2: .number(Self.unixTime(time()))]))
             }
         case .edit:
@@ -536,6 +541,7 @@ extension Listening {
             _ = try await present(client, PromptText.rules(old, new))
             guard clients[client] != nil, rules == old, before == locks else { throw Failure.notConfirmed }
         }
+        if new.asks != old.asks { try trust?.save(!new.asks) }
         rules = new
         if !new.touch { endEnrolment() }
         return Self.reply()
@@ -1149,6 +1155,11 @@ extension Listening {
     ) async throws -> Data {
         try await approved(op, m, item: at, base: base, client, phone, asking: { try text(try $0.orThrow()) }, work)
     }
+    /// What Gluon's own window shows or copies. The owner may have said yes to all of it, for as long as the
+    /// vault is open. Nobody else comes here.
+    private func shown(_ op: UInt32, _ m: Message, _ client: UUID, _ text: (Item) throws -> String, _ work: @escaping @Sendable (Direct) throws -> Data) async throws -> Data {
+        rules.asks ? try await approved(op, m, item: 1, client, text, work) : try await opened(m, work)
+    }
     private func approved(_ op: UInt32, _ m: Message, _ client: UUID, _ text: String, _ work: @escaping @Sendable (Direct) throws -> Data) async throws -> Data {
         try await approved(op, m, item: nil, base: nil, client, false, asking: { _ in text }, work)
     }
@@ -1185,7 +1196,7 @@ extension Listening {
 
     private func copy(_ m: Message, _ client: UUID) async throws -> Data {
         let (part, index) = (try m.number(2), try m.number(3))
-        let reply = try await approved(AgentOp.copy.rawValue, m, item: 1, client, { try PromptText.copy($0, part, index) }) { [time] direct in
+        let reply = try await shown(AgentOp.copy.rawValue, m, client, { try PromptText.copy($0, part, index) }) { [time] direct in
             part == 4 ? try direct.call(.oneTimeCode, try m.with([2: .number(Self.unixTime(time()))], only: 0..<3)) : try direct.call(.reveal, m)
         }
         guard clients[client] != nil, case .text(let text) = try Message(reply).value(0) else { throw Failure.sessionExpired }

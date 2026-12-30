@@ -190,8 +190,8 @@ public struct VaultClient: Sendable {
     public func paper(_ on: Bool) throws { _ = try Parts(try call(AgentOp.paper.rawValue, [.flag(on)]), 0) }
 
     public func rules() throws -> (rules: Rules, hasTouch: Bool) {
-        var p = try Parts(try call(AgentOp.rules.rawValue, []), 5)
-        return (try Rules(minutes: try p.number(), touch: try p.flag(), menuBar: try p.flag(), quick: try p.number()), try p.flag())
+        var p = try Parts(try call(AgentOp.rules.rawValue, []), 6)
+        return (try Rules(minutes: try p.number(), touch: try p.flag(), menuBar: try p.flag(), quick: try p.number(), asks: try p.flag()), try p.flag())
     }
     public func setRules(_ r: Rules) throws { _ = try Parts(try call(AgentOp.setRules.rawValue, r.values), 0) }
 

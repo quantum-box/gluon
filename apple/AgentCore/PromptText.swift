@@ -13,6 +13,7 @@ enum PromptText {
         var what = [String]()
         if new.idleMinutes > old.idleMinutes { what.append(L("lock after \(new.idleMinutes) minutes without use instead of \(old.idleMinutes)")) }
         if new.touch, !old.touch { what.append(L("allow opening by Touch ID")) }
+        if old.asks, !new.asks { what.append(L("allow showing and copying everything in the open vault without asking each time")) }
         return L("\(what.listed), asked for in Gluon’s window")
     }
 

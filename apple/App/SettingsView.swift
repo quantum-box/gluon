@@ -108,6 +108,11 @@ struct LockSettings: View {
             Section {
                 Picker(L("When not in use"), selection: rule(\.idleMinutes, rules, model, asking)) { ForEach(1...Rules.longest, id: \.self) { Text(L("Lock after \($0) minutes")) } }
                 if model.canUseTouch { Toggle(L("Open with Touch ID"), isOn: rule(\.touch, rules, model, asking)) }
+                Toggle(isOn: rule(\.asks, rules, model, asking)) {
+                    Text(L("Ask each time before showing or copying"))
+                    Text(L("When this is off, Gluon’s window and its small search show and copy without asking while the vault is open. Changes, AutoFill and the terminal still ask.")).help()
+                }
+                .disabled(asking.waiting)
             } footer: { if asking.outcome != .none { OutcomeLine(outcome: asking.outcome) { asking.stop() } } }
             Section { Text(L("Gluon also always locks when your Mac sleeps, when the screen is locked, and 8 hours after you opened it. After your Mac restarts, you always need your master password.")).help() }
         }

@@ -804,6 +804,36 @@ import XCTest
         XCTAssertEqual(m.rules, r)
     }
 
+    func testTheWindowAsksEachTimeUntilTheOwnerSaysOtherwise() async throws {
+        let m = try await opened()
+        try await m.add(.login, login("a"), request: UUID())
+        try await m.setRules(Rules()) // nothing looser, so nothing is asked
+        var r = Rules()
+        r.asks = false
+        rig.touch.owner = .no
+        await assertThrows(.notConfirmed) { try await m.setRules(r) }
+        await assertThrows(.notConfirmed) { try await m.reveal(.secret) }
+        rig.touch.owner = .yes
+        rig.clock.advance(Gate.cancelWindow)
+        try await m.setRules(r)
+        XCTAssertEqual(rig.touch.texts.last, "Gluonの画面から、開いている保管庫の中身を、毎回の確認なしで表示、コピーすることを許可")
+        XCTAssertNil(rig.kept.all.last?.stored["asks"], "or any program could say so")
+
+        let asked = rig.touch.texts.count
+        try await m.reveal(.secret)
+        XCTAssertEqual(m.revealed[.secret], "dummy-secret")
+        try await m.copy(.secret)
+        XCTAssertEqual(rig.clipboard.text, "dummy-secret")
+        XCTAssertEqual(rig.touch.texts.count, asked)
+        var p = Patch()
+        p.username = "you"
+        try await m.edit(try XCTUnwrap(m.selected), p)
+        XCTAssertEqual(rig.touch.texts.count, asked + 1, "a change still asks")
+        r.asks = true
+        try await m.setRules(r)
+        XCTAssertEqual(rig.touch.texts.count, asked + 1, "taking it back asks nothing")
+    }
+
     func testNoRuleLocksLaterThanTheLimit() async throws {
         let m = try await opened()
         for minutes in [0, 11, 1000] {
@@ -848,7 +878,7 @@ import XCTest
         agent.joined(caller)
         func ask() async -> Int32 {
             var bytes = [UInt8]()
-            Value.list([.number(5), .flag(true), .flag(true), .number(1)]).write(to: &bytes)
+            Value.list([.number(5), .flag(true), .flag(true), .number(1), .flag(true)]).write(to: &bytes)
             return await agent.answer(AgentOp.setRules.rawValue, Data(bytes), nil, from: caller).0
         }
         rig.touch.meanwhile = { try await background { try window.setRules(Rules(minutes: 1, touch: false, menuBar: true, quick: 1)) } }

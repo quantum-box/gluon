@@ -999,6 +999,16 @@
         }
       }
     },
+    "allow showing and copying everything in the open vault without asking each time": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開いている保管庫の中身を、毎回の確認なしで表示、コピーすることを許可"
+          }
+        }
+      }
+    },
     "an earlier password": {
       "localizations": {
         "ja": {
@@ -1465,6 +1475,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "アーカイブ"
+          }
+        }
+      }
+    },
+    "Ask each time before showing or copying": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "表示とコピーのたびに確かめる"
           }
         }
       }
@@ -5831,6 +5851,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "同期サーバーから届いたものが、つじつまの合わない内容でした。何も取り込んでいません。保管庫に影響はありません。"
+          }
+        }
+      }
+    },
+    "When this is off, Gluon’s window and its small search show and copy without asking while the vault is open. Changes, AutoFill and the terminal still ask.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オフにすると、保管庫が開いている間、Gluonの画面と検索の小窓は、確かめずに表示とコピーをします。変更、自動入力、ターミナルでは、オフでも確かめます。"
           }
         }
       }

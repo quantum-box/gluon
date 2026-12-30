@@ -85,6 +85,7 @@ TEST_RUNNER_GLUON_PICTURES=/tmp/gluon-pictures apple/build.sh test -only-testing
 - ⇧⌥Space opens a small search from any app. Find an item, press ↩ to copy, and you are back where you were. You can change the keys in Settings (⌘,) under **General**, also to ⇧⌘Space as in 1Password.
 - **All Items**, above the list, narrows it to favorites, a kind, a tag, **Needs Attention** or the archive. **Needs Attention** shows passwords that are easy to guess or used twice, and sites on http. This is worked out on your Mac. Passwords are not compared with lists of leaked ones.
 - When you change a password, the earlier ones stay at the bottom of the item's page, up to the latest 20, in case the site did not take the new one. You can delete them all at once.
+- To skip Touch ID each time you show or copy something, turn off **Ask each time before showing or copying** in Settings under **Locking**. It is on at first. While it is off, anyone who sits down at your Mac with the vault open can read everything in it. Changes, AutoFill and the terminal still ask.
 - You can still read an item in the archive, but AutoFill, `vlt` and Git signing no longer use it.
 - The padlock in the menu bar shows whether the vault is open. You can also lock it from there. It never shows item names.
 - Select one item and press ↩ to copy its password. Switch to another app and back, then press ↩ again to copy its one-time code.

@@ -42,6 +42,30 @@ package struct PhoneRecord: Codable, Equatable, Sendable {
     }
 }
 
+/// Remembers that the owner does not want to be asked each time.
+@MainActor package protocol TrustKeeping {
+    func load() -> Bool
+    func save(_ trusted: Bool) throws
+}
+
+/// Where no other program can say so for the owner.
+@MainActor package struct TrustKeychain: TrustKeeping {
+    private let group: String
+    package init(group: String) { self.group = group }
+
+    private var item: [CFString: Any] {
+        [kSecClass: kSecClassGenericPassword, kSecAttrService: "gluon-trust", kSecAttrAccount: "window", kSecAttrAccessGroup: group,
+         kSecUseDataProtectionKeychain: true, kSecAttrSynchronizable: false]
+    }
+    package func load() -> Bool { SecItemCopyMatching(item as CFDictionary, nil) == errSecSuccess }
+    package func save(_ trusted: Bool) throws {
+        guard [errSecSuccess, errSecItemNotFound].contains(SecItemDelete(item as CFDictionary)) else { throw Failure.storage }
+        guard trusted else { return }
+        let new: [CFString: Any] = [kSecValueData: Data([1]), kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        guard SecItemAdd(item.merging(new) { $1 } as CFDictionary, nil) == errSecSuccess else { throw Failure.storage }
+    }
+}
+
 /// The secret that opens the vault, sealed for the key inside the phone. The Mac alone cannot open it. Only
 /// in memory, as the one for Touch ID.
 struct PhoneHalf {
