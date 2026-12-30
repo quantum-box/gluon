@@ -184,6 +184,10 @@ impl Replica {
         self.conflicting = false;
     }
 
+    pub(crate) fn has(&self, commit: &Digest) -> bool {
+        self.commits.contains(commit)
+    }
+
     fn marks(&self) -> Vec<Mark> {
         let mark = |(device, c): (&Digest, &Chain)| Some(Mark { device: *device, count: c.commits.len() as u64, last: *c.commits.last()? });
         self.chains.iter().filter_map(mark).collect()
