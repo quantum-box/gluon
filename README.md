@@ -40,7 +40,7 @@ Each time a command ends, the keys are cleared from memory and the vault is lock
 
 ## Mac app
 
-The app has five parts: the window, Gluon’s background helper, which holds the vault, an extension for Safari and other apps, a small program for Chrome, and the `vlt` command. It can create, unlock (also with Touch ID), search, add, edit and delete. It handles one-time codes, recovery codes, backups, restoring, key replacement, importing a 1Password export (.1pux), filling in Safari and Chrome, passkeys, signing Git commits, and use from the terminal and by AI (`vlt`). **The signed version has not been tried on a real Mac yet.** You need Xcode, XcodeGen and an Apple developer account.
+The app has five parts: the window, Gluon’s background helper, which holds the vault, an extension for Safari and other apps, a small program for Chrome, and the `vlt` command. It can create, unlock (also with Touch ID), search, add, edit and delete. It handles one-time codes, recovery codes, backups, restoring, key replacement, importing a 1Password export (.1pux), filling in Safari and Chrome, passkeys, signing Git commits, and use from the terminal and by AI (`vlt`). A version signed for development has been tried on one Mac, with dummy secrets only. **Not yet tried on a real Mac: what happens after the Mac restarts, restoring from a backup, importing from 1Password, signing Git commits, and `vlt http`.** You need Xcode, XcodeGen and an Apple developer account.
 
 ```bash
 DEVELOPMENT_TEAM=YOUR_TEAM_ID apple/install.sh
@@ -55,7 +55,7 @@ Getting started takes two pages.
 
 An empty vault then opens. Safari, Chrome, your first item and moving from 1Password are in the **First Steps** list, and you can do them in any order. You can hide the list. A page about permission comes first only when macOS is blocking Gluon’s background helper.
 
-Use the same command to update to a new version. (Updating has been tested with a stand-in app, but not yet with the real signed one.)
+Use the same command to update to a new version. (The real signed app has been updated twice on a Mac, and the items were still there.)
 
 - Once the build is finished, the command quits Gluon's window, locks the vault, stops the background helper and swaps everything at once. Save anything you are typing in the window first.
 - If something fails on the way, if you stop it with Ctrl-C, or if the new version does not work, it goes back to the previous version.
@@ -97,12 +97,12 @@ TEST_RUNNER_GLUON_PICTURES=/tmp/gluon-pictures apple/build.sh test -only-testing
 
 ### Filling in browsers
 
-This has only been checked by automated tests. **It has not been tried in the real Safari or in an everyday Chrome yet.**
+Passwords and passkeys have been tried on a real Mac in Safari and in an everyday Chrome. One-time codes have been tried only in Chrome. **Only a test page and a few sites have been tried.** On pages on this Mac itself (`localhost`), Safari shows no suggestions under the field. We do not know why.
 
 - Gluon can fill in the username, password and one-time code of a login item, and only when the item's site matches the page. `http` pages work only on this Mac itself (such as `localhost`).
 - Each time, Gluon’s background helper confirms with Touch ID or your Mac password. Read the site and item name in the message before you allow it.
 - Even when the vault is locked, you can open it and fill in if Touch ID is available. The window then also shows the vault as open. It stays open even if you do not fill anything in, so lock it if you do not need it.
-- You can also create passkeys and sign in with them. Safari and Chrome both use the same macOS setting. Chrome asks macOS, and macOS calls Gluon. We have seen Chrome reach a test extension this way, but have not tried it with Gluon itself yet. Gluon shows the site and username and confirms every time. When the vault is locked, it asks twice: once to open it and once to use the passkey.
+- You can also create passkeys and sign in with them. Safari and Chrome both use the same macOS setting. Chrome asks macOS, and macOS calls Gluon. Creating a passkey and signing in with it have been tried on a real Mac in both browsers, on a test page. Gluon shows the site and username and confirms every time. When the vault is locked, it asks twice: once to open it and once to use the passkey.
 - A new passkey always goes into a new item. Existing items are not changed. If you register again on the same site, Gluon makes a new item with a new key. The earlier item stays, so delete it if you do not need it. To tell them apart, the new item's name gets a number, such as `example.com 2`. Only when the reply to a registration did not arrive does Gluon hand over the same passkey again, within 5 minutes and if it has never been used. The item's page shows the site and username.
 - Usernames can be suggested under the login fields in Safari and other apps. To do this, Gluon **gives macOS the site's address, the username and a number that identifies the item (for a passkey, its own number too).** macOS keeps these outside the vault, and they stay when the vault locks. Passwords, codes and item names are not given. This is on at first. If you turn it off in Settings under **Browsers**, everything that was given is deleted. That cannot be done while Gluon is turned off in the Mac's settings, so it is deleted when you turn Gluon back on there and open it. Gluon’s background helper still confirms every time you choose a suggestion.
 - In Chrome, press the button that appears near the field, or press ⌥↓ (Option and the down arrow) while you are in the field. It also works when the username and password are on separate pages, when a code is split into one box per digit, and in embedded frames from the same site.
@@ -144,7 +144,7 @@ On GitHub, add the same public key as a Signing Key.
 
 ### Using it from the terminal and AI (`vlt`)
 
-`vlt` is a command that only asks Gluon’s background helper to do things. It is inside the app at `Contents/Helpers/vlt`, and holds neither the vault nor any keys. This has only been checked by automated tests.
+`vlt` is a command that only asks Gluon’s background helper to do things. It is inside the app at `Contents/Helpers/vlt`, and holds neither the vault nor any keys. Only `vlt read` has been tried on a real Mac. The rest has only been checked by automated tests.
 
 To set it up, open **Use in the Terminal and with AI** on an item's page.
 
@@ -180,6 +180,16 @@ You can copy the `op://…` reference from **How to refer to a field** on the it
 - The text stays in your terminal's history and in the program that asked. Have an AI use `vlt http` whenever you can.
 - The message also shows the name of the program that asked. Any program can claim any name, so treat it only as a hint.
 - A wrong name, two items with the same name, a refusal and a locked vault all give the same answer. There is no command that lists items.
+
+**3. Start a command with secrets in its environment.** Every variable whose whole value is an `op://…` reference gets the secret instead.
+
+```bash
+TOKEN="op://Gluon/ITEM_NAME/credential" vlt run -- npm publish
+```
+
+- With `--env-file .env` before the `--`, the `NAME=value` lines of that file are used too. The file can hold references instead of secrets. `$NAME` is not expanded.
+- Gluon asks once for each reference. If even one is not given, the command is not started.
+- The command, and every program it starts, can see the secrets. So can other programs that run as you on this Mac, because they can read the environment. **If the command prints a secret, it is not hidden.** Let an AI use `vlt http` whenever possible.
 
 ### Your items on your phone
 
