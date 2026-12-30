@@ -76,5 +76,7 @@ class Parts(v: Any, size: Int? = null) {
     fun flag(): Boolean = number().let { if (it in 0..1) it == 1L else throw BadMessage() }
     fun text(): String = next() as? String ?: throw BadMessage()
     fun bytes(): ByteArray = next() as? ByteArray ?: throw BadMessage()
+    /** Of a list that is only counted. */
+    fun count(): Int = (next() as? List<*> ?: throw BadMessage()).size
     fun <T> each(size: Int? = null, read: (Parts) -> T): List<T> = (next() as? List<*> ?: throw BadMessage()).map { read(Parts(it!!, size)) }
 }

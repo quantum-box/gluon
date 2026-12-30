@@ -17,6 +17,14 @@ func said(_ error: any Error) -> String {
     case Failure.storage, Failure.notCommitted: String(localized: "Couldn’t read or write on this iPhone. Check that there’s free space.")
     case Failure.integrityFailure, Failure.rollbackRejected, Failure.anchorMissing, Failure.trialFormat:
         String(localized: "The vault on this iPhone is damaged. Remove it, then bring it from your Mac again.")
+    case Failure.badSyncCode: String(localized: "This isn’t a code for adding a device, or it no longer works. Show a new one on your Mac.")
+    case Failure.notConfirmed: String(localized: "Your Mac didn’t answer in time. Show a new code there, and scan it.")
+    case Failure.phoneUnreachable, Failure.syncUnreachable: String(localized: "Can’t reach the server. What’s on this iPhone still works, and Gluon will try again.")
+    case Failure.syncUnknown: String(localized: "The sync server doesn’t know this vault. Stop syncing here, then connect again.")
+    case Failure.syncShut: String(localized: "This iPhone isn’t let in any more. It may have been removed on your Mac.")
+    case Failure.syncFull: String(localized: "The sync server has no room for more.")
+    case Failure.syncRefused: String(localized: "What came from the sync server doesn’t fit together. Nothing was taken from it.")
+    case Failure.syncConflicting: String(localized: "Your devices contradict each other. Look at the list of devices on your Mac.")
     case Latch.Shut.failed: String(localized: "Couldn’t confirm it’s you. Enter your password.")
     default: String(localized: "That didn’t work. Try again.")
     }

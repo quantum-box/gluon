@@ -75,7 +75,7 @@ targets:
   GluonPhone:
     type: application
     platform: iOS
-    sources: [{path: Phone, excludes: [words.py]}, PhoneVault, App/AppIcon.icon]
+    sources: [{path: Phone, excludes: [words.py]}, PhoneVault, App/AppIcon.icon, &syncer {path: AgentCore, includes: [Message.swift, SyncServer.swift, Syncer.swift]}]
     dependencies: [{target: GluonPhoneCore}, {target: GluonPhoneLink}, {target: GluonPhoneFill}]
     settings:
       base: &phone
@@ -101,6 +101,8 @@ targets:
         # What the app and its extension share, see PhoneVault/Home.swift.
         gluonGroup: &group com.quantum-box.gluon-dev.phone
         gluonKeychain: &keychain $(AppIdentifierPrefix)com.quantum-box.gluon-dev.phone.vault
+        gluonRelay: $(RELAY)
+        gluonSync: $(SYNC)
         LSSupportsOpeningDocumentsInPlace: false
         CFBundleDocumentTypes:
           - {CFBundleTypeName: Gluon Backup, LSItemContentTypes: [com.quantum-box.gluon.backup], CFBundleTypeRole: Viewer, LSHandlerRank: Owner}
@@ -146,7 +148,7 @@ targets:
   GluonPhoneTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [PhoneTests, PhoneVault, PhoneFill, {path: Phone, includes: ["*.swift"], excludes: [PhoneApp.swift]}]
+    sources: [PhoneTests, PhoneVault, PhoneFill, {path: Phone, includes: ["*.swift"], excludes: [PhoneApp.swift]}, *syncer, {path: Tests, includes: [SyncFakes.swift]}]
     dependencies: [{target: GluonPhone}, {target: GluonPhoneCore}, {target: GluonPhoneLink}]
     settings:
       base:

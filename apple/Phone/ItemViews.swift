@@ -15,7 +15,7 @@ struct ItemList: View {
             } footer: { if search.isEmpty { TrialNote().padding(.top, 8) } }
         }
         .overlay {
-            if model.items.isEmpty { ContentUnavailableView("No items", systemImage: "key", description: Text("The backup had no items in it.")) } else if found.isEmpty { ContentUnavailableView.search(text: search) }
+            if model.items.isEmpty { ContentUnavailableView("No items", systemImage: "key", description: model.sync == nil ? Text("The backup had no items in it.") : Text("Items from your Mac appear here once you connect it and it’s unlocked.")) } else if found.isEmpty { ContentUnavailableView.search(text: search) }
         }
         .searchable(text: $search, prompt: "Name, user name or site").textInputAutocapitalization(.never).autocorrectionDisabled()
         .onChange(of: search) { model.touched() }
@@ -51,8 +51,12 @@ extension Item {
 
 struct ItemPage: View {
     let model: VaultModel
-    let item: Item
+    private let given: Item
     @State private var shown: [SecretPart: String] = [:]
+    /// The Mac may have changed it meanwhile.
+    private var item: Item { model.items.first { $0.id == given.id } ?? given }
+
+    init(model: VaultModel, item: Item) { (self.model, given) = (model, item) }
 
     var body: some View {
         List {
@@ -92,6 +96,7 @@ struct ItemPage: View {
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { model.touched() }
         .onDisappear { shown = [:] }
+        .onChange(of: item.revision) { shown = [:] }
     }
 
     private func plain(_ name: Text, _ value: String, copying: String) -> some View {
@@ -102,7 +107,13 @@ struct ItemPage: View {
             if let s = shown[part] { Text(verbatim: s).font(part == .notes ? .body : .body.monospaced()).textSelection(.enabled) } else { Dots() }
         } actions: {
             Button(shown[part] == nil ? "Show" : "Hide", systemImage: shown[part] == nil ? "eye" : "eye.slash") {
-                if shown[part] != nil { shown[part] = nil } else { Task { shown[part] = await model.reveal(item, part) } }
+                if shown[part] != nil { shown[part] = nil } else {
+                    Task {
+                        let asked = item
+                        let value = await model.reveal(asked, part)
+                        if asked.revision == item.revision { shown[part] = value }
+                    }
+                }
             }
             copyButton { Task { await model.copy(item, part) } }
         }
@@ -144,7 +155,7 @@ private struct CodeRow: View {
                 }
             } else { Dots() }
         } actions: { copyButton { Task { if let c = await model.code(item) { model.put(c.text) } } } }
-        .task {
+        .task(id: item.revision) {
             while !Task.isCancelled, let c = await model.code(item) {
                 code = c
                 try? await Task.sleep(for: .seconds(max(0.2, c.until.timeIntervalSinceNow)))

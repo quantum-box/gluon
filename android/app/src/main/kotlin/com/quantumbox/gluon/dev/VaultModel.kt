@@ -33,6 +33,11 @@ import kotlinx.coroutines.withContext
 class VaultModel(private val app: Application, private val vault: PhoneVault) : AndroidViewModel(app) {
     constructor(app: Application) : this(app, PhoneVault(app))
 
+    /** Null if this build knows no sync server. */
+    var sync: PhoneSync? = PhoneSync.built(viewModelScope)?.also { it.arrived = ::reload }; private set
+    /** The page for it is open. */
+    var connecting by mutableStateOf(false)
+
     enum class Step { Looking, Empty, Locked, Open, Stuck }
 
     var step by mutableStateOf(Step.Looking); private set
@@ -119,11 +124,22 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
 
     private suspend fun opened(mine: Int) {
         val all = vault.items()
+        val session = vault.current()
         if (mine != turn) return vault.close() // it was locked in between
-        items = all.sortedWith(compareBy(Collator.getInstance()) { it.title })
+        items = sorted(all)
         step = Step.Open
         declined = false
         touched()
+        sync?.begin(vault, session)
+    }
+    private fun sorted(all: List<Item>) = all.sortedWith(compareBy(Collator.getInstance()) { it.title })
+    /** Another device has changed something. */
+    private suspend fun reload() {
+        val mine = turn
+        val all = vault.items()
+        if (mine != turn || step != Step.Open) return
+        items = sorted(all)
+        shown = shown?.let { old -> all.find { it.id == old.id } }
     }
 
     /** At once on the screen. The file is let go of right after. */
@@ -133,6 +149,7 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
     }
     private fun lock() {
         turn++
+        sync?.stop()
         items = emptyList()
         shown = null
         if (step == Step.Open || step == Step.Locked) step = Step.Looking
@@ -141,6 +158,7 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
     /** The button, and nobody was there for a while. */
     fun lockHere() {
         lock()
+        connecting = false
         declined = true
         viewModelScope.launch { look() }
     }
@@ -174,14 +192,21 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
     }
 
     /** [password] opens the backup, [new] the vault on this phone. */
-    fun bring(b: File, password: String, new: String) = work { mine ->
+    fun bring(b: File, password: String, new: String) = replace(new) {
+        // Only one that is complete replaces what is here.
+        vault.bring(b, password, new)
+        dropBackup()
+    }
+    /** An empty vault on this phone, to be filled by sync. What was here is gone, but the Mac has it. */
+    fun startEmpty(password: String) = replace(password) { vault.startEmpty(password) }
+    private fun replace(new: String, fill: suspend () -> Unit) = work { mine ->
+        sync?.stop()
         if (step == Step.Open) { items = emptyList(); shown = null; step = Step.Locked }
         vault.look()
-        // Only one that is complete replaces what is here. Then the old way in opens nothing any more.
-        vault.bring(b, password, new)
+        fill()
+        // The old way in opens nothing any more.
         Latch.remove(app)
         keep(vault.unlock(new))
-        dropBackup()
         opened(mine)
     }
 
@@ -242,10 +267,19 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
         step = when (example) {
             "empty" -> Step.Empty
             "locked" -> Step.Locked
-            "items", "item" -> Step.Open
+            "items", "item", "sync", "digits" -> Step.Open
             else -> return false
         }
         if (example == "item") shown = items[2]
+        if (example == "sync" || example == "digits") {
+            val devices = listOf(SyncState.Device(Bytes(byteArrayOf(0x3f, 0x22, 0x71, 0x0c)), false), SyncState.Device(Bytes(byteArrayOf(0x57, 0x15, 0x4e, 0x58)), true))
+            val on = example == "sync"
+            if (!on) items = emptyList()
+            sync = PhoneSync(viewModelScope, { throw IOException() }, Relay(java.net.URI("https://relay.invalid"))).also {
+                it.show(SyncState(if (on) SyncState.Situation.On else SyncState.Situation.Off, devices, false), if (on) null else "482913")
+            }
+            connecting = true
+        }
         hasLatch = true
         return true
     }
@@ -257,7 +291,9 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
 }
 
 /** What went wrong, for the owner of a phone. */
-@StringRes fun said(e: Exception): Int = when ((e as? Failure)?.code) {
+@StringRes fun said(e: Exception): Int = if (e is Trouble) e.text else when ((e as? Failure)?.code) {
+    Failure.SYNC_REFUSED -> R.string.sync_refused
+    Failure.SYNC_CONFLICTING -> R.string.sync_conflicting
     Failure.UNLOCK_FAILED -> R.string.vault_wrong_password
     Failure.NOT_A_BACKUP -> R.string.vault_not_a_backup
     Failure.UNSUPPORTED_FORMAT -> R.string.vault_newer
