@@ -36,7 +36,12 @@ struct SyncSettings: View {
             Text(L("Each device has its own vault, with its own password. The sync server keeps only what is encrypted. It can see how many devices there are, when and how much they send, and the addresses they come from.")).help()
             Text(L("If you lose all your devices, the sync server cannot bring your vault back. For that you need a backup and your recovery code.")).help()
         }
-        .task { await model.refreshSync() }
+        .task {
+            while !Task.isCancelled { // the time of the last exchange goes on by itself
+                await model.refreshSync()
+                try? await Task.sleep(for: .seconds(10))
+            }
+        }
         .onChange(of: model.phase) { Task { await model.refreshSync() } }
         .sheet(isPresented: $adding) { InviteSheet(model: model).guarded() }
         .sheet(isPresented: $joining) { JoinSheet(model: model).guarded() }

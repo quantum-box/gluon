@@ -69,6 +69,8 @@ package struct SyncServer: SyncServing {
     private var conflicts: [Data] = []
     private var left = 0
     private var last: Date?
+    /// What the exchange has last found, to tell the windows when it is no longer so.
+    private var found: Look?
     private var meeting: Meeting?
 
     /// Two devices that look for each other, for the window that asked.
@@ -89,7 +91,7 @@ package struct SyncServer: SyncServing {
         turn += 1
         running?.cancel()
         part()
-        (running, session, seen, due, failures, trouble, conflicts, left, last) = (nil, nil, nil, nil, 0, nil, [], 0, nil)
+        (running, session, seen, due, failures, trouble, conflicts, left, last, found) = (nil, nil, nil, nil, 0, nil, [], 0, nil, nil)
     }
 
     // MARK: Exchanging
@@ -113,7 +115,8 @@ package struct SyncServer: SyncServing {
         await running?.value
     }
 
-    private func begin(_ new: UInt64) {
+    /// Before anything that belongs to this session, a meeting too: whatever is from an earlier one ends here.
+    func begin(_ new: UInt64) {
         guard session != new else { return }
         stop()
         session = new
@@ -148,8 +151,15 @@ package struct SyncServer: SyncServing {
     /// Returns when to look again.
     private func exchange(_ ask: Ask, _ mine: Int) async throws -> Duration {
         func still() throws { if mine != turn || Task.isCancelled { throw CancellationError() } }
-        guard [.on, .waiting].contains(try await look(ask).situation) else { return Self.every }
-        try still()
+        /// Another device may have come or gone without any item having changed.
+        func see() async throws -> Look {
+            let new = try await look(ask)
+            try still()
+            defer { found = new }
+            if let found, found != new { changed() }
+            return new
+        }
+        guard [.on, .waiting].contains(try await see().situation) else { return Self.every }
         var arrived = false
         for _ in 0..<Self.requestsMax {
             let q = try SyncQuestion(try await ask(.syncRequest, []))
@@ -170,7 +180,7 @@ package struct SyncServer: SyncServing {
             case 5: throw Failure.syncFull
             default: throw BadMessage()
             }
-            let now = try await look(ask)
+            let now = try await see()
             guard now.situation == .on else { return Self.soon }
             if now.conflicting { throw Failure.syncConflicting }
             let change = try Message(try await ask(.state, [])).number(1)
@@ -193,7 +203,7 @@ package struct SyncServer: SyncServing {
         throw Failure.syncUnreachable
     }
 
-    private struct Look {
+    private struct Look: Equatable {
         let situation: SyncState.Situation
         let devices: [SyncState.Device]
         let conflicting: Bool

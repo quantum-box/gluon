@@ -464,6 +464,7 @@ extension Listening {
             guard op == .sync else { throw Failure.notAllowed }
             return Self.reply(SyncState(possible: false).value)
         }
+        syncer.begin(open.session)
         let (ask, before) = (toVault(open.session), locks)
         func approve(_ text: (String) -> String) async throws {
             let digits = try syncer.digits(client)

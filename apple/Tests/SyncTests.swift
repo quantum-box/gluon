@@ -152,6 +152,22 @@ private actor FakePost: Mailbox {
         XCTAssertEqual(n.sync?.situation, .off)
     }
 
+    /// The agent looks for the first time only after the owner has begun, and there is no item that would tell the window.
+    func testAMeetingRightAfterUnlockingGoesOnAndTheWindowHears() async throws {
+        let (one, two) = (try await mac("one"), try await mac("two"))
+        try await one.1.startSync()
+        let code = try await one.1.invite()
+        let met = Task { try await one.1.meet() }
+        let there = Task { try await two.1.join(code: code) }
+        tick(two.0)
+        let digits = (try await met.value, try await there.value)
+        XCTAssertEqual(digits.0, digits.1)
+        tick(two.0)
+        try await two.1.confirmJoin()
+        try await one.1.admit()
+        await eventually(ticking: [one.0, two.0]) { two.1.sync?.situation == .on && one.1.sync?.devices.count == 2 }
+    }
+
     func testOnlyTheWindowCanDoAnyOfThis() async throws {
         let (r, m) = try await mac("one")
         try await m.startSync()
