@@ -234,7 +234,7 @@ impl Client {
     /// Everything else to keep. It has the keys of this device, so it must be sealed.
     pub fn record(&self) -> Result<Zeroizing<Vec<u8>>> {
         let mut w = Writer::default();
-        w.map(9).f(0).u64(FORMAT).f(1).bytes(&self.replica.device().expose()).f(2).bytes(&self.replica.checkpoint()?.encode());
+        w.map(10).f(0).u64(FORMAT).f(1).bytes(&self.replica.device().expose()).f(2).bytes(&self.replica.checkpoint()?.encode());
         w.f(3).bytes(&self.ledger.encode()).f(4).u64(self.count).f(5).array(self.skipped.len());
         for at in &self.skipped {
             w.u64(*at);
@@ -244,6 +244,10 @@ impl Client {
             w.bytes(m);
         }
         w.f(7).u64(self.replica.conflicting().into()).f(8).u64(self.behind.into());
+        w.f(9).array(self.looked.iter().len());
+        if let Some(at) = self.looked {
+            w.u64(at);
+        }
         Ok(w.finish())
     }
 
@@ -261,13 +265,14 @@ impl Client {
             let skipped = (0..r.f(5)?.array(usize::MAX)?).map(|_| r.u64()).collect::<Result<BTreeSet<_>, _>>()?;
             let outbox = (0..r.f(6)?.array(limits::DEVICES + 1)?).map(|_| Ok(r.bytes(limits::MESSAGE)?.to_vec())).collect::<Result<Vec<_>, _>>()?;
             let (conflicting, behind) = (r.f(7)?.u64()? != 0, r.f(8)?.u64()? != 0);
+            let looked = if r.f(9)?.array(1)? == 1 { Some(r.u64()?) } else { None };
             r.end()?;
-            if fields != 9 {
+            if fields != 10 {
                 return Err(VaultError::IntegrityFailure);
             }
-            Ok((device, checkpoint, ledger, count, skipped, outbox, conflicting, behind))
+            Ok((device, checkpoint, ledger, count, skipped, outbox, conflicting, behind, looked))
         };
-        let (device, checkpoint, ledger, count, skipped, outbox, conflicting, behind) = read().map_err(refused)?;
+        let (device, checkpoint, ledger, count, skipped, outbox, conflicting, behind, looked) = read().map_err(refused)?;
         let known = Checkpoint::decode(checkpoint)?;
         let mut replica = Replica::resume(Device::from_bytes(device)?, &known);
         for at in 0..count {
@@ -280,6 +285,6 @@ impl Client {
             replica.reaches(&known)?;
         }
         replica.distrust(conflicting);
-        Ok(Self { replica, ledger: Ledger::decode(ledger)?, outbox, count, skipped, fresh: vec![], behind, looked: None })
+        Ok(Self { replica, ledger: Ledger::decode(ledger)?, outbox, count, skipped, fresh: vec![], behind, looked })
     }
 }

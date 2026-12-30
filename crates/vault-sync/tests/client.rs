@@ -335,6 +335,10 @@ fn rubbish_is_passed_over_and_a_conflict_waits_for_the_owner() {
     mac.restart();
     assert!(mac.client.replica().conflicting());
     mac.client.settle();
+    // What the owner has said is kept as well.
+    mac.store();
+    mac.restart();
+    assert!(!mac.client.replica().conflicting());
     assert_eq!(mac.exchange(&mut s), Ok(Outcome::More));
     assert_eq!(mac.sync(&mut s), Ok((Outcome::Quiet, vec![])));
     assert_eq!(mac.get(B), Some("x"));
