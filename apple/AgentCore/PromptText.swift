@@ -219,7 +219,8 @@ enum PromptText {
         var text = String.UnicodeScalarView()
         for u in title.unicodeScalars where !bad.contains(u.properties.generalCategory) {
             // Quotes of ours inside the name would look like its end.
-            text.append(switch u { case "「": "『"; case "」": "』"; case "“": "‘"; case "”": "’"; default: u })
+            let safe: Unicode.Scalar = switch u { case "「": "『"; case "」": "』"; case "“": "‘"; case "”": "’"; default: u }
+            text.append(safe)
         }
         return text.count > 60 ? String(String.UnicodeScalarView(text.prefix(59))) + "…" : String(text)
     }
