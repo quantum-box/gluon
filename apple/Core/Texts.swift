@@ -121,7 +121,7 @@ public extension [String] {
     /// Things of the same kind, one after the other.
     var listed: String { joined(separator: L(", ")) }
 }
-extension String {
+public extension String {
     /// Closed, so that another sentence can follow.
     var ended: String { hasSuffix("。") || hasSuffix(".") ? self : L("\(self).") }
 }
