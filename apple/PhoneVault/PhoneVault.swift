@@ -83,8 +83,8 @@ actor PhoneVault {
         return items
     }
 
-    /// An empty vault, for one that is filled by sync. A backup would not do: its items get new numbers, and then
-    /// every one would be there twice.
+    /// An empty vault, for one that is filled by sync. A backup would not do: its items get new numbers, and
+    /// then those that changed since would be there twice.
     func startEmpty(password: String) throws {
         guard let handle else { throw Failure.sessionExpired }
         _ = try ask(.lock)

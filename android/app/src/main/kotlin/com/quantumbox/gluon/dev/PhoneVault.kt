@@ -106,8 +106,8 @@ class PhoneVault(private val folder: File) {
         items
     }
     /**
-     * An empty vault, for one that is filled by sync. A backup would not do: its items get new numbers, and then
-     * every one would be there twice.
+     * An empty vault, for one that is filled by sync. A backup would not do: its items get new numbers, and
+     * then those that changed since would be there twice.
      */
     suspend fun startEmpty(password: String): Unit = alone {
         ask(LOCK)
