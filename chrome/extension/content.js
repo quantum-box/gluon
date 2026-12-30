@@ -19,6 +19,7 @@
   const asked = {};
   let hint = null;
   let busy = false;
+  const filled = new WeakSet(); // fields that still hold what was filled in
 
   const rendered = (el) => {
     const box = el.getBoundingClientRect();
@@ -160,17 +161,46 @@
     for (const [name, value] of Object.entries(style)) host.style.setProperty(name, value, 'important');
   };
 
+  // The sign of the app: a keyhole, half dark and half light.
+  const DARK = '#17655f';
+  const LIGHT = '#ddefeb';
+  const mark = () => {
+    const draw = (tag, attributes, ...children) => {
+      const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+      node.append(...children);
+      return node;
+    };
+    const svg = draw('svg', { viewBox: '0 0 1024 1024', width: 20, height: 20, 'aria-hidden': true },
+      draw('path', { fill: DARK, d: 'M0 0H512V1024H0Z' }), draw('path', { fill: LIGHT, d: 'M512 0H1024V1024H512Z' }),
+      draw('path', { fill: LIGHT, d: 'M512 235.52A143.36 143.36 0 0 0 450.3 508.29L399.36 788.48H512Z' }),
+      draw('path', { fill: DARK, d: 'M512 235.52A143.36 143.36 0 0 1 573.7 508.29L624.64 788.48H512Z' }));
+    svg.style.cssText = 'flex:none;border-radius:5px';
+    return svg;
+  };
+  const LOOK = {
+    light: { back: '#fff', over: '#eef6f4', line: '#b9c4c2', ready: '#111', wait: '#777', key: '#5c6664' },
+    dark: { back: '#2a2d2d', over: '#364240', line: '#59615f', ready: '#f4f4f4', wait: '#999', key: '#b4bcba' },
+  };
+
   // `onClick` is missing for a notice that goes by itself. The page can measure what is added to it, so
-  // every text gets the same size.
+  // the size depends only on the field, never on the text.
   const show = (el, text, onClick, keys = false) => {
     close();
     const host = document.createElement('div');
     hint = { host, el, notice: !onClick };
     host.popover = 'manual'; // drawn above everything in the page
     const button = document.createElement('button');
-    button.textContent = text;
-    if (keys) button.append(Object.assign(document.createElement('span'), { textContent: '　⌥↓' }));
-    button.style.cssText = 'font:14px system-ui;padding:10px 14px;border:1px solid #888;border-radius:8px;background:#fff;color:#777;white-space:nowrap;overflow:hidden;box-sizing:border-box;width:310px;max-width:100vw;height:40px';
+    const look = matchMedia('(prefers-color-scheme: dark)').matches ? LOOK.dark : LOOK.light;
+    const part = (content, css) => {
+      const span = Object.assign(document.createElement('span'), { textContent: content });
+      span.style.cssText = css;
+      return span;
+    };
+    button.append(mark(), part(text, 'flex:1;min-width:0'));
+    if (keys) button.append(part('⌥↓', `flex:none;font-size:12px;color:${look.key}`));
+    const width = Math.round(Math.max(216, Math.min(el.getBoundingClientRect().width, 320)));
+    button.style.cssText = `display:flex;align-items:center;gap:8px;font:13px/1.2 system-ui;text-align:left;padding:0 10px 0 9px;border:1px solid ${look.line};border-radius:10px;background:${look.back};color:${look.wait};box-shadow:0 4px 14px rgba(0,0,0,.18);overflow:hidden;box-sizing:border-box;width:${width}px;max-width:100vw;height:40px`;
     let seen = false; // the browser's own check that nothing covers, fades or distorts the button
     const observer = new IntersectionObserver((entries) => { seen = entries.at(-1).isVisible; },
       { threshold: 0.9, trackVisibility: true, delay: 100 });
@@ -181,8 +211,9 @@
     let at = '';
     let since = Infinity;
     const steady = () => {
-      const { x, y } = button.getBoundingClientRect();
-      if (!seen || place !== `${x},${y}`) [place, since] = [`${x},${y}`, performance.now()];
+      const { x, y, width: wide } = button.getBoundingClientRect();
+      const now = `${x},${y},${wide}`;
+      if (!seen || place !== now) [place, since] = [now, performance.now()];
       return hint?.host === host && performance.now() - since >= STEADY; // not for a button the page has kept
     };
     const watch = () => {
@@ -193,7 +224,7 @@
         at = `${x},${y},${bottom}`;
         putAt(host, el);
       }
-      button.style.color = steady() ? '#111' : '#777';
+      button.style.color = steady() ? look.ready : look.wait;
       requestAnimationFrame(watch);
     };
     let pressed = false;
@@ -209,7 +240,11 @@
     });
     // The same rules as for a click.
     hint.press = () => { if (steady()) onClick?.(); else since = performance.now(); };
-    host.attachShadow({ mode: 'closed' }).append(button);
+    const root = host.attachShadow({ mode: 'closed' });
+    const over = new CSSStyleSheet();
+    over.replaceSync(onClick ? `button:hover { background: ${look.over} !important }` : '');
+    root.adoptedStyleSheets = [over];
+    root.append(button);
     (el.closest('dialog:modal') ?? document.documentElement).append(host); // outside a modal dialog it could not be clicked
     host.showPopover();
     putAt(host, el); // needs the button's width
@@ -219,6 +254,7 @@
 
   const put = (field, value) => {
     field.value = value;
+    filled.add(field);
     return () => { for (const name of ['input', 'change']) field.dispatchEvent(new Event(name, { bubbles: true })); };
   };
   const pause = (time) => new Promise((resolve) => { setTimeout(resolve, time); });
@@ -258,6 +294,7 @@
     if (hint?.notice && hint.el === el) return; // focus came back, for example from the approval prompt
     close();
     if (busy || !(el instanceof HTMLInputElement)) return;
+    if (filled.has(el) && el.value) return; // done: focus comes back, for example from the approval prompt
     const kind = kindOf(el);
     // Every frame has an active element, but only one of them has the focus.
     const possible = () => !busy && document.hasFocus() && document.activeElement === el && editable(el) && rendered(el) && staysHere(el.form);
@@ -276,10 +313,21 @@
   document.addEventListener('focusin', (e) => offer(e.target));
   document.addEventListener('focusout', () => { clearTimeout(later); if (!hint?.notice) close(); });
   for (const name of ['scroll', 'resize']) addEventListener(name, () => hint && putAt(hint.host, hint.el), true);
+  // Who types does not need the button, and it may lie over the next field.
+  addEventListener('input', (e) => {
+    if (!e.isTrusted) return;
+    filled.delete(e.target);
+    if (hint?.el === e.target && !hint.notice) close();
+  }, true);
   addEventListener('keydown', (e) => {
     if (e.key === 'Escape') close();
-    if (e.key !== 'ArrowDown' || !e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || !hint || hint.notice) return;
-    if (!e.isTrusted || document.activeElement !== hint.el) return;
+    if (e.key !== 'ArrowDown' || !e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || !e.isTrusted || hint?.notice) return;
+    if (!hint) { // brings the button back, for example to choose another item
+      filled.delete(document.activeElement);
+      if (!e.repeat) offer(document.activeElement);
+      return;
+    }
+    if (document.activeElement !== hint.el) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     if (!e.repeat) hint.press();

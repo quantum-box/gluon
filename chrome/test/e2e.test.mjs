@@ -204,14 +204,15 @@ test('focus shows a hint without a username and releases nothing', async () => {
   assert.equal(await values(), '|');
 });
 
-// Every button has the same size, whatever it says: 310 wide, with 15 on each side for padding and border.
+// The size depends only on the field. On the narrowest button, what can be pressed has 136 of 216 in one line beside
+// the sign and the keys, and a notice has two lines of 168.
 test('every text has room on the button, in every language', async () => {
   await visit('/login');
   for (const [l, { name, description, ...all }] of Object.entries(MESSAGES)) {
     for (const [key, { message }] of Object.entries(all)) {
-      const width = await page.run(`(() => { const s = document.createElement('span'); s.style = 'font:14px system-ui;white-space:nowrap;position:fixed';
-        s.textContent = ${JSON.stringify(/^(fill|unlock)/.test(key) ? `${message}　⌥↓` : message)}; document.body.append(s); return s.getBoundingClientRect().width; })()`);
-      assert.ok(width > 0 && width <= 280, `${l}: ${key} is ${width} wide`);
+      const { width, height } = await page.run(`(() => { const s = document.createElement('span'); s.style = 'font:13px/1.2 system-ui;position:fixed;' + ${JSON.stringify(/^(fill|unlock)/.test(key) ? 'white-space:nowrap' : 'width:168px')};
+        s.textContent = ${JSON.stringify(message)}; document.body.append(s); const { width, height } = s.getBoundingClientRect(); return { width, height }; })()`);
+      assert.ok(width > 0 && width <= (/^(fill|unlock)/.test(key) ? 136 : 168) && height <= 38, `${l}: ${key} is ${width} × ${height}`);
     }
   }
 });
@@ -226,6 +227,54 @@ test('a click fills the username and password, and nothing else learns them', as
   assert.deepEqual(await page.run('seen'), ['input', 'change', 'input', 'change'].map((n) => [n, null, null]));
   assert.equal(await page.run('document.documentElement.outerHTML.includes("dummy-") || localStorage.length + sessionStorage.length > 0'), false);
   assert.deepEqual(page.logs(), []);
+});
+
+test('the button is as wide as its field, within limits', async () => {
+  for (const [field, expected] of [[100, 216], [260, 260], [900, 320]]) {
+    await visit('/login');
+    await page.run(`pass.style = 'box-sizing:border-box;width:${field}px'`);
+    await hintFor('pass');
+    assert.equal(await page.run('document.documentElement.lastElementChild.getBoundingClientRect().width'), expected);
+    await page.close();
+  }
+  page = null;
+});
+
+test('the button does not come back to a field that was just filled, until the owner asks or it is empty', async () => {
+  await visit('/login');
+  await hintFor('user');
+  await clickHint();
+  await until(async () => (await values()) === `dummy-user|${PASSWORD}`, 'the values');
+  await settled();
+  for (const field of ['user', 'pass', 'user']) { // as when an approval prompt closes, and when the owner looks at the fields
+    await page.run('document.activeElement.blur()');
+    await focus(field);
+    await settled();
+    assert.equal(await page.hint(), null);
+  }
+  await page.key('ArrowDown', ALT);
+  assert.equal((await until(page.hint, 'the button again')).text, text('fillPassword'));
+  await page.run("document.activeElement.blur(); pass.value = ''");
+  await hintFor('pass');
+});
+
+test('typing takes the button away, a page that says so does not', async () => {
+  await visit('/login');
+  await hintFor('user');
+  await page.run("user.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true }))");
+  await settled();
+  assert.ok(await page.hint());
+  await page.call('Input.insertText', { text: 'me' });
+  await until(async () => !(await page.hint()), 'no button');
+  assert.equal(await values(), 'me|');
+});
+
+test('a button that the page makes narrower is not pressed at once', async () => {
+  await visit('/login');
+  await hintFor('pass');
+  await ready();
+  await page.call('Emulation.setDeviceMetricsOverride', { width: 150, height: 600, deviceScaleFactor: 1, mobile: false });
+  await notReady();
 });
 
 test('a click fills on an https page', async () => {
