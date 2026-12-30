@@ -172,7 +172,7 @@ private actor FakePost: Mailbox {
         let (r, m) = try await mac("one")
         try await m.startSync()
         let t = r.transport()
-        for op in [Op.syncState, .syncRequest, .syncAnswered, .syncStep, .syncInvite, .syncApplicant, .syncAdmit, .syncJoin, .syncJoined, .syncConfirm] {
+        for op: Op in [.syncState, .syncRequest, .syncAnswered, .syncStep, .syncInvite, .syncApplicant, .syncAdmit, .syncJoin, .syncJoined, .syncConfirm, .shareState, .shareGreet, .shareGreeted, .shareAnswer, .shareAnswered, .shareKeep] {
             await assertThrows(.notAllowed, "\(op)") { _ = try await background { try t.send(op.rawValue, [0x81, 1], nil) } }
         }
         await assertThrows(.notFound, "no digits have been compared") { try await m.admit() }
@@ -260,6 +260,81 @@ private actor FakePost: Mailbox {
         try await two.1.stopSync()
         await two.1.refreshSync()
         XCTAssertEqual(two.1.sync?.situation, .off)
+    }
+
+    // MARK: Two people
+
+    /// Each with an own vault that syncs, and known to the other.
+    private func people() async throws -> (one: (Rig, AppModel), two: (Rig, AppModel)) {
+        let (one, two) = (try await mac("one"), try await mac("two"))
+        try await one.1.startSync()
+        try await two.1.startSync()
+        let code = try await one.1.invitePerson()
+        await assertThrows(.badSyncCode, "a person is no device") { _ = try await two.1.join(code: code) }
+        let met = Task { try await one.1.meetPerson() }
+        let there = try await two.1.joinPerson(code: code), here = try await met.value
+        XCTAssertEqual(here, there)
+        await assertThrows(.notFound, "nor do these digits let a device in") { try await one.1.admit() }
+        try await two.1.keepPerson(name: "Dummy One")
+        XCTAssertTrue(two.0.touch.texts.last!.contains("\(here.prefix(3)) \(here.dropFirst(3))"))
+        XCTAssertTrue(two.0.touch.texts.last!.contains("Dummy One"))
+        try await one.1.keepPerson(name: "Dummy Two")
+        await eventually("met", ticking: [one.0, two.0]) { [one.1, two.1].allSatisfy { $0.sharing.people.first?.isIn == true } }
+        return (one, two)
+    }
+
+    func testOneItemGoesToAnotherPersonAndNothingElse() async throws {
+        let (one, two) = try await people()
+        try await one.1.add(.login, login("Shared", secret: "dummy-for-two"), request: UUID())
+        try await one.1.add(.login, login("Private", secret: "dummy-for-one"), request: UUID())
+        let item = try XCTUnwrap(one.1.items.first { $0.title == "Shared" }), person = try XCTUnwrap(one.1.sharing.people.first)
+        one.0.touch.owner = .no
+        await assertThrows(.notConfirmed) { try await one.1.share(item.id, with: person.id, .reads) }
+        one.0.touch.owner = .yes
+        try await one.1.share(item.id, with: person.id, .reads)
+        XCTAssertTrue(one.0.touch.texts.last!.contains("Shared"))
+        XCTAssertTrue(one.0.touch.texts.last!.contains("Dummy Two"))
+        await eventually("arrived", ticking: [one.0, two.0]) { two.1.items.map(\.title) == ["Shared"] && two.1.sharing.received.first?.role == .reads }
+        let there = try XCTUnwrap(two.1.items.first)
+        two.1.selection = there.id
+        try await two.1.reveal(.secret)
+        XCTAssertEqual(two.1.revealed[.secret], "dummy-for-two")
+
+        // What a reader changes stays with the reader, until they want the other version again.
+        try await two.1.edit(there, login("Shared", secret: "mine"))
+        await eventually("kept", ticking: [one.0, two.0]) { two.1.sync?.kept == [there.id] }
+        try await two.1.follow(there.id)
+        await eventually("followed", ticking: [one.0, two.0]) { two.1.sync?.kept == [] }
+        two.1.selection = nil
+        two.1.selection = there.id
+        try await two.1.reveal(.secret)
+        XCTAssertEqual(two.1.revealed[.secret], "dummy-for-two")
+
+        // Taking it back asks nothing.
+        let asked = one.0.touch.texts.count
+        try await one.1.share(item.id, with: person.id, .none)
+        XCTAssertEqual(one.0.touch.texts.count, asked)
+        await eventually("taken back", ticking: [one.0, two.0]) { one.1.sharing.given.isEmpty && two.1.sharing.received.isEmpty }
+        XCTAssertEqual(two.1.items.count, 1, "what they have, they have")
+        try await one.1.forget(person)
+        await eventually("forgotten", ticking: [one.0]) { one.1.sharing.people.isEmpty }
+        XCTAssertNil(one.1.sync?.sharing)
+    }
+
+    func testNobodyIsKnownWithoutAYesOrAName() async throws {
+        let (one, two) = (try await mac("one"), try await mac("two"))
+        await assertThrows(.syncNotAllowed, "needs sync") { _ = try await one.1.invitePerson() }
+        try await one.1.startSync()
+        try await two.1.startSync()
+        let code = try await one.1.invitePerson()
+        let met = Task { try await one.1.meetPerson() }
+        _ = try await two.1.joinPerson(code: code)
+        _ = try await met.value
+        await assertThrows(.badRequest) { try await one.1.keepPerson(name: " ") }
+        one.0.touch.owner = .no
+        await assertThrows(.notConfirmed) { try await one.1.keepPerson(name: "Dummy") }
+        await one.1.refreshSync()
+        XCTAssertEqual(one.1.sharing, Sharing())
     }
 
     func testABuildWithoutAServerSaysSo() async throws {

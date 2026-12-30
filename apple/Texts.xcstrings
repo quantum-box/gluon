@@ -1659,6 +1659,16 @@
         }
       }
     },
+    "Being taken back": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取り消し中"
+          }
+        }
+      }
+    },
     "Cannot be imported": {
       "localizations": {
         "ja": {
@@ -1695,6 +1705,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "次に新しいパスワードで開くまで、使えません"
+          }
+        }
+      }
+    },
+    "Can read and change it": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "読むことと変更ができます"
+          }
+        }
+      }
+    },
+    "Can read it": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "読むことができます"
           }
         }
       }
@@ -2839,6 +2869,26 @@
         }
       }
     },
+    "Enter a Code…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コードを入力…"
+          }
+        }
+      }
+    },
+    "Enter someone’s code": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相手のコードを入力"
+          }
+        }
+      }
+    },
     "First setup": {
       "localizations": {
         "ja": {
@@ -3155,6 +3205,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "止めました。最新かどうかを確かめる控えがありません"
+          }
+        }
+      }
+    },
+    "give %@ to “%@”, who can then see all of it and change it, asked for in Gluon’s window": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonの画面から、%1$@を「%2$@」と共有（相手は中身をすべて見て、変更もできます）"
+          }
+        }
+      }
+    },
+    "give %@ to “%@”, who can then see all of it, asked for in Gluon’s window": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonの画面から、%1$@を「%2$@」と共有（相手は中身をすべて見られます）"
           }
         }
       }
@@ -3595,6 +3665,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "前のコードを誰かに見られたかもしれないなら、これだけでは足りません。「パスワードと鍵を入れ替える」を使ってください。"
+          }
+        }
+      }
+    },
+    "If you are not together, call each other and read the digits aloud. Do not send them the same way as the code.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "離れているときは、電話で数字を読み合わせてください。コードを送ったのと同じ方法では送らないでください。"
           }
         }
       }
@@ -4127,6 +4207,16 @@
         }
       }
     },
+    "It also disappears for the people you share it with.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有している相手からも消えます。"
+          }
+        }
+      }
+    },
     "It is not certain that your changes were saved. Open the vault and check": {
       "localizations": {
         "ja": {
@@ -4213,6 +4303,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "5分で無効になります。このQRコードは、ほかの人に見せないでください。"
+          }
+        }
+      }
+    },
+    "It stops working after 5 minutes. Stay in this window until both of you see six digits.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "5分で使えなくなります。お互いに6桁の数字が出るまで、この画面を開いたままにしてください。"
           }
         }
       }
@@ -4665,6 +4765,16 @@
         }
       }
     },
+    "know the person whose device shows the digits %@ as “%@”, so that you can share single items with each other, asked for in Gluon’s window": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonの画面から、「%1$@」と表示している端末の持ち主を「%2$@」として登録（項目を1件ずつ共有できるようになります）"
+          }
+        }
+      }
+    },
     "Look at the printed page and check that the whole code is on it. If it is, register it with the button below.": {
       "localizations": {
         "ja": {
@@ -5001,16 +5111,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "パスキー"
-          }
-        }
-      }
-    },
-    "QR code to scan with your new device": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "新しい端末で読み取るQRコード"
           }
         }
       }
@@ -5793,6 +5893,16 @@
         }
       }
     },
+    "Not shared": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有していません"
+          }
+        }
+      }
+    },
     "Not shown while Gluon is locked": {
       "localizations": {
         "ja": {
@@ -5953,6 +6063,26 @@
         }
       }
     },
+    "Nothing is shared yet. Each of you decides later which items to share.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "まだ何も共有されません。どの項目を共有するかは、あとでそれぞれが決めます。"
+          }
+        }
+      }
+    },
+    "One of you shows a code, and the other enters it. After that you can share single items: open an item, and press “Share…”. Nothing else in your vault can be seen by the other person.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "どちらかがコードを表示し、もう一人が入力します。そのあと、項目を開いて「共有…」を押すと、1件ずつ共有できます。保管庫のほかの中身は、相手には見えません。"
+          }
+        }
+      }
+    },
     "Nothing was changed": {
       "localizations": {
         "ja": {
@@ -6109,6 +6239,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "選んだものだけが入ります。1Passwordの中身は変わりません。前にも取り込んだものを選ぶと、2つになります。"
+          }
+        }
+      }
+    },
+    "Only you have this item.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この項目を持っているのは、あなただけです。"
           }
         }
       }
@@ -6443,6 +6583,26 @@
         }
       }
     },
+    "People you share with": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有する相手"
+          }
+        }
+      }
+    },
+    "Person": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相手"
+          }
+        }
+      }
+    },
     "Phone that can answer": {
       "localizations": {
         "ja": {
@@ -6713,6 +6873,16 @@
         }
       }
     },
+    "QR code to scan with the other device": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "もう一方の端末で読み取るQRコード"
+          }
+        }
+      }
+    },
     "Quit Gluon": {
       "localizations": {
         "ja": {
@@ -6769,6 +6939,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "読んでいます"
+          }
+        }
+      }
+    },
+    "Read": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "読む"
+          }
+        }
+      }
+    },
+    "Read and Change": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "読む・変更する"
           }
         }
       }
@@ -6989,6 +7179,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "入れ替える"
+          }
+        }
+      }
+    },
+    "replace %@ with the version of the person who shares it, and give up what was changed on this Mac, asked for in Gluon’s window": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonの画面から、%@を、共有した人の版に戻す（このMacでの変更は消えます）"
           }
         }
       }
@@ -7657,6 +7857,56 @@
         }
       }
     },
+    "Share": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有する"
+          }
+        }
+      }
+    },
+    "Share “%@”": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」を共有"
+          }
+        }
+      }
+    },
+    "Shared. It arrives when Gluon is open on the other side": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有しました。相手がGluonを開いているときに届きます"
+          }
+        }
+      }
+    },
+    "Share…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有…"
+          }
+        }
+      }
+    },
+    "Sharing": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有"
+          }
+        }
+      }
+    },
     "Signed": {
       "localizations": {
         "ja": {
@@ -7863,6 +8113,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "ここでやめますか？"
+          }
+        }
+      }
+    },
+    "Someone else who uses Gluon": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonを使っているほかの人"
+          }
+        }
+      }
+    },
+    "Something about the items you share with other people did not work.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほかの人と共有している項目で、うまくいかなかったことがあります。"
           }
         }
       }
@@ -8177,6 +8447,46 @@
         }
       }
     },
+    "Take Back": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取り消す"
+          }
+        }
+      }
+    },
+    "Take the item back from “%@”": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」との共有を取り消す"
+          }
+        }
+      }
+    },
+    "Taken back. “%@” may still know it, so change the %@ where it is used": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有を取り消しました。「%1$@」はまだ知っているかもしれないので、使っている場所で%2$@を変えてください"
+          }
+        }
+      }
+    },
+    "Taken back. “%@” may still know what was in it": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有を取り消しました。「%@」は、中身をまだ知っているかもしれません"
+          }
+        }
+      }
+    },
     "The disk cannot be read or written. Check that there is free space, and then try again": {
       "localizations": {
         "ja": {
@@ -8203,6 +8513,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "書き出したファイルは残っているので、消してください。"
+          }
+        }
+      }
+    },
+    "That includes its passkeys, with which they can sign in as you.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "パスキーも含まれ、相手はあなたとしてサインインできます。"
           }
         }
       }
@@ -9537,6 +9857,16 @@
         }
       }
     },
+    "This is a trial. Until experts have checked the encryption, share only made-up passwords.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "これは試作です。暗号の専門家の確認が終わるまで、共有するのは作り物のパスワードだけにしてください。"
+          }
+        }
+      }
+    },
     "This is on this Mac, so the backups are lost together with it if it breaks. Choose a folder on an external disk, or also put one on another disk with “Make a Backup…”.": {
       "localizations": {
         "ja": {
@@ -9573,6 +9903,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "大きすぎます。何も変えていません。小さくして、もう一度試してください"
+          }
+        }
+      }
+    },
+    "This item belongs to “%@”. What you change here, they get too.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この項目は「%@」のものです。ここで変更すると、相手にも届きます。"
+          }
+        }
+      }
+    },
+    "This item belongs to “%@”. You can only read it. What you change here stays on your devices.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この項目は「%@」のものです。あなたは読むことだけができます。ここで変更しても、相手には届きません。"
           }
         }
       }
@@ -10157,6 +10507,16 @@
         }
       }
     },
+    "Use Their Version…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相手の版に戻す…"
+          }
+        }
+      }
+    },
     "Use with Git, in the Terminal and with AI": {
       "localizations": {
         "ja": {
@@ -10257,6 +10617,16 @@
         }
       }
     },
+    "Waiting until this person has confirmed the digits too": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相手も数字を確認するのを待っています"
+          }
+        }
+      }
+    },
     "What follows a “?” and the content are not limited.": {
       "localizations": {
         "ja": {
@@ -10293,6 +10663,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "次にすること"
+          }
+        }
+      }
+    },
+    "What you call this person. Only you see it.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この人の呼び名です。あなたにだけ見えます。"
           }
         }
       }
@@ -10433,6 +10813,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "オンの間は、サイトのアドレス、ユーザー名、項目を見分ける番号（パスキーでは、その番号も）をmacOSが保管庫の外に覚えます。Gluonをロックしても残ります。パスワード、コード、項目の名前は渡しません。オフにすると、渡したものをすべて消します。"
+          }
+        }
+      }
+    },
+    "While you share items with each other, this person cannot be removed.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "お互いに共有している項目がある間は、この人を外せません。"
           }
         }
       }
@@ -10587,12 +10977,32 @@
         }
       }
     },
+    "You can take it back later. But whoever has seen a password can go on using it until you change it at the site.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有はあとで取り消せます。ただし、一度見たパスワードは、あなたがサイトで変えるまで、相手が使い続けられます。"
+          }
+        }
+      }
+    },
     "You canceled three times in a row, so nothing is accepted for 5 minutes. Wait 5 minutes, and then press the button again": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "続けて3回取り消したので、5分間は受け付けません。5分待ってから、もう一度押してください"
+          }
+        }
+      }
+    },
+    "You changed this item, so you no longer see what “%@” changes.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "あなたがこの項目を変更したため、「%@」の新しい変更は表示されません。"
           }
         }
       }
@@ -10813,6 +11223,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "読めないアドレス"
+          }
+        }
+      }
+    },
+    "vlt and automatic rules cannot use an item of someone else.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "人からもらった項目は、vltと自動ルールでは使えません。"
           }
         }
       }
@@ -11135,6 +11555,16 @@
         }
       }
     },
+    "Remove “%@”": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」を外す"
+          }
+        }
+      }
+    },
     "save the rule “%@” of %@, which allows %@, without asking, up to %@ times an hour, asked for in Gluon’s window": {
       "localizations": {
         "ja": {
@@ -11169,6 +11599,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Gluonの画面から、%2$@の%1$@を表示"
+          }
+        }
+      }
+    },
+    "Show a code to someone": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相手にコードを見せる"
+          }
+        }
+      }
+    },
+    "Show a Code…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コードを表示…"
           }
         }
       }
@@ -11261,12 +11711,42 @@
         }
       }
     },
+    "The other person chooses “Show a Code…” in Gluon’s settings, and sends you the code. Paste it here.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相手がGluonの設定で「コードを表示…」を選び、コードをあなたに送ります。それをここに貼り付けてください。"
+          }
+        }
+      }
+    },
+    "The other person opens Gluon’s settings, chooses “Enter a Code…” under “Devices”, and pastes this code. Send it to them, or show it if you are together.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相手がGluonの設定の「端末」で「コードを入力…」を選び、このコードを貼り付けます。コードを相手に送るか、一緒にいるなら見せてください。"
+          }
+        }
+      }
+    },
     "the password": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "パスワード"
+          }
+        }
+      }
+    },
+    "The person who shares it keeps it.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有した人の手元には残ります。"
           }
         }
       }
@@ -11317,6 +11797,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "ユーザー名「%@」"
+          }
+        }
+      }
+    },
+    "There is nobody yet whom you can share this with. In the settings, under “Devices”, you and the other person first make sure that you have found each other.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有できる相手がまだいません。まず設定の「端末」で、相手とお互いに本人だと確かめてください。"
+          }
+        }
+      }
+    },
+    "They can": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "できること"
+          }
+        }
+      }
+    },
+    "They see everything in this item, the notes too.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相手には、メモも含めて、この項目のすべてが見えます。"
           }
         }
       }

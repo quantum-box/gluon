@@ -68,6 +68,13 @@ package struct SyncServer: SyncServing {
     private var trouble: Failure?
     private var conflicts: [Data] = []
     private var left = 0
+    /// Items of other people that were changed here in vain, and what is wrong only with what is shared.
+    private var kept: [Data] = []
+    private var sharing: Failure?
+    /// Whom the owner knows and what is shared, as the vault said it.
+    private var people: Data?
+    /// The owner decided something about sharing. That is no change in the vault, but has to be acted on.
+    private var decided = true
     private var last: Date?
     /// What the exchange has last found, to tell the windows when it is no longer so.
     private var found: Look?
@@ -77,6 +84,8 @@ package struct SyncServer: SyncServing {
     private struct Meeting: Equatable {
         let id = UUID()
         let client: UUID
+        /// Another device of the owner, or someone else. What is said of one must never count for the other.
+        let kind: SyncCode.Kind
         let request: Place, reply: Place
         var digits: String?
     }
@@ -92,6 +101,7 @@ package struct SyncServer: SyncServing {
         running?.cancel()
         part()
         (running, session, seen, due, failures, trouble, conflicts, left, last, found) = (nil, nil, nil, nil, 0, nil, [], 0, nil, nil)
+        (kept, sharing, people, decided) = ([], nil, nil, true)
     }
 
     // MARK: Exchanging
@@ -103,7 +113,7 @@ package struct SyncServer: SyncServing {
         start(now, ask)
     }
     /// Something was changed that others should have.
-    func hurry() { (due, failures, hurried) = (nil, 0, true) }
+    func hurry() { (due, failures, hurried, decided) = (nil, 0, true, true) }
 
     /// Returns when everything has been exchanged once, or could not be.
     func flush(_ session: UInt64, now: ContinuousClock.Instant, _ ask: @escaping Ask) async {
@@ -186,17 +196,22 @@ package struct SyncServer: SyncServing {
             if now.conflicting { throw Failure.syncConflicting }
             let change = try Message(try await ask(.state, [])).number(1)
             try still()
-            if arrived || change != seen {
+            if arrived || decided || change != seen {
+                decided = false
                 var p = try Parts(try await ask(.syncStep, []).withUnsafeBytes { try Value(reading: $0) }, 7)
                 try still()
                 let (brought, conflicts) = (try p.number(), try p.ids())
                 let left = try p.ids().count + p.ids().count
-                _ = (try p.ids(), try p.number()) // about other people, whom no window knows yet
+                let (kept, sharing) = (try p.ids(), Failure(number: try p.number()))
                 let more = try p.flag()
                 (seen, arrived) = (change, false) // what it brought is one more change, and is looked at once more
-                let different = conflicts != self.conflicts || left != self.left
-                (self.conflicts, self.left) = (conflicts, left)
-                if brought > 0 || different { changed() }
+                let different = conflicts != self.conflicts || left != self.left || kept != self.kept || sharing != self.sharing
+                (self.conflicts, self.left, self.kept, self.sharing) = (conflicts, left, kept, sharing)
+                // Someone may have come in without any item having changed.
+                let people = try? await ask(.shareState, [])
+                try still()
+                defer { self.people = people }
+                if brought > 0 || different || people != self.people { changed() }
                 if more { continue }
             }
             last = time()
@@ -220,50 +235,50 @@ package struct SyncServer: SyncServing {
         let now = try await look(ask)
         return SyncState(
             possible: true, situation: now.situation, devices: now.devices, trouble: now.conflicting ? .syncConflicting : now.situation == .off ? nil : trouble,
-            conflicts: conflicts, left: left, last: last)
+            conflicts: conflicts, left: left, last: last, kept: kept, sharing: sharing)
     }
 
-    // MARK: Adding a device
+    // MARK: Adding a device, or getting to know someone
 
-    /// What the new device has to read from this screen.
-    func invite(_ client: UUID, _ ask: Ask) async throws -> String {
+    /// What the new device, or the other person, has to read from this screen.
+    func invite(_ kind: SyncCode.Kind, _ client: UUID, _ ask: Ask) async throws -> String {
         part()
         let mine = turn
-        let r = try Message(try await ask(.syncInvite, []))
-        let new = Meeting(client: client, request: Place(name: try r.text(1)), reply: Place(name: try r.text(2)))
+        let r = try Message(try await ask(kind == .device ? .syncInvite : .shareGreet, []))
+        let new = Meeting(client: client, kind: kind, request: Place(name: try r.text(1)), reply: Place(name: try r.text(2)))
         // Also finds out now whether the server can be reached.
         do { _ = try await box.take(at: new.request) } catch { throw Failure.phoneUnreachable }
         guard mine == turn else { throw Failure.sessionExpired }
         meeting = new
-        return SyncCode.text(try r.data(0))
+        return SyncCode.text(try r.data(0), kind)
     }
     /// Waits until a device has read it. Returns the digits to compare. It is not let in yet.
-    func applicant(_ client: UUID, _ ask: Ask) async throws -> String {
-        guard let m = meeting, m.client == client, m.digits == nil else { throw Failure.notFound }
-        let r = try Message(try await ask(.syncApplicant, [.bytes(try await letter(at: m.request, m))]))
+    func applicant(_ kind: SyncCode.Kind, _ client: UUID, _ ask: Ask) async throws -> String {
+        guard let m = meeting, m.client == client, m.kind == kind, m.digits == nil else { throw Failure.notFound }
+        let r = try Message(try await ask(kind == .device ? .syncApplicant : .shareGreeted, [.bytes(try await letter(at: m.request, m))]))
         do { try await box.put(try r.data(1), at: m.reply) } catch { throw Failure.phoneUnreachable }
         return try met(m, try r.text(0))
     }
 
-    /// On the new device. Returns the digits to compare.
-    func join(_ code: String, _ client: UUID, _ ask: Ask) async throws -> String {
+    /// On the new device, or for the other person. Returns the digits to compare.
+    func join(_ kind: SyncCode.Kind, _ code: String, _ client: UUID, _ ask: Ask) async throws -> String {
         part()
         let mine = turn
-        guard let code = SyncCode.read(code) else { throw Failure.badSyncCode }
+        guard let code = SyncCode.read(code, kind) else { throw Failure.badSyncCode }
         let r: Message
-        do { r = try Message(try await ask(.syncJoin, [.bytes(code)])) } catch Failure.syncRefused { throw Failure.badSyncCode }
+        do { r = try Message(try await ask(kind == .device ? .syncJoin : .shareAnswer, [.bytes(code)])) } catch Failure.syncRefused { throw Failure.badSyncCode }
         guard mine == turn else { throw Failure.sessionExpired }
-        let m = Meeting(client: client, request: Place(name: try r.text(1)), reply: Place(name: try r.text(2)))
+        let m = Meeting(client: client, kind: kind, request: Place(name: try r.text(1)), reply: Place(name: try r.text(2)))
         meeting = m
         do { try await box.put(try r.data(0), at: m.request) } catch { throw Failure.phoneUnreachable }
         let reply = try await letter(at: m.reply, m)
         tidy([m.request, m.reply])
-        return try met(m, try Message(try await ask(.syncJoined, [.bytes(reply)])).text(0))
+        return try met(m, try Message(try await ask(kind == .device ? .syncJoined : .shareAnswered, [.bytes(reply)])).text(0))
     }
 
     /// The digits that this window's owner is comparing.
-    func digits(_ client: UUID) throws -> String {
-        guard let m = meeting, m.client == client, let d = m.digits else { throw Failure.notFound }
+    func digits(_ kind: SyncCode.Kind, _ client: UUID) throws -> String {
+        guard let m = meeting, m.client == client, m.kind == kind, let d = m.digits else { throw Failure.notFound }
         return d
     }
 

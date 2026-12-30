@@ -10,6 +10,7 @@ final class Desk {
         case delete(Item), openPlain(URL), restore
         case rule(Item, Rule?), makeKey(name: String), git(Item), terminal
         case backup, verify
+        case share(Item)
 
         var id: String {
             switch self {
@@ -24,6 +25,7 @@ final class Desk {
             case .terminal: "terminal"
             case .backup: "backup"
             case .verify: "verify"
+            case .share: "share"
             }
         }
     }
@@ -74,11 +76,29 @@ final class Desk {
 
     /// One for git is enough, and only a login or a token can be sent to a server.
     func mayAddRule(to item: Item) -> Bool {
-        switch item.kind {
+        guard model.sharing.received(item.id) == nil else { return false }
+        return switch item.kind {
         case .sshKey: item.publicKey != nil && item.rules.isEmpty
         case .login, .token: item.hasSecret && item.rules.count < Rule.most
         case .note: false
         }
+    }
+    func share() { if canSave, let item { sheet = .share(item) } }
+    /// Asks nothing, but what they have seen they have seen.
+    func takeBack(_ s: Sharing.Share) {
+        guard canSave, let item else { return }
+        let name = model.sharing.person(s.person)?.name.visible ?? L("Unknown")
+        Task {
+            guard await model.asking.quietly({ [model] in try await model.share(s.item, with: s.person, .none) }) else { return }
+            model.asking.say(item.hasSecret ? L("Taken back. “\(name)” may still know it, so change the \(item.kind.secretName.lowercased()) where it is used") : L("Taken back. “\(name)” may still know what was in it"))
+        }
+    }
+    func follow() {
+        guard canSave, let item else { return }
+        Task { await model.asking(refused: L("Nothing was changed")) { [model] in
+            try await model.follow(item.id)
+            return nil
+        } }
     }
     func addRule() { if canSave, let item, mayAddRule(to: item) { sheet = .rule(item, nil) } }
     func change(_ rule: Rule) { if canSave, let item { sheet = .rule(item, rule) } }

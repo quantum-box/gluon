@@ -31,30 +31,98 @@ public struct SyncState: Equatable, Sendable {
     public let left: Int
     /// The last time that everything was exchanged.
     public let last: Date?
+    /// Items of other people that were changed here, although their owners let this one only read them.
+    public let kept: [Data]
+    /// Why something that is shared with other people did not arrive or could not be sent.
+    public let sharing: Failure?
 
-    package init(possible: Bool, situation: Situation = .off, devices: [Device] = [], trouble: Failure? = nil, conflicts: [Data] = [], left: Int = 0, last: Date? = nil) {
+    package init(
+        possible: Bool, situation: Situation = .off, devices: [Device] = [], trouble: Failure? = nil, conflicts: [Data] = [], left: Int = 0, last: Date? = nil,
+        kept: [Data] = [], sharing: Failure? = nil
+    ) {
         (self.possible, self.situation, self.devices, self.trouble) = (possible, situation, devices, trouble)
-        (self.conflicts, self.left, self.last) = (conflicts, left, last)
+        (self.conflicts, self.left, self.last, self.kept, self.sharing) = (conflicts, left, last, kept, sharing)
     }
     init(_ p: inout Parts) throws {
         possible = try p.flag()
         guard let s = Situation(rawValue: try p.number()) else { throw BadMessage() }
         situation = s
         devices = try p.each(parts: 3) { Device(id: try $0.bytes(), manages: try $0.flag(), isThis: try $0.flag()) }
-        let code = try p.number()
-        trouble = code == 0 ? nil : Failure(rawValue: Int32(clamping: code)) ?? .badRequest
+        trouble = Failure(number: try p.number())
         conflicts = try p.ids()
         left = try p.count()
         var l = try Parts(try p.next())
         last = l.isEmpty ? nil : Date(timeIntervalSince1970: TimeInterval(try l.number()))
+        kept = try p.ids()
+        sharing = Failure(number: try p.number())
     }
     package var value: Value {
         .list([
             .flag(possible), .number(situation.rawValue), .list(devices.map { .list([.bytes($0.id), .flag($0.manages), .flag($0.isThis)]) }),
             .number(UInt64(trouble?.rawValue ?? 0)), .list(conflicts.map(Value.bytes)), .number(UInt64(left)),
-            .maybe(last.map { .number(UInt64(max(0, $0.timeIntervalSince1970))) }),
+            .maybe(last.map { .number(UInt64(max(0, $0.timeIntervalSince1970))) }), .list(kept.map(Value.bytes)), .number(UInt64(sharing?.rawValue ?? 0)),
         ])
     }
+}
+
+extension Failure {
+    /// 0 is none.
+    package init?(number: UInt64) {
+        if number == 0 { return nil }
+        self = Failure(rawValue: Int32(clamping: number)) ?? .badRequest
+    }
+}
+
+/// The people whom the owner knows, and which single items go to them and came from them.
+public struct Sharing: Equatable, Sendable {
+    public enum Role: UInt64, Sendable {
+        /// Being taken back, or not here yet.
+        case none = 0
+        case reads, changes
+    }
+    public struct Person: Equatable, Sendable, Identifiable {
+        public let id: Data
+        /// As the owner of this vault calls them.
+        public let name: String
+        /// They have confirmed it too, so something can be shared.
+        public let isIn: Bool
+        package init(id: Data, name: String, isIn: Bool) { (self.id, self.name, self.isIn) = (id, name, isIn) }
+    }
+    public struct Share: Equatable, Hashable, Sendable {
+        public let item: Data
+        public let person: Data
+        public let role: Role
+        package init(item: Data, person: Data, role: Role) { (self.item, self.person, self.role) = (item, person, role) }
+    }
+    /// The vault takes no more during the trial.
+    public static let mostPeople = 8
+    /// To each person.
+    public static let mostItems = 10
+
+    public let people: [Person]
+    public let given: [Share]
+    public let received: [Share]
+
+    package init(people: [Person] = [], given: [Share] = [], received: [Share] = []) { (self.people, self.given, self.received) = (people, given, received) }
+    package init(_ p: inout Parts) throws {
+        people = try p.each(parts: 3) { Person(id: try $0.bytes(), name: try $0.text(), isIn: try $0.number() > 0) }
+        func shares(_ p: inout Parts) throws -> [Share] {
+            try p.each(parts: 3) {
+                let (item, person, number) = (try $0.bytes(), try $0.bytes(), try $0.number())
+                guard let role = Role(rawValue: number) else { throw BadMessage() }
+                return Share(item: item, person: person, role: role)
+            }
+        }
+        (given, received) = (try shares(&p), try shares(&p))
+    }
+
+    public func person(_ id: Data) -> Person? { people.first { $0.id == id } }
+    /// Who gets this item.
+    public func given(_ item: Data) -> [Share] { given.filter { $0.item == item } }
+    /// Whose item it is, if it is not the owner's own.
+    public func received(_ item: Data) -> Share? { received.first { $0.item == item } }
+    /// Can be forgotten without anything being shared any longer.
+    public func hasNothing(with p: Person) -> Bool { !(given + received).contains { $0.person == p.id } }
 }
 
 /// One of several versions of an item. Tells what is different without showing any secret.
@@ -93,11 +161,12 @@ public struct SyncChoice: Equatable, Sendable, Identifiable {
 
 /// What one device shows and another reads. Whoever has it can try to join, but the six digits tell.
 package enum SyncCode {
-    private static let start = "gluon-sync:1:"
-    package static func text(_ code: Data) -> String { start + code.base64EncodedString() }
+    /// The vault tells the two kinds of codes apart as well. This is for the owner to see which it is.
+    package enum Kind: String { case device = "gluon-sync:1:", person = "gluon-share:1:" }
+    package static func text(_ code: Data, _ kind: Kind = .device) -> String { kind.rawValue + code.base64EncodedString() }
     /// Forgives what copying adds around it.
-    package static func read(_ text: String) -> Data? {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    package static func read(_ text: String, _ kind: Kind = .device) -> Data? {
+        let (t, start) = (text.trimmingCharacters(in: .whitespacesAndNewlines), kind.rawValue)
         guard t.hasPrefix(start), t.utf8.count < 512 else { return nil }
         return Data(base64Encoded: String(t.dropFirst(start.count)))
     }
