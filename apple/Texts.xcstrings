@@ -11287,16 +11287,6 @@
         }
       }
     },
-    "vlt and automatic rules cannot use an item of someone else.": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "人からもらった項目は、vltと自動ルールでは使えません。"
-          }
-        }
-      }
-    },
     "any program to make every kind of Git signature (commits, tags, signed pushes and more) in any repository": {
       "localizations": {
         "ja": {
@@ -12135,6 +12125,136 @@
           "stringUnit": {
             "state": "translated",
             "value": "「登録を消す」は、このファイルだけを消します。拡張機能は、Chromeの画面で外してください。"
+          }
+        }
+      }
+    },
+    "“%@” lets vlt and automatic rules use it here.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」が、ここでvltと自動ルールに使うことを許可しています。"
+          }
+        }
+      }
+    },
+    "vlt and automatic rules cannot use it here, because “%@” has not allowed that.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」が許可していないので、vltと自動ルールでは使えません。"
+          }
+        }
+      }
+    },
+    "Can read it, and let programs use it": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "読むことと、プログラムに使わせることができます"
+          }
+        }
+      }
+    },
+    "Can read and change it, and let programs use it": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "読む・変更することと、プログラムに使わせることができます"
+          }
+        }
+      }
+    },
+    "vlt and automatic rules may use it there": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相手のvltと自動ルールで使うことを許可する"
+          }
+        }
+      }
+    },
+    "Programs": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プログラム"
+          }
+        }
+      }
+    },
+    "They decide there for which programs. Gluon keeps to what you choose here, but whoever can read a password can also hand it to a program by themselves.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "どのプログラムに使わせるかは、相手が決めます。Gluonはここでの選択を守りますが、パスワードを読める人は、自分でプログラムに渡すこともできます。"
+          }
+        }
+      }
+    },
+    "give %@ to “%@”, who can then see all of it and let programs use it, asked for in Gluon’s window": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonの画面から、%1$@を「%2$@」と共有（相手は中身をすべて見て、プログラムに使わせることもできます）"
+          }
+        }
+      }
+    },
+    "give %@ to “%@”, who can then see all of it, change it and let programs use it, asked for in Gluon’s window": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonの画面から、%1$@を「%2$@」と共有（相手は中身をすべて見て、変更し、プログラムに使わせることもできます）"
+          }
+        }
+      }
+    },
+    "Not Now": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今はしない"
+          }
+        }
+      }
+    },
+    "Let It Answer": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "答えられるようにする"
+          }
+        }
+      }
+    },
+    "Your phone was added. Your items appear there shortly.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スマホを追加しました。まもなく、項目がスマホに出ます。"
+          }
+        }
+      }
+    },
+    "Should it also answer this Mac’s questions?": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacからの確認にも、スマホで答えられるようにしますか？"
           }
         }
       }

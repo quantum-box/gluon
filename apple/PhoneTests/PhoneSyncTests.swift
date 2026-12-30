@@ -28,6 +28,14 @@ import XCTest
         await m.exchange()
         return m
     }
+    /// The part that answers the Mac's questions.
+    private final class Answers: Answering {
+        var did: [String] = []
+        func offer(_ code: String) async { did.append("offer " + code) }
+        func takeUp() async { did.append("take up") }
+        func withdraw() { if did.last?.hasPrefix("offer") == true { did.append("withdraw") } }
+    }
+
     /// Some time passes on both.
     private func eventually(_ what: String, _ m: Mac, _ sync: PhoneSync, _ yes: () -> Bool) async throws {
         for _ in 0..<200 {
@@ -45,6 +53,8 @@ import XCTest
     func testTheMacsItemsComeByThemselves() async throws {
         let mac = try await mac()
         let sync = PhoneSync(Syncer(server, post, every: .milliseconds(5)))
+        let answers = Answers()
+        sync.answering = answers
         let phone = VaultModel(home, sync: sync)
         await phone.appear()
         sync.hold("something else")
@@ -52,7 +62,7 @@ import XCTest
         XCTAssertNil(sync.held)
 
         // The code comes first, and waits for the password.
-        let code = try await mac.syncer.invite(.device, mac.me, mac.ask)
+        let code = SyncCode.both(try await mac.syncer.invite(.device, mac.me, mac.ask), "gluon-phone:1:x")
         async let there = mac.syncer.applicant(.device, mac.me, mac.ask)
         sync.hold(code)
         XCTAssertNil(sync.problem)
@@ -68,7 +78,9 @@ import XCTest
         let digits = try await there
         XCTAssertEqual(sync.digits, digits)
         XCTAssertNil(sync.problem)
+        XCTAssertEqual(answers.did, ["offer " + code], "the Mac knows of it before the digits are there")
         await sync.confirm()
+        XCTAssertEqual(answers.did, ["offer " + code, "take up"])
         XCTAssertNil(sync.digits)
         XCTAssertEqual(sync.state?.situation, .waiting)
         XCTAssertTrue(phone.items.isEmpty, "the Mac has not said yes")
@@ -118,8 +130,11 @@ import XCTest
         let phone = VaultModel(home, sync: sync)
         await phone.appear()
         await phone.startEmpty(password: Self.onPhone)
+        let answers = Answers()
+        sync.answering = answers
         try await wait("the state") { sync.state?.situation == .off }
         await sync.join("something else")
+        answers.did = []
         XCTAssertNotNil(sync.problem)
         XCTAssertNil(sync.digits)
         let code = try await mac.syncer.invite(.device, mac.me, mac.ask)
@@ -130,6 +145,7 @@ import XCTest
         XCTAssertFalse(sync.working)
         XCTAssertNil(sync.problem)
         XCTAssertNil(sync.digits)
+        XCTAssertEqual(answers.did, ["offer " + code, "withdraw"])
         await sync.confirm()
         XCTAssertNotEqual(sync.state?.situation, .waiting)
         phone.lock()

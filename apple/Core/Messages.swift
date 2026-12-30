@@ -273,6 +273,8 @@ package enum AgentOp: UInt32, CaseIterable, Sendable {
     case startPairing = 1017
     /// `[]` → `[]`. Waits for the phone, and then asks the owner.
     case finishPairing = 1018
+    /// `[]` → `[flag]`. Whether a phone has read the code already, for one that also joined the vault with it.
+    case phoneThere = 1033
     /// `[]` → `[]`. Also ends a pairing that is not finished. Asks nothing: stopping must be easy.
     case removePhone = 1019
     /// `[session]` → `[state]`, as `SyncState` reads it.
