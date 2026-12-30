@@ -33,7 +33,9 @@ struct ItemPage: View {
                         g.bounds(of: .scrollView).map { $0.minY <= 8 && $0.maxY >= g.size.height - 8 } ?? true
                     } action: { told = $0 }
                 VStack(spacing: 0) { rows }.disabled(waiting)
-                UseSection(model: model, desk: desk, item: item).disabled(waiting)
+                if model.sync?.situation == .on { ShareSection(model: model, desk: desk, item: item).disabled(waiting) }
+                // The vault refuses it for what belongs to someone else.
+                if model.sharing.received(item.id) == nil { UseSection(model: model, desk: desk, item: item).disabled(waiting) }
             }
             .padding(24).frame(maxWidth: 640, alignment: .leading).frame(maxWidth: .infinity, alignment: .leading)
         }

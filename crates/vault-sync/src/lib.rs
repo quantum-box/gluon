@@ -14,14 +14,14 @@ mod wire;
 
 pub use client::{Client, Outcome, Post, Request};
 pub use ledger::{Ledger, Local, Plan};
-pub use pair::{Applicant, Invitation, Joining, Places};
+pub use pair::{Applicant, Guest, Invitation, Joining, Places};
 pub use replica::{Checkpoint, Edit, History, Received, Replica, Version};
 pub use wire::{Mark, Member, Role, VersionId};
 
 use sha2::{Digest as _, Sha256};
 use vault_crypto::{Entropy, Key, ServerAccess, hybrid::*};
 use vault_format::cbor::Writer;
-use vault_types::{Digest, VaultError};
+use vault_types::{Digest, ItemId, VaultError};
 use zeroize::Zeroizing;
 
 pub const FORMAT: u64 = 0;
@@ -118,6 +118,11 @@ impl Device {
         &self.keys
     }
 
+    /// The same device in another group. What it signs names the group, so nothing counts in both.
+    pub fn again(&self) -> Result<Self> {
+        Self::from_bytes(&self.expose())
+    }
+
     /// For keeping it on this device only, sealed with a key of the local vault.
     pub fn expose(&self) -> Zeroizing<Vec<u8>> {
         Zeroizing::new([&self.sign.expose()[..], &self.open.expose()[..], &self.access.expose()[..]].concat())
@@ -139,6 +144,14 @@ fn hash(label: &str, parts: &[&[u8]]) -> Digest {
         w.bytes(p);
     }
     Digest(Sha256::digest(&*w.finish()).into())
+}
+
+/// A name for something that has none, the same on every device. Nobody can make it meet the name of an item
+/// that is there already.
+pub fn named(label: &str, parts: &[&[u8]]) -> ItemId {
+    let mut name = [0; 16];
+    name.copy_from_slice(&hash(label, parts).0[..16]);
+    ItemId(name)
 }
 
 #[cfg(test)]

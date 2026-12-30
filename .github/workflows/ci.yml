@@ -84,12 +84,45 @@ jobs:
           retention-days: 7
       # The Gluon for other people. Not signed, but every name in it must be its own.
       - run: EDITION=release apple/build.sh build
-      - run: apple/phone.sh
       # A test browser that is already on GitHub's Mac. The tests never use an ordinary Chrome.
       - name: Chrome extension and host
         env:
           CHROMIUM: /Applications/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing
         run: node --test chrome/test/*.test.mjs
+
+  iphone:
+    name: iPhone app
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app
+      SIMULATOR: iPhone 17
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Takes a while, so it starts before it is needed.
+      - run: xcrun simctl boot "$SIMULATOR"
+      - name: Install XcodeGen 2.49.1
+        run: |
+          sum=85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/xcodegen.zip" \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "$sum  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy --target aarch64-apple-ios,aarch64-apple-ios-sim
+      # The library for a real iPhone, which keeps its notes in the keychain.
+      - run: IPHONEOS_DEPLOYMENT_TARGET=18.0 cargo clippy --locked -p vault-ffi --target aarch64-apple-ios -- -D warnings
+      - run: apple/phone.sh test
+        env:
+          TEST_RUNNER_GLUON_PICTURES: ${{ runner.temp }}/pictures
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: iphone-screens
+          path: ${{ runner.temp }}/pictures
+          retention-days: 7
 
   phone:
     name: Relay and Android app
@@ -99,6 +132,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The vault inside the Android app.
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target aarch64-linux-android,x86_64-linux-android
       - run: node --test apple/texts.test.mjs
       - run: npm ci && npm test
         working-directory: relay
@@ -136,6 +171,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The vault inside the Android app.
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target aarch64-linux-android,x86_64-linux-android
       - name: Start an emulator
         run: |
           sudo chmod a+rw /dev/kvm

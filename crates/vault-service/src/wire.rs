@@ -44,6 +44,9 @@ impl<'a> Request<'a> {
     pub fn device_secret(&mut self) -> Outcome<Key<DeviceSecret>> {
         Key::from_bytes(self.0.bytes(32).map_err(bad)?).map_err(bad)
     }
+    pub fn kept_box(&mut self) -> Outcome<&'a [u8]> {
+        self.0.bytes(512).map_err(bad)
+    }
     pub fn id(&mut self) -> Outcome<[u8; 16]> {
         self.0.fixed().map_err(bad)
     }
@@ -321,11 +324,11 @@ pub(crate) fn usable(vault: &Vault<Store, Checkpoints>, s: &Session, wanted: Wan
 
 /// The one field that a reference names. Another item of the same name makes it unclear, and that is as good
 /// as none.
-pub(crate) fn locate(vault: &Vault<Store, Checkpoints>, s: &Session, reference: &str) -> Outcome<Reply> {
+pub(crate) fn locate(vault: &Vault<Store, Checkpoints>, s: &Session, reference: &str, not: &[ItemId]) -> Outcome<Reply> {
     let (title, field) = reference::read(reference).ok_or(Code::NotFound)?;
     let mut found = Vec::new();
     each_item(vault, s, |id, revision, p| {
-        if p.title == title {
+        if p.title == title && !not.contains(&id) {
             found.push((id, revision, reference::part(&p, field)));
         }
     })?;

@@ -50,6 +50,8 @@ package enum Op: UInt32, CaseIterable, Sendable {
     case httpCheck = 46
     case locate = 47
     case keepBackup = 48
+    case unlockKeeping = 49
+    case unlockKept = 50
     case syncState = 51
     case syncFound = 52
     case syncRequest = 53
@@ -66,6 +68,15 @@ package enum Op: UInt32, CaseIterable, Sendable {
     case syncChoose = 64
     case syncSettle = 65
     case syncLeave = 66
+    case shareState = 67
+    case shareGreet = 68
+    case shareGreeted = 69
+    case shareAnswer = 70
+    case shareAnswered = 71
+    case shareKeep = 72
+    case shareItem = 73
+    case shareFollow = 74
+    case shareForget = 75
 }
 
 public enum Failure: Int32, Error, CaseIterable, Sendable {
@@ -276,8 +287,18 @@ package enum AgentOp: UInt32, CaseIterable, Sendable {
     case syncJoin = 1025
     /// `[session]` → `[]`. Asks the owner, with the digits, and joins.
     case syncConfirm = 1026
-    /// `[]` → `[]`. Ends what the four before it have begun.
+    /// `[]` → `[]`. Ends what the four before it have begun, and the four for people below.
     case syncPart = 1027
+    /// `[session]` → `[state]`, as `Sharing` reads it.
+    case share = 1028
+    /// `[session]` → `[code]`, for one other person.
+    case shareInvite = 1029
+    /// `[session]` → `[digits]`. Waits until that person has read the code.
+    case shareMeet = 1030
+    /// `[session, code]` → `[digits]`, on the other side. Waits for the one who showed the code.
+    case shareJoin = 1031
+    /// `[session, name]` → `[]`. Asks the owner, with the digits, and knows the person from now on. On both sides.
+    case shareKeep = 1032
 }
 
 /// Asked by the programs that fill in pages, which can ask nothing else but `hello`. `wanted` is a `Wanted`.

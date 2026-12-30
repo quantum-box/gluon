@@ -39,9 +39,32 @@ fn open(secret: &Key<PairSecret>, letter: &str, bytes: &[u8]) -> Result<Zeroizin
     sealing_key(secret, letter).open(b"", &s)
 }
 
+/// Who is meant to read the code. A device of the same owner gets the whole vault, another person only what is
+/// shared with them. Neither code can be taken for the other: it says which it is, and so does its commitment.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Guest {
+    Device,
+    Person,
+}
+
+impl Guest {
+    fn first_byte(self) -> u8 {
+        match self {
+            Self::Device => FORMAT as u8,
+            Self::Person => 0x80 | FORMAT as u8,
+        }
+    }
+    fn label(self) -> &'static str {
+        match self {
+            Self::Device => "gluon-sync-pair-commitment",
+            Self::Person => "gluon-share-pair-commitment",
+        }
+    }
+}
+
 /// What the new device may trust from then on: the group, and its list of devices when the code was made.
-fn commitment(number: &[u8; 32], group: &Digest, anchor: &Digest) -> Digest {
-    hash("gluon-sync-pair-commitment", &[number, &group.0, &anchor.0])
+fn commitment(guest: Guest, number: &[u8; 32], group: &Digest, anchor: &Digest) -> Digest {
+    hash(guest.label(), &[number, &group.0, &anchor.0])
 }
 
 /// Six digits, the same on both screens if nobody is in between.
@@ -68,6 +91,7 @@ fn places(secret: &Key<PairSecret>) -> Places {
 
 /// Held by the device that manages the list, while its code is on the screen.
 pub struct Invitation {
+    guest: Guest,
     secret: Key<PairSecret>,
     number: [u8; 32],
     group: Digest,
@@ -82,8 +106,8 @@ pub struct Applicant {
 }
 
 impl Invitation {
-    pub(crate) fn new(rng: &dyn Entropy, group: Digest, anchor: Digest) -> Result<Self> {
-        let made = || Ok(Self { secret: Key::generate(rng)?, number: random(rng)?, group, anchor });
+    pub(crate) fn new(rng: &dyn Entropy, guest: Guest, group: Digest, anchor: Digest) -> Result<Self> {
+        let made = || Ok(Self { guest, secret: Key::generate(rng)?, number: random(rng)?, group, anchor });
         made().map_err(SyncError::Vault)
     }
 
@@ -94,7 +118,7 @@ impl Invitation {
 
     /// For the screen only. Must not be stored or sent.
     pub fn code(&self) -> Zeroizing<Vec<u8>> {
-        Zeroizing::new([&[FORMAT as u8][..], &*self.secret.expose(), &commitment(&self.number, &self.group, &self.anchor).0].concat())
+        Zeroizing::new([&[self.guest.first_byte()][..], &*self.secret.expose(), &commitment(self.guest, &self.number, &self.group, &self.anchor).0].concat())
     }
 
     pub fn places(&self) -> Places {
@@ -129,6 +153,7 @@ impl Invitation {
 
 /// Held by the new device, from reading the code until the reply.
 pub struct Joining {
+    guest: Guest,
     device: Device,
     secret: Key<PairSecret>,
     commitment: Digest,
@@ -138,15 +163,27 @@ pub struct Joining {
 impl Joining {
     /// Makes the keys of this device, and the letter to send.
     pub fn begin(rng: &dyn Entropy, code: &[u8]) -> Result<(Self, Vec<u8>)> {
-        if code.first().is_some_and(|f| u64::from(*f) != FORMAT) {
-            return Err(SyncError::Unsupported);
-        }
-        if code.len() != CODE {
-            return Err(SyncError::Refused);
+        Self::read(rng, Guest::Device, code, || Device::generate(rng))
+    }
+
+    /// Answers the code of another person, with the keys that this device has already.
+    pub fn begin_as(rng: &dyn Entropy, device: &Device, code: &[u8]) -> Result<(Self, Vec<u8>)> {
+        Self::read(rng, Guest::Person, code, || device.again())
+    }
+
+    fn read(rng: &dyn Entropy, guest: Guest, code: &[u8], device: impl FnOnce() -> Result<Device>) -> Result<(Self, Vec<u8>)> {
+        let other = match guest {
+            Guest::Device => Guest::Person,
+            Guest::Person => Guest::Device,
+        };
+        match code.first() {
+            Some(f) if *f == guest.first_byte() && code.len() == CODE => {}
+            Some(f) if *f != guest.first_byte() && *f != other.first_byte() => return Err(SyncError::Unsupported),
+            _ => return Err(SyncError::Refused),
         }
         let secret = Key::from_bytes(&code[1..33]).map_err(refused)?;
         let commitment = Digest(code[33..].try_into().map_err(|_| SyncError::Refused)?);
-        let device = Device::generate(rng)?;
+        let device = device()?;
         let mut w = Writer::default();
         device.keys.write(&mut w);
         let body = w.finish();
@@ -155,7 +192,7 @@ impl Joining {
         w.array(2).bytes(&body).bytes(&signature);
         let request = w.finish();
         let letter = seal(rng, &secret, "request", &request)?;
-        Ok((Self { device, secret, commitment, request }, letter))
+        Ok((Self { guest, device, secret, commitment, request }, letter))
     }
 
     pub fn places(&self) -> Places {
@@ -175,7 +212,7 @@ impl Joining {
             Ok(found)
         };
         let (number, group, anchor) = read().map_err(refused)?;
-        if commitment(&number, &group, &anchor) != self.commitment {
+        if commitment(self.guest, &number, &group, &anchor) != self.commitment {
             return Err(SyncError::Refused);
         }
         Ok((Replica::empty(self.device, group, anchor), digits(&self.request, &number)))

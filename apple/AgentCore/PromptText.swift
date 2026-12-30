@@ -28,6 +28,18 @@ enum PromptText {
     static func removeDevice(_ id: Data) -> String {
         L("remove the device \(id.prefix(4).map { String(format: "%02X", $0) }.joined()), which then gets nothing new but keeps what it has, asked for in Gluon’s window")
     }
+    /// The owner compares the digits, and gives the name.
+    static func keep(_ name: String, _ digits: String) -> String {
+        L("know the person whose device shows the digits \(spaced(digits)) as “\(clean(name))”, so that you can share single items with each other, asked for in Gluon’s window")
+    }
+    static func share(_ i: Item, with name: String, _ role: Sharing.Role) -> String {
+        role == .changes
+            ? L("give \(self.name(i)) to “\(clean(name))”, who can then see all of it and change it, asked for in Gluon’s window")
+            : L("give \(self.name(i)) to “\(clean(name))”, who can then see all of it, asked for in Gluon’s window")
+    }
+    static func follow(_ i: Item) -> String {
+        L("replace \(name(i)) with the version of the person who shares it, and give up what was changed on this Mac, asked for in Gluon’s window")
+    }
     static func chooseVersion(_ title: String, here: Bool) -> String {
         let name = title.isEmpty ? L("an item") : item(title)
         return here

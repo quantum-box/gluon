@@ -45,6 +45,8 @@ public final class AppModel {
     public private(set) var phone: PhoneState?
     /// How the open vault stands with other devices. Nil until the agent has told, and while locked.
     public private(set) var sync: SyncState?
+    /// The people whom the owner shares items with. Empty without sync.
+    public private(set) var sharing = Sharing()
     /// Touch ID is there and wanted, but the password has to come first.
     public var touchLater: Bool { !touchID && hasTouch && rules?.touch == true }
     /// The settings were asked for in the menu bar. Whoever opens them puts it back.
@@ -336,7 +338,7 @@ public final class AppModel {
         for j in jobs { j.it?.drop() }
         (job, writing) = (nil, false)
         locks += 1
-        (session, items, activity, search, selection, examined, sync) = (nil, [], [], "", nil, false, nil)
+        (session, items, activity, search, selection, examined, sync, sharing) = (nil, [], [], "", nil, false, nil, Sharing())
         (openedByCode, lacksCode, hasUnsaved, copied) = (false, false, false, nil)
         asking.forget()
         hide()
@@ -627,8 +629,12 @@ public final class AppModel {
     // MARK: Other devices
 
     public func refreshSync() async {
-        guard phase == .open else { return sync = nil }
-        if let s = try? await run(quietly: true, { try $0.sync($1) }) { sync = s }
+        guard phase == .open else { return (sync, sharing) = (nil, Sharing()) }
+        guard let s = try? await run(quietly: true, { try $0.sync($1) }) else { return }
+        // Not each time anew, or every page would be drawn again.
+        if sync != s { sync = s }
+        let all = s.situation == .on ? try? await run(quietly: true, { try $0.sharing($1) }) : Sharing()
+        if phase == .open, let all, sharing != all { sharing = all }
     }
     public func startSync() async throws { try await changingSync { try $0.startSync($1) } }
     public func stopSync() async throws { try await changingSync { try $0.stopSync($1) } }
@@ -649,6 +655,18 @@ public final class AppModel {
     }
     public func choices(_ item: Data) async throws -> [SyncChoice] { try await run(quietly: true) { try $0.choices($1, item) } }
     public func choose(_ item: Data, _ wanted: SyncChoice?, seen: [SyncChoice]) async throws { try await changingSync { try $0.choose($1, item, wanted, seen: seen) } }
+
+
+    // MARK: Other people
+
+    /// What the other person has to read. The digits to compare come from the two after it, and `part` ends all.
+    public func invitePerson() async throws -> String { try await run(quietly: true) { try $0.invitePerson($1) } }
+    public func meetPerson() async throws -> String { try await run(quietly: true) { try $0.meetPerson($1) } }
+    public func joinPerson(code: String) async throws -> String { try await run(quietly: true) { try $0.joinPerson($1, code: code) } }
+    public func keepPerson(name: String) async throws { try await changingSync { try $0.keepPerson($1, name: name) } }
+    public func forget(_ p: Sharing.Person) async throws { try await changingSync { try $0.forget($1, p.id) } }
+    public func share(_ item: Data, with person: Data, _ role: Sharing.Role) async throws { try await changingSync { try $0.share($1, item, with: person, role) } }
+    public func follow(_ item: Data) async throws { try await changingSync { try $0.follow($1, item) } }
 
     private func changingSync(_ work: @escaping @Sendable (VaultClient, VaultClient.Session) throws -> Void) async throws {
         defer { Task { await refreshSync() } }

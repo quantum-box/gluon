@@ -11,11 +11,12 @@ struct SyncSettings: View {
 
     /// Only for pictures of it.
     private let showing: SyncState?
+    private let people: Sharing?
 
     private struct Choosing: Identifiable { let id: Data }
 
-    init(model: AppModel, showing: SyncState? = nil) {
-        (self.model, self.showing) = (model, showing)
+    init(model: AppModel, showing: SyncState? = nil, people: Sharing? = nil) {
+        (self.model, self.showing, self.people) = (model, showing, people)
         _asking = State(initialValue: model.newAsking())
     }
 
@@ -30,7 +31,10 @@ struct SyncSettings: View {
                 }
             } else { Text(L("To see your devices, unlock the vault first.")).foregroundStyle(Color.warn) }
         } footer: { if asking.outcome != .none { OutcomeLine(outcome: asking.outcome) { asking.stop() } } }
-        if let sync = showing ?? model.sync, sync.situation == .on { conflicts(sync) }
+        if let sync = showing ?? model.sync, sync.situation == .on {
+            conflicts(sync)
+            PeopleSettings(model: model, sharing: people ?? model.sharing, asking: asking)
+        }
         Section {
             Label(L("This is a trial. Until experts have checked the encryption, keep only made-up passwords in a vault that you share between devices."), systemImage: "exclamationmark.triangle").foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true)
             Text(L("Each device has its own vault, with its own password. The sync server keeps only what is encrypted. It can see how many devices there are, when and how much they send, and the addresses they come from.")).help()
@@ -93,6 +97,7 @@ struct SyncSettings: View {
             Label(t.message, systemImage: "exclamationmark.triangle").foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true)
             if t == .syncConflicting { Button(L("These Are All My Devices")) { ask(L("Nothing was changed")) { try await model.trustDevices() } }.disabled(asking.waiting) }
         }
+        if let t = sync.sharing { Label(sentences(L("Something about the items you share with other people did not work."), t.message), systemImage: "exclamationmark.triangle").foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true) }
         if sync.left > 0 { Text(L("\(sync.left) items were left out, because they are damaged or made by a later version.")).foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true) }
         stop
     }
@@ -123,18 +128,28 @@ struct SyncSettings: View {
 /// The digits that both devices show.
 private struct Digits: View {
     let digits: String
+    let kind: SyncCode.Kind
+    @Binding var name: String
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(L("Do both devices show these digits?"))
             Text(verbatim: "\(digits.prefix(3)) \(digits.dropFirst(3))").styled(.heading, .semibold, mono: true).frame(maxWidth: .infinity).padding(.vertical, 12)
                 .accessibilityLabel(digits.map { String($0) }.joined(separator: " "))
             Text(L("If they are different, somebody may be in between. Press “Cancel” and start again.")).help()
+            if kind == .person {
+                Text(L("If you are not together, call each other and read the digits aloud. Do not send them the same way as the code.")).fixedSize(horizontal: false, vertical: true)
+                EditRow(L("Name")) { Plain(L("Name"), $name) }
+                Text(L("What you call this person. Only you see it.")).help()
+            }
         }
     }
 }
 
+/// Adds a device, or a person whom the owner then gives a name.
 struct InviteSheet: View {
     let model: AppModel
+    let kind: SyncCode.Kind
+    @State private var name = ""
     @State private var code: String?
     @State private var digits: String?
     @State private var copied = false
@@ -142,26 +157,26 @@ struct InviteSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     /// Pictures give the code or the digits.
-    init(model: AppModel, code: String? = nil, digits: String? = nil) {
-        self.model = model
+    init(model: AppModel, kind: SyncCode.Kind = .device, code: String? = nil, digits: String? = nil) {
+        (self.model, self.kind) = (model, kind)
         _code = State(initialValue: code)
         _digits = State(initialValue: digits)
         _asking = State(initialValue: model.newAsking())
     }
 
     var body: some View {
-        SheetPage(title: L("Add a device"), width: 460) {
-            if let digits { Digits(digits: digits) } else {
-                Text(L("On the new device, open Gluon, and choose to join in its settings. A phone scans this QR code. On a Mac, paste the code.")).fixedSize(horizontal: false, vertical: true)
+        SheetPage(title: kind == .device ? L("Add a device") : L("Show a code to someone"), width: 460) {
+            if let digits { Digits(digits: digits, kind: kind, name: $name) } else {
+                Text(kind == .device ? L("On the new device, open Gluon, and choose to join in its settings. A phone scans this QR code. On a Mac, paste the code.") : L("The other person opens Gluon’s settings, chooses “Enter a Code…” under “Devices”, and pastes this code. Send it to them, or show it if you are together.")).fixedSize(horizontal: false, vertical: true)
                 if let code, let picture = PairSheet.picture(code) {
                     Image(nsImage: picture).interpolation(.none).resizable().frame(width: 220, height: 220).padding(12).background(.white, in: .rect(cornerRadius: 8))
-                        .frame(maxWidth: .infinity).accessibilityLabel(L("QR code to scan with your new device"))
+                        .frame(maxWidth: .infinity).accessibilityLabel(L("QR code to scan with the other device"))
                     Button(copied ? L("Copied") : L("Copy the Code")) {
                         Clip.put(code)
                         copied = true
                     }.frame(maxWidth: .infinity)
                 } else { ProgressView().frame(maxWidth: .infinity, minHeight: 244) }
-                Text(L("It stops working after 5 minutes. Do not show this code to anyone else.")).help()
+                Text(kind == .device ? L("It stops working after 5 minutes. Do not show this code to anyone else.") : L("It stops working after 5 minutes. Stay in this window until both of you see six digits.")).help()
             }
         } buttons: {
             SideButton(L("Cancel"), key: "esc") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -169,19 +184,19 @@ struct InviteSheet: View {
                 MainButton(L("They Are the Same"), key: "↩", busy: asking.waiting) {
                     Task {
                         await asking(refused: L("Not added")) {
-                            try await model.admit()
+                            if kind == .device { try await model.admit() } else { try await model.keepPerson(name: name.trimmingCharacters(in: .whitespacesAndNewlines)) }
                             dismiss()
                             return nil
                         }
                     }
-                }.keyboardShortcut(.defaultAction).disabled(asking.waiting)
+                }.keyboardShortcut(.defaultAction).disabled(asking.waiting || kind == .person && name.isBlank)
             }
         } told: { if asking.outcome != .none, !asking.waiting { OutcomeLine(outcome: asking.outcome) } }
         .task {
             guard code == nil, digits == nil else { return }
             await asking.quietly {
-                code = try await model.invite()
-                digits = try await model.meet()
+                code = try await kind == .device ? model.invite() : model.invitePerson()
+                digits = try await kind == .device ? model.meet() : model.meetPerson()
             }
         }
         .onDisappear { Task { await model.part() } }
@@ -191,24 +206,26 @@ struct InviteSheet: View {
 
 struct JoinSheet: View {
     let model: AppModel
+    let kind: SyncCode.Kind
+    @State private var name = ""
     @State private var code = ""
     @State private var digits: String?
     @State private var looking = false
     @State private var asking: Asking
     @Environment(\.dismiss) private var dismiss
 
-    init(model: AppModel, digits: String? = nil) {
-        self.model = model
+    init(model: AppModel, kind: SyncCode.Kind = .device, digits: String? = nil) {
+        (self.model, self.kind) = (model, kind)
         _digits = State(initialValue: digits)
         _asking = State(initialValue: model.newAsking())
     }
 
     var body: some View {
-        SheetPage(title: L("Join another device"), width: 460) {
-            if let digits { Digits(digits: digits) } else {
-                Text(L("On the device that already syncs, choose “Add a Device…” in Gluon’s settings, and copy the code. Paste it here.")).fixedSize(horizontal: false, vertical: true)
+        SheetPage(title: kind == .device ? L("Join another device") : L("Enter someone’s code"), width: 460) {
+            if let digits { Digits(digits: digits, kind: kind, name: $name) } else {
+                Text(kind == .person ? L("The other person chooses “Show a Code…” in Gluon’s settings, and sends you the code. Paste it here.") : L("On the device that already syncs, choose “Add a Device…” in Gluon’s settings, and copy the code. Paste it here.")).fixedSize(horizontal: false, vertical: true)
                 TextField(L("Code"), text: $code).textFieldStyle(.roundedBorder).styled(.body, mono: true).disabled(looking).onSubmit(look)
-                Text(L("The items of both devices are brought together. Nothing is deleted.")).help()
+                Text(kind == .device ? L("The items of both devices are brought together. Nothing is deleted.") : L("Nothing is shared yet. Each of you decides later which items to share.")).help()
             }
         } buttons: {
             SideButton(L("Cancel"), key: "esc") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -218,12 +235,12 @@ struct JoinSheet: View {
                 MainButton(L("They Are the Same"), key: "↩", busy: asking.waiting) {
                     Task {
                         await asking(refused: L("Not joined")) {
-                            try await model.confirmJoin()
+                            if kind == .device { try await model.confirmJoin() } else { try await model.keepPerson(name: name.trimmingCharacters(in: .whitespacesAndNewlines)) }
                             dismiss()
                             return nil
                         }
                     }
-                }.keyboardShortcut(.defaultAction).disabled(asking.waiting)
+                }.keyboardShortcut(.defaultAction).disabled(asking.waiting || kind == .person && name.isBlank)
             }
         } told: { if asking.outcome != .none, !asking.waiting { OutcomeLine(outcome: asking.outcome) } }
         .onDisappear { Task { await model.part() } }
@@ -234,7 +251,7 @@ struct JoinSheet: View {
         guard !looking, !code.isEmpty else { return }
         looking = true
         Task {
-            await asking.quietly { digits = try await model.join(code: code) }
+            await asking.quietly { digits = try await kind == .device ? model.join(code: code) : model.joinPerson(code: code) }
             (looking, code) = (false, "")
         }
     }

@@ -161,11 +161,42 @@ impl ManifestContext {
     }
 }
 
-/// The context of keys kept in memory between unlocks. `purpose` tells the two apart.
+/// The context of keys kept between unlocks. `purpose` tells the two apart.
 pub fn device_aad(purpose: Purpose, identity: &VaultIdentity, root_epoch: u64) -> Vec<u8> {
     let mut w = context(purpose, 1, identity);
     w.f(6).u64(root_epoch);
     w.finish_public()
+}
+
+/// The two working keys, sealed under a device secret, for a program that is ended too often to keep them in
+/// memory. Not part of the lasting format: a program that cannot read one asks for the password again.
+pub struct DeviceKeys {
+    pub identity: VaultIdentity,
+    pub items: Sealed,
+    pub manifest: Sealed,
+}
+
+impl DeviceKeys {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = Writer::with_capacity(320);
+        w.map(5).f(0).u64(FORMAT_VERSION).f(1).bytes(&self.identity.owner.0).f(2).bytes(&self.identity.vault.0);
+        self.items.write(w.f(3));
+        self.manifest.write(w.f(4));
+        w.finish_public()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self> {
+        let mut r = Reader::new(bytes, 512)?;
+        let fields = r.map_len(usize::MAX)?;
+        check_version(r.f(0)?.u64()?)?;
+        if fields != 5 {
+            return Err(VaultError::IntegrityFailure);
+        }
+        let identity = VaultIdentity { owner: OwnerId(r.f(1)?.fixed()?), vault: VaultId(r.f(2)?.fixed()?) };
+        let (items, manifest) = (Sealed::read(r.f(3)?, 32)?, Sealed::read(r.f(4)?, 32)?);
+        r.end()?;
+        Ok(Self { identity, items, manifest })
+    }
 }
 
 /// Input to key derivation. Separate label, so it can never equal an AEAD context.

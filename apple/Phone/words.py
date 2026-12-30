@@ -1,4 +1,4 @@
-"""Stops the build if a text of the iPhone app is missing in Japanese, or is left over.
+"""Stops the build if a text of the iPhone app or its extension is missing in Japanese, or is left over.
 
 The texts are in the code, in English. What starts with a capital or a digit is one, and what is not for
 reading does not, or is given as `verbatim:`.
@@ -30,7 +30,7 @@ def same(what, wanted, there):
 
 
 used = set()
-for file in sorted(here.glob("*.swift")):
+for file in sorted(f for folder in ("Phone", "PhoneVault", "PhoneFill") for f in here.parent.glob(f"{folder}/*.swift")):
     code = file.read_text("utf-8")
     if japanese.search(code):
         wrong.append(f"{file.name}: Japanese in the code")

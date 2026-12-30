@@ -1,0 +1,87 @@
+package com.quantumbox.gluon.dev
+
+import java.io.File
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Test
+
+class VaultPartsTest {
+    private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
+    private fun bytes(s: String) = s.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+
+    @Test fun `messages are written in the one accepted form`() {
+        for ((v, s) in listOf(
+            0 to "00", 23 to "17", 24 to "1818", 255 to "18ff", 256 to "190100", 65536 to "1a00010000", 0x1_0000_0000 to "1b0000000100000000", -1L to "1bffffffffffffffff",
+            true to "01", "aé" to "6361c3a9", byteArrayOf(1, 2) to "420102", listOf(1, listOf("x"), emptyList<Any>()) to "830181617880",
+        )) assertEquals(s, hex(Cbor.write(v)))
+        val p = Parts(Cbor.read(bytes("ff" + "8418ff6178420102" + "8101"), 1), 4)
+        assertEquals(255L, p.number())
+        assertEquals("x", p.text())
+        assertArrayEquals(byteArrayOf(1, 2), p.bytes())
+        assertEquals(listOf(1L), (p.next()))
+        for (bad in listOf("", "18", "0000", "6261", "8201", "9affffffff", "bb", "5bffffffffffffffff", "81".repeat(40) + "00"))
+            assertThrows(bad, BadMessage::class.java) { Cbor.read(bytes(bad)) }
+    }
+
+    @Test fun `operations and errors have the numbers of vault-service`() {
+        val service = File("../../crates/vault-service/src/lib.rs").readText()
+        fun numbers(of: String) = Regex("^    (\\w+) = (\\d+),$", RegexOption.MULTILINE).findAll(service.substringAfter("pub enum $of {").substringBefore("\n}")).associate { it.groupValues[1] to it.groupValues[2] }
+        fun mine(text: String) = Regex("const val ([A-Z_]+) = (\\d+)\n").findAll(text).associate { it.groupValues[1].split('_').joinToString("") { w -> w.lowercase().replaceFirstChar(Char::uppercase) } to it.groupValues[2] }
+        val code = File("src/main/kotlin/com/quantumbox/gluon/dev/PhoneVault.kt").readText()
+        val (failures, ops) = mine(code.substringAfter("class Failure").substringBefore("class Bytes")) to mine(code.substringAfter("private val line"))
+        assertEquals(12, ops.size)
+        for ((n, v) in ops) assertEquals(n, numbers("Op")[n], v)
+        for ((n, v) in failures) assertEquals(n, numbers("Code")[if (n == "Integrity") "IntegrityFailure" else if (n == "Rollback") "RollbackRejected" else n], v)
+    }
+
+    private val page = "https://example.com"
+    private fun input(type: String = "text", auto: String = "", at: String? = page) = Field(html = mapOf("type" to type, "autocomplete" to auto), page = at)
+
+    @Test fun `the fields of a login are found`() {
+        assertEquals(mapOf(Use.User to 1, Use.Password to 2), Fields.choose(listOf(input("search"), input(), input("password")), 1))
+        assertEquals(mapOf(Use.User to 0, Use.Password to 1), Fields.choose(listOf(input(auto = "username"), input("password", "current-password")), null))
+        assertEquals("the first of two steps", mapOf(Use.User to 0), Fields.choose(listOf(input("email")), 0))
+        assertEquals(mapOf(Use.Code to 1), Fields.choose(listOf(input(), input(auto = "one-time-code")), 1))
+        assertEquals(mapOf(Use.Password to 0), Fields.choose(listOf(Field(type = 0x81, page = page)), 0))
+    }
+
+    @Test fun `of several forms it is the one that was touched`() {
+        val two = listOf(input("email"), input("password"), input("email"), input("password"))
+        for (at in 0..1) assertEquals(mapOf(Use.User to 0, Use.Password to 1), Fields.choose(two, at))
+        for (at in 2..3) assertEquals(mapOf(Use.User to 2, Use.Password to 3), Fields.choose(two, at))
+        val account = listOf(input("email"), input("password", "new-password"), input(), input("password"))
+        for (at in 0..1) assertEquals(emptyMap<Use, Int>(), Fields.choose(account, at))
+        for (at in 2..3) assertEquals(mapOf(Use.User to 2, Use.Password to 3), Fields.choose(account, at))
+        assertEquals("no name of another form", mapOf(Use.Password to 2), Fields.choose(listOf(input("email"), input("password", "new-password"), input("password")), 2))
+        assertEquals("a password asked for alone, then the news", mapOf(Use.User to 1), Fields.choose(listOf(input("password"), input("email")), 1))
+    }
+
+    @Test fun `nothing else is`() {
+        assertEquals("a search", emptyMap<Use, Int>(), Fields.choose(listOf(input("search"), input(), input("password")), 0))
+        assertEquals("a new account", emptyMap<Use, Int>(), Fields.choose(listOf(input(), input("password", "new-password")), 1))
+        assertEquals("no page", emptyMap<Use, Int>(), Fields.choose(listOf(input("password", at = null)), 0))
+        // The page around a frame of another site, and the frame itself.
+        val both = listOf(input("email", at = "https://evil.example"), input("password"), input("password", at = "https://evil.example"))
+        assertEquals(mapOf(Use.Password to 1), Fields.choose(both, 1))
+        assertEquals(mapOf(Use.User to 0, Use.Password to 2), Fields.choose(both, 2))
+    }
+
+    @Test fun `every browser can be seen`() {
+        val named = Regex("<package android:name=\"([\\w.]+)\"").findAll(File("src/main/AndroidManifest.xml").readText()).map { it.groupValues[1] }.toSet()
+        assertEquals(Browsers.known.keys, named)
+        for (c in Browsers.known.values.flatten()) assertEquals(true, Regex("[0-9a-f]{64}").matches(c))
+    }
+
+    @Test fun `items are found whatever the case, width or kana`() {
+        fun item(title: String, user: String = "", site: String = "") = Item(Bytes(byteArrayOf()), Item.LOGIN, title, user, listOf(site), true, false, false)
+        val all = listOf(item("My GitHub"), item("GitHub", "hanako"), item("ぎんこう", site = "https://bank.example.com"), item("Café"))
+        fun names(s: String) = all.found(s).map { it.title }
+        assertEquals(listOf("GitHub", "My GitHub"), names("ｇｉｔ"))
+        assertEquals(listOf("GitHub"), names("git hana"))
+        assertEquals(listOf("ぎんこう"), names("ギンコウ"))
+        assertEquals(listOf("ぎんこう"), names("bank.example"))
+        assertEquals(listOf("Café"), names("cafe"))
+        assertEquals(all.map { it.title }, names(" "))
+    }
+}

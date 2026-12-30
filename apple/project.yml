@@ -23,6 +23,7 @@ settings:
     FILL_ENTITLEMENTS: ""
     APP_ENTITLEMENTS: ""
     PHONE_ENTITLEMENTS: ""
+    PHONE_FILL_ENTITLEMENTS: ""
     # Names of the profiles for the Developer ID. Xcode finds the ones for development by itself.
     APP_PROFILE: ""
     AGENT_PROFILE: ""
@@ -60,17 +61,32 @@ targets:
     platform: auto
     supportedDestinations: [macOS, iOS]
     sources: [PhoneLink]
-  # On the owner's iPhone. Holds no vault, only a key for saying yes.
+  # What of the same code the iPhone needs: the messages of the vault, and what is said of an item.
+  GluonPhoneCore:
+    type: library.static
+    platform: iOS
+    sources:
+      - path: Core
+        includes: [Backups.swift, Cbor.swift, ItemText.swift, Messages.swift, Rules.swift, Search.swift, Suggestion.swift, Sync.swift, Texts.swift, VaultClient.swift]
+    settings:
+      base:
+        PRODUCT_MODULE_NAME: GluonCore
+  # On the owner's iPhone: a copy of the vault, and a key for saying yes to the Mac's questions.
   GluonPhone:
     type: application
     platform: iOS
-    sources: [{path: Phone, excludes: [words.py]}]
-    dependencies: [{target: GluonPhoneLink}]
+    sources: [{path: Phone, excludes: [words.py]}, PhoneVault, App/AppIcon.icon]
+    dependencies: [{target: GluonPhoneCore}, {target: GluonPhoneLink}, {target: GluonPhoneFill}]
     settings:
-      base:
+      base: &phone
         PRODUCT_BUNDLE_IDENTIFIER: com.quantum-box.gluon-dev.phone
         CODE_SIGN_ENTITLEMENTS: $(PHONE_ENTITLEMENTS)
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_INCLUDE_PATHS: $(SRCROOT)/../crates/vault-ffi/include
+        "PHONE_RUST[sdk=iphoneos*]": aarch64-apple-ios
+        "PHONE_RUST[sdk=iphonesimulator*]": aarch64-apple-ios-sim
+        OTHER_LDFLAGS: $(SRCROOT)/../target/phone/$(PHONE_RUST)/release/libvault_ffi.a -framework Security -framework CoreFoundation $(TEXTS)
     info:
       path: Phone/Info.plist
       properties:
@@ -81,11 +97,64 @@ targets:
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
         NSCameraUsageDescription: Scans the QR code shown on your Mac
-        NSFaceIDUsageDescription: Confirms that it’s you answering your Mac’s questions
+        NSFaceIDUsageDescription: &face Confirms that it’s you before your vault opens or your Mac’s question is answered
+        # What the app and its extension share, see PhoneVault/Home.swift.
+        gluonGroup: &group com.quantum-box.gluon-dev.phone
+        gluonKeychain: &keychain $(AppIdentifierPrefix)com.quantum-box.gluon-dev.phone.vault
+        LSSupportsOpeningDocumentsInPlace: false
+        CFBundleDocumentTypes:
+          - {CFBundleTypeName: Gluon Backup, LSItemContentTypes: [com.quantum-box.gluon.backup], CFBundleTypeRole: Viewer, LSHandlerRank: Owner}
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.quantum-box.gluon.backup
+            UTTypeDescription: Gluon Backup
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification: {public.filename-extension: [gluonbackup]}
     preBuildScripts:
       - name: Words
         basedOnDependencyAnalysis: false
         script: python3 -I "$SRCROOT/Phone/words.py"
+  # What Safari and other apps on the iPhone show when Gluon is to fill in something. Opens the vault itself.
+  GluonPhoneFill:
+    type: app-extension
+    platform: iOS
+    sources: [PhoneFill, PhoneVault, {path: Phone, includes: ["**/*.strings"]}]
+    dependencies: [{target: GluonPhoneCore}]
+    settings:
+      base:
+        <<: *phone
+        PRODUCT_BUNDLE_IDENTIFIER: com.quantum-box.gluon-dev.phone.fill
+        CODE_SIGN_ENTITLEMENTS: $(PHONE_FILL_ENTITLEMENTS)
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+    info:
+      path: PhoneFill/Info.plist
+      properties:
+        CFBundleDisplayName: Gluon Dev
+        CFBundleDevelopmentRegion: en
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSFaceIDUsageDescription: *face
+        gluonGroup: *group
+        gluonKeychain: *keychain
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.authentication-services-credential-provider-ui
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ProviderViewController
+          NSExtensionAttributes:
+            ASCredentialProviderExtensionCapabilities: {ProvidesPasswords: true, ProvidesOneTimeCodes: true, ProvidesPasskeys: true}
+  # In the simulator, inside the app, because a test alone gets no keychain there. With files of its own, as for the Mac.
+  GluonPhoneTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [PhoneTests, PhoneVault, PhoneFill, {path: Phone, includes: ["*.swift"], excludes: [PhoneApp.swift]}]
+    dependencies: [{target: GluonPhone}, {target: GluonPhoneCore}, {target: GluonPhoneLink}]
+    settings:
+      base:
+        <<: *phone
+        PRODUCT_BUNDLE_IDENTIFIER: com.quantum-box.gluon-dev.phone.tests
+        CODE_SIGN_ENTITLEMENTS: ""
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+        GENERATE_INFOPLIST_FILE: YES
   Gluon:
     type: application
     platform: macOS
@@ -251,4 +320,5 @@ schemes:
     # Most tests expect the Japanese texts, on any Mac.
     test: {targets: [GluonTests], language: ja, region: JP}
   GluonPhone:
-    build: {targets: {GluonPhone: all}}
+    build: {targets: {GluonPhone: all, GluonPhoneTests: [test]}}
+    test: {targets: [GluonPhoneTests], language: ja, region: JP}

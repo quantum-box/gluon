@@ -1,0 +1,150 @@
+package com.quantumbox.gluon.dev
+
+import android.content.Context
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** The real vault on a phone, filled from a backup as from a Mac. Every secret is made up. Needs a finger: android/test-key.sh */
+@RunWith(AndroidJUnit4::class)
+class VaultTest {
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val places = File(context.noBackupFilesDir, "test-${UUID.randomUUID()}")
+    private val onMac = "correct horse battery staple"
+    private val onPhone = "another long pass phrase 42"
+
+    @After fun clean() {
+        places.deleteRecursively()
+        Latch.remove(context)
+    }
+
+    private fun call(handle: Long, op: Int, vararg v: Any) = PhoneVault.call(handle, op, v.asList())
+
+    private fun backup(vararg titles: String): File {
+        val folder = File(places, UUID.randomUUID().toString()).apply { mkdirs() }
+        val mac = Parts(call(0, PhoneVault.OPEN, folder.path, ""), 2).number()
+        try {
+            call(mac, 3, onMac, false)
+            val session = Parts(call(mac, 4, 1, onMac), 2).number()
+            for (t in titles) {
+                val none = emptyList<Any>()
+                call(mac, 10, session, UUID.randomUUID().toString().replace("-", "").chunked(2).map { it.toInt(16).toByte() }.toByteArray(), Item.LOGIN, listOf(
+                    listOf(t), listOf("hanako"), listOf("dummy-$t"), listOf("JBSWY3DPEHPK3PXP"), listOf(listOf(listOf("https://github.com", false))), none, none, none))
+            }
+            return File(places, "${UUID.randomUUID()}.gluonbackup").also { call(mac, 18, session, it.path, 1, onMac) }
+        } finally { call(mac, PhoneVault.CLOSE) }
+    }
+
+    private fun refused(code: Int, act: suspend () -> Unit) = try {
+        runBlocking { act() }
+        fail("was not refused")
+    } catch (e: Failure) { assertEquals(code, e.code) }
+
+    @Test fun aBackupFromTheMacOpensHereAndFillsOnlyItsPages() = runBlocking {
+        val vault = PhoneVault(File(places, "phone"))
+        assertEquals(Situation.NothingYet, vault.look())
+        val file = backup("GitHub", "Work")
+        refused(Failure.UNLOCK_FAILED) { vault.bring(file, "not this one, surely", onPhone) }
+        refused(Failure.WEAK_PASSWORD) { vault.bring(file, onMac, "short") }
+        assertEquals(2, vault.bring(file, onMac, onPhone))
+        refused(Failure.UNLOCK_FAILED) { vault.unlock(onMac) }
+        vault.unlock(onPhone)
+        val one = vault.items().first { it.title == "GitHub" }
+        assertEquals(Item(one.id, Item.LOGIN, "GitHub", "hanako", listOf("https://github.com"), true, false, true), one)
+        assertEquals("dummy-GitHub", vault.reveal(one.id, Part.secret))
+        assertEquals(6, vault.code(one.id).code.length)
+
+        val fits = vault.logins(Wanted.Password, "https://github.com/login")
+        assertEquals(setOf("GitHub", "Work"), fits.map { it.title }.toSet())
+        assertEquals("hanako" to "dummy-Work", vault.fill(Wanted.Password, "https://github.com/login", fits.first { it.title == "Work" }))
+        assertEquals(6, vault.fill(Wanted.Code, "https://github.com", fits[0]).second.length)
+        for (page in listOf("https://github.com.example.net", "https://example.net")) {
+            assertTrue(page, vault.logins(Wanted.Password, page).isEmpty())
+            refused(Failure.NOT_FOUND) { vault.fill(Wanted.Password, page, fits[0]) }
+        }
+        // Anyone on the way can read and change a page without TLS.
+        refused(Failure.BAD_SITE) { vault.logins(Wanted.Password, "http://github.com") }
+        refused(Failure.BAD_SITE) { vault.fill(Wanted.Password, "http://github.com", fits[0]) }
+
+        // A newer backup replaces everything.
+        vault.bring(backup("Only one"), onMac, onPhone)
+        vault.unlock(onPhone)
+        assertEquals(listOf("Only one"), vault.items().map { it.title })
+        assertEquals(1, File(places, "phone/vaults").list()!!.size)
+        vault.close()
+        refused(Failure.SESSION_EXPIRED) { vault.items() }
+    }
+
+    /** As when Android ends a screen while the slow work on a password still goes on. */
+    @Test fun itClosesAlsoWhenTheScreenIsGone() {
+        val folder = File(places, "phone")
+        val vault = PhoneVault(folder)
+        runBlocking {
+            vault.look()
+            vault.bring(backup("GitHub"), onMac, onPhone)
+        }
+        val screen = CoroutineScope(Dispatchers.Main.immediate)
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            screen.launch { vault.unlock(onPhone) }
+            screen.launch { vault.close() }
+            screen.cancel()
+        }
+        val next = PhoneVault(folder)
+        runBlocking {
+            assertEquals(Situation.Ready, next.look()) // else it is in use
+            next.close()
+        }
+    }
+
+    @Test fun aFingerOpensItInANewProgram() {
+        val folder = File(places, "phone")
+        runBlocking {
+            val first = PhoneVault(folder)
+            first.look()
+            first.bring(backup("GitHub"), onMac, onPhone)
+            Latch.keep(context, first.unlock(onPhone))
+            first.close()
+        }
+        ActivityScenario.launch(MainActivity::class.java).use { s ->
+            var activity: MainActivity? = null
+            s.onActivity { activity = it }
+            val latch = Latch.load(context)!!
+            val kept = runBlocking { withContext(Dispatchers.Main) { latch.open(activity!!, "test") } }
+            runBlocking {
+                val next = PhoneVault(folder)
+                assertEquals(Situation.Ready, next.look())
+                next.unlock(kept)
+                assertEquals(1, next.items().size)
+                next.close()
+            }
+        }
+    }
+
+    @Test fun theWayInEnds() {
+        val now = System.currentTimeMillis()
+        val kept = PhoneVault.Kept(ByteArray(32), byteArrayOf(1))
+        val latch = Latch.keep(context, kept, now)
+        assertTrue(!latch.isOver(now + Latch.LIFE - 1) && latch.isOver(now + Latch.LIFE + 1) && latch.isOver(now - 1))
+        repeat(Latch.FAILURES - 1) { Latch.load(context)!!.countFailure(context) }
+        assertNotNull(Latch.load(context))
+        Latch.load(context)!!.countFailure(context)
+        assertNull(Latch.load(context))
+    }
+}

@@ -693,6 +693,18 @@ struct AlwaysThere: Registration { // stands in for macOS
         try await alone("76-invite", 460, 560, .light, InviteSheet(model: m, code: SyncCode.text(Data(repeating: 7, count: 65))))
         try await alone("76-digits", 460, 320, .light, InviteSheet(model: m, digits: "123456"))
         try await alone("77-join", 460, 320, .light, JoinSheet(model: m))
+        let known = Sharing(
+            people: [("Hanako", true), ("Taro", false)].enumerated().map { Sharing.Person(id: Data(repeating: UInt8($0), count: 32), name: $1.0, isIn: $1.1) },
+            given: m.items.prefix(1).map { Sharing.Share(item: $0.id, person: Data(repeating: 0, count: 32), role: .reads) })
+        try await alone("78-settings-people", 560, 760, .light, SettingsPage(height: 760) { SyncSettings(model: m, showing: SyncState(possible: true, situation: .on, devices: devices, last: .now), people: known) })
+        try await alone("78-person-code", 460, 560, .light, InviteSheet(model: m, kind: .person, code: SyncCode.text(Data(repeating: 7, count: 65), .person)))
+        try await alone("78-person-digits", 460, 480, .light, InviteSheet(model: m, kind: .person, digits: "123456"))
+        try await alone("78-person-enter", 460, 320, .light, JoinSheet(model: m, kind: .person))
+        if let item = m.items.first {
+            try await alone("79-share", 520, 420, .light, ShareSheet(model: m, item: item, sharing: known) {})
+            try await alone("79-share-nobody", 520, 260, .light, ShareSheet(model: m, item: item) {})
+            try await alone("79-shared", 560, 200, .light, ShareSection(model: m, desk: Desk(m), item: item, sharing: known).padding(24))
+        }
         try await alone("70-settings-general-largest", 560 * TextSize.largest.zoom, 380 * TextSize.largest.zoom, size: .largest, SettingsPage { GeneralSettings(model: m, setup: setup, runout: near) })
         try await shot("70-window-over-largest", TextSize.largest.least.width, TextSize.largest.least.height, size: .largest, of: RootView(model: m, setup: setup, runout: over))
         try await alone("71-settings-lock-largest", 560 * TextSize.largest.zoom, 380 * TextSize.largest.zoom, size: .largest, SettingsPage { LockSettings(model: m) })

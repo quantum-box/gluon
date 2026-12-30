@@ -94,7 +94,7 @@ pub enum Purpose {
     ItemPayload = 5,
     ManifestKeyWrap = 6,
     ManifestPayload = 7,
-    /// Only ever in memory: the keys kept for the next unlock with a device secret.
+    /// The keys kept for the next unlock with a device secret: on a Mac only in memory, on a phone on its disk.
     DeviceItemWrap = 8,
     DeviceManifestWrap = 9,
 }
