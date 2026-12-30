@@ -4,6 +4,7 @@ import android.content.Context
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
 /** The vault itself, crates/vault-ffi. Built by android/rust.sh. */
@@ -87,7 +88,8 @@ class PhoneVault(private val folder: File) {
         Situation.entries.getOrNull(p.number().toInt()) ?: throw BadMessage()
     }
 
-    suspend fun close() = alone { shut() }
+    /** Also when the screen that asked is gone before its turn comes. Else the vault stays open as long as the program runs. */
+    suspend fun close() = withContext(NonCancellable + line) { shut() }
     private fun shut() {
         handle?.let { try { call(it, CLOSE) } catch (_: Failure) {} }
         handle = null

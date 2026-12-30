@@ -4,9 +4,13 @@ import android.content.Context
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.junit.After
@@ -86,6 +90,27 @@ class VaultTest {
         assertEquals(1, File(places, "phone/vaults").list()!!.size)
         vault.close()
         refused(Failure.SESSION_EXPIRED) { vault.items() }
+    }
+
+    /** As when Android ends a screen while the slow work on a password still goes on. */
+    @Test fun itClosesAlsoWhenTheScreenIsGone() {
+        val folder = File(places, "phone")
+        val vault = PhoneVault(folder)
+        runBlocking {
+            vault.look()
+            vault.bring(backup("GitHub"), onMac, onPhone)
+        }
+        val screen = CoroutineScope(Dispatchers.Main.immediate)
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            screen.launch { vault.unlock(onPhone) }
+            screen.launch { vault.close() }
+            screen.cancel()
+        }
+        val next = PhoneVault(folder)
+        runBlocking {
+            assertEquals(Situation.Ready, next.look()) // else it is in use
+            next.close()
+        }
     }
 
     @Test fun aFingerOpensItInANewProgram() {
