@@ -294,8 +294,8 @@ cargo run -p vlt-dev -- --dir ./demo rotate
 | `vault-use` | どのサイトに使ってよいかの判定、パスキーの署名、Gitの署名、HTTPで送ってよいか、ルールの回数 |
 | `vault-service` | 保管庫の操作を、番号とバイト列で受け付ける窓口 |
 | `vault-ffi` | Swiftとの継ぎ目。`unsafe`を使ってよい唯一の場所 |
-| `vault-sync` | 端末の間で同期する規則。新旧の暗号を併用する。試作で、画面はまだない（[docs/adr/0008](docs/adr/0008-sync.md)） |
-| `vault-link` | 開いた保管庫を`vault-sync`とつなぎ、続きに要るものをディスクに残す。画面はまだない |
+| `vault-sync` | 端末の間で同期する規則。新旧の暗号を併用する。試作で、`SYNC`を付けて作ったアプリだけで動く（[docs/adr/0008](docs/adr/0008-sync.md)） |
+| `vault-link` | 開いた保管庫を`vault-sync`とつなぎ、続きに要るものをディスクに残す |
 | `vlt-dev` | 保管庫のファイルを直接開く、開発用のコマンド |
 | `apple/` | Macアプリの画面と常駐、Safariなどの拡張、Chrome用のプログラム、コマンド`vlt`。保管庫が入っているのは常駐だけ |
 | `chrome/` | Chromeの拡張 |

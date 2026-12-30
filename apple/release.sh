@@ -23,7 +23,7 @@ stop() { echo "release: $*" >&2; exit 1; }
 
 # MARK: What needs Apple
 
-build() { RELAY='' DERIVED_DATA='' "$here/build.sh" build | tee /dev/stderr | tail -1; }
+build() { RELAY='' SYNC='' DERIVED_DATA='' "$here/build.sh" build | tee /dev/stderr | tail -1; }
 check() { "$here/check.sh" "$1" "$team"; }
 submit() { xcrun notarytool submit "$1" --keychain-profile "$profile" --wait --output-format json; }
 log() { xcrun notarytool log "$1" --keychain-profile "$profile"; }

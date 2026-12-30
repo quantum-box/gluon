@@ -108,6 +108,14 @@ test("large ones come in several answers", async () => {
   assert.equal(answers, 2);
 });
 
+test("an answer of many small ones stays within what a device takes, with their lengths", async () => {
+  const [g, mac] = [name(), device()];
+  await add(g, mac, 0, ["a"], { m: mac });
+  for (let i = 0; i < 5; i++) assert.equal((await add(g, mac, 1 + i * 1000, Array(1000).fill(Buffer.alloc(1000, 1))))[0], 200);
+  const r = await call(g, mac, "GET", 0);
+  assert.ok(r.body.length <= 4 * 1024 * 1024 && r.body.length > 4 * 1024 * 1024 - 2000, String(r.body.length));
+});
+
 test("a group can be removed by who manages it", async () => {
   const [g, mac] = [name(), device()];
   await add(g, mac, 0, ["a"], { m: mac });
@@ -121,6 +129,8 @@ test("one address cannot ask, or begin groups, without end", async () => {
   const all = [];
   for (let i = 0; i < 21; i++) all.push((await begin()).status);
   assert.deepEqual([all.filter((s) => s === 200).length, all.at(-1)], [20, 429]);
-  const many = await Promise.all(Array.from({ length: 301 }, () => call(name(), mac, "GET", 0, undefined, undefined, b)));
+  const many = [];
+  // Not all at once: a Mac refuses more than 128 new connections that wait.
+  while (many.length < 301) many.push(...await Promise.all(Array.from({ length: Math.min(100, 301 - many.length) }, () => call(name(), mac, "GET", 0, undefined, undefined, b))));
   assert.equal(many.filter((r) => r.status === 429).length, 1);
 });

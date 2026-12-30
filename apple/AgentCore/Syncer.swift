@@ -1,0 +1,292 @@
+import Foundation
+import GluonCore
+import GluonPhoneLink
+
+/// One request to the sync server, as the vault made it.
+package struct SyncQuestion: Sendable {
+    package let group: String, at: UInt64, pass: String
+    package let send: (access: String?, body: Data)?
+
+    init(_ reply: Data) throws {
+        var p = try Parts(try reply.withUnsafeBytes { try Value(reading: $0) }, 4)
+        (group, at, pass) = (try p.text(), try p.number(), try p.text())
+        send = try p.each(parts: 2) { (access: try $0.texts().first, body: try $0.bytes()) }.first
+    }
+}
+
+package protocol SyncServing: Sendable {
+    func ask(_ q: SyncQuestion) async throws -> (status: Int, body: Data)
+}
+
+/// Our small server, `sync/worker.js`. It keeps what is sealed, in one order. Nothing it says is believed: the
+/// vault checks all of it.
+package struct SyncServer: SyncServing {
+    private let base: URL
+    private let courier: Courier
+    package init(_ base: URL, _ courier: Courier = Courier()) { (self.base, self.courier) = (base, courier) }
+
+    package func ask(_ q: SyncQuestion) async throws -> (status: Int, body: Data) {
+        var r = URLRequest(url: base.appending(path: "v1/\(q.group)").appending(queryItems: [URLQueryItem(name: "at", value: String(q.at))]))
+        r.setValue("Bearer \(q.pass)", forHTTPHeaderField: "Authorization")
+        if let access = q.send?.access { r.setValue(access, forHTTPHeaderField: "X-Access") }
+        let answer = try await courier.send(.init(r, method: q.send == nil ? "GET" : "POST", body: q.send?.body ?? Data())).result.get()
+        return (answer.status, answer.body)
+    }
+}
+
+/// Keeps the open vault and the sync server together. Decides only when: what is sent, and what becomes of an
+/// answer, is up to the vault. Everything ends with a lock.
+@MainActor package final class Syncer {
+    /// To the open vault, in the session that this began in.
+    typealias Ask = @MainActor (Op, [Value]) async throws -> Data
+
+    static let every = Duration.seconds(30)
+    /// While another device is about to let this one in.
+    static let soon = Duration.seconds(5)
+    static let longest = Duration.seconds(10 * 60)
+    static let meetingLimit = Duration.seconds(5 * 60)
+    /// A server could say for ever that there is more.
+    private static let requestsMax = 2000
+
+    private let server: any SyncServing
+    private let box: any Mailbox
+    private let pause: Duration
+    private let time: @Sendable () -> Date
+    /// Something is different on the screen, or in the vault.
+    var changed: @MainActor () -> Void = {}
+
+    private var session: UInt64?
+    private var running: Task<Void, Never>?
+    /// Counts sessions and ends. What belongs to an earlier one means nothing any more.
+    private var turn = 0
+    private var due: ContinuousClock.Instant?
+    /// Something was changed while an exchange was running.
+    private var hurried = false
+    /// The change in the vault up to which everything was compared.
+    private var seen: UInt64?
+    private var failures = 0
+    private var trouble: Failure?
+    private var conflicts: [Data] = []
+    private var left = 0
+    private var last: Date?
+    /// What the exchange has last found, to tell the windows when it is no longer so.
+    private var found: Look?
+    private var meeting: Meeting?
+
+    /// Two devices that look for each other, for the window that asked.
+    private struct Meeting: Equatable {
+        let id = UUID()
+        let client: UUID
+        let request: Place, reply: Place
+        var digits: String?
+    }
+
+    /// `box` carries the two letters that make a device known, the same way as those for the phone.
+    package init(_ server: any SyncServing, _ box: any Mailbox, every pause: Duration = .seconds(1), time: @escaping @Sendable () -> Date = { Date() }) {
+        (self.server, self.box, self.pause, self.time) = (server, box, pause, time)
+    }
+
+    /// At a lock.
+    func stop() {
+        turn += 1
+        running?.cancel()
+        part()
+        (running, session, seen, due, failures, trouble, conflicts, left, last, found) = (nil, nil, nil, nil, 0, nil, [], 0, nil, nil)
+    }
+
+    // MARK: Exchanging
+
+    /// Often, while the vault is open.
+    func tend(_ session: UInt64, now: ContinuousClock.Instant, _ ask: @escaping Ask) {
+        begin(session)
+        guard running == nil, due.map({ now >= $0 }) ?? true else { return }
+        start(now, ask)
+    }
+    /// Something was changed that others should have.
+    func hurry() { (due, failures, hurried) = (nil, 0, true) }
+
+    /// Returns when everything has been exchanged once, or could not be.
+    func flush(_ session: UInt64, now: ContinuousClock.Instant, _ ask: @escaping Ask) async {
+        begin(session)
+        let mine = turn
+        while let running, mine == turn { await running.value }
+        guard mine == turn else { return }
+        start(now, ask)
+        await running?.value
+    }
+
+    /// Before anything that belongs to this session, a meeting too: whatever is from an earlier one ends here.
+    func begin(_ new: UInt64) {
+        guard session != new else { return }
+        stop()
+        session = new
+    }
+
+    private func start(_ now: ContinuousClock.Instant, _ ask: @escaping Ask) {
+        let mine = turn
+        hurried = false
+        running = Task {
+            var wait = Self.every
+            do {
+                wait = try await exchange(ask, mine)
+                guard mine == turn else { return }
+                failures = 0
+                tell(nil)
+            } catch {
+                guard mine == turn else { return }
+                failures += 1
+                wait = min(Self.every * (1 << min(failures - 1, 5)), Self.longest)
+                tell(error as? Failure ?? .syncUnreachable)
+            }
+            (running, due) = (nil, hurried ? nil : now + wait)
+        }
+    }
+
+    private func tell(_ new: Failure?) {
+        guard new != trouble else { return }
+        trouble = new
+        changed()
+    }
+
+    /// Returns when to look again.
+    private func exchange(_ ask: Ask, _ mine: Int) async throws -> Duration {
+        func still() throws { if mine != turn || Task.isCancelled { throw CancellationError() } }
+        /// Another device may have come or gone without any item having changed.
+        func see() async throws -> Look {
+            let new = try await look(ask)
+            try still()
+            defer { found = new }
+            if let found, found != new { changed() }
+            return new
+        }
+        guard [.on, .waiting].contains(try await see().situation) else { return Self.every }
+        var arrived = false
+        for _ in 0..<Self.requestsMax {
+            let q = try SyncQuestion(try await ask(.syncRequest, []))
+            let answer: (status: Int, body: Data)
+            do { answer = try await server.ask(q) } catch { throw Failure.syncUnreachable }
+            try still()
+            let outcome = try Message(try await ask(.syncAnswered, [.number(UInt64(clamping: answer.status)), .bytes(answer.body)])).number(0)
+            try still()
+            switch outcome {
+            case 0:
+                arrived = true
+                continue
+            case 1: break
+            case 2: throw Failure.syncUnreachable
+            case 3: throw Failure.syncUnknown
+            // Until the other device has let this one in, that is all the server can say.
+            case 4: if try await look(ask).situation == .waiting { return Self.soon } else { throw Failure.syncShut }
+            case 5: throw Failure.syncFull
+            default: throw BadMessage()
+            }
+            let now = try await see()
+            guard now.situation == .on else { return Self.soon }
+            if now.conflicting { throw Failure.syncConflicting }
+            let change = try Message(try await ask(.state, [])).number(1)
+            try still()
+            if arrived || change != seen {
+                var p = try Parts(try await ask(.syncStep, []).withUnsafeBytes { try Value(reading: $0) }, 5)
+                try still()
+                let (brought, conflicts) = (try p.number(), try p.ids())
+                let left = try p.ids().count + p.ids().count
+                let more = try p.flag()
+                (seen, arrived) = (change, false) // what it brought is one more change, and is looked at once more
+                let different = conflicts != self.conflicts || left != self.left
+                (self.conflicts, self.left) = (conflicts, left)
+                if brought > 0 || different { changed() }
+                if more { continue }
+            }
+            last = time()
+            return Self.every
+        }
+        throw Failure.syncUnreachable
+    }
+
+    private struct Look: Equatable {
+        let situation: SyncState.Situation
+        let devices: [SyncState.Device]
+        let conflicting: Bool
+    }
+    private func look(_ ask: Ask) async throws -> Look {
+        var p = try Parts(try await ask(.syncState, []).withUnsafeBytes { try Value(reading: $0) }, 3)
+        guard let s = SyncState.Situation(rawValue: try p.number()) else { throw BadMessage() }
+        let devices = try p.each(parts: 3) { SyncState.Device(id: try $0.bytes(), manages: try $0.number() == 3, isThis: try $0.flag()) }
+        return Look(situation: s, devices: devices, conflicting: try p.flag())
+    }
+    func state(_ ask: Ask) async throws -> SyncState {
+        let now = try await look(ask)
+        return SyncState(
+            possible: true, situation: now.situation, devices: now.devices, trouble: now.conflicting ? .syncConflicting : now.situation == .off ? nil : trouble,
+            conflicts: conflicts, left: left, last: last)
+    }
+
+    // MARK: Adding a device
+
+    /// What the new device has to read from this screen.
+    func invite(_ client: UUID, _ ask: Ask) async throws -> String {
+        part()
+        let mine = turn
+        let r = try Message(try await ask(.syncInvite, []))
+        let new = Meeting(client: client, request: Place(name: try r.text(1)), reply: Place(name: try r.text(2)))
+        // Also finds out now whether the server can be reached.
+        do { _ = try await box.take(at: new.request) } catch { throw Failure.phoneUnreachable }
+        guard mine == turn else { throw Failure.sessionExpired }
+        meeting = new
+        return SyncCode.text(try r.data(0))
+    }
+    /// Waits until a device has read it. Returns the digits to compare. It is not let in yet.
+    func applicant(_ client: UUID, _ ask: Ask) async throws -> String {
+        guard let m = meeting, m.client == client, m.digits == nil else { throw Failure.notFound }
+        let r = try Message(try await ask(.syncApplicant, [.bytes(try await letter(at: m.request, m))]))
+        do { try await box.put(try r.data(1), at: m.reply) } catch { throw Failure.phoneUnreachable }
+        return try met(m, try r.text(0))
+    }
+
+    /// On the new device. Returns the digits to compare.
+    func join(_ code: String, _ client: UUID, _ ask: Ask) async throws -> String {
+        part()
+        let mine = turn
+        guard let code = SyncCode.read(code) else { throw Failure.badSyncCode }
+        let r: Message
+        do { r = try Message(try await ask(.syncJoin, [.bytes(code)])) } catch Failure.syncRefused { throw Failure.badSyncCode }
+        guard mine == turn else { throw Failure.sessionExpired }
+        let m = Meeting(client: client, request: Place(name: try r.text(1)), reply: Place(name: try r.text(2)))
+        meeting = m
+        do { try await box.put(try r.data(0), at: m.request) } catch { throw Failure.phoneUnreachable }
+        let reply = try await letter(at: m.reply, m)
+        tidy([m.request, m.reply])
+        return try met(m, try Message(try await ask(.syncJoined, [.bytes(reply)])).text(0))
+    }
+
+    /// The digits that this window's owner is comparing.
+    func digits(_ client: UUID) throws -> String {
+        guard let m = meeting, m.client == client, let d = m.digits else { throw Failure.notFound }
+        return d
+    }
+
+    /// Nobody waits any longer. With a client, only if it was that one's.
+    func part(_ client: UUID? = nil) {
+        guard let m = meeting, client == nil || m.client == client else { return }
+        meeting = nil
+        // The answer stays until the other one has taken it, or for the server's few minutes.
+        tidy(m.digits == nil ? [m.request, m.reply] : [m.request])
+    }
+
+    private func met(_ m: Meeting, _ digits: String) throws -> String {
+        guard meeting?.id == m.id else { throw Failure.notConfirmed }
+        meeting?.digits = digits
+        return digits
+    }
+    private func letter(at place: Place, _ m: Meeting) async throws -> Data {
+        let end = ContinuousClock.now + Self.meetingLimit
+        while meeting?.id == m.id, ContinuousClock.now < end {
+            if let letter = try? await box.take(at: place) { return letter }
+            try await Task.sleep(for: pause)
+        }
+        throw Failure.notConfirmed
+    }
+    private func tidy(_ places: [Place]) {
+        Task { [box] in for p in places { try? await box.remove(at: p) } }
+    }
+}

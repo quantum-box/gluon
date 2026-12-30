@@ -415,6 +415,34 @@
         }
       }
     },
+    "%@ items were left out, because they are damaged or made by a later version.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%@ item was left out, because it is damaged or made by a later version."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%@ items were left out, because they are damaged or made by a later version."
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@件は、壊れているか、新しい版で作られたため、同期していません。"
+          }
+        }
+      }
+    },
     "%@ items were moved": {
       "localizations": {
         "en": {
@@ -891,12 +919,72 @@
         }
       }
     },
+    "Add a device": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "端末を追加"
+          }
+        }
+      }
+    },
+    "Add a Device…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "端末を追加…"
+          }
+        }
+      }
+    },
+    "add the device that shows the digits %@ and give it everything in the vault, asked for in Gluon’s window": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonの画面から、「%@」と表示している端末を追加し、保管庫の中身をすべて共有"
+          }
+        }
+      }
+    },
     "After that day Gluon can no longer be opened. Before then, install a newer version. Your vault stays as it is.": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "期限を過ぎると、Gluonは開けなくなります。その前に、新しい版を入れてください。保管庫はそのまま残ります。"
+          }
+        }
+      }
+    },
+    "an item": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "項目"
+          }
+        }
+      }
+    },
+    "An item that is not on this Mac": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacにない項目"
+          }
+        }
+      }
+    },
+    "Another device": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほかの端末"
           }
         }
       }
@@ -1591,6 +1679,16 @@
         }
       }
     },
+    "Cannot be read here. Look at it on that device.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ここでは読めません。その端末で見てください。"
+          }
+        }
+      }
+    },
     "Cannot be used until you open the vault with your new password": {
       "localizations": {
         "ja": {
@@ -1627,6 +1725,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "ルール「%@」を変える"
+          }
+        }
+      }
+    },
+    "Changed on several devices": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "複数の端末で変更された項目"
           }
         }
       }
@@ -2141,6 +2249,16 @@
         }
       }
     },
+    "Copy the Code": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コードをコピー"
+          }
+        }
+      }
+    },
     "Copy User Name": {
       "localizations": {
         "ja": {
@@ -2207,6 +2325,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "今の復旧コード"
+          }
+        }
+      }
+    },
+    "Decide Later": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "あとで決める"
           }
         }
       }
@@ -2321,6 +2449,16 @@
         }
       }
     },
+    "Deleted there": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "削除済み"
+          }
+        }
+      }
+    },
     "Deleted when you save": {
       "localizations": {
         "ja": {
@@ -2341,12 +2479,42 @@
         }
       }
     },
+    "Device %@": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "端末 %@"
+          }
+        }
+      }
+    },
+    "Devices": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "端末"
+          }
+        }
+      }
+    },
     "Different from the latest state of this vault. It may be old": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "この保管庫の最新の状態とは違います。古い可能性があります"
+          }
+        }
+      }
+    },
+    "Different: %@": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "違うところ: %@"
           }
         }
       }
@@ -2367,6 +2535,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "入力した内容を捨てますか？"
+          }
+        }
+      }
+    },
+    "Do both devices show these digits?": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "両方の端末に、この数字が表示されていますか？"
           }
         }
       }
@@ -2417,6 +2595,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "済み"
+          }
+        }
+      }
+    },
+    "Each device has its own vault, with its own password. The sync server keeps only what is encrypted. It can see how many devices there are, when and how much they send, and the addresses they come from.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "端末ごとに、自分の保管庫と自分のパスワードがあります。同期サーバーに置くのは、暗号化したものだけです。サーバーから見えるのは、端末の数、送った時刻と量、接続元のアドレスです。"
           }
         }
       }
@@ -2627,6 +2815,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "先に、画面でしている作業を終えてください。その後で、もう一度アップデートを確認してください。"
+          }
+        }
+      }
+    },
+    "First choose the file of the backup. Then you can press “Check”.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先にバックアップのファイルを選んでください。選ぶと「確かめる」を押せます。"
           }
         }
       }
@@ -3161,6 +3359,16 @@
         }
       }
     },
+    "go on syncing with the devices in the list, asked for in Gluon’s window": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonの画面から、一覧にある端末との同期を再開"
+          }
+        }
+      }
+    },
     "Good enough": {
       "localizations": {
         "ja": {
@@ -3361,6 +3569,16 @@
         }
       }
     },
+    "If they are different, somebody may be in between. Press “Cancel” and start again.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "違う場合は、誰かが間に入っているおそれがあります。「キャンセル」を押して、やり直してください。"
+          }
+        }
+      }
+    },
     "If You Cannot Open It…": {
       "localizations": {
         "ja": {
@@ -3477,6 +3695,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "復旧コードのファイルか紙があれば、それで開けます。開いた後に、新しいパスワードに替えます。"
+          }
+        }
+      }
+    },
+    "If you lose all your devices, the sync server cannot bring your vault back. For that you need a backup and your recovery code.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべての端末をなくすと、同期サーバーから保管庫を取り戻すことはできません。バックアップと復旧コードが必要です。"
           }
         }
       }
@@ -3959,12 +4187,32 @@
         }
       }
     },
+    "It replaces the others on all devices. To compare more closely, look at the item on each device first.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選んだ版が、すべての端末でほかの版を置き換えます。詳しく比べるには、先にそれぞれの端末で項目を見てください。"
+          }
+        }
+      }
+    },
     "It starts again from the beginning. Throw away the new recovery code from that time.": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "はじめからやり直します。途中で作った新しい復旧コードは捨ててください。"
+          }
+        }
+      }
+    },
+    "It stops working after 5 minutes. Do not show this code to anyone else.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "5分で使えなくなります。このコードをほかの人に見せないでください。"
           }
         }
       }
@@ -4079,6 +4327,26 @@
         }
       }
     },
+    "Join another device": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほかの端末に参加"
+          }
+        }
+      }
+    },
+    "Join It…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "参加する…"
+          }
+        }
+      }
+    },
     "Keep Editing": {
       "localizations": {
         "ja": {
@@ -4109,6 +4377,26 @@
         }
       }
     },
+    "keep the version of %@ that is on this Mac, on all devices, asked for in Gluon’s window": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonの画面から、%@を、すべての端末で、このMacにある版に統一"
+          }
+        }
+      }
+    },
+    "Keep This": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "これを残す"
+          }
+        }
+      }
+    },
     "Key for Git signatures": {
       "localizations": {
         "ja": {
@@ -4120,6 +4408,16 @@
       }
     },
     "Kind": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "種類"
+          }
+        }
+      }
+    },
+    "kind": {
       "localizations": {
         "ja": {
           "stringUnit": {
@@ -4145,6 +4443,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "最後のバックアップ"
+          }
+        }
+      }
+    },
+    "Last exchange": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最後のやり取り"
           }
         }
       }
@@ -4587,12 +4895,292 @@
         }
       }
     },
+    "Not added": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "追加していません"
+          }
+        }
+      }
+    },
+    "Not joined": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "参加していません"
+          }
+        }
+      }
+    },
+    "Not removed": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "外していません"
+          }
+        }
+      }
+    },
+    "Not yet": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "まだありません"
+          }
+        }
+      }
+    },
+    "notes": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メモ"
+          }
+        }
+      }
+    },
+    "Nothing is lost. Until you choose, each device keeps its own version.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "何も失われていません。選ぶまで、それぞれの端末が自分の版を持ち続けます。"
+          }
+        }
+      }
+    },
+    "Nothing was sent": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "何も送っていません"
+          }
+        }
+      }
+    },
+    "On the device that already syncs, choose “Add a Device…” in Gluon’s settings, and copy the code. Paste it here.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すでに同期している端末で、Gluonの設定の「端末を追加…」を選び、コードをコピーして、ここに貼り付けてください。"
+          }
+        }
+      }
+    },
+    "On the new device, open Gluon, and choose to join in its settings. A phone scans this QR code. On a Mac, paste the code.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しい端末でGluonを開き、設定で参加を選びます。スマホではこのQRコードを読み取り、Macではコードを貼り付けます。"
+          }
+        }
+      }
+    },
+    "On this Mac": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMac"
+          }
+        }
+      }
+    },
+    "other fields": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほかの欄"
+          }
+        }
+      }
+    },
+    "passkeys": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "パスキー"
+          }
+        }
+      }
+    },
+    "QR code to scan with your new device": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しい端末で読み取るQRコード"
+          }
+        }
+      }
+    },
+    "Remove the device %@": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "端末%@を外す"
+          }
+        }
+      }
+    },
+    "remove the device %@, which then gets nothing new but keeps what it has, asked for in Gluon’s window": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonの画面から、端末%@を登録から削除（新しい変更は届かなくなりますが、すでに持っている中身は残ります）"
+          }
+        }
+      }
+    },
+    "replace %@ by the version you chose, on all devices, asked for in Gluon’s window": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonの画面から、%@を、すべての端末で、選んだ版に変更"
+          }
+        }
+      }
+    },
+    "send the encrypted contents of the vault to the sync server from now on, so that you can add other devices, asked for in Gluon’s window": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonの画面から、保管庫の中身を暗号化して、これから同期サーバーに送信（ほかの端末を追加できるようになります）"
+          }
+        }
+      }
+    },
+    "share this Mac’s vault with the device that shows the digits %@, and take in what it has, asked for in Gluon’s window": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonの画面から、「%@」と表示している端末とこのMacの保管庫を共有し、相手の中身も取り込み"
+          }
+        }
+      }
+    },
+    "sites": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サイト"
+          }
+        }
+      }
+    },
+    "Start Syncing": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同期を始める"
+          }
+        }
+      }
+    },
+    "Syncing on this Mac": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacでの同期"
+          }
+        }
+      }
+    },
     "The devices that share your vault contradict each other. Look at the list of devices, and remove any that you do not know": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "保管庫を共有している端末の記録が、互いに食い違っています。端末の一覧を確かめて、知らない端末を外してください。"
+          }
+        }
+      }
+    },
+    "The items of both devices are brought together. Nothing is deleted.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "両方の端末の項目が合わさります。何も削除されません。"
+          }
+        }
+      }
+    },
+    "The sync server cannot be reached. What is on this Mac still works, and Gluon will try again": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同期サーバーにつながりません。このMacにあるものは、そのまま使えます。Gluonが後でもう一度試します"
+          }
+        }
+      }
+    },
+    "The sync server does not know this vault. What is on this Mac still works. To sync again, stop syncing here and start afresh": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同期サーバーに、この保管庫の記録がありません。このMacにあるものは、そのまま使えます。もう一度同期するには、ここで同期をやめて、始め直してください"
+          }
+        }
+      }
+    },
+    "The sync server does not let this Mac in any more. It may have been removed on another device. What is on this Mac still works": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同期サーバーが、このMacを受け付けなくなりました。ほかの端末で外されたのかもしれません。このMacにあるものは、そのまま使えます"
+          }
+        }
+      }
+    },
+    "The sync server has no room for more. What is on this Mac still works": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同期サーバーの空きがありません。このMacにあるものは、そのまま使えます"
+          }
+        }
+      }
+    },
+    "These Are All My Devices": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべて自分の端末です"
+          }
+        }
+      }
+    },
+    "They Are the Same": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同じです"
           }
         }
       }
@@ -4607,12 +5195,122 @@
         }
       }
     },
+    "This is a trial. Until experts have checked the encryption, keep only made-up passwords in a vault that you share between devices.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "これは試作です。専門家が暗号を確認するまで、端末間で共有する保管庫には、ダミーのパスワードだけを入れてください。"
+          }
+        }
+      }
+    },
+    "This is not a code for adding a device, or it no longer works. Show a new one on the other device, and copy all of it": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "端末を追加するコードではないか、もう使えないコードです。もう一方の端末で新しいコードを出し、全体をコピーしてください"
+          }
+        }
+      }
+    },
+    "This Mac": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMac"
+          }
+        }
+      }
+    },
+    "title": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名前"
+          }
+        }
+      }
+    },
+    "To see your devices, unlock the vault first.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "端末を見るには、先に保管庫を開いてください。"
+          }
+        }
+      }
+    },
+    "user name": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ユーザー名"
+          }
+        }
+      }
+    },
+    "Waiting for the other device. Confirm there that both show the same digits, and leave Gluon open on both.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "もう一方の端末を待っています。あちらの画面で、数字が同じことを確かめて許可してください。両方の端末で、Gluonを開いたままにしてください。"
+          }
+        }
+      }
+    },
     "What came from the sync server does not fit together. Nothing was taken from it. Your vault is not affected": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "同期サーバーから届いたものが、つじつまの合わない内容でした。何も取り込んでいません。保管庫に影響はありません。"
+          }
+        }
+      }
+    },
+    "Which version do you want to keep?": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "どの版を残しますか？"
+          }
+        }
+      }
+    },
+    "You already sync on another device": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほかの端末で同期している"
+          }
+        }
+      }
+    },
+    "You replaced the keys of this vault, so it no longer belongs to your other devices. Stop syncing here, and then join again. On another device, remove the old entry of this Mac.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この保管庫の鍵を取り替えたので、ほかの端末とのつながりが切れました。ここで同期をやめてから、もう一度参加してください。ほかの端末では、このMacの古い登録を外してください。"
+          }
+        }
+      }
+    },
+    "Your first device": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最初の端末"
           }
         }
       }

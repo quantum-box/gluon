@@ -14,7 +14,8 @@ struct BackupSheet: View {
         _job = State(initialValue: job ?? Job(.backup, model))
     }
 
-    var body: some View {
+    var body: some View { page.quittable(!job.busy) }
+    @ViewBuilder private var page: some View {
         if let report = job.report {
             SheetPage(title: L("The backup was made"), width: 520) {
                 VStack(spacing: 0) {
@@ -60,7 +61,8 @@ struct VerifySheet: View {
         _job = State(initialValue: job ?? Job(.verify, model))
     }
 
-    var body: some View {
+    var body: some View { page.quittable(!job.busy) }
+    @ViewBuilder private var page: some View {
         if let report = job.report {
             SheetPage(title: L("\(report.items) items could be read"), width: 520) {
                 Text(report.freshness.message).fixedSize(horizontal: false, vertical: true)
