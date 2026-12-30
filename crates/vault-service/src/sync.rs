@@ -95,6 +95,14 @@ impl Slot {
         let sync = &mut self.sync;
         let done = || reply(0, 8, |_| ());
 
+        if op == Op::SyncLeave {
+            // Before anything is opened: it is also the way out when the files are damaged.
+            expects(1)?;
+            r.end()?;
+            *sync = Syncing::default();
+            Link::leave(&folder)?;
+            return done();
+        }
         let mut outdated = false;
         if sync.link.is_none() {
             match Link::open(&folder, vault, session)? {
@@ -156,13 +164,6 @@ impl Slot {
                 r.end()?;
                 let replica = sync.joined.take().ok_or(Code::NotFound)?;
                 sync.link = Some(Box::new(Link::join(&folder, vault, session, replica)?));
-                return done();
-            }
-            Op::SyncLeave => {
-                expects(1)?;
-                r.end()?;
-                *sync = Syncing::default();
-                Link::leave(&folder)?;
                 return done();
             }
             _ => {}

@@ -292,6 +292,24 @@ fn what_is_the_same_on_both_sides_is_not_doubled() {
 }
 
 #[test]
+fn a_new_item_does_not_stop_a_change_that_makes_another_equal_to_it() {
+    let (mut server, mut mac, mut other) = pair();
+    let item = ItemId([1; 16]);
+    mac.set(item, &login("one"));
+    mac.sync(&mut server);
+    other.sync(&mut server);
+    other.set(item, &login("two"));
+    other.sync(&mut server);
+    mac.set(ItemId([2; 16]), &login("two")); // the same as what is about to arrive for the first item
+    mac.sync(&mut server);
+    other.sync(&mut server);
+    for m in [&mac, &other] {
+        assert_eq!(m.secret(item).as_deref(), Some("two"));
+        assert_eq!(m.secret(ItemId([2; 16])).as_deref(), Some("two"));
+    }
+}
+
+#[test]
 fn new_keys_for_the_vault_end_the_link() {
     let (_, mut mac, _) = pair();
     mac.link = None;

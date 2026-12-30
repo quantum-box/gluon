@@ -1836,6 +1836,20 @@ mod syncing {
     }
 
     #[test]
+    fn a_damaged_link_can_still_be_left() {
+        let (_, (mac, _), _) = pair();
+        mac.call(Op::Lock, |w| _ = w.array(0)).unwrap();
+        let s = mac.unlock();
+        let record = mac.place().join("sync").join("record");
+        let whole = std::fs::read(&record).unwrap();
+        std::fs::write(&record, &whole[..whole.len() / 2]).unwrap();
+        assert!(mac.one(Op::SyncState, s).is_err());
+        mac.one(Op::SyncLeave, s).unwrap();
+        assert_eq!(mac.sync_state(s).0, 0);
+        mac.one(Op::SyncFound, s).unwrap();
+    }
+
+    #[test]
     fn the_owner_chooses_between_two_versions() {
         let (mut server, (mac, s), (other, o)) = pair();
         let (item, base) = mac.add(s, [1; 16], [Some("t"), Some("me"), Some("one"), None, None]).unwrap();

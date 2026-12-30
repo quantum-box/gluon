@@ -239,7 +239,9 @@ impl Link {
             let mut twins = twins(client, vault, s, &plan)?;
             let mut changes = Vec::new();
             for (item, content) in std::mem::take(&mut plan.bring) {
-                let twin = content.as_ref().and_then(|c| twins.get_mut(&intent_digest(c))?.pop());
+                // Only for one that is new here: one that is here already simply changes.
+                let new = here(vault, s, item).map_err(SyncError::Vault)?.0.is_none();
+                let twin = content.as_ref().filter(|_| new).and_then(|c| twins.get_mut(&intent_digest(c))?.pop());
                 let payload = match content.map(|c| incoming(&c)).transpose() {
                     Ok(p) => p,
                     Err(_) => {
