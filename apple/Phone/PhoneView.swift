@@ -44,7 +44,7 @@ struct PhoneView: View {
                 Text("2. In Settings (⌘,), under “Phone”, click “Add a Phone”")
                 Text("3. Use the button below to scan the QR code on your Mac")
             }
-            Button { scanning = true } label: { Label("Scan QR code", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity) }
+            Button { Task { scanning = await model.mayScan() } } label: { Label("Scan QR code", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity) }
                 .buttonStyle(.borderedProminent).controlSize(.large).disabled(model.working)
         }
     }

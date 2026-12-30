@@ -32,7 +32,7 @@ class WordsTest {
 
     @Test fun `no text is left in the code, and none is left over`() {
         for ((file, text) in code) assertTrue(file, !japanese.containsMatchIn(text))
-        val named = Regex("body_loc_key: \"(\\w+)\"").find(File("../../relay/worker.js").readText())!!.groupValues[1]
+        val named = Regex("body_loc_key: \"(\\w+)\"").find(File("../../relay/push.mjs").readText())!!.groupValues[1]
         assertEquals(english.keys, code.values.flatMap { t -> Regex("R\\.string\\.(\\w+)").findAll(t).map { it.groupValues[1] } }.toSet() + named)
     }
 }
