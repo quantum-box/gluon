@@ -117,7 +117,8 @@ export function launch(profile, extension, extraArgs) {
       const { model } = await call('DOM.getBoxModel', { backendNodeId: button.backendNodeId });
       const [x, y, , , right, bottom] = model.content;
       const color = /[;^ ]color: ?([^;]+)/.exec(button.attributes[button.attributes.indexOf('style') + 1])?.[1];
-      return { text: button.children?.[0]?.nodeValue ?? button.nodeValue, ready: color === 'rgb(17, 17, 17)', x: (x + right) / 2, y: (y + bottom) / 2 };
+      const label = button.children.find((child) => child.nodeName === 'SPAN');
+      return { text: label.children?.[0]?.nodeValue ?? label.nodeValue, ready: color === 'rgb(17, 17, 17)', x: (x + right) / 2, y: (y + bottom) / 2 };
     };
     // Runs beside our script in each document that has it.
     const beside = (expression) => Promise.all([...scripts.values()].map(async ({ session, contextId }) => {
