@@ -88,6 +88,14 @@ import XCTest
         _ = try VaultClient(Direct(handle: XCTUnwrap(handle))).add(.init(number: mac.session), request: UUID(), .token, new)
         try await eventually("the new item", mac, sync) { phone.items.count == 5 }
 
+        // Only the password is another one. The page has to notice, or it would go on showing the old one.
+        let before = try XCTUnwrap(phone.items.first { $0.name == "Added on the Mac" })
+        let theirs = try await mac.vault.items().first { $0.name == "Added on the Mac" }
+        var other = Patch()
+        other.secret = "dummy-other"
+        try VaultClient(Direct(handle: XCTUnwrap(handle))).edit(.init(number: mac.session), XCTUnwrap(theirs), other)
+        try await eventually("the new password", mac, sync) { phone.items.first { $0.id == before.id }.map { $0.revision != before.revision } == true }
+
         // It goes on after the app was away, and nothing is asked again.
         phone.lock()
         XCTAssertNil(sync.state)

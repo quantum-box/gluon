@@ -46,6 +46,8 @@ class Bytes(val b: ByteArray) {
 data class Item(
     val id: Bytes, val kind: Int, val title: String, val user: String, val sites: List<String>, val hasSecret: Boolean, val hasNotes: Boolean,
     val hasCode: Boolean, val fields: List<String> = emptyList(), val passkeys: List<String> = emptyList(),
+    /** Another one after each change, also where nothing else here tells of it. */
+    val revision: Bytes = Bytes(ByteArray(0)),
 ) {
     val damaged get() = kind == DAMAGED
     companion object {
@@ -148,10 +150,10 @@ class PhoneVault(private val folder: File) {
         (ask(LIST, session) as List<*>).map { one ->
             val i = Parts(one!!, 13)
             val id = Bytes(i.bytes())
-            i.bytes() // the revision
+            val revision = Bytes(i.bytes())
             Item(
                 id, i.number().toInt(), i.text(), i.text(), i.each(2) { it.text() }, i.flag(), i.flag(), i.flag(), i.each(2) { it.text() },
-                i.each(2) { it.text() + "\n" + it.text() }.map { it.replace("\n", "  ").trim() })
+                i.each(2) { it.text() + "\n" + it.text() }.map { it.replace("\n", "  ").trim() }, revision)
         }
     }
     suspend fun reveal(item: Bytes, part: Part): String = alone { Parts(ask(REVEAL, session, item.b, part.kind, part.index), 1).text() }

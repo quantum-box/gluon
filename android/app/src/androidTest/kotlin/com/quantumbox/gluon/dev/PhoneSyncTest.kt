@@ -145,6 +145,16 @@ class PhoneSyncTest {
         mac.add("Work")
         eventually("the next item", mac, phone) { phone.titles() == listOf("GitHub", "Work") }
 
+        // Only the password is another one. The screen has to notice, or it would go on showing the old one.
+        val before = phone.vault.items().first { it.title == "Work" }
+        val onMac = mac.vault.items().first { it.title == "Work" }
+        val none = emptyList<Any>()
+        mac.ask(11, ByteArray(16) { 7 }, onMac.id.b, onMac.revision.b, listOf(none, none, listOf("dummy-changed"), none, none, none, none, none))
+        eventually("the new password", mac, phone) { phone.vault.reveal(before.id, Part.secret) == "dummy-changed" }
+        val after = phone.vault.items().first { it.title == "Work" }
+        assertFalse(before == after)
+        assertEquals(before, after.copy(revision = before.revision))
+
         server.down = true
         eventually("trouble", phone) { phone.sync.trouble == R.string.sync_unreachable }
         assertEquals(listOf("GitHub", "Work"), phone.titles())
