@@ -21,6 +21,7 @@
   let busy = false;
   const filled = new WeakSet(); // fields that still hold what was filled in
   const typed = new WeakSet(); // fields that the owner typed into
+  const secret = new WeakSet(); // fields that were for a password when the owner was in them: many pages can show it as plain text
   const made = new WeakSet(); // fields with a password that was made here
   let sent = null; // the field of what was typed last, and where the offer to save it waits for the page to move on
   let calledAt = 0;
@@ -337,12 +338,13 @@
 
   // What the owner typed, or had made here, goes to the background part when the form is sent off. Not what was filled
   // in: that is from Gluon. Of several passwords the new one counts, which is marked so or was typed twice.
+  const isSecret = (f) => f.type === 'password' || made.has(f) || TEXT.includes(f.type) && (secret.has(f) || hintsOf(f).some((h) => h === 'current-password' || h === 'new-password'));
   const keep = (fields) => {
-    const secrets = fields.filter((f) => (f.type === 'password' || made.has(f)) && f.value && f.maxLength !== 1
+    const secrets = fields.filter((f) => isSecret(f) && f.value && f.maxLength !== 1
       && !hintsOf(f).some((h) => h.startsWith('cc-') || h === 'one-time-code') && !namesCode(f));
     const field = secrets.find((f) => hintsOf(f).includes('new-password'))
       ?? secrets.find((f, i) => secrets.slice(i + 1).some((g) => g.value === f.value)) ?? (secrets.length === 1 ? secrets[0] : null);
-    const texts = fields.filter((f) => TEXT.includes(f.type) && f !== field && f.value);
+    const texts = fields.filter((f) => TEXT.includes(f.type) && !isSecret(f) && f.value);
     if (!secrets.length) {
       const name = texts.find((f) => typed.has(f) && (marked(f) || unmarked(f)) && asksForName(f, fields.filter((g) => g === f || editable(g) && rendered(g))));
       if (name) ask('keep', { user: name.value.trim(), password: '' });
@@ -404,7 +406,10 @@
     show(el, state === 'locked' ? TEXTS.unlockAndFill : label, () => fill(el, kind), true);
   };
 
-  document.addEventListener('focusin', (e) => offer(e.target));
+  document.addEventListener('focusin', (e) => {
+    if (e.target.type === 'password') secret.add(e.target);
+    offer(e.target);
+  });
   document.addEventListener('focusout', () => { clearTimeout(later); if (!hint?.notice && !hint?.corner) close(); });
   for (const name of ['scroll', 'resize']) addEventListener(name, () => hint && putAt(hint.host, hint.el), true);
   // Who types does not need the button, and it may lie over the next field.
@@ -412,6 +417,7 @@
     if (!e.isTrusted) return;
     filled.delete(e.target);
     typed.add(e.target);
+    if (e.target.type === 'password') secret.add(e.target);
     if (hint?.el === e.target && !hint.notice) close();
   }, true);
   addEventListener('keydown', (e) => {

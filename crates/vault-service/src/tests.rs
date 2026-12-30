@@ -550,6 +550,20 @@ fn a_repeated_wish_gets_the_same_passkey_and_no_second_item() {
     }
 }
 
+/// It would be a passkey that cannot sign in. The site's own list still counts it.
+#[test]
+fn a_passkey_in_the_archive_is_never_given_out_again() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let first = bed.create(s, "example.com", "me", b"one", &[], None).unwrap();
+    let (_, told) = bed.plan(s, "example.com", "me", b"one", &[]).unwrap();
+    bed.arrange(s, told.unwrap(), false, true, &[], true).unwrap();
+    assert_eq!(bed.plan(s, "example.com", "me", b"one", &[]).unwrap(), (0, None));
+    assert_eq!(bed.plan(s, "example.com", "me", b"one", &[&first.0]).unwrap().0, 2);
+    assert_ne!(bed.create(s, "example.com", "me", b"one", &[], None).unwrap().0, first.0);
+    assert_eq!(bed.passkeys(s, "example.com", &[]).unwrap().len(), 1);
+}
+
 /// The site may have revoked it because the key leaked, or may still have it and take no passkey twice.
 #[test]
 fn a_passkey_that_was_used_or_is_older_is_never_given_out_again() {
