@@ -23,10 +23,18 @@ import Observation
     private(set) var problem: String?
     /// Read before there was an empty vault here. Used as soon as there is.
     private(set) var held: String?
+    /// Whom the owner shares with, and what. Nil until this phone is one of their devices.
+    private(set) var sharing: Sharing?
+    /// For the other person to read, until they have.
+    private(set) var personCode: String?
+    /// To be compared with those that the other person sees.
+    private(set) var personDigits: String?
     var isOn: Bool { state.map { $0.situation != .off } ?? false }
 
     /// The items may be others now.
     @ObservationIgnored var arrived: @MainActor () async -> Void = {}
+    /// Asks for a face or a finger. What gives something to others is only for the owner.
+    @ObservationIgnored var prove: @MainActor (String) async throws -> Void = { _ in throw Latch.Shut.over }
     @ObservationIgnored weak var answering: (any Answering)?
     @ObservationIgnored private let syncer: Syncer
     @ObservationIgnored private var open: (vault: PhoneVault, session: UInt64)?
@@ -72,7 +80,7 @@ import Observation
         cancel()
         held = code
         syncer.stop()
-        (open, state) = (nil, nil)
+        (open, state, sharing) = (nil, nil, nil)
     }
     /// Often, while the vault is open.
     func tend() {
@@ -83,7 +91,10 @@ import Observation
     func refresh() async {
         guard let open else { return }
         let mine = turn
-        if let new = try? await syncer.state(ask(open)), mine == turn, new != state { state = new }
+        guard let new = try? await syncer.state(ask(open)), mine == turn else { return }
+        if new != state { state = new }
+        let people = new.situation == .on ? try? await known(ask(open)) : nil
+        if mine == turn, people != sharing { sharing = people }
     }
 
     // MARK: Joining the Mac
@@ -121,17 +132,98 @@ import Observation
         syncer.part(me)
         answering?.withdraw()
         (digits, working, problem, held) = (nil, false, nil, nil)
+        (personCode, personDigits) = (nil, nil)
     }
     /// The items stay. The other devices are not told.
     func leave() async {
         await act { try await $0(.syncLeave, []) }
     }
 
+    // MARK: Other people
+
+    /// Shows a code, and waits until someone has read it.
+    func invitePerson() async {
+        await meet { [syncer, me] ask, show in
+            show(try await syncer.invite(.person, me, ask))
+            return try await syncer.applicant(.person, me, ask)
+        }
+    }
+    /// Whatever was read by the camera, or pasted.
+    func meetPerson(_ code: String) async {
+        await meet { [syncer, me] ask, _ in try await syncer.join(.person, code, me, ask) }
+    }
+    private func meet(_ find: @MainActor (Syncer.Ask, @MainActor (String) -> Void) async throws -> String) async {
+        guard let open, !working else { return }
+        cancel()
+        let mine = attempt
+        working = true
+        do {
+            let new = try await find(ask(open)) { if mine == attempt { personCode = $0 } }
+            if mine == attempt { (personDigits, personCode, working) = (new, nil, false) }
+        } catch { if mine == attempt { (problem, personCode, working) = (saidOfPeople(error), nil, false) } }
+    }
+    /// The owner has compared the digits, and calls them this. Nothing is shared by that.
+    func keepPerson(_ name: String) async -> Bool {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let digits = personDigits, !name.isEmpty else { return false }
+        let done = await change(String(localized: "Add “\(name)” to the people you share with")) { [syncer, me] ask in
+            guard try syncer.digits(.person, me) == digits else { throw Failure.notConfirmed }
+            _ = try await ask(.shareKeep, [.text(name)])
+        }
+        if done { cancel() }
+        return done
+    }
+    func forget(_ p: Sharing.Person) async { await change(nil) { _ = try await $0(.shareForget, [.bytes(p.id)]) } }
+
+    func share(_ item: Item, with p: Sharing.Person, _ role: Sharing.Role, programs: Bool) async -> Bool {
+        await change(String(localized: "Share “\(item.name)” with “\(p.name.visible)”")) {
+            _ = try await $0(.shareItem, [.bytes(item.id), .bytes(p.id), .number(Sharing.number(role, programs: programs))])
+        }
+    }
+    /// Must be easy, so nobody is asked.
+    func takeBack(_ s: Sharing.Share) async {
+        await change(nil) { _ = try await $0(.shareItem, [.bytes(s.item), .bytes(s.person), .number(Sharing.number(.none, programs: false))]) }
+    }
+    /// Gives up what was changed here.
+    func follow(_ item: Item) async {
+        if await change(String(localized: "Replace “\(item.name)” with their version"), { _ = try await $0(.shareFollow, [.bytes(item.id)]) }) { await arrived() }
+    }
+
+    @discardableResult private func change(_ reason: String?, _ what: @MainActor (Syncer.Ask) async throws -> Void) async -> Bool {
+        guard let open, !working else { return false }
+        let mine = attempt
+        (working, problem) = (true, nil)
+        do {
+            if let reason { try await prove(reason) }
+            guard mine == attempt else { return false } // locked, or left
+            try await what(ask(open))
+            guard mine == attempt else { return false }
+            working = false
+        } catch {
+            guard mine == attempt else { return false }
+            working = false
+            if case Latch.Shut.cancelled = error { return false }
+            problem = saidOfPeople(error)
+            return false
+        }
+        syncer.hurry()
+        tend()
+        await refresh()
+        return true
+    }
+    private func known(_ ask: Syncer.Ask) async throws -> Sharing {
+        var p = try Parts(try await ask(.shareState, []).withUnsafeBytes { try Value(reading: $0) }, 4)
+        return try Sharing(&p)
+    }
+    /// A problem that was read.
+    func calm() { problem = nil }
+
     #if targetEnvironment(simulator)
     /// To look at the screens.
-    func show(_ s: SyncState? = nil, digits d: String? = nil) {
+    func show(_ s: SyncState? = nil, digits d: String? = nil, _ people: Sharing? = nil, personCode c: String? = nil, personDigits p: String? = nil) {
         if let s { state = s }
-        digits = d
+        if let people { sharing = people }
+        (digits, personCode, personDigits) = (d, c, p)
     }
     #endif
 

@@ -10,6 +10,8 @@ import sys
 here = pathlib.Path(__file__).parent
 japanese = re.compile("[\u3040-\u30ff\u3400-\u9fff]")
 literal = r'"((?:[^"\\\n]|\\.)*)"'
+# What is put into a text is a text itself. The table has a place for it.
+inserted = re.compile(r"\\\((?:[^()]|\([^()]*\))*\)")
 wrong = []
 
 
@@ -26,6 +28,7 @@ def table(name):
 def same(what, wanted, there):
     wrong.extend(f"{what}: no Japanese for “{t}”" for t in sorted(wanted - there.keys()))
     wrong.extend(f"{what}: no longer used: “{t}”" for t in sorted(there.keys() - wanted))
+    wrong.extend(f"{what}: not as many places: “{t}”" for t, ja in there.items() if t.count("%@") != len(re.findall(r"%(?:\d\$)?@", ja)))
     wrong.extend(f"{what}: not Japanese: “{t}”" for t, ja in there.items() if not japanese.search(ja))
 
 
@@ -34,7 +37,7 @@ for file in sorted(f for folder in ("Phone", "PhoneVault", "PhoneFill") for f in
     code = file.read_text("utf-8")
     if japanese.search(code):
         wrong.append(f"{file.name}: Japanese in the code")
-    used |= {t for before, t in re.findall(rf"(verbatim: )?{literal}", code) if not before and re.match("[A-Z0-9]", t)}
+    used |= {inserted.sub("%@", t) for before, t in re.findall(rf"(verbatim: )?{literal}", code) if not before and re.match("[A-Z0-9]", t)}
 
 english = table("en.lproj/Localizable.strings")
 pushed = re.search(rf"^const TEXT = {literal};$", (here / "../../relay/push.mjs").read_text("utf-8"), re.M)

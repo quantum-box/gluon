@@ -59,6 +59,18 @@ import XCTest
         try await shot("8-sync-digits", SyncPage(model: other, sync: sync).tint(Color.mark))
         sync.show(SyncState(possible: true, situation: .on, devices: [.init(id: Data([0x3f, 0xa2, 0x91, 0x0c]), manages: true, isThis: false), .init(id: Data([0xb7, 0x15, 0x4e, 0xd8]), manages: true, isThis: true)], last: Self.now))
         try await shot("8-sync-on", SyncPage(model: other, sync: sync, still: true).tint(Color.mark))
+        let (yuki, ken) = (Sharing.Person(id: Data([1]), name: "Yuki", isIn: true), Sharing.Person(id: Data([2]), name: "Ken", isIn: false))
+        let people = Sharing(people: [yuki, ken], given: [.init(item: one.id, person: yuki.id, role: .reads)])
+        let on = sync.state
+        sync.show(on, people)
+        try await shot("9-people", SyncPage(model: other, sync: sync, still: true).tint(Color.mark))
+        sync.show(on, people, personCode: SyncCode.text(Data(repeating: 7, count: 32), .person))
+        try await shot("9-person-code", NavigationStack { MeetPage(sync: sync, shows: true) }.tint(Color.mark))
+        sync.show(on, people, personDigits: "482913")
+        try await shot("9-person-digits", NavigationStack { MeetPage(sync: sync) }.tint(Color.mark))
+        sync.show(on, people)
+        try await shot("9-share", SharePage(model: other, sync: sync, item: one, sharing: people).tint(Color.mark))
+        try await shot("9-shared", NavigationStack { List { SharingSection(model: other, sync: sync, item: one, sharing: people) } }.tint(Color.mark))
         other.lock()
         await other.closing?.value
 
