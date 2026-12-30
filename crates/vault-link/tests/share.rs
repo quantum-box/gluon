@@ -416,3 +416,38 @@ fn programs_there_may_use_it_only_while_its_owner_allows_that() {
     settle(&mut servers, &mut [&mut a, &mut b, &mut b2]);
     assert_eq!((barred(&b), barred(&b2)), (1, 1));
 }
+
+/// Two devices of the owner. The role and the programs are taken back at once, each on another device.
+#[test]
+fn of_two_changes_at_once_the_stricter_role_and_the_stricter_programs_hold() {
+    for swapped in [false, true] {
+        let (mut servers, mut a, mut b, contact, group) = sharing(Role::Write);
+        let mut a2 = a.add(&mut servers);
+        let link = a.mac.link.as_mut().unwrap();
+        let list = link.replica().members().unwrap().map(|(_, m)| (m.keys.clone(), Role::Manage)).collect();
+        link.change(&mut a.mac.vault, &a.mac.s, RNG, list, History::All).unwrap();
+        settle(&mut servers, &mut [&mut a, &mut a2, &mut b]);
+        let share = |d: &mut Desk, role, programs| {
+            let own = d.mac.link.as_ref().unwrap();
+            assert_eq!(d.sharing.share(own, &d.mac.vault, &d.mac.s, RNG, A, contact, role, programs).unwrap(), group);
+        };
+        let at_b = |b: &Desk| (b.received()[0].role, b.received()[0].programs, b.sharing.barred(b.own()).unwrap().len());
+        share(&mut a, Role::Write, true);
+        settle(&mut servers, &mut [&mut a, &mut a2, &mut b]);
+        assert_eq!(at_b(&b), (Some(Role::Write), true, 0));
+        let (one, other) = if swapped { (&mut a2, &mut a) } else { (&mut a, &mut a2) };
+        share(one, Role::Read, true);
+        share(other, Role::Write, false);
+        settle(&mut servers, &mut [&mut a, &mut a2, &mut b]);
+        assert_eq!(at_b(&b), (Some(Role::Read), false, 1));
+        // Whoever has seen that can give it again.
+        share(&mut a2, Role::Write, true);
+        settle(&mut servers, &mut [&mut a, &mut a2, &mut b]);
+        assert_eq!(at_b(&b), (Some(Role::Write), true, 0));
+        // Taken back on one, and changed on the other.
+        a.sharing.take_back(a.mac.link.as_ref().unwrap(), group, contact).unwrap();
+        share(&mut a2, Role::Write, true);
+        settle(&mut servers, &mut [&mut a, &mut a2, &mut b]);
+        assert_eq!((b.received().first().and_then(|r| r.role), b.sharing.barred(b.own()).unwrap().len()), (None, 1));
+    }
+}

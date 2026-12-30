@@ -139,6 +139,11 @@ impl Shared {
     fn place(&self) -> ItemId {
         named("gluon-share-item", &[&self.group.0, &self.contact.0])
     }
+    /// The role and the programs each on their own, as either may be what was taken back.
+    fn or_less(self, other: Self) -> Self {
+        let programs = self.programs && other.programs;
+        Self { programs, ..if other.role < self.role { other } else { self } }
+    }
     fn write(&self) -> Zeroizing<Vec<u8>> {
         let role = match self.role {
             Some(Role::Read) => 1,
@@ -291,7 +296,13 @@ pub struct Sharing {
     contacts: BTreeMap<Digest, Link>,
     items: BTreeMap<Digest, Link>,
     /// Notes that the own group does not have yet. Something else may take their place there first.
-    wanted: BTreeMap<ItemId, Option<Zeroizing<Vec<u8>>>>,
+    wanted: BTreeMap<ItemId, Wanted>,
+}
+
+struct Wanted {
+    content: Option<Zeroizing<Vec<u8>>>,
+    /// What was there when the owner decided it.
+    seen: Vec<VersionId>,
 }
 
 fn hex(d: &Digest) -> String {
@@ -339,13 +350,17 @@ impl Sharing {
         for (item, versions) in own.replica().items()? {
             // Changed on two devices at once: taking something back wins over giving it, and less over more.
             let read = versions.iter().filter_map(|v| Note::read(v.content.as_ref().filter(|c| is_note(c))?).ok());
-            let first = read.min_by_key(|n| if let Note::Shared(s) = n { (s.role, s.programs) } else { (None, false) });
-            if let Some(n) = first {
+            let less = read.reduce(|a, b| match (a, b) {
+                (Note::Shared(a), Note::Shared(b)) => Note::Shared(a.or_less(b)),
+                (Note::Shared(_), b) => b,
+                (a, _) => a,
+            });
+            if let Some(n) = less {
                 all.insert(*item, n);
             }
         }
-        for (item, content) in &self.wanted {
-            match content.as_ref().map(|c| Note::read(c)) {
+        for (item, w) in &self.wanted {
+            match w.content.as_ref().map(|c| Note::read(c)) {
                 Some(Ok(n)) => _ = all.insert(*item, n),
                 Some(Err(_)) => {}
                 None => _ = all.remove(item),
@@ -454,7 +469,7 @@ impl Sharing {
         };
         let link = Link::begin(&self.folder.join(hex(&contact.group)), vault, s, Scope::Contact, client)?;
         self.contacts.insert(contact.group, link);
-        self.wanted.insert(contact.place(), Some(contact.write()));
+        self.want(own, contact.place(), Some(contact.write()))?;
         Ok(contact.group)
     }
 
@@ -508,7 +523,7 @@ impl Sharing {
             }
         };
         let note = Shared { item, group, contact, role: Some(role), programs, list };
-        self.wanted.insert(note.place(), Some(note.write()));
+        self.want(own, note.place(), Some(note.write()))?;
         Ok(group)
     }
 
@@ -518,7 +533,7 @@ impl Sharing {
         let mut note = self.notes(own)?.shared.into_iter().find(|s| s.group == group && s.contact == contact).ok_or(SyncError::Refused)?;
         note.role = None;
         note.programs = false;
-        self.wanted.insert(note.place(), Some(note.write()));
+        self.want(own, note.place(), Some(note.write()))?;
         Ok(())
     }
 
@@ -531,12 +546,34 @@ impl Sharing {
         if shared.iter().any(|s| s.contact == contact) {
             return Err(SyncError::NotAllowed);
         }
-        self.wanted.insert(place, None);
-        self.wanted.extend(foreign.iter().filter(|f| f.contact == contact).map(|f| (f.place(), None)));
+        self.want(own, place, None)?;
+        for f in foreign.iter().filter(|f| f.contact == contact) {
+            self.want(own, f.place(), None)?;
+        }
         Ok(())
     }
 
     // Keeping everything as it should be.
+
+    fn want(&mut self, own: &Link, place: ItemId, content: Option<Zeroizing<Vec<u8>>>) -> Result<()> {
+        let seen = heads(own, place)?.iter().map(|v| v.id).collect();
+        self.wanted.insert(place, Wanted { content, seen });
+        Ok(())
+    }
+
+    /// If another device was faster, the owner has not seen its note yet: what that one took back stays so.
+    fn still_wanted(&mut self, own: &Link, place: ItemId) -> Result<Option<Zeroizing<Vec<u8>>>> {
+        let Some(w) = self.wanted.get_mut(&place) else { return Ok(None) };
+        let there = heads(own, place)?;
+        for v in there.iter().filter(|v| v.author != own.replica().me() && !w.seen.contains(&v.id)) {
+            let read = |c: &Option<Zeroizing<Vec<u8>>>| c.as_ref().and_then(|c| Note::read(c).ok());
+            if let (Some(Note::Shared(a)), Some(Note::Shared(b))) = (read(&w.content), read(&v.content)) {
+                w.content = Some(a.or_less(b).write());
+            }
+        }
+        w.seen = there.iter().map(|v| v.id).collect();
+        Ok(w.content.clone())
+    }
 
     fn wants(own: &Link, item: ItemId, content: Option<&[u8]>) -> Result<bool> {
         let have = heads(own, item)?;
@@ -551,7 +588,8 @@ impl Sharing {
             return Ok(told);
         }
         // First the notes, so that the other devices of the owner know before anyone else does.
-        while let Some((item, content)) = self.wanted.iter().next().map(|(i, c)| (*i, c.clone())) {
+        while let Some(item) = self.wanted.keys().next().copied() {
+            let content = self.still_wanted(own, item)?;
             let content = content.as_ref().map(|c| &c[..]);
             if !Self::wants(own, item, content)? {
                 self.wanted.remove(&item);
@@ -580,7 +618,7 @@ impl Sharing {
             for (r, _) in self.offers(own, &contacts)?.into_iter().filter(|(r, _)| shared.iter().all(|s| s.group != r.group)) {
                 let note = Foreign { group: r.group, contact: r.contact };
                 if Self::wants(own, note.place(), Some(&note.write()))? {
-                    self.wanted.insert(note.place(), Some(note.write()));
+                    self.want(own, note.place(), Some(note.write()))?;
                     told.sending.push(own.replica().group());
                 }
             }
