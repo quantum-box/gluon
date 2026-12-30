@@ -279,10 +279,12 @@ pub enum Op {
     /// `[session]` → `[group, at, password, [access?, body]?]`, to be sent to the sync server.
     SyncRequest = 53,
     /// `[session, status, body]` → `[outcome]`: the answer to the latest `SyncRequest`. Outcomes: 0 ask again
-    /// now, 1 nothing more, 2 ask later, 3 no such group, 4 not let in, 5 the server is full.
+    /// now, 1 nothing more, 2 ask later, 3 no such group, 4 not let in, 5 the server is full, 6 ask again now,
+    /// though nothing has come: there are several groups, and each is asked in turn.
     SyncAnswered = 54,
-    /// `[session]` → `[items changed here, [conflict...], [damaged here...], [unusable...], something to send]`,
-    /// after the outcome 1.
+    /// `[session]` → `[items changed here, [conflict...], [damaged here...], [unusable...], [kept...], trouble,
+    /// something to send]`, after the outcome 1. Kept are items from someone else that only they may change, and
+    /// that were changed here. Trouble is a code that concerns only what is shared with others, or 0.
     SyncStep = 55,
     /// `[session]` → `[code, place of the request, place of the reply]`. The code is for the screen only.
     SyncInvite = 56,
@@ -311,10 +313,33 @@ pub enum Op {
     SyncSettle = 65,
     /// `[session]` → `[]`: stops here. The other devices are not told.
     SyncLeave = 66,
+    /// Sharing single items with other people (docs/adr/0009-sharing.md), from here to `ShareForget`. Needs sync,
+    /// and what is decided here goes out with the next `SyncStep`.
+    ///
+    /// `[session]` → `[[[person, name, devices]...], [[item, person, role]...], [[item, person, role]...]]`: whom
+    /// the owner knows, what goes to them, and what came from them. No devices: they are not in yet. Roles as
+    /// for `SyncState`; 0 is being taken back, or has not arrived.
+    ShareState = 67,
+    /// `[session]` → `[code, place of the request, place of the reply]`, for another person to read.
+    ShareGreet = 68,
+    /// `[session, request]` → `[digits, reply]`. Uses the code up.
+    ShareGreeted = 69,
+    /// `[session, code]` → `[request, place of the request, place of the reply]`, on the other side.
+    ShareAnswer = 70,
+    /// `[session, reply]` → `[digits]`
+    ShareAnswered = 71,
+    /// `[session, name]` → `[]`: the owner has compared the digits, and calls them this. On both sides.
+    ShareKeep = 72,
+    /// `[session, item, person, role]` → `[]`: 1 they may read it, 2 also change it, 0 it is taken back.
+    ShareItem = 73,
+    /// `[session, item]` → `[]`: gives up what was changed here, where the owner of the item lets others only read.
+    ShareFollow = 74,
+    /// `[session, person]` → `[]`. Not while something is shared with them.
+    ShareForget = 75,
 }
 
 impl Op {
-    pub const ALL: [Op; 66] = [
+    pub const ALL: [Op; 75] = [
         Op::Open, Op::Close, Op::Create, Op::Unlock, Op::Lock, Op::State, Op::List, Op::Reveal, Op::OneTimeCode, Op::Add, Op::Edit,
         Op::Delete, Op::PrepareRecovery, Op::ConfirmRecovery, Op::PrepareRotation, Op::Rotate, Op::CancelRotation, Op::Backup,
         Op::VerifyBackup, Op::Restore, Op::PreviewImport, Op::CommitImport, Op::CheckPassword, Op::SuggestPassword,
@@ -324,7 +349,8 @@ impl Op {
         Op::KeepBackup, Op::UnlockKeeping, Op::UnlockKept, Op::SyncState, Op::SyncFound, Op::SyncRequest, Op::SyncAnswered,
         Op::SyncStep, Op::SyncInvite,
         Op::SyncApplicant, Op::SyncAdmit, Op::SyncJoin, Op::SyncJoined, Op::SyncConfirm, Op::SyncRemove, Op::SyncChoices,
-        Op::SyncChoose, Op::SyncSettle, Op::SyncLeave,
+        Op::SyncChoose, Op::SyncSettle, Op::SyncLeave, Op::ShareState, Op::ShareGreet, Op::ShareGreeted, Op::ShareAnswer,
+        Op::ShareAnswered, Op::ShareKeep, Op::ShareItem, Op::ShareFollow, Op::ShareForget,
     ];
 
     fn from_number(n: u32) -> Option<Self> {
@@ -874,13 +900,16 @@ impl Slot {
         let count = r.array(8)?;
         let claimed = r.u64()?;
         let expects = |n: usize| if count == n { Ok(()) } else { Err(Code::BadRequest) };
-        let (now, session) = self.session.as_ref().ok_or(Code::SessionExpired)?;
+        let (now, _) = self.session.as_ref().ok_or(Code::SessionExpired)?;
         if *now != claimed {
             return Err(Code::SessionExpired);
         }
         if op as u32 >= Op::SyncState as u32 {
             return self.sync(op, count, r);
         }
+        // A rule is what lets programs use an item without a question, and `Locate` what lets them ask.
+        let others = if matches!(op, Op::SetRule | Op::Locate) { self.shared_by_others()? } else { vec![] };
+        let (_, session) = self.session.as_ref().ok_or(Code::SessionExpired)?;
         let vault = self.vault.as_mut().ok_or(Code::NotFound)?;
         match op {
             Op::State => {
@@ -1062,6 +1091,9 @@ impl Slot {
                     return Err(Code::RevisionConflict);
                 }
                 if op == Op::SetRule {
+                    if others.contains(&item) {
+                        return Err(Code::SyncNotAllowed);
+                    }
                     let (id, rule) = r.rule()?;
                     // The caller of a rule for HTTP knows it by its name alone.
                     if matches!(rule.allows, Allows::Http(_)) && http::named(vault, session, &rule.name)?.iter().any(|(_, other)| Some(other.id) != id) {
@@ -1096,7 +1128,7 @@ impl Slot {
                 expects(2)?;
                 let reference = r.text(limits::ITEM_PLAIN)?;
                 r.end()?;
-                locate(vault, session, reference)
+                locate(vault, session, reference, &others)
             }
             Op::Delete => {
                 expects(4)?;

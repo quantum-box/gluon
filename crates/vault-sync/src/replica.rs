@@ -29,6 +29,9 @@ pub struct Version {
     pub id: VersionId,
     /// The device that wrote it.
     pub author: Digest,
+    /// The number of the list that it was written under. Whoever came with a later one, and was not given the
+    /// earlier keys, cannot read it.
+    pub list: u64,
     /// `None`: deleted.
     pub content: Option<Zeroizing<Vec<u8>>>,
 }
@@ -174,6 +177,16 @@ impl Replica {
     /// `None`: not in the list, or no longer.
     pub fn role(&self) -> Result<Option<Role>> {
         Ok(self.current()?.1.role(&self.me))
+    }
+
+    /// Whether this device was ever in the list. Those that were removed never come back.
+    pub fn knew(&self, device: &Digest) -> bool {
+        self.known.contains(device)
+    }
+
+    /// A list that another device of the same owner can start from: the one that this one waits for, or the first.
+    pub fn start(&self) -> Result<Digest> {
+        self.anchor.or(self.states.first().map(|(d, _)| *d)).ok_or(SyncError::Missing)
     }
 
     /// Each item with the versions that nothing replaced, also deleted ones. More than one is a conflict,
@@ -336,14 +349,14 @@ impl Replica {
         for c in &self.closed {
             if let Some(k) = keys.get(&c.state) {
                 let changes = c.header.open(&commit_key(k, &self.group, c.state), &c.sealed).map_err(refused)?;
-                opened.push((c.digest, c.header.device, changes));
+                opened.push((c.digest, c.header.device, c.state, changes));
             }
         }
         self.epochs.extend(keys);
         // The rest was not meant for this device.
         self.closed.clear();
-        for (digest, author, changes) in opened {
-            self.apply(digest, author, changes);
+        for (digest, author, list, changes) in opened {
+            self.apply(digest, author, list, changes);
         }
         Ok(Received::New)
     }
@@ -397,7 +410,7 @@ impl Replica {
         chain.state = number;
         self.commits.insert(e.digest);
         match changes {
-            Some(changes) => self.apply(e.digest, h.device, changes),
+            Some(changes) => self.apply(e.digest, h.device, number, changes),
             None if self.epochs.is_empty() => self.closed.push(Closed { digest: e.digest, header: h, sealed, state: number }),
             None => {}
         }
@@ -406,12 +419,12 @@ impl Replica {
 
     /// A version counts until something replaces it. What replaces it can only come after it, so everybody ends
     /// with the same, whatever came in between.
-    fn apply(&mut self, commit: Digest, author: Digest, changes: Vec<Change>) {
+    fn apply(&mut self, commit: Digest, author: Digest, list: u64, changes: Vec<Change>) {
         for (index, c) in changes.into_iter().enumerate() {
             let id = VersionId { commit, index: index as u64 };
             let heads = self.heads.entry(c.item).or_default();
             heads.retain(|v| !c.replaces.contains(&v.id));
-            heads.push(Version { id, author, content: c.content });
+            heads.push(Version { id, author, list, content: c.content });
             heads.sort_by_key(|v| v.id);
         }
     }
@@ -457,7 +470,13 @@ impl Replica {
     /// Shows a code for a new device to read.
     pub fn invite(&self, rng: &dyn Entropy) -> Result<Invitation> {
         self.may_manage()?;
-        Invitation::new(rng, self.group, self.current()?.0)
+        Invitation::new(rng, Guest::Device, self.group, self.current()?.0)
+    }
+
+    /// The same for another person. A device of the same owner refuses this code, and the other way round.
+    pub fn invite_person(&self, rng: &dyn Entropy) -> Result<Invitation> {
+        self.may_manage()?;
+        Invitation::new(rng, Guest::Person, self.group, self.current()?.0)
     }
 
     fn may_manage(&self) -> Result<()> {

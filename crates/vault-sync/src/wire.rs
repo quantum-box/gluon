@@ -200,6 +200,21 @@ impl State {
 }
 
 impl PublicKeys {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut w = Writer::default();
+        self.write(&mut w);
+        w.finish_public()
+    }
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        let read = || {
+            let mut r = Reader::new(bytes, 16 * 1024)?;
+            let keys = Self::read(&mut r)?;
+            r.end()?;
+            Ok(keys)
+        };
+        read().map_err(refused)
+    }
+
     pub(crate) fn write(&self, w: &mut Writer) {
         w.array(3).bytes(self.sign.as_bytes()).bytes(self.deliver.as_bytes()).bytes(&self.access.0);
     }

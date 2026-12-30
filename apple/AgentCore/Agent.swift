@@ -213,7 +213,7 @@ extension Listening {
     }
 
     /// What others may want to have. Rules stay on this Mac.
-    private static let changes: Set<UInt32> = Set([Op.add, .edit, .delete, .makeSshKey, .commitImport, .syncFound, .syncRemove, .syncChoose, .syncSettle].map(\.rawValue) + [FillOp.createPasskey.rawValue])
+    private static let changes: Set<UInt32> = Set([Op.add, .edit, .delete, .makeSshKey, .commitImport, .syncFound, .syncRemove, .syncChoose, .syncSettle, .shareItem, .shareFollow, .shareForget].map(\.rawValue) + [FillOp.createPasskey.rawValue])
 
     private func run(_ number: UInt32, _ m: Message, _ file: FileHandle?, _ client: any Listening) async throws -> Data {
         if number == AgentOp.hello.rawValue {
@@ -320,7 +320,7 @@ extension Listening {
                 phoneHalf = nil
                 try phone?.remove()
                 return Self.reply()
-            case .sync, .syncInvite, .syncMeet, .syncAdmit, .syncJoin, .syncConfirm, .syncPart:
+            case .sync, .syncInvite, .syncMeet, .syncAdmit, .syncJoin, .syncConfirm, .syncPart, .share, .shareInvite, .shareMeet, .shareJoin, .shareKeep:
                 return try await meet(op, m, client)
             }
         }
@@ -329,7 +329,8 @@ extension Listening {
         switch op {
         case .open, .close, .unlockEnrolling, .unlockDevice, .forgetDevice, .siteOrigin, .pageOrigin, .match, .fill,
              .passkeyCheck, .passkeyMatch, .passkeySign, .passkeyPlan, .passkeyCreate, .sshAnswer, .ruleCheck, .httpPrepare, .httpCheck, .locate, .keepBackup, .unlockKeeping, .unlockKept,
-             .syncState, .syncRequest, .syncAnswered, .syncStep, .syncInvite, .syncApplicant, .syncAdmit, .syncJoin, .syncJoined, .syncConfirm:
+             .syncState, .syncRequest, .syncAnswered, .syncStep, .syncInvite, .syncApplicant, .syncAdmit, .syncJoin, .syncJoined, .syncConfirm,
+             .shareState, .shareGreet, .shareGreeted, .shareAnswer, .shareAnswered, .shareKeep:
             throw Failure.notAllowed
         case .checkPassword, .suggestPassword:
             return try await vault(op, m)
@@ -408,7 +409,7 @@ extension Listening {
             let rule = try Rule(&parts)
             _ = try await vault(.ruleCheck, try m.with(only: 4..<5))
             return try await approved(op.rawValue, m, item: 2, base: 3, client, { try PromptText.allow($0, rule) }) { try $0.call(op, m) }
-        case .syncChoices:
+        case .syncChoices, .shareForget:
             return try await opened(m) { try $0.call(op, m) }
         case .syncLeave: // stopping must be easy
             let reply = try await opened(m) { try $0.call(op, m) }
@@ -432,6 +433,17 @@ extension Listening {
             return try await approved(op.rawValue, m, client, PromptText.chooseVersion(title, here: try m.list(3).count == 0)) { try $0.call(op, m) }
         case .syncSettle:
             return try await approved(op.rawValue, m, client, PromptText.trustDevices) { try $0.call(op, m) }
+        case .shareItem:
+            try m.expect(4)
+            // Taking it back must be easy.
+            guard let role = Sharing.Role(rawValue: try m.number(3)) else { throw Failure.badRequest }
+            if role == .none { return try await opened(m) { try $0.call(op, m) } }
+            // The name comes from the vault, not from the window.
+            guard let open, let person = try await sharing(open.session).person(try m.data(2)) else { throw Failure.notFound }
+            return try await approved(op.rawValue, m, item: 1, client, { PromptText.share($0, with: person.name, role) }) { try $0.call(op, m) }
+        case .shareFollow:
+            try m.expect(2)
+            return try await approved(op.rawValue, m, item: 1, client, { PromptText.follow($0) }) { try $0.call(op, m) }
         case .cancelRotation:
             return try await approved(op.rawValue, m, client, PromptText.cancelRotation) { try $0.call(op, m) }
         case .commitImport:
@@ -450,37 +462,50 @@ extension Listening {
         await syncer.flush(open.session, now: clock(), toVault(open.session))
     }
 
-    /// Sync, and how another device is added. Both devices show six digits. Only after a yes to the same digits on
-    /// both does the vault go there.
+    private func sharing(_ session: UInt64) async throws -> Sharing {
+        var p = try Parts(try await toVault(session)(.shareState, []).withUnsafeBytes { try Value(reading: $0) }, 3)
+        return try Sharing(&p)
+    }
+
+    /// Sync, and how another device is added, or another person. Both sides show six digits. Only after a yes to
+    /// the same digits on both does the vault go to a device. A person gets nothing yet.
     private func meet(_ op: AgentOp, _ m: Message, _ client: UUID) async throws -> Data {
         if op == .syncPart {
             try m.expect(0)
             syncer?.part(client)
             return Self.reply()
         }
-        try m.expect(op == .syncJoin ? 2 : 1)
+        try m.expect([.syncJoin, .shareJoin, .shareKeep].contains(op) ? 2 : 1)
         guard let open, try m.number(0) == open.session else { throw Failure.sessionExpired }
         guard let syncer else {
-            guard op == .sync else { throw Failure.notAllowed }
+            guard op == .sync else { throw Failure.notAllowed } // nor is anybody known
             return Self.reply(SyncState(possible: false).value)
         }
         syncer.begin(open.session)
         let (ask, before) = (toVault(open.session), locks)
+        let kind = op.rawValue < AgentOp.share.rawValue ? SyncCode.Kind.device : .person
         func approve(_ text: (String) -> String) async throws {
-            let digits = try syncer.digits(client)
+            let digits = try syncer.digits(kind, client)
             _ = try await present(client, text(digits))
-            guard clients[client] != nil, before == locks, try syncer.digits(client) == digits else { throw Failure.notConfirmed }
+            guard clients[client] != nil, before == locks, try syncer.digits(kind, client) == digits else { throw Failure.notConfirmed }
             lastPresence = clock()
         }
         switch op {
         case .sync:
             return Self.reply(try await syncer.state(ask).value)
-        case .syncInvite:
-            return Self.reply(.text(try await syncer.invite(client, ask)))
-        case .syncMeet:
-            return Self.reply(.text(try await syncer.applicant(client, ask)))
-        case .syncJoin:
-            return Self.reply(.text(try await syncer.join(try m.text(1), client, ask)))
+        case .share:
+            return try await ask(.shareState, [])
+        case .syncInvite, .shareInvite:
+            return Self.reply(.text(try await syncer.invite(kind, client, ask)))
+        case .syncMeet, .shareMeet:
+            return Self.reply(.text(try await syncer.applicant(kind, client, ask)))
+        case .syncJoin, .shareJoin:
+            return Self.reply(.text(try await syncer.join(kind, try m.text(1), client, ask)))
+        case .shareKeep:
+            let name = try m.text(1)
+            guard !name.isBlank else { throw Failure.badRequest }
+            try await approve { PromptText.keep(name, $0) }
+            _ = try await ask(.shareKeep, [.text(name)])
         case .syncAdmit:
             await flushSync() // the list can only be changed when nothing else waits to be sent
             try await approve(PromptText.admit)

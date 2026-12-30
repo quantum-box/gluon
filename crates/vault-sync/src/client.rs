@@ -109,6 +109,11 @@ impl Client {
         Self::new(replica, vault, vec![])
     }
 
+    /// A group that another device of the same owner has told of: `list` is from `Replica::start` there.
+    pub fn enter(device: Device, group: Digest, list: Digest, vault: vault_types::VaultId) -> Self {
+        Self::new(Replica::empty(device, group, list), vault, vec![])
+    }
+
     pub fn replica(&self) -> &Replica {
         &self.replica
     }
@@ -216,6 +221,13 @@ impl Client {
     pub fn choose(&mut self, rng: &dyn Entropy, choice: Edit<'_>) -> Result<()> {
         self.free()?;
         self.outbox.push(self.ledger.choose(rng, &self.replica, choice)?);
+        Ok(())
+    }
+
+    /// See `Replica::reissue`.
+    pub fn reissue(&mut self, rng: &dyn Entropy, items: &[vault_types::ItemId]) -> Result<()> {
+        self.free()?;
+        self.outbox.push(self.ledger.reissue(rng, &self.replica, items)?);
         Ok(())
     }
 

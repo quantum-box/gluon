@@ -106,7 +106,7 @@ struct VaultView: View {
         case .add(let name): EditorSheet(model: model, name: name) { desk.makeKey($0) }
         case .edit(let item): EditorSheet(model: model, item: item)
         case .delete(let item):
-            AskPage(title: item.damaged ? L("Delete the item that cannot be read?") : L("Delete “\(item.shortName)”?"), text: item.lostByDeleting, danger: L("Delete Item"), safe: L("Cancel")) { Task { await model.deleteAsked(item) } }
+            AskPage(title: item.damaged ? L("Delete the item that cannot be read?") : L("Delete “\(item.shortName)”?"), text: sentences(item.lostByDeleting, model.sharing.given(item.id).isEmpty ? "" : L("It also disappears for the people you share it with."), model.sharing.received(item.id) == nil ? "" : L("The person who shares it keeps it.")), danger: L("Delete Item"), safe: L("Cancel")) { Task { await model.deleteAsked(item) } }
         case .openPlain(let link):
             AskPage(title: L("This site is not encrypted. Open it?"), text: link.absoluteString, danger: L("Open Anyway"), dangerous: false, safe: L("Cancel")) { NSWorkspace.shared.open(link) }
         case .restore:
@@ -117,6 +117,7 @@ struct VaultView: View {
         case .terminal: TerminalSheet(model: model).quittable()
         case .backup: BackupSheet(model: model)
         case .verify: VerifySheet(model: model)
+        case .share(let item): ShareSheet(model: model, item: item) { openSettings(.devices) }
         }
     }
 }

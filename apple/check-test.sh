@@ -21,10 +21,12 @@ rights debug "$(yes com.apple.security.get-task-allow)"
 rights agent-name "<key>com.apple.application-identifier</key><string>ABCDE12345.$base.agent</string>"
 rights cli-name "<key>com.apple.application-identifier</key><string>ABCDE12345.$base.cli</string>"
 rights host-name "<key>com.apple.application-identifier</key><string>ABCDE12345.$base.chrome-host</string>"
-# As in a signed build of a team that nobody here belongs to.
-rights window "$autofill"
-rights agent "$(one keychain-access-groups "ABCDE12345.$base.agent")"
-rights fill "$autofill$sandbox$group"
+# As in a signed build of a team that nobody here belongs to, with the names that Xcode adds.
+own() { printf '<key>com.apple.application-identifier</key><string>ABCDE12345.%s</string><key>com.apple.developer.team-identifier</key><string>ABCDE12345</string>' "$1"; }
+rights window "$autofill$(own "$base")"
+rights agent "$(one keychain-access-groups "ABCDE12345.$base.agent")$(own "$base.agent")"
+rights fill "$autofill$sandbox$group$(own "$base.autofill")"
+rights fill-nameless "$autofill$sandbox$group"
 rights fill-unboxed "$autofill$group"
 rights fill-group "$autofill$sandbox$(one com.apple.security.application-groups "ABCDE12345.$base-vault")"
 rights fill-keychain "$autofill$sandbox$group$(one keychain-access-groups "ABCDE12345.$base.agent")"
@@ -139,10 +141,10 @@ cli_keychain() { entitled "$1" "$cli" agent; }
 cli_name() { entitled "$1" "$cli" cli-name; }
 host_name() { entitled "$1" "$host" host-name; }
 host_group() { entitled "$1" "$host" fill; }
-agent_group() { entitled "$1" "$helper" fill; }
+agent_group() { entitled "$1" "$helper" fill-nameless; }
 agent_says_more() { perl -pi -e 's/unlock the vault to sign in/UNLOCK THE VAULT TO SIGN IN/' "$1/$helper/Contents/MacOS/GluonAgent"; seal "$1/$helper"; seal "$1"; }
 cli_silent() { bare "$1/$cli" "$(plutil -extract CFBundleVersion raw "$1/Contents/Info.plist")" cli; seal "$1"; }
-names_of_another_edition() { perl -pi -e 's/com\.quantum-box\.gluon-dev/com.quantum-box.gluon-xxx/g' "$1/$host"; sign --options runtime --identifier "$base.chrome-host" "$1/$host"; seal "$1"; }
+names_of_another_edition() { perl -pi -e "s/\Q$base\E\./${base}x/g" "$1/$host"; sign --options runtime --identifier "$base.chrome-host" "$1/$host"; seal "$1"; }
 nothing() { :; }
 comes_from_elsewhere() { plutil -replace SUFeedURL -string https://example.com/ "$1/Contents/Info.plist"; seal "$1"; }
 host_of_another_extension() { perl -pi -e "s/$gluon_extension/${gluon_extension//[a-p]/a}/g" "$1/$host"; sign --options runtime --identifier "$base.chrome-host" "$1/$host"; seal "$1"; }
@@ -159,6 +161,8 @@ if [ "$EDITION" = release ]; then
     sparkle_debuggable() { sign --options runtime --entitlements "$tmp/debug.plist" "$1/$sparkle/Versions/B/Autoupdate"; seal_all "$1"; }
     sparkle_of_another_version() { plutil -replace CFBundleShortVersionString -string 2.9.0 "$1/$sparkle/Versions/B/Resources/Info.plist"; seal_all "$1"; }
 
+    refused "right in everything but the certificate" "not signed by the team" right_rights ABCDE12345
+    refused "names of another edition" "chrome-host has names of another edition" names_of_another_edition
     refused "versions from elsewhere" "come in another way" comes_from_elsewhere
     refused "a list that nobody signed" "come in another way" unsigned_list
     refused "versions signed with another key" "come in another way" other_key

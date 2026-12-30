@@ -5,6 +5,8 @@ set -euo pipefail
 app=$1 team=${2:-}
 . "$(dirname "$0")/edition.sh"
 base=$gluon_id
+scratch=$(mktemp -d)
+trap 'rm -r "$scratch"' EXIT
 fail() { echo "check: $*" >&2; exit 1; }
 signature() { codesign -d --verbose=2 "$1" 2>&1; }
 # The same contents always look the same.
@@ -50,6 +52,14 @@ for text in gluon-checkpoint vlt-v1-; do # or looking for it above would prove n
 done
 holds "$agent" 'FileRegistry\|FileCheckpoint' note-kept-in-a-file && fail "the agent can keep its notes in files"
 
+# Every name inside belongs to this edition, or one Gluon would look for the other's agent or vault. Without the
+# signature: there a name can be followed by a byte that looks like one more letter of it. What it says is checked below.
+for p in "${all[@]}"; do
+    cp "$app/$p" "$scratch/bare" && codesign --remove-signature "$scratch/bare" || fail "the signature of $p cannot be taken off"
+    names=$(LC_ALL=C grep -a -o 'com\.quantum[-_]box\.gluon[a-z0-9_-]*' "$scratch/bare" | tr _ - | sort -u) || true
+    [ -z "$names" ] || [ "$names" = "$base" ] || fail "$p has names of another edition:" $names
+done
+
 version=$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")
 autofill='<key>com.apple.developer.authentication-services.autofill-credential-provider</key><true/>'
 for p in "${all[@]}"; do
@@ -94,11 +104,6 @@ if [ -n "$team" ]; then
     done
 fi
 
-# Every name inside belongs to this edition, or one Gluon would look for the other's agent or vault.
-for p in "${all[@]}"; do
-    [ "$(LC_ALL=C grep -a -o 'com\.quantum[-_]box\.gluon[a-z0-9_-]*' "$app/$p" | tr _ - | sort -u)" = "$base" ] || fail "$p has names of another edition"
-done
-
 # How new versions come. Each of these rules keeps out a false one, so none may be missing.
 rules=$(plutil -convert json -o - "$app/Contents/Info.plist" | tr '{,' '\n\n' | sed -n 's/^"\(SU[A-Za-z]*\)":\(.*[^}]\)}*$/\1=\2/p' | sed 's/\\\//\//g' | LC_ALL=C sort)
 wanted=
@@ -129,8 +134,7 @@ done
 grep -a -q ASCredentialIdentityStore "$app/$window" || fail "the window cannot take back the names given to macOS" # or looking for it above would prove nothing
 
 # The words of its questions are inside each program, and they are those of the source.
-said=$(mktemp)
-trap 'rm -f "$said"' EXIT
+said=$scratch/said
 for p in "$window" "$agent" "$cli" "$fill"; do
     segedit "$app/$p" -extract __TEXT __texts "$said" 2>/dev/null && cmp -s "$said" "$(dirname "$0")/Texts.xcstrings" || fail "$p says something else than the source"
 done
