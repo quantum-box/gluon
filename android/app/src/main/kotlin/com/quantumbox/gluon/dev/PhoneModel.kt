@@ -55,11 +55,13 @@ sealed interface Told {
     data class Bad(@param:StringRes val text: Int) : Told
 }
 
-class PhoneModel(app: Application) : AndroidViewModel(app) {
+class PhoneModel(app: Application) : AndroidViewModel(app), Answering {
     private val kept = app.getSharedPreferences("pair", Context.MODE_PRIVATE)
     private var pair by mutableStateOf(kept.getString("code", null)?.let(Pair::read)?.takeIf { StoredKey.exists() })
     private val answered = mutableSetOf<String>()
     private var example = false
+    /** The Mac has heard of it. Counts once the owner has compared the digits. */
+    private var offered: Pair? = null
 
     val isPaired get() = pair != null
     var asked by mutableStateOf<Question?>(null); private set
@@ -71,24 +73,45 @@ class PhoneModel(app: Application) : AndroidViewModel(app) {
     fun pair(code: String) {
         if (working) return
         val new = Pair.read(code) ?: return tell(Told.Bad(R.string.told_wrong_code))
-        if (getApplication<App>().getSystemService(BiometricManager::class.java).canAuthenticate(BIOMETRIC_STRONG) != BiometricManager.BIOMETRIC_SUCCESS)
-            return tell(Told.Bad(R.string.told_no_biometrics))
+        if (!hasBiometrics()) return tell(Told.Bad(R.string.told_no_biometrics))
         work {
-            withContext(Dispatchers.IO) {
-                StoredKey.make()
-                try {
-                    // Asking the owner has no part in this, so no screen is needed.
-                    Approver(new, StoredKey.on(getApplication()), Relay(new.relay)).hello("${Build.MANUFACTURER} ${Build.MODEL}")
-                } catch (e: Exception) {
-                    StoredKey.remove()
-                    throw e
-                }
-            }
-            kept.edit { putString("code", new.code) }
-            pair = new
-            told = Told.Good(R.string.told_paired)
+            greet(new)
+            keep(new)
         }
     }
+    private fun hasBiometrics() = getApplication<App>().getSystemService(BiometricManager::class.java).canAuthenticate(BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS
+    private suspend fun greet(new: Pair) = withContext(Dispatchers.IO) {
+        StoredKey.make()
+        try {
+            // Asking the owner has no part in this, so no screen is needed.
+            Approver(new, StoredKey.on(getApplication()), Relay(new.relay)).hello("${Build.MANUFACTURER} ${Build.MODEL}")
+        } catch (e: Exception) {
+            StoredKey.remove()
+            throw e
+        }
+    }
+    private fun keep(new: Pair) {
+        kept.edit { putString("code", new.code) }
+        pair = new
+        told = Told.Good(R.string.told_paired)
+    }
+
+    override suspend fun offer(code: String) {
+        offered = null
+        val new = Pair.beside(code) ?: return
+        // Without a finger or a face there is no key, and the vault still comes.
+        if (isPaired || working || !hasBiometrics()) return
+        try {
+            greet(new)
+            if (!isPaired) offered = new
+        } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+    }
+    override fun takeUp() {
+        val new = offered ?: return
+        offered = null
+        if (!isPaired) keep(new)
+    }
+    override fun withdraw() { offered = null }
 
     fun unpair() {
         val old = pair ?: return

@@ -48,6 +48,14 @@ class TalkTest {
         for (bad in listOf("", "x", "gluon-phone:1:YQ==:https://relay.example", c.replace("https", "http"), "$c/path", "$c?a", c.replace("https://", "https://a@"), c.replace(":1:", ":2:"))) assertNull(bad, Pair.read(bad))
     }
 
+    @Test fun `it is also found beside the code for syncing`() {
+        val c = v.getString("code")
+        assertEquals(c, Pair.beside("gluon-sync:1:AQID $c")!!.code)
+        for (none in listOf(c, "gluon-sync:1:AQID", "gluon-sync:1:AQID x", "")) assertNull(none, Pair.beside(none))
+        assertNull(Pair.read("gluon-sync:1:AQID $c"))
+        assertEquals(listOf<Byte>(1, 2, 3), PhoneSync.read("gluon-sync:1:AQID $c")!!.toList())
+    }
+
     @Test fun `a point off the curve is refused`() {
         val good = Question.read(pair.open(data("letter"), Letter.question))!!.lock
         assertThrows(GeneralSecurityException::class.java) { P256.read(good.copyOf().also { it[64] = (it[64] + 1).toByte() }) }

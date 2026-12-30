@@ -30,6 +30,12 @@ package struct Pair: Codable, Equatable, Sendable {
         guard code.hasPrefix(Self.start), parts.count == 4, let d = Data(base64Encoded: parts[2]), d.count == 32, let relay = Self.relay(parts[3]) else { return nil }
         (secret, self.relay) = (d, relay)
     }
+    /// The one that stands after another code, in a picture that serves for both.
+    package init?(beside code: String) {
+        let parts = code.split(whereSeparator: \.isWhitespace)
+        guard parts.count == 2 else { return nil }
+        self.init(code: String(parts[1]))
+    }
     package var code: String { Self.start + secret.base64EncodedString() + ":" + relay.absoluteString }
 
     /// Only a server's address, and only with `https`.

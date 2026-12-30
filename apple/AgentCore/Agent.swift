@@ -307,6 +307,10 @@ extension Listening {
                 guard open != nil else { throw Failure.sessionExpired }
                 pairing = client
                 return Self.reply(.text(try await phone.start()))
+            case .phoneThere:
+                try m.expect(0)
+                guard let phone, pairing == client else { return Self.reply(.flag(false)) }
+                return Self.reply(.flag(await phone.isGreeted()))
             case .finishPairing:
                 try m.expect(0)
                 guard let phone, pairing == client else { throw Failure.noPhone }

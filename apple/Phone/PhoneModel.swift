@@ -5,7 +5,7 @@ import Observation
 import UIKit
 import UserNotifications
 
-@MainActor @Observable final class PhoneModel {
+@MainActor @Observable final class PhoneModel: Answering {
     enum Told: Equatable { case nothing, good(String), bad(String) }
 
     private(set) var isPaired = false
@@ -16,6 +16,8 @@ import UserNotifications
     @ObservationIgnored private var approver: Approver?
     @ObservationIgnored private var answered: Set<Data> = []
     @ObservationIgnored private var bond: Bond?
+    /// The Mac has heard of it. Counts once the owner has compared the digits.
+    @ObservationIgnored private var offered: (bond: Bond, approver: Approver)?
 
     init() {
         if let b = Bond.load(), let key = try? EnclaveKey(stored: b.key) { (bond, approver, isPaired) = (b, Approver(b.pair, key, RelayMailbox(b.pair.relay)), true) }
@@ -47,6 +49,23 @@ import UserNotifications
             await askToNotify()
         } catch { told = .bad(Self.why(error)) }
     }
+
+    func offer(_ code: String) async {
+        offered = nil
+        // Without Face ID or Touch ID there is no key, and the vault still comes.
+        guard !isPaired, !working, let pair = Pair(beside: code), let key = try? EnclaveKey() else { return }
+        let new = Approver(pair, key, RelayMailbox(pair.relay))
+        offered = (Bond(pair: pair, key: key.stored), new)
+        do { try await new.hello(from: UIDevice.current.name) } catch { offered = nil }
+    }
+    func takeUp() async {
+        guard let (new, by) = offered, !isPaired else { return }
+        offered = nil
+        do { try new.save() } catch { return }
+        (bond, approver, isPaired, told) = (new, by, true, .good(String(localized: "Sent to your Mac. Now approve this phone on your Mac’s screen.")))
+        Task { await askToNotify() } // the vault does not wait for that answer
+    }
+    func withdraw() { offered = nil }
 
     /// Also each time the app is opened: Apple may have given the phone another name, and the server forgets.
     func askToNotify() async {

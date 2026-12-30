@@ -41,6 +41,9 @@ class Pair private constructor(private val secret: ByteArray, val relay: URI, va
     private fun key(use: String, l: Letter) = hkdf(secret, ByteArray(0), "gluon phone $use ${l.name}")
 
     companion object {
+        /** The one that stands after another code, in a picture that serves for both. */
+        fun beside(code: String): Pair? = code.trim().split(Regex("\\s+")).takeIf { it.size == 2 }?.let { read(it[1]) }
+
         fun read(code: String): Pair? {
             val parts = code.split(":", limit = 4)
             if (parts.size != 4 || parts[0] != "gluon-phone" || parts[1] != "1") return null

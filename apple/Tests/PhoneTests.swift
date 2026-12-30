@@ -112,6 +112,35 @@ private struct SoftKey: PhoneKey {
         try await noQuestionIsLeft()
     }
 
+    /// One picture for a phone that joins the vault and may then answer as well.
+    func testAPhoneThatJoinedIsFoundWaiting() async throws {
+        let m = try await start()
+        var there = await m.phoneIsThere()
+        XCTAssertFalse(there, "nobody started")
+        let (sync, code) = (SyncCode.text(Data([1, 2, 3])), try await m.startPairing())
+        let both = SyncCode.both(sync, code)
+        XCTAssertEqual(SyncCode.read(both), Data([1, 2, 3]))
+        XCTAssertEqual(SyncCode.read("\n\(sync) \n"), Data([1, 2, 3]))
+        XCTAssertEqual(SyncCode.both(sync, nil), sync)
+        XCTAssertNil(SyncCode.read(code + " " + sync), "in this order only")
+        XCTAssertNil(Pair(code: both), "it does more than the page for questions says")
+        XCTAssertNil(Pair(beside: sync))
+        pair = try XCTUnwrap(Pair(beside: both))
+        XCTAssertEqual(pair, Pair(code: code))
+        there = await m.phoneIsThere()
+        XCTAssertFalse(there, "a Mac read it, or nobody yet")
+        try await phone.hello(from: "iPhone")
+        there = await m.phoneIsThere()
+        XCTAssertTrue(there)
+        XCTAssertNil(kept.record, "the owner has not said yes")
+        rig.touch.owner = .no
+        await assertThrows(.notConfirmed) { try await m.finishPairing() }
+        XCTAssertNil(kept.record)
+        rig.touch.owner = .yes // once more, without the phone
+        try await m.finishPairing()
+        XCTAssertEqual(m.phone?.name, "iPhone")
+    }
+
     func testLockingEndsAPairing() async throws {
         let m = try await start()
         pair = Pair(code: try await m.startPairing())

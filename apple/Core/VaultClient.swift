@@ -170,6 +170,10 @@ public struct VaultClient: Sendable {
         var p = try Parts(try call(AgentOp.startPairing.rawValue, []), 1)
         return try p.text()
     }
+    public func phoneIsThere() throws -> Bool {
+        var p = try Parts(try call(AgentOp.phoneThere.rawValue, []), 1)
+        return try p.flag()
+    }
     public func finishPairing() throws { _ = try Parts(try call(AgentOp.finishPairing.rawValue, []), 0) }
     public func removePhone() throws { _ = try Parts(try call(AgentOp.removePhone.rawValue, []), 0) }
 

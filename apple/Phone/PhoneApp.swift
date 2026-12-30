@@ -9,6 +9,7 @@ import UserNotifications
     var body: some Scene {
         WindowGroup {
             RootView(vault: vault, phone: model)
+                .onAppear { vault.sync?.answering = model }
                 .onAppear { delegate.registered = { token in Task { await model.registered(token) } } }
                 #if targetEnvironment(simulator)
                 .task { model.show(UserDefaults.standard.string(forKey: "example") ?? "start") }
