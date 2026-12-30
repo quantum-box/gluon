@@ -31,7 +31,7 @@ import UniformTypeIdentifiers
     /// The owner said no to the face or the finger, so it is not asked again without a tap.
     @ObservationIgnored private var declined = false
     /// Waited for before the next opening. Else it could come after it, and close what was just opened.
-    @ObservationIgnored private var closing: Task<Void, Never>?
+    @ObservationIgnored private(set) var closing: Task<Void, Never>?
 
     init(_ home: Home? = .shared) { (self.home, vault) = (home, home.map(PhoneVault.init)) }
 

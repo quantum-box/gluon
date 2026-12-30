@@ -25,7 +25,7 @@ import XCTest
         try await shot("1-empty", RootView(vault: vault, phone: phone))
         vault.choose(try backup())
         let b = try XCTUnwrap(vault.backup)
-        try await shot("2-bring", BringView(model: vault, backup: b))
+        try await shot("2-bring", BringView(model: vault, backup: b).tint(Color.mark))
         await vault.bring(b, password: Self.onMac, new: Self.onMac)
         try await shot("3-items", RootView(vault: vault, phone: phone))
         try await shot("3-items-dark", dark: true, RootView(vault: vault, phone: phone))
@@ -35,9 +35,13 @@ import XCTest
         await vault.lockHere()
         try await shot("5-locked", VaultView(model: vault).tint(Color.mark))
 
+        // As when the owner goes to Safari.
+        vault.lock()
+        await vault.closing?.value
         let fill = FillModel(home)
         fill.start(.fill(.password, .address("https://github.com/login"))) { _ in }
         try await wait("the choices") { fill.step != .looking }
+        guard case .choices = fill.step else { return XCTFail("\(fill.step)") }
         try await shot("6-fill", FillView(model: fill) {})
         fill.leave()
 

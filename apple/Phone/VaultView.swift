@@ -95,6 +95,8 @@ private struct LockedView: View {
 struct SecretField: View {
     let title: LocalizedStringKey
     @Binding var text: String
+    /// A row of a form has a background already.
+    var inForm = false
     var submit: () -> Void = {}
     @State private var shown = false
 
@@ -104,7 +106,7 @@ struct SecretField: View {
                 .textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.go).onSubmit { if !text.isEmpty { submit() } }
             Button(shown ? "Hide" : "Show", systemImage: shown ? "eye.slash" : "eye") { shown.toggle() }.labelStyle(.iconOnly).buttonStyle(.borderless)
         }
-        .padding(12).background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 10))
+        .padding(inForm ? 0 : 12).background(inForm ? .clear : Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 10))
     }
 }
 
@@ -119,10 +121,10 @@ struct BringView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section { SecretField(title: "Master password on your Mac", text: $password).listRowInsets(.init()) } footer: { Text("The one from when the backup was made.") }
+                Section { SecretField(title: "Master password on your Mac", text: $password, inForm: true) } footer: { Text("The one from when the backup was made.") }
                 Section {
                     Toggle("Use the same password on this iPhone", isOn: $same)
-                    if !same { SecretField(title: "New password for this iPhone", text: $new).listRowInsets(.init()) }
+                    if !same { SecretField(title: "New password for this iPhone", text: $new, inForm: true) }
                 } footer: { Text("You need it here once every 14 days. In between, Face ID or Touch ID opens the vault.") }
                 if let p = model.problem { Section { Problem(text: p) } }
                 Section {
