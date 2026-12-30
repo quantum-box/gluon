@@ -17,7 +17,11 @@ cli=Contents/Helpers/vlt
 fill=Contents/PlugIns/GluonAutoFill.appex/Contents/MacOS/GluonAutoFill
 all=("$window" "$agent" "$host" "$cli" "$fill")
 # Whatever could be run, also a script.
-programs=$(cd "$app" && { find . -type f -exec file {} + | sed -n '/ (for architecture /d; s/^\.\/\(.*\): *Mach-O.*/\1/p'; find . -type f -perm +111 | sed 's/^\.\///'; } | LC_ALL=C sort -u)
+programs=$(cd "$app" && {
+    # One at a time: beside other files, the answer about a program for two kinds of Mac has no clear end of the name.
+    find . -type f -exec sh -c 'for f; do case $(file -b "$f") in Mach-O*) echo "$f" ;; esac; done' sh {} +
+    find . -type f -perm +111
+} | sed 's/^\.\///' | LC_ALL=C sort -u)
 # What others wrote. Only the Gluon for other people has it; see sparkle.sh.
 sparkle=() links=
 if [ "$EDITION" = release ]; then
