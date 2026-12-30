@@ -128,14 +128,14 @@ This marks a commit as made by the owner of a key. Within limits that you allow 
 - Only Ed25519 keys work, and only for Git signatures. They cannot be used to log in to servers.
 - **A rule cannot be limited to one repository.** The data to be signed holds only a short value computed from the contents. Gluon also cannot tell for certain which program asked. Besides commits, a rule can sign tags and signed pushes (`git push --signed`). Use a different key for servers that identify people by signed pushes, and for systems that release automatically on a signed tag.
 
-Try it in one repository first. Your usual SSH settings do not change. In the second command, replace `YOUR_PUBLIC_KEY` with your own public key, the single line that starts with `ssh-ed25519 …`.
+Try it in one repository first. Your usual SSH settings do not change. In the second command, replace `YOUR PUBLIC KEY` with your own public key, the single line that starts with `ssh-ed25519 …`.
 
 ```bash
 printf '#!/bin/sh\nSSH_AUTH_SOCK="$HOME/.gluon-dev/agent.sock" exec /usr/bin/ssh-keygen "$@"\n' > ~/.gluon-dev/sign && chmod 700 ~/.gluon-dev/sign
 ```
 
 ```bash
-git config gpg.format ssh && git config gpg.ssh.program "$HOME/.gluon-dev/sign" && git config user.signingkey 'key::YOUR_PUBLIC_KEY' && git config commit.gpgsign true
+git config gpg.format ssh && git config gpg.ssh.program "$HOME/.gluon-dev/sign" && git config user.signingkey 'key::YOUR PUBLIC KEY' && git config commit.gpgsign true
 ```
 
 On GitHub, add the same public key as a Signing Key.
