@@ -1,5 +1,6 @@
-# The relay between the Mac and the phone, on Tachyon Cloud Apps. Its bindings, its limit on requests and
-# its logs being off come from relay/wrangler.jsonc: a `worker` block here would replace that file.
+# The relay between the Mac and the phone, on Tachyon Cloud Apps. Only a Worker described here can be given secrets,
+# and then no wrangler.jsonc may lie beside it: relay/own has the one for a Cloudflare account of one's own.
+# The secrets are the keys for waking phones (docs/adr/0007-phone.md). They are kept there under their names, not here.
 apiVersion: apps.tachy.one/v1alpha
 kind: CloudApps
 metadata:
@@ -16,6 +17,19 @@ spec:
       rootDirectory: relay
       framework: worker
       deploymentTarget: cloudflare_workers
+      worker:
+        generateConfig: true
+        main: worker.js
+        compatibilityDate: "2026-07-30"
+        durableObjects:
+          - binding: PLACES
+            className: Place
+        migrations:
+          - tag: v1
+            newSqliteClasses: [Place]
+        # The names of places must not be kept. Errors carry none.
+        observability:
+          enabled: false
       pullRequestPreview: false
       readinessProof:
         path: /healthz

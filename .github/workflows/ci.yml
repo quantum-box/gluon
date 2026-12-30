@@ -111,6 +111,12 @@ jobs:
           curl -sS --retry 20 --retry-connrefused --retry-delay 1 -o /dev/null "$GLUON_RELAY/"
           ./gradlew --console=plain testDebugUnitTest assembleDebug lintDebug || { cat app/build/intermediates/lint_intermediate_text_report/debug/*/*.txt; exit 1; }
         working-directory: android
+      # With a file like the one from Firebase, so that the way it is read does not break unseen.
+      - run: |
+          echo '{"project_info":{"project_number":"made-up-sender","project_id":"made-up-project"},"client":[{"client_info":{"mobilesdk_app_id":"other","android_client_info":{"package_name":"com.example"}},"api_key":[{"current_key":"other"}]},{"client_info":{"mobilesdk_app_id":"made-up-app","android_client_info":{"package_name":"com.quantumbox.gluon.dev"}},"api_key":[{"current_key":"made-up-key"}]}]}' >google-services.json
+          JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew --console=plain generateDebugBuildConfig
+          for name in project app key sender; do grep -r "\"made-up-$name\"" app/build/generated/source/buildConfig; done
+        working-directory: android
 
   key:
     name: Android key

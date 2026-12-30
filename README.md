@@ -183,7 +183,7 @@ You can copy the `op://…` reference from **How to refer to a field** on the it
 
 ### Approving from your phone (Android or iPhone)
 
-When you are away from the Mac, you can answer a `vlt read` request with the fingerprint or face on your phone. **This is still being built. The relay server is public, but none of this has been tried on a real phone yet.**
+When you are away from the Mac, you can answer a `vlt read` request with the fingerprint or face on your phone. **This is still being built. The relay server is public, but none of this has been tried on a real phone yet.** The steps for trying it are in [docs/tryout-phone.md](docs/tryout-phone.md) (in Japanese).
 
 - The request appears on the Mac and the phone at the same time. The first answer counts. The phone waits for up to 100 seconds.
 - Even when the Mac is locked, approving on the phone hands over only the one secret that was asked for, then closes at once. To other programs, the vault still looks locked.
@@ -196,19 +196,20 @@ There are four steps to set it up.
 1. Choose a relay server. Quantum Box runs one at `https://gluon-relay-dev.txcloud.app`, which is updated whenever something lands on `main` (Tachyon Cloud App, `tachyon.yml`). To run it on your own Cloudflare account:
 
 ```bash
-cd relay && npx wrangler deploy
+cd relay && npx wrangler deploy -c own/wrangler.jsonc
 ```
 
-2. Build the Mac app with that address. Without it, the app has no phone feature, and everything else works the same.
+2. Install the Mac app with that address. Without it, the app has no phone feature, and everything else works the same. Give it again each time you replace the app.
 
 ```bash
-RELAY=https://YOUR_RELAY_SERVER DEVELOPMENT_TEAM=YOUR_TEAM_ID apple/build.sh
+RELAY=https://YOUR_RELAY_SERVER DEVELOPMENT_TEAM=YOUR_TEAM_ID apple/install.sh
 ```
 
-3. Build and install the phone app. For iPhone, use `apple/phone.sh`.
+3. Build and install the phone app. For either one, connect the phone with a cable first. The first line is for Android, the second for iPhone.
 
 ```bash
-cd android && ./gradlew installDebug
+(cd android && ./gradlew installDebug)
+IPHONE=NAME_OF_YOUR_IPHONE DEVELOPMENT_TEAM=YOUR_TEAM_ID apple/phone.sh
 ```
 
 4. On the Mac, go to Settings (⌘,), open **Phone**, press **Add a Phone…** and scan the QR code with your phone. Finally, confirm on the Mac that it is you.

@@ -178,7 +178,7 @@ vlt read "op://Gluon/項目の名前/password"
 
 ### スマホで許可する（AndroidかiPhone）
 
-`vlt read`の確認に、離れた場所からスマホの指紋や顔で答えられます。**試作の途中です。中継サーバーは公開しましたが、本物のスマホではまだ試していません。**
+`vlt read`の確認に、離れた場所からスマホの指紋や顔で答えられます。**試作の途中です。中継サーバーは公開しましたが、本物のスマホではまだ試していません。** 試す手順は[docs/tryout-phone.md](docs/tryout-phone.md)にあります。
 
 - 確認は、Macとスマホに同時に出ます。先に答えた方が効きます。スマホで待つのは100秒までです。
 - Macがロック中でも、スマホで許可すると、頼まれた1件だけを渡してすぐ閉じます。ほかのプログラムには、ロックされたままに見えます。
@@ -191,19 +191,20 @@ vlt read "op://Gluon/項目の名前/password"
 1. 中継サーバーを決めます。Quantum Boxのものは`https://gluon-relay-dev.txcloud.app`で、`main`に入ると新しくなります（Tachyon Cloud App、`tachyon.yml`）。自分のCloudflareに置くなら、次のようにします。
 
 ```bash
-cd relay && npx wrangler deploy
+cd relay && npx wrangler deploy -c own/wrangler.jsonc
 ```
 
-2. その場所を入れて、Macアプリを作ります。入れなければ、スマホの機能はないまま、ほかは同じに動きます。
+2. その場所を付けて、Macアプリを入れます。付けなければ、スマホの機能はないまま、ほかは同じに動きます。次に入れ替えるときも、毎回付けます。
 
 ```bash
-RELAY=https://中継サーバーの名前 DEVELOPMENT_TEAM=チームID apple/build.sh
+RELAY=https://中継サーバーの名前 DEVELOPMENT_TEAM=チームID apple/install.sh
 ```
 
-3. スマホのアプリを作って入れます。iPhoneは`apple/phone.sh`です。
+3. スマホのアプリを作って入れます。どちらも、スマホをケーブルでつないでから実行します。上がAndroid、下がiPhoneです。
 
 ```bash
-cd android && ./gradlew installDebug
+(cd android && ./gradlew installDebug)
+IPHONE=iPhoneの名前 DEVELOPMENT_TEAM=チームID apple/phone.sh
 ```
 
 4. Macの設定（⌘,）の「スマホ」で「スマホを追加…」を押し、出たQRコードをスマホで読み取ります。最後に、Macで本人を確かめます。

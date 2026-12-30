@@ -37,9 +37,9 @@ for file in sorted(here.glob("*.swift")):
     used |= {t for before, t in re.findall(rf"(verbatim: )?{literal}", code) if not before and re.match("[A-Z0-9]", t)}
 
 english = table("en.lproj/Localizable.strings")
-pushed = re.search(rf"^const TEXT = {literal};$", (here / "../../relay/worker.js").read_text("utf-8"), re.M)
+pushed = re.search(rf"^const TEXT = {literal};$", (here / "../../relay/push.mjs").read_text("utf-8"), re.M)
 if not pushed or english != {pushed[1]: pushed[1]}:
-    wrong.append("en.lproj: not the text that relay/worker.js names")
+    wrong.append("en.lproj: not the text that relay/push.mjs names")
 same("ja.lproj/Localizable.strings", used | english.keys(), table("ja.lproj/Localizable.strings"))
 
 project = (here / "../project.yml").read_text("utf-8")

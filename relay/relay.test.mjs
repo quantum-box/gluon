@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, createPublicKey, verify } from "node:crypto";
 import { after, before, beforeEach, test } from "node:test";
+import { trouble } from "./check-keys.mjs";
 import { start } from "./start.mjs";
 
 const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -90,6 +91,31 @@ test("an iPhone is woken, and one that is gone is forgotten", async () => {
   await call(a, "PUT", "sealed");
   await new Promise((r) => setTimeout(r, 200));
   assert.equal(pushed.length, 1);
+});
+
+test("a phone that the relay has no key for is told so", async () => {
+  const one = start({ bindings: { APNS_KEY: pem(ec), APNS_KEY_ID: "KID", APNS_TEAM: "TEAM" } });
+  try {
+    const tell = async (kind, token) => (await fetch(new URL(`/v1/${place()}/phone`, await one.ready), { method: "PUT", body: JSON.stringify({ kind, token }) })).status;
+    assert.equal(await tell("fcm", "x".repeat(40)), 501);
+    assert.equal(await tell("apns", "ab".repeat(32)), 204);
+  } finally {
+    await one.dispose();
+  }
+});
+
+test("a key is good if only the phone is unknown", async () => {
+  const env = { APNS_KEY: pem(ec), APNS_KEY_ID: "KID", APNS_TEAM: "TEAM" };
+  const says = (status, reason) => async () => Response.json({ reason }, { status });
+  assert.equal(await trouble("apns", env, says(400, "BadDeviceToken")), null);
+  assert.match(await trouble("apns", env, says(403, "InvalidProviderToken")), /^403 .*InvalidProviderToken/);
+  assert.match(await trouble("apns", env, says(400, "TopicDisallowed")), /TopicDisallowed/);
+  const google = (send) => trouble("fcm", { FCM_ACCOUNT: JSON.stringify({ project_id: "p", client_email: "a@example.test", private_key: pem(rsa) }) }, send);
+  assert.match(await google(async () => new Response(null, { status: 401 })), /no access: 401/);
+  const then = (answer) => async (to) => (String(to).startsWith("https://oauth2.") ? Response.json({ access_token: "access" }) : answer);
+  assert.equal(await google(then(Response.json({ error: { message: "The registration token is not a valid FCM registration token" } }, { status: 400 }))), null);
+  assert.match(await google(then(Response.json({ error: { message: "Firebase Cloud Messaging API has not been used" } }, { status: 403 }))), /^403/);
+  assert.match(await trouble("fcm", { FCM_ACCOUNT: "{}" }), /./);
 });
 
 test("behind the proxy each sender has a limit of its own, and nobody else can claim an address", async () => {

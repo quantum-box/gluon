@@ -36,22 +36,26 @@ AIがMacで働いている間、`vlt read`は毎回、持ち主の確認を求�
 
 Tachyon Cloud Appに置く（`tachyon.yml`の`gluon-relay-dev`、`https://gluon-relay-dev.txcloud.app`）。`main`に入ると公開される。
 
-- 設定は`relay/wrangler.jsonc`のものを使う。
+- 設定は`tachyon.yml`に書き、配るときにCloud Appが`wrangler`の設定を作る。最初は`relay/wrangler.jsonc`を使っていたが、その形では秘密の値を渡せないので変えた。自分のCloudflareに置くときの設定は`relay/own/wrangler.jsonc`にある。
 - `txcloud.app`の入口を通ると、全員が同じアドレスから来たように見える。入口が教える本当のアドレスを、入口の印（`TXCLOUD_ORIGIN_TOKEN`）が合うときだけ使って、回数を1人ずつ数える。
 - 回数（1分に300回）は、送り手ごとのDurable Objectがメモリの中で数える。Cloudflareの`ratelimits`は数え方がおおまかで、入口を通した1200回（17秒）を1回も止めなかった。
 - 入口も手紙を運ぶので、大きさ、時刻、アドレスは入口にも分かる。封は開けられない。入口のアクセス記録に、置き場所の名前は入らない。
-- この形では、Cloud Appの仕組みで秘密の値を渡せない。通知の鍵を置くときに、方法を決める。
+- 秘密の値は、Cloud Appの秘密の置き場（`tachyon compute env set --secret`）に入れる。`tachyon.yml`には名前も書かない。次に配るときから効く。
 
 ## 通知
 
 手紙が届くと、サーバーがスマホを起こす。文面はいつも「Macから確認が来ています」（英語なら“Your Mac has a question for you”）だけで、項目の名前は入れない。サーバーはどの文かだけを伝え、スマホがその言語で出す。GoogleとAppleには、その時刻が分かる。
 
-サーバーに置くもの（どれも`npx wrangler secret put 名前`）:
+サーバーに置くもの:
 
-- Android: `FCM_ACCOUNT`（Firebaseのサービスアカウントの鍵、JSON）。アプリは`-PfcmProject -PfcmApp -PfcmKey -PfcmSender`を付けて作る。
+- Android: `FCM_ACCOUNT`（Firebaseのサービスアカウントの鍵、JSON）。アプリは、Firebaseがくれる`google-services.json`を`android/`に置いて作る。
 - iPhone: `APNS_KEY`（.p8の中身）、`APNS_KEY_ID`、`APNS_TEAM`。
 
-なければ、アプリを自分で開いたときだけ見える。
+置き方は[docs/tryout-phone.md](../tryout-phone.md)にある。なければ、サーバーはスマホの登録を断り（501）、アプリは「通知を使えません」と出す。確認は、アプリを自分で開いたときだけ見える。
+
+サーバーは記録を残さないので、置いた後に鍵の間違いに気づけない。置く前に`relay/check-keys.mjs`で、GoogleかAppleがその鍵を受け付けるかを確かめる。
+
+この鍵を持つ人は、登録したスマホに、このアプリの名前で通知を出せる。確認の中身は読めず、許可もできない。Firebaseのプロジェクトはこのためだけに作り、Appleの鍵は、開発用（Sandbox）で、このアプリだけに効くものにする。
 
 ## AndroidとiPhoneで同じ形を守る
 

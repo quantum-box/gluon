@@ -1,3 +1,4 @@
+import AVFoundation
 import GluonPhoneLink
 import LocalAuthentication
 import Observation
@@ -18,6 +19,14 @@ import UserNotifications
 
     init() {
         if let b = Bond.load(), let key = try? EnclaveKey(stored: b.key) { (bond, approver, isPaired) = (b, Approver(b.pair, key, RelayMailbox(b.pair.relay)), true) }
+    }
+
+    /// Asked before the scanner is on the screen: it does not start by itself once the owner has said yes.
+    func mayScan() async -> Bool {
+        told = .nothing
+        if await AVCaptureDevice.requestAccess(for: .video) { return true }
+        told = .bad(String(localized: "Allow the camera for this app in the iPhone’s Settings, then try again."))
+        return false
     }
 
     /// Whatever was read by the camera.
@@ -62,6 +71,7 @@ import UserNotifications
 
     /// While the app is on the screen.
     func watch() async {
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications() // the question is here, or over
         while !Task.isCancelled {
             await look()
             try? await Task.sleep(for: .seconds(2))

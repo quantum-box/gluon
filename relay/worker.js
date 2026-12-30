@@ -1,16 +1,13 @@
 // Keeps sealed letters between a Mac and the owner's phone for a few minutes, and wakes the phone. It holds
 // no key: it sees the size and the time of a letter, the address it came from, and nothing else.
 import { DurableObject } from "cloudflare:workers";
+import { canWake, wake } from "./push.mjs";
 
 const LETTER_MAX = 16 * 1024;
 const LETTER_LIFE = 10 * 60 * 1000;
 const PHONE_LIFE = 90 * 24 * 60 * 60 * 1000; // told again whenever the app is opened
 const WAKE_GAP = 3000;
 const SENDER_MAX = 300; // a minute. A phone and a Mac at one address ask about 90 times while a question is open
-// The locked screen shows it, so it says nothing about the question. Each phone has it in its own language:
-// Apple's looks it up under these words, Google's under a name, and only if no text is sent along.
-const TEXT = "Your Mac has a question for you";
-const TOPIC = "com.quantum-box.gluon-dev.phone";
 
 const empty = (status) => new Response(null, { status, headers: { "cache-control": "no-store" } });
 
@@ -40,6 +37,7 @@ export default {
     }
     const phone = parsePhone(body);
     if (!phone) return empty(400);
+    if (!canWake(env, phone.kind)) return empty(501); // so that the app tells its owner to open it themselves
     await place.setPhone(phone);
     return empty(204);
   },
@@ -123,67 +121,11 @@ export class Place extends DurableObject {
     if (Date.now() - (this.woken ?? 0) < WAKE_GAP) return;
     this.woken = Date.now();
     try {
-      const answer = phone.kind === "fcm" ? await wakeAndroid(this.env, phone.token) : await wakeApple(this.env, phone.token);
-      if (!answer) return; // not set up: the owner opens the app
+      const answer = await wake(this.env, phone);
       if (answer.status === 404 || answer.status === 410) await this.forgetPhone();
       else if (!answer.ok) console.error("push", phone.kind, answer.status);
     } catch (e) {
       console.error("push", phone.kind, e.name);
     }
   }
-}
-
-const encode = (data) => {
-  const bytes = typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data);
-  return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
-};
-async function sign(pem, head, claims, importAs, signAs) {
-  const der = Uint8Array.from(atob(pem.replace(/-----[^-]+-----|\s/g, "")), (c) => c.charCodeAt(0));
-  const key = await crypto.subtle.importKey("pkcs8", der, importAs, false, ["sign"]);
-  const text = `${encode(JSON.stringify(head))}.${encode(JSON.stringify(claims))}`;
-  return `${text}.${encode(await crypto.subtle.sign(signAs, key, new TextEncoder().encode(text)))}`;
-}
-
-// Both services want a pass to be used again for a while, not made anew each time.
-const passes = new Map();
-async function pass(name, minutes, make) {
-  const kept = passes.get(name);
-  if (kept && kept.until > Date.now()) return kept.value;
-  const value = await make();
-  passes.set(name, { value, until: Date.now() + minutes * 60 * 1000 });
-  return value;
-}
-
-async function wakeAndroid(env, token) {
-  if (!env.FCM_ACCOUNT) return null;
-  const account = JSON.parse(env.FCM_ACCOUNT);
-  const access = await pass("fcm", 50, async () => {
-    const now = Math.floor(Date.now() / 1000);
-    const claims = { iss: account.client_email, scope: "https://www.googleapis.com/auth/firebase.messaging", aud: "https://oauth2.googleapis.com/token", iat: now, exp: now + 3600 };
-    const rsa = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
-    const assertion = await sign(account.private_key, { alg: "RS256", typ: "JWT" }, claims, rsa, rsa.name);
-    const r = await fetch(claims.aud, { method: "POST", body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion }) });
-    if (!r.ok) throw new Error("no access");
-    return (await r.json()).access_token;
-  });
-  return fetch(`https://fcm.googleapis.com/v1/projects/${account.project_id}/messages:send`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${access}`, "content-type": "application/json" },
-    body: JSON.stringify({ message: { token, notification: { title: "Gluon Dev" }, android: { priority: "high", ttl: "100s", notification: { body_loc_key: "push", channel_id: "questions", tag: "question" } } } }),
-  });
-}
-
-async function wakeApple(env, token) {
-  if (!env.APNS_KEY) return null;
-  const ec = { name: "ECDSA", namedCurve: "P-256" };
-  const bearer = await pass("apns", 40, () =>
-    sign(env.APNS_KEY, { alg: "ES256", kid: env.APNS_KEY_ID }, { iss: env.APNS_TEAM, iat: Math.floor(Date.now() / 1000) }, ec, { name: "ECDSA", hash: "SHA-256" }));
-  return fetch(`https://${env.APNS_HOST ?? "api.sandbox.push.apple.com"}/3/device/${token}`, {
-    method: "POST",
-    headers: {
-      authorization: `bearer ${bearer}`, "apns-topic": TOPIC, "apns-push-type": "alert", "apns-priority": "10",
-      "apns-expiration": String(Math.floor(Date.now() / 1000) + 100), "apns-collapse-id": "question",
-    },
-    body: JSON.stringify({ aps: { alert: { title: "Gluon Dev", body: TEXT, "loc-key": TEXT }, sound: "default" } }),
-  });
 }

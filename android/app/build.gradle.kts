@@ -1,7 +1,24 @@
+import groovy.json.JsonSlurper
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+// Names of our Firebase project, no secrets. From the file that Firebase gives for this app: android/google-services.json.
+// Without it the app works, but cannot be woken.
+@Suppress("UNCHECKED_CAST")
+val fcm: Map<String, String> = providers.fileContents(rootProject.layout.projectDirectory.file("google-services.json")).asText.orNull?.let { text ->
+    val all = JsonSlurper().parseText(text) as Map<String, Any>
+    val project = all["project_info"] as Map<String, String>
+    val app = (all["client"] as List<Map<String, Any>>).single { c ->
+        ((c["client_info"] as Map<String, Any>)["android_client_info"] as Map<String, String>)["package_name"] == "com.quantumbox.gluon.dev"
+    }
+    mapOf(
+        "fcmProject" to project.getValue("project_id"), "fcmSender" to project.getValue("project_number"),
+        "fcmApp" to (app["client_info"] as Map<String, String>).getValue("mobilesdk_app_id"),
+        "fcmKey" to (app["api_key"] as List<Map<String, String>>).first().getValue("current_key"))
+}.orEmpty()
 
 android {
     namespace = "com.quantumbox.gluon.dev"
@@ -13,10 +30,8 @@ android {
         versionCode = 1
         versionName = "0.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        // Names of our Firebase project, no secrets:  ./gradlew … -PfcmProject=… -PfcmApp=… -PfcmKey=… -PfcmSender=…
-        // Without them the app works, but cannot be woken.
         for (name in listOf("fcmProject", "fcmApp", "fcmKey", "fcmSender"))
-            buildConfigField("String", name, "\"${providers.gradleProperty(name).getOrElse("")}\"")
+            buildConfigField("String", name, "\"${fcm[name].orEmpty()}\"")
     }
     androidResources { generateLocaleConfig = true } // so that the language can be chosen for this app alone
     buildFeatures { compose = true; buildConfig = true }

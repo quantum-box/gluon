@@ -1,6 +1,7 @@
 package com.quantumbox.gluon.dev
 
 import java.io.File
+import java.io.IOException
 import java.math.BigInteger
 import java.net.URI
 import java.security.GeneralSecurityException
@@ -60,7 +61,7 @@ class TalkTest {
         val (relay, place) = Relay(URI(at)) to "00000000000000000000000000000001"
         relay.put(byteArrayOf(1, 2), place)
         assertArrayEquals(byteArrayOf(1, 2), relay.take(place))
-        relay.wake("x".repeat(40), place)
+        assertThrows(IOException::class.java) { relay.wake("x".repeat(40), place) } // this one has no key for it, and says so
         relay.wakeNoMore(place)
     }
 }

@@ -1,5 +1,6 @@
 "Your Mac has a question for you" = "Macから確認が来ています";
 "This isn’t a Gluon QR code. Scan the one shown under “Add a Phone” on your Mac." = "GluonのQRコードではありません。Macの「スマホを追加」の画面のものを読み取ってください";
+"Allow the camera for this app in the iPhone’s Settings, then try again." = "iPhoneの設定で、このアプリにカメラを許可してから、もう一度押してください";
 "Sent to your Mac. Now approve this phone on your Mac’s screen." = "Macに送りました。Macの画面で、登録を許可してください";
 "Time ran out. Nothing was handed over." = "時間切れです。何も渡していません";
 "Sent your approval. You can see the result on your Mac under “Activity”." = "「許可」を送りました。結果はMacの「使用の記録」で見られます";

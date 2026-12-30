@@ -117,6 +117,7 @@ class PhoneModel(app: Application) : AndroidViewModel(app) {
 
     /** While the app is on the screen. */
     suspend fun watch() {
+        getApplication<App>().getSystemService(NotificationManager::class.java).cancelAll() // the question is here, or over
         while (true) {
             look()
             delay(2000)

@@ -333,7 +333,10 @@ final class PhoneVectorTests: XCTestCase {
         try await box.put(Data([1, 2]), at: place)
         got = try await box.take(at: place)
         XCTAssertEqual(got, Data([1, 2]))
-        try await box.wake(token: String(repeating: "ab", count: 32), at: place)
+        do { // this one has no key for it, and says so
+            try await box.wake(token: String(repeating: "ab", count: 32), at: place)
+            XCTFail("it cannot wake a phone")
+        } catch {}
         try await box.remove(at: place)
         got = try await box.take(at: place)
         XCTAssertNil(got)

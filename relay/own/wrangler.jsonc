@@ -1,6 +1,7 @@
 {
+  // For a relay on your own Cloudflare. Ours is described in tachyon.yml, which allows no such file beside worker.js.
   "name": "gluon-dev-relay",
-  "main": "worker.js",
+  "main": "../worker.js",
   "compatibility_date": "2026-07-30",
   "durable_objects": { "bindings": [{ "name": "PLACES", "class_name": "Place" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Place"] }],
