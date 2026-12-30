@@ -139,6 +139,13 @@ jobs:
         working-directory: relay
       - run: npm ci && npm test
         working-directory: sync
+      # Whole devices against the real server.
+      - run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          node ../sync/start.mjs 8788 &
+          curl -sS --retry 20 --retry-connrefused --retry-delay 1 -o /dev/null http://127.0.0.1:8788/healthz
+          GLUON_SYNC=127.0.0.1:8788 cargo test -p vault-sync --locked --test client -- --test-threads 1
+        working-directory: crates
       # The same letters as the Mac, and a real relay between them.
       - run: |
           node ../relay/start.mjs 8799 &

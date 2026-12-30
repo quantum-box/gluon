@@ -10,7 +10,6 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const id = read('../extension-id.txt').trim();
 const manifest = JSON.parse(read('../extension/manifest.json'));
 const sender = (change) => ({ id, tab: { id: 1 }, frameId: 0, documentLifecycle: 'active', origin: 'https://example.com', ...change });
-const us = { id, version: manifest.version };
 const refused = { error: 'refused' };
 
 test('the manifest key gives the recorded extension id', () => {
@@ -47,12 +46,12 @@ const untrusted = {
   'user info': { origin: 'https://user@example.com' },
 };
 for (const [name, change] of Object.entries(untrusted)) {
-  test(`refuses ${name}`, () => assert.equal(hostRequest({ op: 'fill', kind: 'password' }, sender(change), us), null));
+  test(`refuses ${name}`, () => assert.equal(hostRequest({ op: 'fill', kind: 'password' }, sender(change), id), null));
 }
 
 test('the site in a message is ignored', () => {
-  const message = { op: 'fill', kind: 'otp', origin: 'https://bank.example', version: '9', extra: 1 };
-  assert.deepEqual(hostRequest(message, sender(), us), { op: 'fill', origin: 'https://example.com', kind: 'otp', version: manifest.version });
+  const message = { op: 'fill', kind: 'otp', origin: 'https://bank.example', talk: '9', extra: 1 };
+  assert.deepEqual(hostRequest(message, sender(), id), { op: 'fill', origin: 'https://example.com', kind: 'otp', talk: '1' });
 });
 
 test('a frame is named by its own origin', () => {
@@ -82,7 +81,7 @@ test('every text is there in every language, and none is in the code', () => {
   assert.ok(Object.values(messages('en')).every(({ message }) => /^[ -~]+$/.test(message)), 'English in the English file');
 });
 
-// The host can tell the owner that Chrome still runs older files only if other files have another version.
+// The store takes no other files under the same version, and the owner could not tell them apart.
 test('the version is the one of these files', () => {
   const folder = new URL('../extension/', import.meta.url);
   const hash = createHash('sha256');
@@ -90,12 +89,12 @@ test('the version is the one of these files', () => {
     .map((f) => relative(fileURLToPath(folder), join(f.parentPath, f.name)));
   for (const name of files.sort()) hash.update(`${name}\0`).update(readFileSync(new URL(name, folder))).update('\0');
   assert.equal(read('../extension-version.txt').trim(), `${manifest.version} ${hash.digest('hex')}`,
-    'the extension changed: raise the version in manifest.json and Host.swift, then write this line to extension-version.txt');
+    'the extension changed: raise the version in manifest.json, then write this line to extension-version.txt');
 });
 
 test('unknown requests are refused', () => {
   for (const message of [null, undefined, {}, { op: 'fill' }, { op: 'list', kind: 'otp' }, { op: 'fill', kind: 'toString' }, { op: 'fill', kind: 'all' }]) {
-    assert.equal(hostRequest(message, sender(), us), null);
+    assert.equal(hostRequest(message, sender(), id), null);
   }
 });
 

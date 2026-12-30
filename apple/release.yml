@@ -1,0 +1,32 @@
+# What only the Gluon for other people has: new versions come by Sparkle. build.sh uses this file instead of
+# project.yml for it, and calls sparkle.sh first.
+include: [project.yml]
+targets:
+  Gluon:
+    sources: [Updates]
+    dependencies:
+      # Only linked. Xcode would leave out parts while copying, and so break its signature.
+      - {framework: build/sparkle/ready/link/Sparkle.framework, embed: false}
+    info:
+      properties:
+        SUFeedURL: $(GLUON_FEED)
+        SUPublicEDKey: $(GLUON_UPDATE_KEY)
+        # The list of versions and each version must be signed with our own key, whoever holds the server. There is no
+        # way around it after some days, and no other key, not even with our Developer ID: a lost key ends the updates.
+        SURequireSignedFeed: true
+        SUVerifyUpdateBeforeExtraction: true
+        SURequireFeedBundleIdentifier: true
+        SUSignedFeedFailureExpirationInterval: 0
+        SUAllowsKeyRotationBeforeExtraction: false
+        # Only an app, which needs no installer with more rights, and only after the owner has said yes to it.
+        SUAllowsPackageUpdates: false
+        SUAllowsAutomaticUpdates: false
+        SUShowReleaseNotes: false
+        # Without SUEnableAutomaticChecks, Sparkle asks the owner before it looks for the first time by itself.
+    postBuildScripts:
+      - name: Sparkle
+        basedOnDependencyAnalysis: false
+        script: |
+          mkdir -p "$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH"
+          ditto "$SRCROOT/build/sparkle/ready/embed/Sparkle.framework" "$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH/Sparkle.framework"
+          install -m 644 "$SRCROOT/build/sparkle/ready/LICENSE" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Sparkle-LICENSE.txt"

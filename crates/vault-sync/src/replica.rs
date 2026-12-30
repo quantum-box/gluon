@@ -188,13 +188,20 @@ impl Replica {
         self.commits.contains(commit)
     }
 
+    /// Goes on being so after a restart.
+    pub(crate) fn distrust(&mut self, conflicting: bool) {
+        self.conflicting |= conflicting;
+    }
+
     fn marks(&self) -> Vec<Mark> {
         let mark = |(device, c): (&Digest, &Chain)| Some(Mark { device: *device, count: c.commits.len() as u64, last: *c.commits.last()? });
         self.chains.iter().filter_map(mark).collect()
     }
 
     pub fn checkpoint(&self) -> Result<Checkpoint> {
-        Ok(Checkpoint { group: self.group, state: self.current()?.0, marks: self.marks() })
+        // Before anything has come, the list to wait for is all there is to know.
+        let state = self.anchor.map_or_else(|| self.current().map(|(d, _)| *d), Ok)?;
+        Ok(Checkpoint { group: self.group, state, marks: self.marks() })
     }
 
     /// `Missing` if this is less than was once accepted, `Conflicting` if it is something else.

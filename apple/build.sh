@@ -39,14 +39,22 @@ fi
 app=$data/Build/Products/$configuration/Gluon.app
 # Xcode does not copy a helper again when only its signature changed, nor link one when only Texts.xcstrings did.
 rm -rf "$data/Build/Products/$configuration"
-xcodegen generate --quiet
+spec=project.yml
+if [ "$EDITION" = release ]; then
+    if [ -n "${DEVELOPMENT_TEAM:-}" ]; then ./sparkle.sh "Developer ID Application"; else ./sparkle.sh -; fi
+    spec=release.yml
+    set -- GLUON_FEED="$gluon_feed" GLUON_UPDATE_KEY="$gluon_update_key" "$@"
+fi
+xcodegen generate --quiet --spec "$spec"
 xcodebuild -project Gluon.xcodeproj -scheme Gluon -destination 'platform=macOS,arch=arm64' \
     -configuration "$configuration" -derivedDataPath "$data" -quiet \
     GLUON_EDITION="GLUON_$(echo "$EDITION" | tr a-z A-Z)" GLUON_ID="$gluon_id" GLUON_NAME="$gluon_name" GLUON_CHROME="$gluon_chrome" "$@"
 ./check.sh "$app" "${DEVELOPMENT_TEAM:-}"
-if [ -z "${DEVELOPMENT_TEAM:-}" ] && [ "$EDITION" = dev ]; then
+if [ -z "${DEVELOPMENT_TEAM:-}" ]; then
     ./check-test.sh "$app"
-    ./install-test.sh
-    ./release-test.sh
+    if [ "$EDITION" = dev ]; then
+        ./install-test.sh
+        ./release-test.sh
+    fi
 fi
 echo "$app"

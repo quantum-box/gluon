@@ -9,7 +9,7 @@ const makePort = (sender) => ({
 });
 const id = 'a'.repeat(32);
 let hosts, tab = 0;
-globalThis.chrome = { runtime: { id, getManifest: () => ({ version: '1.2.3' }), onConnect: event(), connectNative: (name) => { hosts.push({ name, ...makePort() }); return hosts.at(-1); } } };
+globalThis.chrome = { runtime: { id, onConnect: event(), connectNative: (name) => { hosts.push({ name, ...makePort() }); return hosts.at(-1); } } };
 mock.timers.enable({ apis: ['setTimeout'] });
 await import('../extension/background.js');
 
@@ -27,7 +27,7 @@ test('one question goes to the host and one answer comes back', () => {
   const page = connect();
   page.onMessage.fire({ ...fill, origin: 'https://bank.example' });
   assert.equal(hosts[0].name, 'com.quantum_box.gluon_dev');
-  assert.deepEqual(hosts[0].sent, [{ ...fill, origin: 'https://example.com', version: '1.2.3' }]);
+  assert.deepEqual(hosts[0].sent, [{ ...fill, origin: 'https://example.com', talk: '1' }]);
   page.onMessage.fire(fill);
   hosts[0].onMessage.fire(secret);
   hosts[0].onMessage.fire({ ...secret, password: 'second' });

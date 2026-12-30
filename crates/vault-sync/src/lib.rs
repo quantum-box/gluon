@@ -6,11 +6,13 @@
 //!
 //! **Trial.** `FORMAT` is 0, and a later version may refuse all of this. Only for dummies.
 
+mod client;
 mod ledger;
 mod pair;
 mod replica;
 mod wire;
 
+pub use client::{Client, Outcome, Post, Request};
 pub use ledger::{Ledger, Local, Plan};
 pub use pair::{Applicant, Invitation, Joining};
 pub use replica::{Checkpoint, Edit, History, Received, Replica, Version};

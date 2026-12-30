@@ -13,7 +13,8 @@ struct GluonApp: App {
 
     @State private var tab = SettingsTab.general
     private let runout = Runout(of: Bundle.main.bundleURL)
-    private static let worked = "agentWorked"
+    static let worked = "agentWorked"
+    @State private var updates: (any Updates)?
 
     init() {
         let agent = XPCTransport()
@@ -22,10 +23,16 @@ struct GluonApp: App {
         model.wantsSettings = CommandLine.arguments.contains(settingsArgument)
         _model = State(initialValue: model)
         _suggestions = State(initialValue: Suggestions(model))
-        _setup = State(initialValue: AgentSetup(
+        let setup = AgentSetup(
             MacRegistration(), signed: AgentSetup.isSigned, placed: Bundle.main.bundlePath.hasPrefix("/Applications/"),
             worked: UserDefaults.standard.bool(forKey: Self.worked),
-            greet: { try agent.greet() }))
+            greet: { try agent.greet() })
+        _setup = State(initialValue: setup)
+        #if GLUON_RELEASE
+        let updates = SparkleUpdates(model, setup)
+        _updates = State(initialValue: updates)
+        Ending.started = { updates?.start() }
+        #endif
     }
 
     var body: some Scene {
@@ -43,15 +50,18 @@ struct GluonApp: App {
         .defaultSize(width: 960, height: 620)
         .windowResizability(.contentMinSize)
         .restorationBehavior(.disabled) // nothing of a vault is kept by macOS for the next start
-        .commands { VaultCommands(model: model, setup: setup) { tab = $0; openSettings() } }
+        .commands { VaultCommands(model: model, setup: setup, updates: updates) { tab = $0; openSettings() } }
 
-        Settings { SettingsView(model: model, setup: setup, chrome: chrome, suggestions: suggestions, runout: runout, tab: $tab).guarded().sized() }
+        Settings { SettingsView(model: model, setup: setup, chrome: chrome, suggestions: suggestions, runout: runout, updates: updates, tab: $tab).guarded().sized() }
     }
 }
 
 /// Every way to quit passes here, also the menu bar's and logging out.
 @MainActor private final class Ending: NSObject, NSApplicationDelegate {
     static weak var model: AppModel?
+    static var started: () -> Void = {}
+
+    func applicationDidFinishLaunching(_ note: Notification) { Self.started() }
 
     func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
         guard let model = Self.model, let lost = model.lostByQuitting else { return .terminateNow }

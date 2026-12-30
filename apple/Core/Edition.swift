@@ -19,4 +19,7 @@ package enum Edition {
     package static let chrome = "com.quantum_box.gluon_dev"
     package static let needsDeveloperID = false
     #endif
+    /// The only Chrome extension that may ask. Its ID follows from the key in its manifest. The store gives the
+    /// released one another ID, and then each edition gets its own here; see chrome/store.md.
+    package static let chromeExtension = "chrome-extension://pncglncehonaijjdkgdmelnngjejmcgk/"
 }
