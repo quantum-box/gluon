@@ -68,6 +68,8 @@ pub struct Vault<S: Storage, C: CheckpointStore> {
     open: Option<Open>,
     /// Outlives a lock, but not this process nor any change of the ways in.
     device: Option<DeviceBox>,
+    /// About the password that opened it last, in memory only. None after a recovery code.
+    hint: Option<PasswordHint>,
 }
 
 /// Everything the slow password step needs, detached so that locking never waits for it.
@@ -87,6 +89,7 @@ pub struct UnlockResult {
     /// None: opened with the device secret.
     route: Option<Route>,
     device: Option<DeviceBox>,
+    hint: Option<PasswordHint>,
 }
 
 impl UnlockResult {
@@ -120,9 +123,10 @@ impl UnlockAttempt {
     /// Slow by design for a password. May run on another thread.
     pub fn run(self, credential: Credential<'_>) -> Result<UnlockResult> {
         let identity = self.bootstrap.identity;
-        let keys = root_keys(&open_root(&self.bootstrap, credential)?, &identity);
+        let (root, hint) = open_root_hinted(&self.bootstrap, credential)?;
+        let keys = root_keys(&root, &identity);
         let route = Some(credential.route());
-        Ok(UnlockResult { generation: self.generation, instance: self.instance, bytes: self.bytes, identity, keys, route, device: None })
+        Ok(UnlockResult { generation: self.generation, instance: self.instance, bytes: self.bytes, identity, keys, route, device: None, hint })
     }
 }
 
@@ -140,7 +144,7 @@ impl<C: CheckpointStore> Vault<Store, C> {
 
 impl<S: Storage, C: CheckpointStore> Vault<S, C> {
     pub fn new(store: S, checkpoint: C, rng: Box<dyn Entropy>) -> Result<Self> {
-        Ok(Self { store, checkpoint, instance: random(&*rng)?, rng, generation: 0, open: None, device: None })
+        Ok(Self { store, checkpoint, instance: random(&*rng)?, rng, generation: 0, open: None, device: None, hint: None })
     }
 
     pub fn begin_unlock(&mut self) -> Result<UnlockAttempt> {
@@ -160,7 +164,7 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
             return Err(VaultError::SessionExpired);
         }
         let head = self.store.head()?;
-        let (route, device) = (r.route, r.device);
+        let (route, device, hint) = (r.route, r.device, r.hint);
         let snapshot =
             Snapshot::with_keys(r.keys, &r.identity, &r.bytes, head, &self.store.object(&head, MANIFEST_MAX)?).map_err(beside_a_note)?;
         for e in snapshot.manifest.items.values() {
@@ -192,7 +196,7 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
         }
         // Each real credential starts afresh: whatever was enrolled before ends here.
         if route.is_some() {
-            self.device = device;
+            (self.device, self.hint) = (device, hint);
         }
         self.open = Some(open);
         Ok(self.session())
@@ -212,7 +216,7 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
         let UnlockAttempt { generation, instance, bytes, bootstrap } = self.begin_unlock()?;
         let identity = bootstrap.identity;
         let keys = self.device.as_ref().ok_or(VaultError::NotFound)?.open(&identity, secret)?;
-        self.finish_unlock(UnlockResult { generation, instance, bytes, identity, keys, route: None, device: None })
+        self.finish_unlock(UnlockResult { generation, instance, bytes, identity, keys, route: None, device: None, hint: None })
     }
 
     /// The sealed half that this device holds, for a program that does not run all the time. Useless without the
@@ -229,6 +233,12 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
             self.device = None;
         }
         opened
+    }
+
+    /// For a device that is being added, to tell whether the same password was typed there.
+    pub fn password_hint(&self, s: &Session) -> Result<Option<&PasswordHint>> {
+        self.check(s)?;
+        Ok(self.hint.as_ref())
     }
 
     pub fn forget_device(&mut self) {

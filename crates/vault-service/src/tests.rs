@@ -957,6 +957,51 @@ fn the_device_secret_opens_again_until_it_is_forgotten() {
     assert_eq!(by_device(&secret), Err(Code::NotFound));
 }
 
+/// What the Mac's picture says of its password, and what a phone finds out with it.
+#[test]
+fn another_device_can_tell_whether_the_same_password_was_typed() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let hint = |s: u64| {
+        let r = bed.call(Op::PasswordHint, |w| _ = w.array(1).u64(s)).unwrap();
+        let mut r = Request::new(&r).unwrap();
+        r.tuple(1).unwrap();
+        (r.array(1).unwrap() == 1).then(|| r.anything().unwrap().to_vec())
+    };
+    let fits = |password: &str, hint: &[u8]| {
+        let service = Service::default();
+        let r = service.call(0, Op::PasswordFits as u32, &write(|w| _ = w.array(2).text(password).bytes(hint)))?;
+        let mut r = Request::new(&r)?;
+        r.tuple(1)?;
+        r.flag()
+    };
+    let shown = hint(s).unwrap();
+    assert_eq!(shown.len(), 19);
+    assert_eq!(fits(PASSWORD, &shown), Ok(true));
+    assert_eq!(fits("", &shown), Ok(false));
+    // One in 1024 fits by chance, so three of them never do in practice.
+    assert!(["a", OTHER, "correct horse"].iter().any(|p| fits(p, &shown) == Ok(false)));
+    // Never more than ten bits, and nothing that this version does not know.
+    assert!(shown[17] < 4);
+    let changed = |at: usize, to: u8| { let mut h = shown.clone(); h[at] = to; h };
+    assert_eq!(fits(PASSWORD, &changed(0, 1)), Err(Code::UnsupportedFormat));
+    assert_eq!(fits(PASSWORD, &changed(17, 4)), Err(Code::UnsupportedFormat));
+    assert_eq!(fits(PASSWORD, &shown[1..]), Err(Code::UnsupportedFormat));
+    assert_eq!(fits(PASSWORD, &changed(18, shown[18] ^ 1)), Ok(false));
+    // The same for every picture, so many of them tell no more than one.
+    bed.call(Op::Lock, |w| _ = w.array(0)).unwrap();
+    assert!(bed.call(Op::PasswordHint, |w| _ = w.array(1).u64(s)).is_err(), "only while it is open");
+    assert_eq!(hint(bed.unlock()).unwrap(), shown);
+    // Nothing is told about a password that nobody typed.
+    let s = bed.unlock();
+    let code = bed.text(Op::PrepareRotation, |w| _ = w.array(3).u64(s).u64(1).text(PASSWORD)).unwrap();
+    bed.call(Op::Rotate, |w| _ = w.array(3).u64(s).text(&code).text(OTHER)).unwrap();
+    assert_eq!(hint(bed.unlock_with(2, &code).unwrap()), None);
+    let new = hint(bed.unlock_with(1, OTHER).unwrap()).unwrap();
+    assert_ne!(new[1..17], shown[1..17]);
+    assert_eq!(fits(OTHER, &new), Ok(true));
+}
+
 /// As on a phone: every time is a new process.
 #[test]
 fn what_a_phone_kept_opens_the_vault_in_a_new_process() {
@@ -1090,6 +1135,7 @@ fn damaged_requests_are_refused_and_change_nothing() {
             Op::UnlockKept => _ = w.array(2).bytes(&[0; 32]).bytes(&[0xa5, 0, 1]),
             Op::Open => _ = w.array(2).text(file).text(""),
             Op::CheckPassword | Op::UnlockEnrolling | Op::UnlockKeeping | Op::SiteOrigin => _ = w.array(1).text(file),
+            Op::PasswordFits => _ = w.array(2).text(PASSWORD).bytes(&[0; 19]),
             Op::Unlock => _ = w.array(2).u64(1).text(PASSWORD),
             Op::PageOrigin => _ = w.array(2).u64(1).text("https://a.test"),
             Op::Match => { head(w, 4); w.u64(1).u64(1).text("https://a.test"); }
@@ -1099,7 +1145,7 @@ fn damaged_requests_are_refused_and_change_nothing() {
             Op::PasskeySign => { head(w, 7); w.text("a.test").bytes(&[0; 32]).array(0).bytes(&item).bytes(&base).bytes(&[1; 16]); }
             Op::PasskeyPlan => { head(w, 7); w.u64(0).text("a.test"); wish(w, "me", b"handle", &[&[1; 16]]); }
             Op::PasskeyCreate => { head(w, 8); w.u64(0).text("a.test"); wish(w, "me", b"handle", &[]); w.array(0); }
-            Op::State | Op::List | Op::CancelRotation | Op::Shelves | Op::Review => head(w, 1),
+            Op::State | Op::List | Op::CancelRotation | Op::Shelves | Op::Review | Op::PasswordHint => head(w, 1),
             Op::Arrange => { head(w, 8); w.bytes(&[10; 16]).bytes(&item).bytes(&base).u64(1).u64(0).array(1).text("tag").u64(1); }
             Op::SyncState | Op::SyncFound | Op::SyncRequest | Op::SyncStep | Op::SyncInvite => head(w, 1),
             Op::SyncConfirm | Op::SyncSettle | Op::SyncLeave => head(w, 1),
