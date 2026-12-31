@@ -48,6 +48,7 @@ public final class XPCTransport: VaultTransport {
         let limit: Double? = switch op {
         case AgentOp.look.rawValue, FillOp.find.rawValue, FillOp.findPasskeys.rawValue: patience
         case FillOp.fill.rawValue, FillOp.signIn.rawValue, FillOp.createPasskey.rawValue, FillOp.save.rawValue: patience * 4 // up to three questions of half a minute
+        case FillOp.search.rawValue: patience * 10 // the owner looks through the items, and is asked then
         case CliOp.read.rawValue: patience * 4 // one question, which the phone may take longer to answer
         case CliOp.http.rawValue: patience * 4 // more than the agent waits for the server
         default: nil
@@ -192,14 +193,28 @@ package struct FillClient: Sendable {
     /// Everything in a card or an address that a page may ask for, by the names of HTML's autocomplete.
     package func parts(_ wanted: Wanted, _ page: Page) throws -> [String: String] {
         guard wanted.isOfNoSite else { throw Failure.badRequest }
-        var bytes = [UInt8]()
-        Value.list([.number(wanted.rawValue)] + page.values + [.maybe(nil)]).write(to: &bytes)
-        var (p, all) = (try Parts(try transport.send(FillOp.fill.rawValue, bytes, nil).value), [String: String]())
+        var p = try ask(.fill, [.number(wanted.rawValue)] + page.values + [.maybe(nil)], nil)
+        return try Self.parts(&p)
+    }
+    private static func parts(_ p: inout Parts) throws -> [String: String] {
+        var all = [String: String]()
         while !p.isEmpty {
             var one = try Parts(try p.next(), 2)
             all[try one.text()] = try one.text()
         }
         return all
+    }
+    package enum Found: Equatable, Sendable { case nothing, login(username: String, password: String), code(String), parts([String: String]) }
+    /// Opens Gluon's own search. Without `wanted` there is nothing to fill in, and the page is not looked at.
+    package func search(_ wanted: Wanted?, _ page: Page) throws -> Found {
+        var p = try ask(.search, [.number(wanted?.rawValue ?? 0)] + page.values, nil)
+        guard !p.isEmpty else { return .nothing }
+        switch wanted {
+        case .password: return .login(username: try p.text(), password: try p.text())
+        case .code: return .code(try p.text())
+        case .card, .address: return .parts(try Self.parts(&p))
+        case nil: throw BadMessage()
+        }
     }
     /// What the owner typed there, for the owner to agree to.
     package func save(_ page: Page, username: String, password: String) throws {
@@ -239,7 +254,7 @@ package struct FillClient: Sendable {
     private func fill(_ wanted: Wanted, _ page: Page, _ item: Data?) throws -> Parts {
         try ask(.fill, [.number(wanted.rawValue)] + page.values + [.maybe(item.map(Value.bytes))])
     }
-    private func ask(_ op: FillOp, _ values: [Value], _ parts: Int = 2) throws -> Parts {
+    private func ask(_ op: FillOp, _ values: [Value], _ parts: Int? = 2) throws -> Parts {
         var bytes = [UInt8]()
         Value.list(values).write(to: &bytes)
         return try Parts(try transport.send(op.rawValue, bytes, nil).value, parts)

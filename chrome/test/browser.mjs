@@ -136,7 +136,7 @@ export function launch(profile, extension, extraArgs) {
     const { targetInfos } = await send('Target.getTargets');
     const { sessionId } = await send('Target.attachToTarget', { targetId: targetInfos.find((t) => t.url === url).targetId, flatten: true });
     return async (expression) => {
-      const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, returnByValue: true }, sessionId);
+      const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId);
       if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
       return result.value;
     };

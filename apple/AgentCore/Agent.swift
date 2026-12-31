@@ -102,6 +102,16 @@ extension Listening {
     /// Requests to servers that are on their way, each with the client that asked.
     private var sending: [UUID: (client: UUID, task: Task<Courier.Trip, Never>?)] = [:]
     static let sendingMax = 8
+    /// The owner pressed the button in Chrome's toolbar and looks for an item in Gluon's window. One at a time.
+    private struct Search {
+        let client: UUID
+        /// Nil where there is nothing to fill in.
+        let place: (filling: Filling, page: Page)?
+        let chosen: CheckedContinuation<Data?, Never>
+    }
+    private var search: Search?
+    /// Brings that window onto the screen. The menu bar knows how.
+    package var openSearch: @MainActor () -> Void = {}
     /// Messages to the SSH agent that wait for the vault. Each may take long, and anybody can send them.
     private var signing = 0
     static let signingMax = 8
@@ -136,7 +146,9 @@ extension Listening {
     package func joined(_ c: any Listening) { clients[c.id] = c }
     /// Quitting the app does not lock, but nobody is left to get an answer.
     package func left(_ id: UUID) {
-        clients[id] = nil
+        let program = clients.removeValue(forKey: id)?.program
+        // Without a window nobody can choose any more.
+        if search?.client == id || program == .app && !clients.values.contains(where: { $0.program == .app }) { endSearch() }
         if paper == id { paper = nil }
         if pairing == id { phone?.stopPairing() }
         syncer?.part(id)
@@ -331,6 +343,23 @@ extension Listening {
                 try m.expect(0)
                 phoneHalf = nil
                 try phone?.remove()
+                return Self.reply()
+            case .searched:
+                try m.expect(1)
+                guard let open, try m.number(0) == open.session else { throw Failure.sessionExpired }
+                guard let place = search?.place else { return Self.reply(.list([])) }
+                let found = try await candidates(place.filling, open.session)
+                return Self.reply(.maybe(.list([.text(PromptText.place(place.page)), .list(found.map { .bytes($0.id) })])))
+            case .fillSearched:
+                try m.expect(2)
+                let item = try m.data(1)
+                guard let open, try m.number(0) == open.session else { throw Failure.sessionExpired }
+                guard search?.place != nil else { throw Failure.notConfirmed } // the page has gone
+                endSearch(item)
+                return Self.reply()
+            case .endSearch:
+                try m.expect(0)
+                endSearch()
                 return Self.reply()
             case .sync, .syncInvite, .syncHint, .syncMeet, .syncAdmit, .syncJoin, .syncConfirm, .syncPart, .share, .shareInvite, .shareMeet, .shareJoin, .shareKeep:
                 return try await meet(op, m, client)
@@ -747,6 +776,9 @@ extension Listening {
         case .save:
             guard [.chromeHost, .safari].contains(client.program) else { throw Failure.notAllowed }
             return try await save(try Saving(m), client)
+        case .search:
+            guard client.program == .chromeHost else { throw Failure.notAllowed }
+            return try await search(m, client)
         }
         let f = try Filling(m, op, from: client.program), page = try f.origin()
         if op == .fill { return try await fill(f, page, client) }
@@ -761,6 +793,33 @@ extension Listening {
         } : []
         return Self.reply(.number((found.isEmpty ? Ready.nothing : .yes).rawValue), .list(shown))
     }
+
+    /// Waits for what the owner chooses. Then it is filled in like anything else: the vault compares it with the page, and
+    /// the owner is asked. The browser hears nothing of a search that ends without it.
+    private func search(_ m: Message, _ client: any Listening) async throws -> Data {
+        try m.expect(3)
+        var place: (filling: Filling, page: Page)?
+        if try m.number(0) == 0 {
+            guard try m.number(1) == 1, try m.text(2).isEmpty else { throw BadMessage() }
+        } else {
+            let f = try Filling(m, .find, from: client.program)
+            place = (f, try f.origin())
+        }
+        guard clients[client.id] != nil else { throw Failure.sessionExpired }
+        endSearch()
+        let chosen = await withCheckedContinuation { (c: CheckedContinuation<Data?, Never>) in
+            search = Search(client: client.id, place: place, chosen: c)
+            openSearch()
+        }
+        guard let chosen, let place else { return Self.reply() }
+        return try await fill(place.filling.naming(chosen), place.page, client)
+    }
+    private func endSearch(_ chosen: Data? = nil) {
+        let s = search
+        search = nil
+        s?.chosen.resume(returning: chosen)
+    }
+
     private var notOpen: Data { Self.reply(.number((touchReady ? Ready.locked : .openGluon).rawValue), .list([])) }
 
     /// The session, opened by Touch ID if it has to be, and until when that yes counts.
@@ -886,7 +945,7 @@ extension Listening {
             defer { if plan == .new { for c in clients.values where c.program == .app { c.changed() } } }
             guard let c = plan.item else { return try await approved(op.rawValue, .of(.number(session)), client, text, work) }
             return try await approved(op.rawValue, .of(.number(session), .bytes(c.id), .bytes(c.revision)), item: 1, base: 2, client, { _ in text }, work)
-        case .find, .fill, .save:
+        case .find, .fill, .save, .search:
             throw Failure.badRequest // answered elsewhere
         }
     }

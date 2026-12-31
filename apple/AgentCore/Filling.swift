@@ -4,7 +4,7 @@ import GluonCore
 /// What a program that fills in pages asks for. Only the vault reads the page.
 struct Filling: Sendable {
     let wanted: Wanted
-    let item: Data?
+    private(set) var item: Data?
     /// macOS found the page for a name it had from us, and does not tell which one it is.
     let suggested: Bool
     private let page: [Value]
@@ -24,6 +24,13 @@ struct Filling: Sendable {
         guard program == .chromeHost || !wanted.isOfNoSite else { throw BadMessage() }
         // An extension beside the page always knows the address. And it has never seen an item that it could name.
         if [.chromeHost, .safari].contains(program), try m.number(1) != 1 || item != nil { throw BadMessage() }
+    }
+
+    /// For what the owner chose in Gluon's own window.
+    func naming(_ chosen: Data) -> Filling {
+        var f = self
+        f.item = chosen
+        return f
     }
 
     /// The page as the owner is shown it, read by the same code that compares it with the items.

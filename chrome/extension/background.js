@@ -1,5 +1,5 @@
 import { connectHost, senderOf } from './host.js';
-import { hostRequest, LIMIT, pageReply, saveRequest, trustedOrigin, typedAt } from './policy.js';
+import { hostRequest, LIMIT, pageReply, saveRequest, searchAlone, trustedOrigin, typedAt } from './policy.js';
 
 const FRESH = 3000; // milliseconds that an answer to `available` counts
 const LOOKING = 4; // hosts that may look for items at a time for one tab
@@ -78,6 +78,54 @@ const keep = (typed, tab, made) => {
   kept.set(tab, k);
 };
 
+// Sites where the owner wants no button to come up by itself. Only here, where no page can read them.
+const quiet = new Set();
+const store = chrome.storage?.local; // not in Safari
+let reading = store && (async () => {
+  try {
+    await store.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
+    for (const origin of (await store.get('quiet')).quiet ?? []) quiet.add(origin);
+  } catch (e) { console.warn(e); } // then the buttons come up, as without it
+  reading = null;
+})();
+const whenRead = (act) => { if (reading) reading.then(act); else act(); };
+const toggle = async (origin) => {
+  if (!quiet.delete(origin)) quiet.add(origin);
+  await store.set({ quiet: [...quiet] });
+  return { quiet: quiet.has(origin) ? 'yes' : 'no' };
+};
+
+// What the owner pressed in Chrome itself. The page in the tab has to do it, because it alone says which site it is and
+// what it asks for. But it may do so only right after the press: a page must never open the search on its own.
+const PRESSED = 1000;
+const presses = new Map();
+const press = (tab, op) => new Promise((resolve) => {
+  const p = { op };
+  presses.set(tab, p);
+  setTimeout(() => { if (presses.get(tab) === p) presses.delete(tab); resolve(false); }, PRESSED);
+  chrome.tabs.sendMessage(tab, { op }, { frameId: 0 }).then((taken) => resolve(taken === true), () => resolve(false));
+});
+const pressed = (sender, op) => trustedOrigin(sender, chrome.runtime.id) !== null && sender.frameId === 0
+  && presses.get(sender.tab.id)?.op === op && presses.delete(sender.tab.id);
+// Beside the button in the toolbar, for where no page of ours can say it.
+const tell = (tab, error) => {
+  const text = { reload: 'reload', update: 'update', openGluon: 'openGluon' }[error] ?? 'noApp';
+  // Fails if the tab has gone.
+  chrome.action.setBadgeText({ tabId: tab, text: error ? '!' : '' }).catch(() => {});
+  chrome.action.setTitle({ tabId: tab, title: chrome.i18n.getMessage(error ? text : 'search') }).catch(() => {});
+};
+chrome.action?.onClicked.addListener(async ({ id: tab }) => {
+  tell(tab, null);
+  if (!await press(tab, 'search')) askHost(searchAlone, ({ error }) => { if (error) tell(tab, error); });
+});
+chrome.contextMenus?.onClicked.addListener(({ menuItemId }, tab) => { if (menuItemId === 'quiet') press(tab.id, 'quiet'); });
+if (chrome.contextMenus) {
+  chrome.runtime.onInstalled.addListener(async () => {
+    await chrome.contextMenus.removeAll(); // it may be there from before an update
+    chrome.contextMenus.create({ id: 'quiet', contexts: ['action'], title: chrome.i18n.getMessage('quietOrNot') });
+  });
+}
+
 // One question for each connection. The connection ends with the page's document, and the host of a fill with
 // it, so the owner is not left with a question for a page that has gone.
 chrome.runtime.onConnect.addListener((page) => {
@@ -85,15 +133,20 @@ chrome.runtime.onConnect.addListener((page) => {
   let gone = false;
   let stop = null;
   page.onDisconnect.addListener(() => { gone = true; stop?.(); });
-  page.onMessage.addListener((message) => {
-    if (asked || gone) return;
-    asked = true;
-    const answer = (reply) => { stop = null; if (!gone) page.postMessage(reply); };
+  const answer = (reply) => { stop = null; if (!gone) page.postMessage(reply); };
+  const take = (message) => {
     const sender = senderOf(page.sender);
     if (message?.op === 'keep') {
       const typed = typedAt(message, sender, chrome.runtime.id);
-      if (typed) keep(typed, sender.tab.id, message.made === true);
+      const made = message.made === true;
+      if (typed && (made || !quiet.has(typed.origin))) keep(typed, sender.tab.id, made);
       return answer({});
+    }
+    if (gone) return;
+    if (message?.op === 'quiet') {
+      if (!pressed(sender, 'quiet')) return answer({ error: 'refused' });
+      toggle(sender.origin).then(answer, () => answer({ error: 'refused' }));
+      return;
     }
     if (['save', 'drop'].includes(message?.op)) {
       const k = trustedOrigin(sender, chrome.runtime.id) && sender.frameId === 0 ? kept.get(sender.tab.id) : null;
@@ -112,9 +165,17 @@ chrome.runtime.onConnect.addListener((page) => {
       return;
     }
     const request = hostRequest(message, sender, chrome.runtime.id);
-    if (!request) return answer({ error: 'refused' });
+    if (!request || request.op === 'search' && !pressed(sender, 'search')) return answer({ error: 'refused' });
     const tab = sender.tab.id;
-    if (request.op === 'available') return look(request, tab, answer);
+    if (request.op === 'available') {
+      // Unless the owner called for it.
+      return quiet.has(request.origin) && message.called !== true ? answer({ state: 'none' }) : look(request, tab, answer);
+    }
     stop = askHost(request, (reply) => { forget(tab); answer(reply); });
+  };
+  page.onMessage.addListener((message) => {
+    if (asked || gone) return;
+    asked = true;
+    whenRead(() => take(message));
   });
 });

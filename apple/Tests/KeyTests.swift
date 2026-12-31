@@ -246,7 +246,7 @@ import XCTest
     func testTheChoiceBesideEachOtherFollowsTheTextSize() async throws {
         var chosen = Kind.login
         func control(_ size: TextSize) async throws -> NSSegmentedControl {
-            let v = Segments(name: "種類", all: Kind.allCases.map { ($0, $0.name) }, value: Binding { chosen } set: { chosen = $0 }).environment(\.zoom, size.zoom)
+            let v = Segments(name: "種類", all: Kind.allCases.prefix(4).map { ($0, $0.name) }, value: Binding { chosen } set: { chosen = $0 }).environment(\.zoom, size.zoom)
             let w = try await show(v, 200)
             func find(_ v: NSView) -> NSSegmentedControl? { v as? NSSegmentedControl ?? v.subviews.lazy.compactMap(find).first }
             return try XCTUnwrap(w.contentView.flatMap(find))

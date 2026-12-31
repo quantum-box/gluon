@@ -198,7 +198,7 @@ enum PromptText {
         case .address: L("an address")
         }
     }
-    private static func place(_ p: Page) -> String { p.addressKnown ? shown(p.origin) : L("\(shown(p.origin)) (whether it is https, and its port, are not known)") }
+    static func place(_ p: Page) -> String { p.addressKnown ? shown(p.origin) : L("\(shown(p.origin)) (whether it is https, and its port, are not known)") }
     private static func browser(_ p: Program) -> String {
         switch p {
         case .chromeHost: "Chrome"

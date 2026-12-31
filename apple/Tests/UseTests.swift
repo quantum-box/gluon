@@ -396,9 +396,10 @@ import XCTest
         var made: [String] = []
         let w = try await show(EditorSheet(model: m, name: "Work") { made.append($0) })
         XCTAssertFalse(says("Git用の鍵を新しく作る", w), "that is for a key only")
-        func kinds(_ v: NSView) -> NSSegmentedControl? { v as? NSSegmentedControl ?? v.subviews.lazy.compactMap(kinds).first }
+        func kinds(_ v: NSView) -> NSPopUpButton? { v as? NSPopUpButton ?? v.subviews.lazy.compactMap(kinds).first }
         let kind = try XCTUnwrap(w.contentView.flatMap(kinds))
-        kind.selectedSegment = try XCTUnwrap((0..<kind.segmentCount).first { kind.label(forSegment: $0) == "SSH鍵" })
+        XCTAssertEqual(kind.itemTitles, Kind.allCases.map(\.name))
+        kind.selectItem(withTitle: "SSH鍵")
         kind.sendAction(kind.action, to: kind.target)
         try await settle()
         press("貼り付けずに、Git用の鍵を新しく作る…", in: w)

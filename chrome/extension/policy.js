@@ -3,9 +3,9 @@ const ANSWER = { password: ['user', 'password'], otp: ['code'] };
 const TEXT_MAX = 10000;
 // Of what we and the app say to each other, as in PageRequest.swift, where it says when to raise it. The app may be older or
 // newer than this extension. It answers `reload` if we are the older one, and `update` if it is.
-const TALK = '2';
+const TALK = '3';
 // Milliseconds. For what asks the owner a little more than the host takes to give up.
-export const LIMIT = { available: 10_000, fill: 140_000, save: 140_000 };
+export const LIMIT = { available: 10_000, fill: 140_000, save: 140_000, search: 310_000 };
 // As in Filling.swift. Both together fit into one message to the host.
 const NAME_MAX = 256;
 const PASSWORD_MAX = 512;
@@ -23,9 +23,12 @@ export function trustedOrigin(sender, extensionId) {
 export function hostRequest(message, sender, extensionId) {
   const origin = trustedOrigin(sender, extensionId);
   const { op, kind } = message ?? {};
-  if (!origin || !['available', 'fill'].includes(op) || !Object.hasOwn(ANSWER, kind)) return null;
+  if (!origin || !['available', 'fill', 'search'].includes(op) || !Object.hasOwn(ANSWER, kind)) return null;
   return { op, origin, kind, talk: TALK };
 }
+
+// Where there is nothing to fill in, the owner can still search and copy.
+export const searchAlone = { op: 'search', origin: '', kind: 'none', talk: TALK };
 
 // What the owner typed, with the site of the page where it was. The password is empty where a page asks for the name alone.
 export function typedAt(message, sender, extensionId) {
@@ -42,8 +45,9 @@ export function pageReply({ op, kind }, reply) {
   if (op === 'available') return { state: ['yes', 'locked', 'openGluon', 'reload', 'update'].includes(reply?.state) ? reply.state : reply?.state === 'no' ? 'no' : 'none' }; // none: Gluon cannot be asked
   if (['openGluon', 'notFound', 'reload', 'update'].includes(reply?.error)) return { error: reply.error };
   if (op === 'save') return reply?.saved === 'yes' ? { saved: 'yes' } : { error: 'refused' };
+  if (op === 'search' && reply?.nothing === 'yes') return { nothing: 'yes' }; // copied, or closed again
   const keys = ANSWER[kind];
   const fits = (key) => Object.hasOwn(reply, key) && typeof reply[key] === 'string' && reply[key].length <= TEXT_MAX;
-  if (!reply || reply.error || !keys.every(fits) || (kind === 'otp' && !/^[0-9]+$/.test(reply.code))) return { error: 'refused' };
+  if (!reply || reply.error || !keys?.every(fits) || (kind === 'otp' && !/^[0-9]+$/.test(reply.code))) return { error: 'refused' };
   return Object.fromEntries(keys.map((key) => [key, reply[key]]));
 }
