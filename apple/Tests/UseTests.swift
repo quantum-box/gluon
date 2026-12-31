@@ -655,6 +655,7 @@ import XCTest
         let m = try await opened()
         try await m.add(.login, login("Login", secret: token), request: UUID())
         let w = try await whole(m)
+        await eventually { says("ターミナルとAIで使う", w) } // the item's page may come after the window
         XCTAssertFalse(says("自動で使うルール", w), "most logins need none of it")
         press("ターミナルとAIで使う", in: w)
         try await settle()
