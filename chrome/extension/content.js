@@ -8,7 +8,7 @@
   if (self.origin === 'null' || [...location.ancestorOrigins].some((origin) => origin !== self.origin)) return;
   const TEXT = ['text', 'email', 'tel'];
   // In the language of Chrome. All at once, because an extension that was reloaded can no longer ask for them.
-  const TEXTS = Object.fromEntries(['openGluon', 'notFound', 'reload', 'update', 'changed', 'failed', 'fillPassword', 'fillCode', 'unlockAndFill', 'makePassword', 'savePassword', 'saved', 'notSaved']
+  const TEXTS = Object.fromEntries(['openGluon', 'notFound', 'reload', 'update', 'changed', 'failed', 'fillPassword', 'fillCode', 'unlockAndFill', 'makePassword', 'savePassword', 'saved', 'notSaved', 'quiet', 'notQuiet']
     .map((name) => [name, chrome.i18n.getMessage(name)]));
   const PROBLEM = { openGluon: TEXTS.openGluon, notFound: TEXTS.notFound, reload: TEXTS.reload, update: TEXTS.update };
   // A form control named "action" hides form.action, so read it through the prototype.
@@ -176,7 +176,7 @@
     }
   });
   // A page can move the focus in a loop: one question at a time. background.js sees to it that few start a host.
-  const available = (kind) => (asked[kind] ??= ask('available', { kind }).finally(() => { delete asked[kind]; }));
+  const available = (kind, called) => (asked[kind + called] ??= ask('available', { kind, called }).finally(() => { delete asked[kind + called]; }));
 
   const close = () => { hint?.host.remove(); hint = null; };
 
@@ -302,10 +302,11 @@
   };
   const pause = (time) => new Promise((resolve) => { setTimeout(resolve, time); });
 
-  // Returns what went wrong, if anything did.
-  const fillNow = async (targets, kind) => {
-    const reply = targets.every(unchanged) ? await ask('fill', { kind }) : null;
+  // Returns what went wrong, if anything did. With `search` the owner looks for the item in Gluon's own window first.
+  const fillNow = async (targets, kind, op) => {
+    const reply = targets.every(unchanged) ? await ask(op, { kind }) : null;
     if (!reply || reply.error) return PROBLEM[reply?.error] ?? TEXTS.failed;
+    if (reply.nothing) return null;
     if (!targets.every(unchanged)) return TEXTS.changed;
     if (kind === 'otp' && targets.length > 1) {
       if (reply.code.length !== targets.length) return TEXTS.failed;
@@ -322,12 +323,12 @@
     for (const tell of told) tell();
     return told.length ? null : TEXTS.failed;
   };
-  const fill = async (el, kind) => {
+  const fill = async (el, kind, op = 'fill') => {
     close();
     if (busy) return;
     const targets = choose(el, kind);
     busy = true;
-    const problem = await fillNow(targets, kind).finally(() => { busy = false; });
+    const problem = await fillNow(targets, kind, op).finally(() => { busy = false; });
     if (problem && rendered(el)) show(el, problem);
   };
 
@@ -385,10 +386,24 @@
     const reply = await ask('save').finally(() => { busy = false; });
     show(null, reply?.saved ? TEXTS.saved : PROBLEM[reply?.error] ?? TEXTS.notSaved);
   };
+  // The button in the toolbar. Returns whether the page takes what is found. Otherwise it can only be copied.
+  const search = () => {
+    if (busy) return true; // a question of Gluon is open already
+    const field = [document.activeElement, ...document.querySelectorAll('input')].find((el) => toFill(el) && !wantsNew(el) && usable(el) && staysHere(el.form));
+    if (field) fill(field, toFill(field), 'search');
+    return Boolean(field);
+  };
+  const setQuiet = async () => {
+    const reply = await ask('quiet');
+    if (reply?.quiet) show(null, reply.quiet === 'yes' ? TEXTS.quiet : TEXTS.notQuiet);
+  };
   // Asked for every second while there is something to save. The page that it was typed in still shows the field if
   // the site did not take it.
-  chrome.runtime.onMessage.addListener(({ op }) => {
-    if (op !== 'offer' || self !== top) return;
+  chrome.runtime.onMessage.addListener(({ op }, from, done) => {
+    if (self !== top) return;
+    if (op === 'search') return done(search());
+    if (op === 'quiet') { setQuiet(); return done(true); }
+    if (op !== 'offer') return;
     if (SAFARI) ask('here'); // or it would stop the background part, with what was typed
     if (busy) return;
     calledAt = performance.now();
@@ -399,7 +414,7 @@
 
   const toFill = (el) => (SAFARI ? null : kindOf(el));
   let later;
-  const offer = async (el, tries = 25) => {
+  const offer = async (el, called = false, tries = 25) => {
     clearTimeout(later);
     if (hint?.notice && hint.el === el) return; // focus came back, for example from the approval prompt
     if (!hint?.corner) close();
@@ -411,10 +426,10 @@
     const possible = () => !busy && document.hasFocus() && document.activeElement === el && editable(el) && rendered(el) && staysHere(el.form);
     if (!kind || !possible()) {
       // Some pages set the focus while the form is still being faded in or put together.
-      if (tries && document.activeElement === el) later = setTimeout(() => offer(el, tries - 1), 200);
+      if (tries && document.activeElement === el) later = setTimeout(() => offer(el, called, tries - 1), 200);
       return;
     }
-    const state = (await available(kind))?.state;
+    const state = (await available(kind, called))?.state;
     if (fresh) {
       if (['yes', 'no', 'locked'].includes(state) && possible() && !el.value) show(el, TEXTS.makePassword, () => make(el), true);
       return;
@@ -448,7 +463,7 @@
     const field = document.activeElement;
     if (!hint || hint.corner && (wantsNew(field) || toFill(field))) { // brings the button back, for example to choose another item
       filled.delete(document.activeElement);
-      if (!e.repeat) offer(document.activeElement);
+      if (!e.repeat) offer(document.activeElement, true);
       return;
     }
     if (!hint.corner && field !== hint.el) return;

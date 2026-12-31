@@ -452,6 +452,12 @@ public final class AppModel {
     func copyCode(of item: Item) async throws -> Int {
         try await run(quietly: true) { try $0.copyCode($1, item.id) }
     }
+    func searched() async throws -> SearchedPage? { try await run(quietly: true) { try $0.searched($1) } }
+    func fillSearched(_ item: Item) async throws { try await run(quietly: true) { try $0.fillSearched($1, item.id) } }
+    func endSearch() {
+        let client = client
+        Task { try? await background { try client.endSearch() } }
+    }
     /// Takes back whatever the agent asks the owner for this window.
     private func withdraw() async {
         let client = client

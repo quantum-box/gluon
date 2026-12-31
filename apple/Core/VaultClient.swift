@@ -186,6 +186,13 @@ public struct VaultClient: Sendable {
     }
     /// Takes back the question that the agent asks for this window, if there is one.
     public func withdraw() throws { _ = try Parts(try call(AgentOp.withdraw.rawValue, []), 0) }
+    /// The page that the owner came from in Chrome, if the search was opened there.
+    func searched(_ s: Session) throws -> SearchedPage? {
+        var p = try Parts(try call(AgentOp.searched.rawValue, [.number(s.number)]), 1)
+        return try p.each(parts: 2) { SearchedPage(site: try $0.text(), items: Set(try $0.ids())) }.first
+    }
+    func fillSearched(_ s: Session, _ item: Data) throws { _ = try Parts(try call(AgentOp.fillSearched.rawValue, [.number(s.number), .bytes(item)]), 0) }
+    func endSearch() throws { _ = try Parts(try call(AgentOp.endSearch.rawValue, []), 0) }
     /// Tells whether the owner is copying something onto paper here.
     public func paper(_ on: Bool) throws { _ = try Parts(try call(AgentOp.paper.rawValue, [.flag(on)]), 0) }
 

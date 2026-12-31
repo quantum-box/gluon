@@ -1047,6 +1047,26 @@
         }
       }
     },
+    "Fill In": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "入力"
+          }
+        }
+      }
+    },
+    "Fill in the page %@ in Chrome": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chromeの%@のページに入力"
+          }
+        }
+      }
+    },
     "Import from Another App…": {
       "localizations": {
         "ja": {
@@ -1153,6 +1173,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "なし（期限ができる前に許したルール）"
+          }
+        }
+      }
+    },
+    "Nothing here fits the page %@ in Chrome, but you can copy": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chromeの%@のページに合う項目はありません。コピーはできます"
           }
         }
       }
@@ -1291,6 +1321,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "ファイル「%@」を読めません。何も動かしていません"
+          }
+        }
+      }
+    },
+    "The page is no longer there, so nothing was filled in": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ページがなくなったため、何も入力していません"
           }
         }
       }
@@ -6263,6 +6303,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Safariで打ったパスワードを保存したり、強いパスワードを作ったりするには、Safariの設定で、機能拡張の%@もオンにします。どのサイトで使ってよいかは、Safariが聞きます。この機能拡張は入力をしません。入力は、上の設定でmacOSが行います。"
+          }
+        }
+      }
+    },
+    "To search from Chrome, press the puzzle piece at the top right there and pin Gluon. Its button opens the search. Right-click it to hide Gluon’s buttons on the site you are on, or to show them again.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chromeから探すには、右上のパズルの形のボタンを押し、Gluonをピンで留めます。留めたボタンを押すと、検索が開きます。右クリックすると、開いているサイトでGluonのボタンを出さないようにしたり、また出したりできます。"
           }
         }
       }

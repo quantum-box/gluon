@@ -322,14 +322,20 @@ package enum AgentOp: UInt32, CaseIterable, Sendable {
     case shareJoin = 1031
     /// `[session, name]` → `[]`. Asks the owner, with the digits, and knows the person from now on. On both sides.
     case shareKeep = 1032
+    /// `[session]` → `[[site, [item...]]?]`. The page that the owner searches for from Chrome, and what fits there.
+    case searched = 1035
+    /// `[session, item]` → `[]`. The owner chose it for that page. The agent goes on from there, with a question of its own.
+    case fillSearched = 1036
+    /// `[]` → `[]`. The search is closed, so the page gets nothing.
+    case endSearch = 1037
     /// `[session]` → `[code]`. A new Secret Key, which opens nothing before `syncKeyMake`.
-    case syncKeyNew = 1035
+    case syncKeyNew = 1038
     /// `[session, code, password]` → `[]`. The password has to be that of the vault, so nothing else is asked.
-    case syncKeyMake = 1036
+    case syncKeyMake = 1039
     /// `[session]` → `[code]`. Asks the owner.
-    case syncKeyShow = 1037
+    case syncKeyShow = 1040
     /// `[session, code, password]` → `[]`, on the new device. Asks the owner, and joins the others.
-    case syncKeyEnter = 1038
+    case syncKeyEnter = 1041
 }
 
 /// Asked by the programs that fill in pages, which can ask nothing else but `hello`. `wanted` is a `Wanted`.
@@ -364,6 +370,10 @@ package enum FillOp: UInt32, CaseIterable, Sendable {
     /// typed there is on disk: as the new password of the item with this user name, or as a new item. Which of
     /// the two it was is not told. A locked vault is opened by Touch ID first, which is a question of its own.
     case save = 2006
+    /// Only for the browser, after the owner pressed its button in the toolbar. `[wanted or 0, named, page]` → `[]`, or as
+    /// for `fill`. Opens the search in Gluon's own window and waits for it. Only an item that fits the page can be filled
+    /// in, after the owner said yes to it once more. With 0 there is nothing to fill in, and the page is empty.
+    case search = 2007
 }
 
 /// Asked by `vlt`, which can ask nothing else but `hello`. There is no way to ask what there is. Everything
@@ -381,6 +391,13 @@ package enum Wanted: UInt64, Sendable {
     /// User name and password.
     case password = 1
     case code = 2
+}
+
+/// A page in Chrome that the owner searches for, and which items fit there.
+public struct SearchedPage: Equatable, Sendable {
+    public let site: String
+    let items: Set<Data>
+    public var isFitted: Bool { !items.isEmpty }
 }
 
 /// What a page can hope for.
