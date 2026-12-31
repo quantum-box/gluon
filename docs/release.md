@@ -7,13 +7,14 @@
 [Appleの開発者サイト](https://developer.apple.com/account/resources)で、次を用意する。証明書を作れるのは、アカウントの持ち主（Account Holder）だけ。
 
 1. 「Developer ID Application」の証明書。Xcodeの設定の「Accounts」→「Manage Certificates…」でも作れる。秘密の鍵は、このMacのキーチェーンに入る。**なくさず、人に渡さない。**
-2. App IDを3つ。
+2. App IDを4つ。
 
    | App ID | 付ける機能 |
    | --- | --- |
    | `com.quantum-box.gluon` | AutoFill Credential Provider |
    | `com.quantum-box.gluon.agent` | なし |
    | `com.quantum-box.gluon.autofill` | AutoFill Credential Provider |
+   | `com.quantum-box.gluon.safari` | なし |
 
 3. App IDごとに「Developer ID」のプロファイルを1つ。**名前は、App IDと同じにする。** ダウンロードして、ダブルクリックで入れる。
 4. 公証用の設定。`gluon`は、このMacの中だけの名前。聞かれたら、[Apple Accountのページ](https://account.apple.com)で作った「アプリ用パスワード」を入れる。

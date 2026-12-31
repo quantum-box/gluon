@@ -215,7 +215,7 @@ test('focus shows a hint without a username and releases nothing', async () => {
 // the sign and the keys, and a notice has two lines of 168.
 test('every text has room on the button, in every language', async () => {
   await visit('/login');
-  for (const [l, { name, description, ...all }] of Object.entries(MESSAGES)) {
+  for (const [l, { name, description, safariDescription, ...all }] of Object.entries(MESSAGES)) {
     for (const [key, { message }] of Object.entries(all)) {
       const { width, height } = await page.run(`(() => { const s = document.createElement('span'); s.style = 'font:13px/1.2 system-ui;position:fixed;' + ${JSON.stringify(/^(fill|unlock|make|savePass)/.test(key) ? 'white-space:nowrap' : 'width:168px')};
         s.textContent = ${JSON.stringify(message)}; document.body.append(s); const { width, height } = s.getBoundingClientRect(); return { width, height }; })()`);

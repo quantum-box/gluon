@@ -21,6 +21,7 @@ settings:
     CODE_SIGN_IDENTITY: "-"
     AGENT_ENTITLEMENTS: ""
     FILL_ENTITLEMENTS: ""
+    SAFARI_ENTITLEMENTS: ""
     APP_ENTITLEMENTS: ""
     PHONE_ENTITLEMENTS: ""
     PHONE_FILL_ENTITLEMENTS: ""
@@ -28,6 +29,7 @@ settings:
     APP_PROFILE: ""
     AGENT_PROFILE: ""
     FILL_PROFILE: ""
+    SAFARI_PROFILE: ""
     TIMESTAMP: ""
     # The server between the Mac and the phone. Without it there is no way to a phone.
     RELAY: ""
@@ -167,6 +169,7 @@ targets:
       - {target: GluonChromeHost, embed: true, link: false, copy: {destination: wrapper, subpath: Contents/Helpers}}
       - {target: GluonCLI, embed: true, link: false, copy: {destination: wrapper, subpath: Contents/Helpers}}
       - {target: GluonAutoFill}
+      - {target: GluonSafari}
     settings:
       base:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -194,7 +197,7 @@ targets:
           d="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/ChromeExtension"; rm -rf "$d"; mkdir -p "$d"
           cd "$SRCROOT/../chrome/extension"
           find . -type f ! -name .DS_Store | while read -r f; do mkdir -p "$d/$(dirname "$f")"; install -m 644 "$f" "$d/$f"; done
-          sed -i '' "s/com\.quantum_box\.gluon_dev/$GLUON_CHROME/" "$d/background.js"
+          sed -i '' "s/com\.quantum_box\.gluon_dev/$GLUON_CHROME/" "$d/host.js"
       - name: LaunchAgent
         basedOnDependencyAnalysis: false
         script: |
@@ -265,6 +268,37 @@ targets:
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ProviderViewController
           NSExtensionAttributes:
             ASCredentialProviderExtensionCapabilities: {ProvidesPasswords: true, ProvidesOneTimeCodes: true, ProvidesPasskeys: true}
+  # Our extension in Safari, for passwords that are not saved yet. Asks the agent for everything.
+  GluonSafari:
+    type: app-extension
+    platform: macOS
+    sources: [{path: Safari, includes: ["*.swift"]}]
+    dependencies: [{target: GluonCore}, {sdk: SafariServices.framework}]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(GLUON_ID).safari
+        OTHER_CODE_SIGN_FLAGS: *runtime
+        CODE_SIGN_ENTITLEMENTS: $(SAFARI_ENTITLEMENTS)
+        PROVISIONING_PROFILE_SPECIFIER: $(SAFARI_PROFILE)
+        SKIP_INSTALL: YES
+    info:
+      path: Safari/Info.plist
+      properties:
+        CFBundleDisplayName: $(GLUON_NAME)
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, ja]
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.Safari.web-extension
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SafariWebExtensionHandler
+    postBuildScripts:
+      # What runs beside the pages. Whole and unchanged, as for Chrome.
+      - name: SafariExtension
+        basedOnDependencyAnalysis: false
+        script: |
+          d="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"; rm -rf "$d"
+          "$SRCROOT/../chrome/safari/copy.sh" "$d"
   # Started by Chrome. Asks the agent for everything.
   GluonChromeHost:
     type: tool
@@ -306,7 +340,7 @@ targets:
     type: bundle.unit-test
     platform: macOS
     # Programs cannot be linked into a test, so their files are.
-    sources: [Tests, {path: AutoFill, includes: ["*.swift"]}, {path: ChromeHost, excludes: [main.swift]}, {path: CLI, excludes: [main.swift]}, {path: App, excludes: [GluonApp.swift, Info.plist]}]
+    sources: [Tests, {path: AutoFill, includes: ["*.swift"]}, {path: Safari, includes: ["*.swift"]}, {path: ChromeHost, excludes: [main.swift]}, {path: CLI, excludes: [main.swift]}, {path: App, excludes: [GluonApp.swift, Info.plist]}]
     dependencies: [{target: GluonCore}, {target: GluonAgentCore}, {target: GluonPhoneLink}]
     settings:
       base:

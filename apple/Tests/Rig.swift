@@ -167,7 +167,7 @@ final class Caller: Listening {
             folder: folder, group: "", build: Self.build, engine: engine, touch: touch, around: around, clipboard: clipboard,
             courier: courier, promptLimit: promptLimit, clock: { [clock] in clock.now }, time: time, keep: { [kept] in kept.all.append($0) }, keeper: keeper, phone: phone, syncer: syncer)
         var (doors, listeners) = ([Program: Remembering](), [Program: NSXPCListener]())
-        for p in [Program.app, .autofill, .chromeHost, .cli] {
+        for p in [Program.app, .autofill, .chromeHost, .safari, .cli] {
             let door = Door(agent, for: p)
             let l = team.flatMap { door.listener(team: $0) { _ in .anonymous() } } ?? .anonymous()
             doors[p] = Remembering(door)
@@ -221,6 +221,7 @@ let other = "another-dummy-password-entirely"
 
     override func setUp() async throws {
         root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        SafariExtension.look = { $0(false) }
     }
     override func tearDown() async throws {
         rig?.engine.end()

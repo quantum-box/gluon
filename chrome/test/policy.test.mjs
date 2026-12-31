@@ -64,7 +64,7 @@ const messages = (language) => JSON.parse(read(`../extension/_locales/${language
 test('every text is there in every language, and none is in the code', () => {
   const script = read('../extension/content.js');
   const listed = /const TEXTS = Object\.fromEntries\(\[([^\]]*)\]/.exec(script)[1].match(/\w+/g);
-  const names = ['name', 'description', ...listed].sort();
+  const names = ['name', 'description', 'safariDescription', ...listed].sort();
   for (const language of readdirSync(new URL('../extension/_locales/', import.meta.url)).filter((n) => n !== '.DS_Store')) {
     const all = messages(language);
     assert.deepEqual(Object.keys(all).sort(), names, language);
@@ -75,7 +75,7 @@ test('every text is there in every language, and none is in the code', () => {
   assert.deepEqual([...new Set(used)].sort(), listed.sort());
   assert.deepEqual([manifest.name, manifest.description, manifest.default_locale], ['__MSG_name__', '__MSG_description__', 'en']);
   // What pages call their fields is in regular expressions, not in quotes.
-  for (const file of ['content.js', 'background.js', 'policy.js', 'manifest.json']) {
+  for (const file of ['content.js', 'background.js', 'host.js', 'policy.js', 'manifest.json']) {
     assert.doesNotMatch(read(`../extension/${file}`), /(['"`])(?:(?!\1).)*[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}](?:(?!\1).)*\1/u, file);
   }
   assert.ok(Object.values(messages('en')).every(({ message }) => /^[ -~]+$/.test(message)), 'English in the English file');

@@ -1,6 +1,6 @@
+import { connectHost, senderOf } from './host.js';
 import { hostRequest, LIMIT, pageReply, saveRequest, trustedOrigin, typedAt } from './policy.js';
 
-const HOST = 'com.quantum_box.gluon_dev';
 const FRESH = 3000; // milliseconds that an answer to `available` counts
 const LOOKING = 4; // hosts that may look for items at a time for one tab
 const looks = new Set();
@@ -8,7 +8,7 @@ const looks = new Set();
 // Starts the host for one question. `done` gets one answer, unless the returned function was called before.
 const askHost = (request, done) => {
   let over = false;
-  const host = chrome.runtime.connectNative(HOST);
+  const host = connectHost();
   const stop = () => {
     over = true;
     clearTimeout(timer);
@@ -72,7 +72,7 @@ const keep = (typed, tab, made) => {
     if (Date.now() >= k.until) return drop(tab);
     k.timer = setTimeout(offer, AGAIN);
     // Fails where our script does not run. Nothing of what was typed is said.
-    if (!k.saving) chrome.tabs.sendMessage(tab, { op: 'offer' }, { frameId: 0 }).catch(() => {});
+    if (!k.saving) chrome.tabs.sendMessage(tab, { op: 'offer' }, { frameId: 0 })?.catch(() => {});
   };
   k.timer = setTimeout(offer, AGAIN);
   kept.set(tab, k);
@@ -89,7 +89,7 @@ chrome.runtime.onConnect.addListener((page) => {
     if (asked || gone) return;
     asked = true;
     const answer = (reply) => { stop = null; if (!gone) page.postMessage(reply); };
-    const { sender } = page;
+    const sender = senderOf(page.sender);
     if (message?.op === 'keep') {
       const typed = typedAt(message, sender, chrome.runtime.id);
       if (typed) keep(typed, sender.tab.id, message.made === true);

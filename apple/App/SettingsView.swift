@@ -1,5 +1,6 @@
 import AuthenticationServices
 import GluonCore
+import SafariServices
 import SwiftUI
 
 enum SettingsTab { case general, lock, phone, devices, backups, activity, browsers }
@@ -216,6 +217,16 @@ struct BackupSettings: View {
     }
 }
 
+/// What Safari says of our extension. The tests never ask the real one.
+@MainActor enum SafariExtension {
+    static var look: (@escaping @MainActor (Bool?) -> Void) -> Void = { tell in
+        SFSafariExtensionManager.getStateOfSafariExtension(withIdentifier: Program.safari.id) { state, _ in
+            let on = state?.isEnabled
+            Task { @MainActor in tell(on) }
+        }
+    }
+}
+
 struct BrowserSettings: View {
     let chrome: ChromePage
     let suggestions: Suggestions
@@ -223,6 +234,9 @@ struct BrowserSettings: View {
     let placed: Bool
     @State private var problem: String?
     @State private var copied = false
+    /// Nil if Safari does not know our extension, for example after it was only just installed.
+    @State private var saving: Bool?
+    @State private var savingProblem: String?
 
     var body: some View {
         Section("Safari") {
@@ -236,6 +250,19 @@ struct BrowserSettings: View {
                 Text(L("While this is on, macOS remembers the addresses of the sites, the user names, and a number for each item (for passkeys, their number too) outside the vault. They stay there when Gluon is locked. Passwords, codes and the names of items are not given to macOS. When you turn this off, everything that was given is deleted.")).help()
                 if let n = suggestions.note { Text(n).styled(.callout).fixedSize(horizontal: false, vertical: true) }
                 if let p = suggestions.problem { Text(p).styled(.callout).foregroundStyle(Color.bad).fixedSize(horizontal: false, vertical: true) }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text(L("To save the passwords that you type in Safari, and to make strong ones, also turn on the extension \(nameInSettings) in Safari’s settings. Safari asks on which sites it may work. It cannot fill in anything: macOS does that, with the setting above.")).fixedSize(horizontal: false, vertical: true)
+                Button(L("Open Safari’s Settings")) { SFSafariApplication.showPreferencesForExtension(withIdentifier: Program.safari.id) { e in
+                    let failed = e != nil
+                    Task { @MainActor in savingProblem = failed ? L("It could not be opened. Please go to Safari → Settings → Extensions") : nil }
+                } }
+                if let savingProblem { Text(savingProblem).styled(.callout).foregroundStyle(Color.bad).fixedSize(horizontal: false, vertical: true) }
+            }
+            if let saving {
+                LabeledContent(L("Extension in Safari")) {
+                    if saving { Label(L("Turned on"), systemImage: "checkmark").foregroundStyle(Color.mark) } else { Text(L("Turned off")) }
+                }
             }
         }
         Section("Chrome") {
@@ -277,7 +304,11 @@ struct BrowserSettings: View {
             }
         }
         .task { chrome.look() }
+        // Also when the owner comes back from Safari's settings.
+        .task { look() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in look() }
     }
+    private func look() { SafariExtension.look { saving = $0 } }
     private func step(_ n: Int, _ text: String, @ViewBuilder _ act: () -> some View) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text("\(n)").foregroundStyle(Color.soft).monospacedDigit()

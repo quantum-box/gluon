@@ -497,7 +497,7 @@ import XCTest
     func testAnotherTeamGetsNothingInEitherDirection() async throws {
         let foreign = "ABCDE12345"
         let guarded = Rig(root.appending(path: "guarded"), team: foreign)
-        for p in [Program.app, .autofill, .chromeHost, .cli] {
+        for p in [Program.app, .autofill, .chromeHost, .safari, .cli] {
             await assertThrows(.unreachable, "the agent refuses us") { try await background { [t = guarded.transport(as: p)] in try t.greet() } }
         }
         XCTAssertEqual(guarded.engine.ops.withLock { $0 }, [])
@@ -505,7 +505,7 @@ import XCTest
         await assertThrows(.impostor, "we refuse the agent") {
             _ = try await background { [t = open.transport(team: foreign)] in try VaultClient(t).unlock(.password(password)) }
         }
-        for p in [Program.autofill, .chromeHost] {
+        for p in [Program.autofill, .chromeHost, .safari] {
             await assertThrows(.impostor, "we refuse the agent") {
                 _ = try await background { [t = open.transport(as: p, team: foreign)] in try FillClient(t).find(.password, .address("https://a.test")) }
             }
@@ -523,7 +523,7 @@ import XCTest
     }
 
     func testRequirementsAreValidAndAMissingTeamMeansNoService() {
-        for p in [Program.app, .agent, .autofill, .chromeHost, .cli] {
+        for p in [Program.app, .agent, .autofill, .chromeHost, .safari, .cli] {
             var r: SecRequirement?
             for developerID in [false, true] {
                 let text = p.requirement(team: "ABCDE12345", developerID: developerID)
@@ -534,7 +534,7 @@ import XCTest
         }
         let agent = newRig().agent
         var names = [String]()
-        for p in [Program.app, .autofill, .chromeHost, .cli] {
+        for p in [Program.app, .autofill, .chromeHost, .safari, .cli] {
             XCTAssertNil(Door(agent, for: p).listener(team: nil))
             XCTAssertNotNil(Door(agent, for: p).listener(team: "ABCDE12345") {
                 names.append($0)
@@ -546,7 +546,7 @@ import XCTest
             })
             XCTAssertThrowsError(try XPCTransport.connection(as: p, team: nil)) { XCTAssertEqual($0 as? Failure, .unsigned) }
         }
-        XCTAssertEqual(names, ["admin", "fill", "browser", "cli"].map { "ABCDE12345.com.quantum-box.gluon-dev.\($0)" })
+        XCTAssertEqual(names, ["admin", "fill", "browser", "safari", "cli"].map { "ABCDE12345.com.quantum-box.gluon-dev.\($0)" })
         XCTAssertNil(Door(agent, for: .agent).listener(team: "ABCDE12345") { _ in .anonymous() })
         XCTAssertNil(Identity.team, "the tests are not signed by a team")
         XCTAssertThrowsError(try XPCTransport().greet()) { XCTAssertEqual($0 as? Failure, .unsigned) }

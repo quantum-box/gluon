@@ -40,7 +40,7 @@ Each time a command ends, the keys are cleared from memory and the vault is lock
 
 ## Mac app
 
-The app has five parts: the window, Gluon’s background helper, which holds the vault, an extension for Safari and other apps, a small program for Chrome, and the `vlt` command. It can create, unlock (also with Touch ID), search, add, edit and delete. It handles one-time codes, recovery codes, backups, restoring, key replacement, importing a 1Password export (.1pux), filling in Safari and Chrome, passkeys, signing Git commits, and use from the terminal and by AI (`vlt`). A version signed for development has been tried on one Mac, with dummy secrets only. **Not yet tried on a real Mac: what happens after the Mac restarts, restoring from a backup, importing from 1Password, signing Git commits, and `vlt http`.** You need Xcode, XcodeGen and an Apple developer account.
+The app has six parts: the window, Gluon’s background helper, which holds the vault, an extension that fills in Safari and other apps, one that saves passwords typed in Safari, a small program for Chrome, and the `vlt` command. It can create, unlock (also with Touch ID), search, add, edit and delete. It handles one-time codes, recovery codes, backups, restoring, key replacement, importing a 1Password export (.1pux), filling in Safari and Chrome, passkeys, signing Git commits, and use from the terminal and by AI (`vlt`). A version signed for development has been tried on one Mac, with dummy secrets only. **Not yet tried on a real Mac: what happens after the Mac restarts, restoring from a backup, importing from 1Password, signing Git commits, and `vlt http`.** You need Xcode, XcodeGen and an Apple developer account.
 
 ```bash
 DEVELOPMENT_TEAM=YOUR_TEAM_ID apple/install.sh
@@ -111,12 +111,14 @@ Passwords and passkeys have been tried on a real Mac in Safari and in an everyda
 - A new passkey always goes into a new item. Existing items are not changed. If you register again on the same site, Gluon makes a new item with a new key. The earlier item stays, so delete it if you do not need it. To tell them apart, the new item's name gets a number, such as `example.com 2`. Only when the reply to a registration did not arrive does Gluon hand over the same passkey again, within 5 minutes and if it has never been used. The item's page shows the site and username.
 - Usernames can be suggested under the login fields in Safari and other apps. To do this, Gluon **gives macOS the site's address, the username and a number that identifies the item (for a passkey, its own number too).** macOS keeps these outside the vault, and they stay when the vault locks. Passwords, codes and item names are not given. This is on at first. If you turn it off in Settings under **Browsers**, everything that was given is deleted. That cannot be done while Gluon is turned off in the Mac's settings, so it is deleted when you turn Gluon back on there and open it. Gluon’s background helper still confirms every time you choose a suggestion.
 - In Chrome, press the button that appears near the field, or press ⌥↓ (Option and the down arrow) while you are in the field. It also works when the username and password are on separate pages, when a code is split into one box per digit, and in embedded frames from the same site.
-- In Chrome, when you log in with a password that you typed yourself, a **Save in Gluon** button appears at the top right of the page. Pressing it makes a new item, or replaces the password of the item with the same username. Gluon’s background helper says which of the two it is and confirms first. The replaced password stays in the item. The button goes away after a minute, or when you press ✕ or Esc.
-- In fields for a new password, Chrome shows **Create a password**. It fills in a strong password and offers to save it. It is not in the vault until you save it, so do that before you close the tab.
+- In Chrome and Safari, when you log in with a password that you typed yourself, a **Save in Gluon** button appears at the top right of the page. Pressing it makes a new item, or replaces the password of the item with the same username. Gluon’s background helper says which of the two it is and confirms first. The replaced password stays in the item. The button goes away after a minute, or when you press ✕ or Esc.
+- In fields for a new password, **Create a password** appears in Chrome and Safari. It fills in a strong password and offers to save it. It is not in the vault until you save it, so do that before you close the tab.
+- **Saving and creating passwords in Safari has not been tried on a real Mac yet**, only in a test browser that stands in for Safari.
 
 To set it up, go to Settings (⌘,) and open **Browsers**.
 
 - Safari: press **Open macOS Settings** and turn on Gluon Dev. This covers both passwords and passkeys.
+  - To save and create passwords there too, press **Open Safari’s Settings** and turn on the Gluon Dev extension. Safari asks on which sites it may work. This extension cannot fill anything in.
 - Chrome: the extension comes inside Gluon. Follow the three steps on the screen to load it into Chrome, then press **Register**. Leave Chrome's Developer mode on.
   - After you update Gluon, press reload on Chrome's extensions page, and reload any pages that were open. If the extension's version has changed and you have not done this, a message says so in place of the button. Version 0.1.0 of the extension does not report its version, so with it you see neither the message nor the button.
   - An extension loaded from a source folder keeps using that folder even after a reload, so do step 2 again.
@@ -321,7 +323,7 @@ cargo run -p vlt-dev -- --dir ./demo rotate
 | `vault-link` | Ties an open vault to `vault-sync`, and keeps on disk what is needed to go on |
 | `vlt-dev` | A development command that opens the vault file directly |
 | `apple/` | The Mac app's window and background helper, the extension for Safari and other apps, the program for Chrome, and the `vlt` command. Only the background helper contains the vault |
-| `chrome/` | The Chrome extension |
+| `chrome/` | The Chrome extension, and in `chrome/safari/` what differs in Safari |
 | `android/` | The Android app: the same as on the iPhone, but without passkeys |
 | `apple/Phone`, `PhoneVault`, `PhoneFill` | The iPhone app: a copy of the vault, AutoFill, and the answers to requests |
 | `relay/` | The relay server between the Mac and the phone. It keeps sealed messages for a few minutes |

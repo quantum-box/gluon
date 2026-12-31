@@ -703,7 +703,7 @@ struct AlwaysThere: Registration { // stands in for macOS
             try await alone("80-quick", 560, 400, look, QuickSearch(model: m, acts: QuickActs(model: m)))
             try await alone("80-quick-found", 560, 400, look, QuickSearch(model: m, acts: QuickActs(model: m)).task { m.quick.search = "mail" })
             try await alone("71-settings-lock", 560, 380, look, SettingsPage { LockSettings(model: m) })
-            try await alone("72-settings-browsers", 560, 1200, look, SettingsPage(height: 1200) { BrowserSettings(chrome: page, suggestions: Suggestions(m, NoSuggestions()), placed: true) })
+            try await alone("72-settings-browsers", 560, 1400, look, SettingsPage(height: 1400) { BrowserSettings(chrome: page, suggestions: Suggestions(m, NoSuggestions()), placed: true) })
         }
         // As with a phone, which this vault has not.
         for (name, phone) in [("none", nil), ("added", PhoneState(possible: true, name: "Pixel 11", opens: true)), ("later", PhoneState(possible: true, name: "Pixel 11", opens: false))] {
@@ -735,7 +735,7 @@ struct AlwaysThere: Registration { // stands in for macOS
         try await shot("70-window-over-largest", TextSize.largest.least.width, TextSize.largest.least.height, size: .largest, of: RootView(model: m, setup: setup, runout: over))
         try await alone("71-settings-lock-largest", 560 * TextSize.largest.zoom, 380 * TextSize.largest.zoom, size: .largest, SettingsPage { LockSettings(model: m) })
 
-        try await alone("72-settings-browsers-largest", 560 * TextSize.largest.zoom, 1300 * TextSize.largest.zoom, size: .largest, SettingsPage(height: 1300) { BrowserSettings(chrome: page, suggestions: Suggestions(m, NoSuggestions()), placed: true) })
+        try await alone("72-settings-browsers-largest", 560 * TextSize.largest.zoom, 1500 * TextSize.largest.zoom, size: .largest, SettingsPage(height: 1500) { BrowserSettings(chrome: page, suggestions: Suggestions(m, NoSuggestions()), placed: true) })
 
         let mail = FillClient.Page.address("https://mail.example.com")
         try await m.add(login("Example Mail 2", site: "https://mail.example.com"))

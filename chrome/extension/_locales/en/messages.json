@@ -1,6 +1,7 @@
 {
   "name": { "message": "Gluon (prototype)" },
   "description": { "message": "Fills in passwords and codes saved in Gluon, once you approve." },
+  "safariDescription": { "message": "Offers to save the passwords you type, and makes strong ones. macOS fills them in." },
   "openGluon": { "message": "Open Gluon and unlock it" },
   "notFound": { "message": "No item for this page" },
   "reload": { "message": "Reload the Gluon extension" },

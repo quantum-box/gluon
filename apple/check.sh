@@ -17,7 +17,8 @@ agent=Contents/Helpers/GluonAgent.app/Contents/MacOS/GluonAgent
 host=Contents/Helpers/gluon-chrome-host
 cli=Contents/Helpers/vlt
 fill=Contents/PlugIns/GluonAutoFill.appex/Contents/MacOS/GluonAutoFill
-all=("$window" "$agent" "$host" "$cli" "$fill")
+safari=Contents/PlugIns/GluonSafari.appex/Contents/MacOS/GluonSafari
+all=("$window" "$agent" "$host" "$cli" "$fill" "$safari")
 # Whatever could be run, also a script.
 programs=$(cd "$app" && {
     # One at a time: beside other files, the answer about a program for two kinds of Mac has no clear end of the name.
@@ -44,7 +45,7 @@ codesign --verify --deep --strict "$app" || fail "the signature is not valid"
 # A name can be stripped, so each part of the vault also has a text that it cannot work without. `vlt-v1-`
 # is in the encryption itself: every program that can open a vault has it, however it was built.
 holds() { [ "$(nm "$app/$1" 2>/dev/null | grep -c "$2")" != 0 ] || [ "$(grep -a -c "$3" "$app/$1")" != 0 ]; }
-for p in "$window" "$host" "$cli" "$fill" ${sparkle[@]+"${sparkle[@]}"}; do
+for p in "$window" "$host" "$cli" "$fill" "$safari" ${sparkle[@]+"${sparkle[@]}"}; do
     holds "$p" ' _gl_call$' 'gluon-checkpoint\|note-kept-in-a-file\|vlt-v1-' && fail "$p contains the vault"
 done
 for text in gluon-checkpoint vlt-v1-; do # or looking for it above would prove nothing
@@ -69,6 +70,7 @@ for p in "${all[@]}"; do
         "$host") name=$base.chrome-host entitled= ;;
         "$cli") name=$base.cli entitled= ;;
         "$fill") name=$base.autofill entitled="$autofill<key>com.apple.security.app-sandbox</key><true/><key>com.apple.security.application-groups</key><array><string>$team.$base</string></array>" ;;
+        "$safari") name=$base.safari entitled="<key>com.apple.security.app-sandbox</key><true/><key>com.apple.security.application-groups</key><array><string>$team.$base</string></array>" ;;
     esac
     [ -n "$team" ] || entitled=
     s=$(signature "$app/$p")
@@ -144,9 +146,17 @@ for p in "$window" "$host"; do
 done
 # What the owner loads into Chrome runs beside every page, so it is the source and nothing else.
 extension=$app/Contents/Resources/ChromeExtension source=$(dirname "$0")/../chrome/extension
-grep -qxF "const HOST = '$gluon_chrome';" "$extension/background.js" 2>/dev/null || fail "the extension for Chrome is not the one in the source: it asks another host"
-[ -z "$(find "$extension" -name '.*')" ] && diff -r -x .DS_Store -x background.js "$source" "$extension" >&2 &&
-    sed "s/com\.quantum_box\.gluon_dev/$gluon_chrome/" "$source/background.js" | cmp -s - "$extension/background.js" || fail "the extension for Chrome is not the one in the source"
+grep -qxF "const HOST = '$gluon_chrome';" "$extension/host.js" 2>/dev/null || fail "the extension for Chrome is not the one in the source: it asks another host"
+[ -z "$(find "$extension" -name '.*')" ] && diff -r -x .DS_Store -x host.js "$source" "$extension" >&2 &&
+    sed "s/com\.quantum_box\.gluon_dev/$gluon_chrome/" "$source/host.js" | cmp -s - "$extension/host.js" || fail "the extension for Chrome is not the one in the source"
+# As is the one in Safari. It says what it is in the same place as every extension of macOS.
+part=${safari%/MacOS/*}
+"$source/../safari/copy.sh" "$scratch/safari"
+[ -z "$(find "$app/$part/Resources" -name '.*')" ] && diff -r "$scratch/safari" "$app/$part/Resources" >&2 || fail "the extension for Safari is not the one in the source"
+offers=$(plutil -extract NSExtension xml1 -o - "$app/$part/Info.plist")
+[ "$(plain <<< "$offers")" = "$(plain <<< '<plist version="1.0"><dict>
+    <key>NSExtensionPointIdentifier</key><string>com.apple.Safari.web-extension</string>
+    <key>NSExtensionPrincipalClass</key><string>GluonSafari.SafariWebExtensionHandler</string></dict></plist>')" ] || fail "the extension for Safari is something else to macOS"
 
 plist=Contents/Library/LaunchAgents/$base.agent.plist
 [ "$(cd "$app" && find Contents/Library -type f)" = "$plist" ] || fail "launchd would find more than our agent"

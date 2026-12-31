@@ -20,7 +20,7 @@ try {
     if (text.split(from).length !== 2) throw new Error(`${name} has not exactly one ${from}`);
     writeFileSync(join(work, name), text.replace(from, to));
   };
-  change('background.js', `'${chromeName('dev')}'`, `'${chromeName('release')}'`);
+  change('host.js', `'${chromeName('dev')}'`, `'${chromeName('release')}'`);
   change('manifest.json', /^ {2}"key": .*\n/m, '');
   mkdirSync(dirname(out), { recursive: true });
   rmSync(out, { force: true });

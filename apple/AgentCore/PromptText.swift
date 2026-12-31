@@ -143,21 +143,21 @@ enum PromptText {
         c.saved == page.origin ? named(c.title, c.username) : L("\(named(c.title, c.username)), for \(shown(c.saved))")
     }
 
-    static func unlock(toSaveFor page: Page) -> String {
-        L("unlock the vault to save a password for the page \(place(page)) in Chrome (you will be asked once more)")
+    static func unlock(toSaveFor page: Page, in p: Program) -> String {
+        L("unlock the vault to save a password for the page \(place(page)) in \(browser(p)) (you will be asked once more)")
     }
-    static func save(_ s: Saving, _ page: Page) -> String {
+    static func save(_ s: Saving, _ page: Page, in p: Program) -> String {
         s.username.isEmpty
-            ? L("save the password typed on the page \(place(page)) in Chrome as a new item, without a user name")
-            : L("save the password typed on the page \(place(page)) in Chrome as a new item, with the user name “\(clean(s.username))”")
+            ? L("save the password typed on the page \(place(page)) in \(browser(p)) as a new item, without a user name")
+            : L("save the password typed on the page \(place(page)) in \(browser(p)) as a new item, with the user name “\(clean(s.username))”")
     }
-    static func replace(_ i: Item, _ c: Candidate, _ page: Page) -> String {
+    static func replace(_ i: Item, _ c: Candidate, _ page: Page, in p: Program) -> String {
         var also = [L("the one from before stays in the item")]
         if c.saved != page.origin { also.append(L("saved for \(shown(c.saved))")) }
         if !i.rules.isEmpty { also.append(L("stop \(i.rules.count) automatic rules")) }
-        return L("replace the password of \(named(c.title, c.username)) with the one typed on the page \(place(page)) in Chrome (\(also.listed))")
+        return L("replace the password of \(named(c.title, c.username)) with the one typed on the page \(place(page)) in \(browser(p)) (\(also.listed))")
     }
-    static func chooseToReplace(_ page: Page) -> String { L("Choose whose password was typed on the page \(place(page)) in Chrome") }
+    static func chooseToReplace(_ page: Page, in p: Program) -> String { L("Choose whose password was typed on the page \(place(page)) in \(browser(p))") }
 
     static func unlock(for l: PasskeyLogin) -> String {
         L("unlock the vault to sign in to \(shown(l.site)) with a passkey, asked for by a browser or another app through macOS AutoFill (you will be asked once more)")
@@ -181,7 +181,11 @@ enum PromptText {
     private static func wanted(_ f: Filling) -> String { f.wanted == .password ? L("the user name and password") : L("the one-time code") }
     private static func place(_ p: Page) -> String { p.addressKnown ? shown(p.origin) : L("\(shown(p.origin)) (whether it is https, and its port, are not known)") }
     private static func browser(_ p: Program) -> String {
-        p == .chromeHost ? "Chrome" : L("Safari or another app")
+        switch p {
+        case .chromeHost: "Chrome"
+        case .safari: "Safari"
+        default: L("Safari or another app")
+        }
     }
 
     static func edit(_ i: Item, _ patch: Message) throws -> String {

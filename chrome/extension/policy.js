@@ -1,7 +1,7 @@
 const LOOPBACK = ['localhost', '127.0.0.1', '[::1]'];
 const ANSWER = { password: ['user', 'password'], otp: ['code'] };
 const TEXT_MAX = 10000;
-// Of what we and the app say to each other, as in Host.swift, where it says when to raise it. The app may be older or
+// Of what we and the app say to each other, as in PageRequest.swift, where it says when to raise it. The app may be older or
 // newer than this extension. It answers `reload` if we are the older one, and `update` if it is.
 const TALK = '2';
 // Milliseconds. For what asks the owner a little more than the host takes to give up.

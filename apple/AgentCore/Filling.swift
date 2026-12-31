@@ -19,8 +19,9 @@ struct Filling: Sendable {
         item = try named.flatMap { $0.count == 0 ? nil : try $0.data(0) }
         if let named, named.count > 1 { throw BadMessage() }
         guard !suggested || item != nil else { throw BadMessage() }
-        // Chrome always knows the address. And it has never seen an item that it could name.
-        if program == .chromeHost, try m.number(1) != 1 || item != nil { throw BadMessage() }
+        guard program != .safari || wanted == .password else { throw BadMessage() }
+        // An extension beside the page always knows the address. And it has never seen an item that it could name.
+        if [.chromeHost, .safari].contains(program), try m.number(1) != 1 || item != nil { throw BadMessage() }
     }
 
     /// The page as the owner is shown it, read by the same code that compares it with the items.
