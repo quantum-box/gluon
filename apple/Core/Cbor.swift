@@ -149,6 +149,11 @@ package struct Parts {
             return s
         }
     }
+    package mutating func counts() throws -> [Int] {
+        var p = try Parts(try next()), all: [Int] = []
+        while !p.isEmpty { all.append(try p.count()) }
+        return all
+    }
     package mutating func ids() throws -> [Data] {
         guard case .list(let l) = try next() else { throw BadMessage() }
         return try l.map {

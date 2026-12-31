@@ -402,7 +402,7 @@ public struct VaultClient: Sendable {
         }
         let archived = try p.count()
         let left = try p.each { ImportPreview.Left(reason: try $0.number(), count: try $0.count()) }
-        return ImportPreview(items: items, archived: archived, left: left, rows: try p.each { try $0.count() })
+        return ImportPreview(items: items, archived: archived, left: left, rows: try p.counts())
     }
     /// `chosen` are places in the list that was read last.
     public func commitImport(_ s: Session, request: UUID, _ chosen: Set<Int>) throws {
