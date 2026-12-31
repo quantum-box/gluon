@@ -7,7 +7,7 @@
 #   EDITION=release apple/build.sh build         the Gluon for other people, unsigned. release.sh makes the signed one
 #
 #   RELAY=https://<server> DEVELOPMENT_TEAM=<team ID> apple/build.sh   also with the way to the owner's phone
-#   SYNC=https://<server> RELAY=… DEVELOPMENT_TEAM=… apple/build.sh     and with sync, a trial for dummies only
+#   SYNC=https://<server> RELAY=… DEVELOPMENT_TEAM=… apple/build.sh     and with sync, a trial
 #
 # Extra arguments go to xcodebuild. The first signed build on a Mac needs -allowProvisioningUpdates,
 # which contacts Apple, so it is never added here.

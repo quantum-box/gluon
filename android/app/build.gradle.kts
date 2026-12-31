@@ -37,7 +37,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         for (name in listOf("fcmProject", "fcmApp", "fcmKey", "fcmSender"))
             buildConfigField("String", name, "\"${fcm[name].orEmpty()}\"")
-        // The servers for sync, a trial for dummies only: SYNC=https://<server> RELAY=https://<server> ./gradlew … Without them there is none.
+        // The servers for sync, a trial: SYNC=https://<server> RELAY=https://<server> ./gradlew … Without them there is none.
         for (name in listOf("sync", "relay")) {
             val server = providers.environmentVariable(name.uppercase()).orNull.orEmpty()
             require(server.isEmpty() || Regex("https://[A-Za-z0-9.-]+").matches(server)) { "not the address of a server: $server" }

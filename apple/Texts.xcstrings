@@ -6217,12 +6217,12 @@
         }
       }
     },
-    "This is a trial. Until experts have checked the encryption, keep only made-up passwords in a vault that you share between devices.": {
+    "This is a trial. Until experts have checked the encryption, keep only passwords that you could replace in a vault that you sync between devices, and keep them in 1Password too.": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "これは試作です。専門家が暗号を確認するまで、端末間で共有する保管庫には、ダミーのパスワードだけを入れてください。"
+            "value": "これは試作です。専門家が暗号を確認するまで、端末間で同期する保管庫には、作り直せるパスワードだけを入れ、1Passwordにも残してください。"
           }
         }
       }

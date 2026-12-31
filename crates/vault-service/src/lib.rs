@@ -270,7 +270,7 @@ pub enum Op {
     UnlockKeeping = 49,
     /// `[device secret, box]` → `[session, status]`. `UnlockFailed` if they do not belong together or to this vault.
     UnlockKept = 50,
-    /// Sync between devices (docs/adr/0008-sync.md), from here to `SyncLeave`. A trial, for dummies only.
+    /// Sync between devices (docs/adr/0008-sync.md), from here to `SyncLeave`. A trial, only for what can be replaced.
     ///
     /// `[session]` → `[situation, [[device, role, this one]...], conflicting]`. Situations: 0 this vault does not
     /// sync, 1 it does, 2 not let in yet, 3 its keys were replaced, so it must be added again as a new device.

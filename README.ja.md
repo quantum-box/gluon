@@ -321,7 +321,7 @@ cargo run -p vlt-dev -- --dir ./demo rotate
 | `android/` | Androidのアプリ。iPhoneと同じ |
 | `apple/Phone`、`PhoneVault`、`PhoneFill` | iPhoneのアプリ。保管庫の写し、自動入力、確認への答え |
 | `relay/` | Macとスマホの間の中継サーバー。封をした手紙を数分だけ預かる |
-| `sync/` | 同期のサーバー。封をした変更を、届いた順に預かる。Quantum Boxが、ダミーだけの試作用に1つ動かす（`tachyon.yml`） |
+| `sync/` | 同期のサーバー。封をした変更を、届いた順に預かる。Quantum Boxが試作として1つ動かす。入れるのは、替えのきく秘密だけ（`tachyon.yml`） |
 
 ## まだ守れないこと
 

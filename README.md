@@ -327,7 +327,7 @@ cargo run -p vlt-dev -- --dir ./demo rotate
 | `android/` | The Android app: the same as on the iPhone |
 | `apple/Phone`, `PhoneVault`, `PhoneFill` | The iPhone app: a copy of the vault, AutoFill, and the answers to requests |
 | `relay/` | The relay server between the Mac and the phone. It keeps sealed messages for a few minutes |
-| `sync/` | The server for syncing. It keeps sealed changes in order. Quantum Box runs one for trials with dummies only (`tachyon.yml`) |
+| `sync/` | The server for syncing. It keeps sealed changes in order. Quantum Box runs one as a trial, only for secrets that you can replace (`tachyon.yml`) |
 
 ## What it cannot protect against yet
 

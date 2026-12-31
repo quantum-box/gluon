@@ -36,7 +36,7 @@ struct SyncSettings: View {
             PeopleSettings(model: model, sharing: people ?? model.sharing, asking: asking)
         }
         Section {
-            Label(L("This is a trial. Until experts have checked the encryption, keep only made-up passwords in a vault that you share between devices."), systemImage: "exclamationmark.triangle").foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true)
+            Label(L("This is a trial. Until experts have checked the encryption, keep only passwords that you could replace in a vault that you sync between devices, and keep them in 1Password too."), systemImage: "exclamationmark.triangle").foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true)
             Text(L("Each device has its own vault, with its own password. The sync server keeps only what is encrypted. It can see how many devices there are, when and how much they send, and the addresses they come from.")).help()
             Text(L("If you lose all your devices, the sync server cannot bring your vault back. For that you need a backup and your recovery code.")).help()
         }
