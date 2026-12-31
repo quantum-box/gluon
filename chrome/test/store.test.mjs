@@ -18,11 +18,11 @@ test('the file for the store differs only in whom it asks and in the key', () =>
   const [made, source] = [join(dir, 'made'), path('../extension')];
   execFileSync('unzip', ['-q', join(dir, 'store.zip'), '-d', made]);
   assert.deepEqual(files(made), files(source));
-  for (const name of files(source).filter((n) => !['background.js', 'manifest.json'].includes(n))) {
+  for (const name of files(source).filter((n) => !['host.js', 'manifest.json'].includes(n))) {
     assert.ok(readFileSync(join(made, name)).equals(readFileSync(join(source, name))), name);
   }
   const read = (folder, name) => readFileSync(join(folder, name), 'utf8');
-  assert.equal(read(made, 'background.js'), read(source, 'background.js').replace('com.quantum_box.gluon_dev', 'com.quantum_box.gluon'));
+  assert.equal(read(made, 'host.js'), read(source, 'host.js').replace('com.quantum_box.gluon_dev', 'com.quantum_box.gluon'));
   const { key, ...rest } = JSON.parse(read(source, 'manifest.json'));
   assert.ok(key);
   assert.deepEqual(JSON.parse(read(made, 'manifest.json')), rest);

@@ -9,6 +9,7 @@ helper=Contents/Helpers/GluonAgent.app
 host=Contents/Helpers/gluon-chrome-host
 cli=Contents/Helpers/vlt
 fill=Contents/PlugIns/GluonAutoFill.appex
+safari=Contents/PlugIns/GluonSafari.appex
 . ./edition.sh
 base=$gluon_id
 rights() { printf '<plist version="1.0"><dict>%s</dict></plist>' "$2" > "$tmp/$1.plist"; }
@@ -26,6 +27,8 @@ own() { printf '<key>com.apple.application-identifier</key><string>ABCDE12345.%s
 rights window "$autofill$(own "$base")"
 rights agent "$(one keychain-access-groups "ABCDE12345.$base.agent")$(own "$base.agent")"
 rights fill "$autofill$sandbox$group$(own "$base.autofill")"
+rights safari "$sandbox$group$(own "$base.safari")"
+rights safari-unboxed "$group"
 rights fill-nameless "$autofill$sandbox$group"
 rights fill-unboxed "$autofill$group"
 rights fill-group "$autofill$sandbox$(one com.apple.security.application-groups "ABCDE12345.$base-vault")"
@@ -119,12 +122,19 @@ extension_changed() { echo '//' >> "$1/$extension/content.js"; seal "$1"; }
 extension_more() { echo '//' > "$1/$extension/more.js"; seal "$1"; }
 extension_hidden() { echo '//' > "$1/$extension/.DS_Store"; seal "$1"; }
 extension_less() { rm "$1/$extension/policy.js"; seal "$1"; }
-extension_of_another_edition() { sed -i '' "s/$gluon_chrome/com.quantum_box.gluon/" "$1/$extension/background.js"; seal "$1"; }
+extension_of_another_edition() { sed -i '' "s/$gluon_chrome/com.quantum_box.gluon/" "$1/$extension/host.js"; seal "$1"; }
 extension_missing() { rm -r "$1/$extension"; seal "$1"; }
+safari_changed() { echo '//' >> "$1/$safari/Contents/Resources/content.js"; seal "$1/$safari"; seal "$1"; }
+safari_more() { echo '//' > "$1/$safari/Contents/Resources/more.js"; seal "$1/$safari"; seal "$1"; }
+safari_less() { rm "$1/$safari/Contents/Resources/policy.js"; seal "$1/$safari"; seal "$1"; }
+safari_missing() { rm -r "${1:?}/$safari"; seal "$1"; }
+safari_renamed() { sign --options runtime --identifier com.example.other "$1/$safari"; seal "$1"; }
+vault_in_safari() { cp "$1/$helper/Contents/MacOS/GluonAgent" "$1/$safari/Contents/MacOS/GluonSafari"; strip "$1/$safari/Contents/MacOS/GluonSafari" 2>/dev/null; seal "$1/$safari"; seal "$1"; }
+safari_as_another() { plutil -replace NSExtension.NSExtensionPointIdentifier -string com.apple.Safari.extension "$1/$safari/Contents/Info.plist"; seal "$1/$safari"; seal "$1"; }
 # Every program with the rights it should have, except that one of them gets others.
 entitled() { # app, program, rights
     local p
-    for p in "$helper agent" "$fill fill" "$host" "$cli" " window"; do
+    for p in "$helper agent" "$fill fill" "$safari safari" "$host" "$cli" " window"; do
         local place=${p%% *} own=${p#* }
         [[ $place = "$host" || $place = "$cli" ]] && own=
         [ "$place" = "${2:-none}" ] && own=$3
@@ -136,6 +146,8 @@ fill_unboxed() { entitled "$1" "$fill" fill-unboxed; }
 fill_group() { entitled "$1" "$fill" fill-group; }
 fill_keychain() { entitled "$1" "$fill" fill-keychain; }
 fill_named_agent() { entitled "$1" "$fill" agent-name; }
+safari_unboxed() { entitled "$1" "$safari" safari-unboxed; }
+safari_filling() { entitled "$1" "$safari" fill-nameless; }
 host_keychain() { entitled "$1" "$host" agent; }
 cli_keychain() { entitled "$1" "$cli" agent; }
 cli_name() { entitled "$1" "$cli" cli-name; }
@@ -241,4 +253,11 @@ refused "new versions for the one to try things out" "come in another way" comes
 refused "host for another extension" "lets in another extension" host_of_another_extension
 refused "extension that asks another Gluon" "asks another host" extension_of_another_edition
 for how in changed more hidden less missing; do refused "Chrome extension: $how" "not the one in the source" "extension_$how"; done
+for how in changed more less; do refused "Safari extension: $how" "Safari is not the one in the source" "safari_$how"; done
+refused "Safari extension missing" "unexpected programs" safari_missing
+refused "Safari extension with another identifier" "GluonSafari has another identifier" safari_renamed
+refused "vault in the Safari extension" "GluonSafari contains the vault" vault_in_safari
+refused "Safari extension of another kind" "something else to macOS" safari_as_another
+refused "Safari extension without a sandbox" "GluonSafari has other entitlements" safari_unboxed ABCDE12345
+refused "Safari extension with the rights to fill in" "GluonSafari has other entitlements" safari_filling ABCDE12345
 echo "check-test: every bad app was refused"

@@ -154,6 +154,71 @@ import XCTest
         XCTAssertEqual(rig.touch.texts.last, "Chromeのnew.testのページで入力したパスワードを、ユーザー名なしの新しい項目として保存")
     }
 
+    /// Which browser it was is said as it is: the owner compares it with what is on the screen.
+    func testSafariMaySaveAndNothingElse() async throws {
+        let m = try await ready()
+        try await save("me", "typed", from: .safari)
+        try await save("you", "typed", from: .safari)
+        XCTAssertEqual(rig.touch.texts, [
+            "「Example」（ユーザー名「me」）のパスワードを、Safariのexample.testのページで入力したものに変更（前のものは項目の中に残ります）",
+            "Safariのexample.testのページで入力したパスワードを、ユーザー名「you」の新しい項目として保存",
+        ])
+        await eventually { m.items.count == 3 }
+        let c = fill(.safari)
+        let found = try await find(c)
+        XCTAssertEqual([found.ready == .yes, found.choices.isEmpty], [true, true], "only that there is something")
+        await assertThrows(.badRequest) { _ = try await self.find(c, .code) }
+        await assertThrows(.badRequest) { _ = try await self.find(c, .password, .host("example.test")) }
+        await assertThrows(.notAllowed) { _ = try await self.filled(c) }
+        await assertThrows(.notAllowed) { _ = try await background { try c.code(Self.page) } }
+        XCTAssertEqual(rig.touch.texts.count, 2, "nobody is asked")
+        XCTAssertEqual(rig.engine.count(.fill), 0)
+    }
+
+    func testTheProgramInSafariPassesOnOnlyWhatItMay() async throws {
+        let m = try await ready()
+        let (transport, made) = (rig.transport(as: .safari), Mutex(0))
+        let s = SafariSaver { made.withLock { $0 += 1 }; return FillClient(transport) }
+        func ask(_ more: [String: String]) async throws -> [String: String] {
+            try await background { s.answer(["origin": "https://example.test", "talk": "2", "call": "1"].merging(more) { $1 }) }
+        }
+        let refused = ["error": "refused"]
+        for wrong in [
+            ["op": "fill", "kind": "password"], ["op": "fill", "kind": "otp"], ["op": "available"], ["op": "cancel"], ["op": "list", "kind": "password"],
+            ["op": "save", "user": "me"], ["op": "save", "user": "me", "password": String(repeating: "x", count: 5000)],
+        ] {
+            let got = try await ask(wrong)
+            XCTAssertEqual(got, refused, "\(wrong)")
+        }
+        XCTAssertEqual(s.answer(["op": "save"]), refused, "without a name for the question")
+        XCTAssertEqual(s.answer([:]), refused)
+        var got = try await ask(["op": "available", "kind": "password", "talk": "1"])
+        XCTAssertEqual(got["state"], "reload")
+        got = try await ask(["op": "available", "kind": "password", "talk": "3"])
+        XCTAssertEqual(got["state"], "update")
+        XCTAssertEqual(made.withLock { $0 }, 0, "the agent has heard nothing")
+        got = try await ask(["op": "available", "kind": "password"])
+        XCTAssertEqual(got, ["state": "yes"])
+        got = try await ask(["op": "save", "user": "new", "password": "typed"])
+        XCTAssertEqual(got, ["saved": "yes"])
+        await eventually { m.items.count == 3 }
+    }
+
+    func testAPageInSafariThatLeavesTakesItsQuestionBack() async throws {
+        let m = try await ready()
+        let transport = rig.transport(as: .safari), s = SafariSaver { FillClient(transport) }
+        rig.touch.owner = .silent
+        let question = Task { try await background { s.answer(["op": "save", "origin": "https://example.test", "user": "you", "password": "typed", "talk": "2", "call": "7"]) } }
+        await eventually { self.rig.touch.texts.count == 1 }
+        XCTAssertEqual(s.answer(["op": "cancel", "call": "8"]), [:], "another question")
+        XCTAssertEqual(rig.touch.cancelled, 0)
+        XCTAssertEqual(s.answer(["op": "cancel", "call": "7"]), [:])
+        let got = try await question.value
+        XCTAssertEqual(got, ["error": "refused"])
+        await eventually { self.rig.touch.cancelled == 1 }
+        XCTAssertEqual(m.items.count, 2)
+    }
+
     func testNothingIsSavedWithoutAYesOrForAnybodyElse() async throws {
         _ = try await ready()
         await assertThrows(.notAllowed) { try await self.save("me", "typed", from: .autofill) }

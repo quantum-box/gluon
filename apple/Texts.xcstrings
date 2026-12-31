@@ -997,12 +997,42 @@
         }
       }
     },
+    "Choose whose password was typed on the page %@ in %@": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%2$@の%1$@のページで入力したのが、どの項目のパスワードかを選んでください"
+          }
+        }
+      }
+    },
     "Ended. It does not work until you renew it": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "切れています。延長するまで使えません"
+          }
+        }
+      }
+    },
+    "Extension in Safari": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Safariの機能拡張"
+          }
+        }
+      }
+    },
+    "It could not be opened. Please go to Safari → Settings → Extensions": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開けませんでした。Safariの「設定」→「機能拡張」を開いてください"
           }
         }
       }
@@ -1047,6 +1077,16 @@
         }
       }
     },
+    "Open Safari’s Settings": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Safariの設定を開く"
+          }
+        }
+      }
+    },
     "Refused, because the %@ days of the rule are over. It can be renewed on the page of the item": {
       "localizations": {
         "ja": {
@@ -1073,6 +1113,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "延長…"
+          }
+        }
+      }
+    },
+    "replace the password of %@ with the one typed on the page %@ in %@ (%@)": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@のパスワードを、%3$@の%2$@のページで入力したものに変更（%4$@）"
+          }
+        }
+      }
+    },
+    "save the password typed on the page %@ in %@ as a new item, with the user name “%@”": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%2$@の%1$@のページで入力したパスワードを、ユーザー名「%3$@」の新しい項目として保存"
+          }
+        }
+      }
+    },
+    "save the password typed on the page %@ in %@ as a new item, without a user name": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%2$@の%1$@のページで入力したパスワードを、ユーザー名なしの新しい項目として保存"
           }
         }
       }
@@ -2349,16 +2419,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "APIの説明書にある方法を選びます。"
-          }
-        }
-      }
-    },
-    "Choose whose password was typed on the page %@ in Chrome": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chromeの%@のページで入力したのが、どの項目のパスワードかを選んでください"
           }
         }
       }
@@ -5689,36 +5749,6 @@
         }
       }
     },
-    "replace the password of %@ with the one typed on the page %@ in Chrome (%@)": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@のパスワードを、Chromeの%2$@のページで入力したものに変更（%3$@）"
-          }
-        }
-      }
-    },
-    "save the password typed on the page %@ in Chrome as a new item, with the user name “%@”": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chromeの%@のページで入力したパスワードを、ユーザー名「%@」の新しい項目として保存"
-          }
-        }
-      }
-    },
-    "save the password typed on the page %@ in Chrome as a new item, without a user name": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chromeの%@のページで入力したパスワードを、ユーザー名なしの新しい項目として保存"
-          }
-        }
-      }
-    },
     "saved for %@": {
       "localizations": {
         "ja": {
@@ -6109,6 +6139,16 @@
         }
       }
     },
+    "To save the passwords that you type in Safari, and to make strong ones, also turn on the extension %@ in Safari’s settings. Safari asks on which sites it may work. It cannot fill in anything: macOS does that, with the setting above.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Safariで打ったパスワードを保存したり、強いパスワードを作ったりするには、Safariの設定で、機能拡張の%@もオンにします。どのサイトで使ってよいかは、Safariが聞きます。この機能拡張は入力をしません。入力は、上の設定でmacOSが行います。"
+          }
+        }
+      }
+    },
     "To see your devices, unlock the vault first.": {
       "localizations": {
         "ja": {
@@ -6119,12 +6159,32 @@
         }
       }
     },
-    "unlock the vault to save a password for the page %@ in Chrome (you will be asked once more)": {
+    "Turned off": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Chromeの%@のページで入力したパスワードを保存するために、保管庫のロックを解除（この後、もう一度確認します）"
+            "value": "オフ"
+          }
+        }
+      }
+    },
+    "Turned on": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オン"
+          }
+        }
+      }
+    },
+    "unlock the vault to save a password for the page %@ in %@ (you will be asked once more)": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%2$@の%1$@のページで入力したパスワードを保存するために、保管庫のロックを解除（この後、もう一度確認します）"
           }
         }
       }

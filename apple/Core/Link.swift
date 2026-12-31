@@ -30,6 +30,8 @@ package enum Program: String, Sendable {
     case autofill = ".autofill"
     /// Started by Chrome for our extension there.
     case chromeHost = ".chrome-host"
+    /// Our extension in Safari, which only saves: macOS calls the other one to fill in.
+    case safari = ".safari"
     /// The command `vlt`, started by the owner or by any program.
     case cli = ".cli"
 
@@ -42,6 +44,7 @@ package enum Program: String, Sendable {
         case .app: "admin"
         case .autofill: "fill"
         case .chromeHost: "browser"
+        case .safari: "safari"
         case .cli: "cli"
         case .agent: nil
         }

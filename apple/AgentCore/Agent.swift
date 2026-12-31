@@ -232,7 +232,7 @@ extension Listening {
         switch client.program {
         case .app:
             return try await administer(number, m, file, client.id)
-        case .autofill, .chromeHost:
+        case .autofill, .chromeHost, .safari:
             guard let op = FillOp(rawValue: number) else { throw Failure.notAllowed }
             guard file == nil else { throw Failure.badRequest }
             do { return try await fill(op, m, client) } catch let f as Failure {
@@ -735,20 +735,22 @@ extension Listening {
 
     private func fill(_ op: FillOp, _ m: Message, _ client: any Listening) async throws -> Data {
         switch op {
-        case .find, .fill:
+        case .find:
             break
+        case .fill:
+            guard client.program != .safari else { throw Failure.notAllowed } // macOS asks the other extension for that
         case .findPasskeys, .signIn, .createPasskey:
             guard client.program == .autofill else { throw Failure.notAllowed }
             return try await passkey(op, m, client.id)
         case .save:
-            guard client.program == .chromeHost else { throw Failure.notAllowed }
+            guard [.chromeHost, .safari].contains(client.program) else { throw Failure.notAllowed }
             return try await save(try Saving(m), client)
         }
         let f = try Filling(m, op, from: client.program), page = try f.origin()
         if op == .fill { return try await fill(f, page, client) }
         guard let open else { return notOpen }
         let found = try await candidates(f, open.session)
-        // Chrome's extension runs beside every page, so it learns only that there is something. The
+        // The extensions in Chrome and Safari run beside every page, so they learn only that there is something. The
         // other one shows the names in macOS's own window, which the owner opened and no page can read.
         let shown = client.program == .autofill ? found.map {
             Value.list([.bytes($0.id), .text(PromptText.clean($0.title)), .text(PromptText.clean($0.username))])
@@ -789,18 +791,18 @@ extension Listening {
     /// was one, nor that it already had this password: only the owner is told what there is.
     private func save(_ s: Saving, _ client: any Listening) async throws -> Data {
         let page = try s.filling.origin()
-        let (session, _) = try await session(for: client.id, PromptText.unlock(toSaveFor: page))
+        let (session, _) = try await session(for: client.id, PromptText.unlock(toSaveFor: page, in: client.program))
         let meant = s.meant(try await candidates(s.filling, session))
         // Also if the answer is withheld in the end: the window must show what was saved.
         defer { for c in clients.values where c.program == .app { c.changed() } }
         guard !meant.isEmpty else {
             let new = s.add(session, at: page)
-            _ = try await approved(FillOp.save.rawValue, .of(.number(session)), client.id, PromptText.save(s, page)) { try $0.call(.add, new) }
+            _ = try await approved(FillOp.save.rawValue, .of(.number(session)), client.id, PromptText.save(s, page, in: client.program)) { try $0.call(.add, new) }
             return Self.reply()
         }
-        let one = meant.count == 1 ? meant[0] : try await choose(meant, PromptText.chooseToReplace(page), page, client, session)
+        let one = meant.count == 1 ? meant[0] : try await choose(meant, PromptText.chooseToReplace(page, in: client.program), page, client, session)
         let item = Message.of(.number(session), .bytes(one.id), .bytes(one.revision))
-        _ = try await approved(FillOp.save.rawValue, item, item: 1, base: 2, client.id, { PromptText.replace($0, one, page) }) {
+        _ = try await approved(FillOp.save.rawValue, item, item: 1, base: 2, client.id, { PromptText.replace($0, one, page, in: client.program) }) {
             // Saving the same one again would end its rules for nothing.
             let old = try Message(try $0.call(.reveal, .of(.number(session), .bytes(one.id), .number(1), .number(0))))
             if try old.text(0) == s.password { return Data() }

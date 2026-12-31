@@ -1,8 +1,11 @@
 // Permissions: login fields can be on any https page, so this runs there; no tabs, storage or scripting access.
 (() => {
+  // In Safari, macOS fills in what is saved. There this is only for what is new: to save it, and to make it. Set by
+  // safari.js, which Chrome does not have. A page can put an element of that name there, but not `true`.
+  const SAFARI = globalThis.gluonSafari === true;
   // A frame counts only if everything around it is the very same site. Another one could place or cover it as it likes.
   // Not location.origin: that of a sandboxed frame does not tell that it is one.
-  if ([...location.ancestorOrigins].some((origin) => origin !== self.origin)) return;
+  if (self.origin === 'null' || [...location.ancestorOrigins].some((origin) => origin !== self.origin)) return;
   const TEXT = ['text', 'email', 'tel'];
   // In the language of Chrome. All at once, because an extension that was reloaded can no longer ask for them.
   const TEXTS = Object.fromEntries(['openGluon', 'notFound', 'reload', 'update', 'changed', 'failed', 'fillPassword', 'fillCode', 'unlockAndFill', 'makePassword', 'savePassword', 'saved', 'notSaved']
@@ -63,6 +66,16 @@
     document.adoptedStyleSheets.pop();
     const depth = stack.indexOf(el);
     return depth >= 0 && stack.slice(0, depth).reduce((rest, cover) => rest * through(cover, el), opacity(el)) >= 0.5;
+  };
+  // Of our own button, where the browser has no check of its own. Nothing may lie on it, not even something faint.
+  const uncovered = (host) => {
+    if (!rendered(host) || !plain(host) || opacity(host) < 1) return false;
+    const { left, top, width, height } = host.getBoundingClientRect();
+    document.adoptedStyleSheets.push(clickable);
+    const clear = [[0.5, 0.5], [0.06, 0.5], [0.94, 0.5], [0.25, 0.1], [0.75, 0.1], [0.25, 0.9], [0.75, 0.9]]
+      .every(([x, y]) => document.elementFromPoint(left + width * x, top + height * y) === host);
+    document.adoptedStyleSheets.pop();
+    return clear;
   };
   const editable = (el) => !el.matches(':disabled') && !el.readOnly;
   const usable = (el) => editable(el) && visible(el);
@@ -227,13 +240,16 @@
     let seen = false; // the browser's own check that nothing covers, fades or distorts the button
     const observer = new IntersectionObserver((entries) => { seen = entries.at(-1).isVisible; },
       { threshold: 0.9, trackVisibility: true, delay: 100 });
-    observer.observe(button);
+    if (!SAFARI) observer.observe(button);
+    let lookedAt = -Infinity;
     // A page could bring the button under a click that was meant for something else. So a click counts only
     // if the owner could see the button at this place for a while, and pressing too early starts that anew.
     let spot = '';
     let at = '';
     let since = Infinity;
-    const steady = () => {
+    const steady = (pressing = false) => {
+      // Safari has no isVisible. Looking costs the page some time, so not in every frame, but always when it counts.
+      if (SAFARI && (pressing || performance.now() - lookedAt >= 250)) [seen, lookedAt] = [uncovered(host), performance.now()];
       const { x, y, width: wide } = button.getBoundingClientRect();
       const now = `${x},${y},${wide}`;
       if (!seen || spot !== now) [spot, since] = [now, performance.now()];
@@ -253,18 +269,18 @@
     };
     let pressed = false;
     button.addEventListener('pointerdown', (e) => {
-      pressed = e.isTrusted && steady();
+      pressed = e.isTrusted && steady(true);
       if (!pressed) since = performance.now();
     });
     button.addEventListener('mousedown', (e) => e.preventDefault()); // keeps the field focused
     button.addEventListener('click', (e) => {
-      const meant = pressed && e.isTrusted && steady();
+      const meant = pressed && e.isTrusted && steady(true);
       pressed = false;
       if (e.isTrusted && cross?.contains(e.target)) return hint?.host === host && hint.refuse(); // takes nothing, so at any time
       if (meant) onClick?.();
     });
     // The same rules as for a click.
-    hint.press = () => { if (steady()) onClick?.(); else since = performance.now(); };
+    hint.press = () => { if (steady(true)) onClick?.(); else since = performance.now(); };
     const root = host.attachShadow({ mode: 'closed' });
     const over = new CSSStyleSheet();
     over.replaceSync(onClick ? `button:hover { background: ${look.over} !important }` : '');
@@ -372,13 +388,16 @@
   // Asked for every second while there is something to save. The page that it was typed in still shows the field if
   // the site did not take it.
   chrome.runtime.onMessage.addListener(({ op }) => {
-    if (op !== 'offer' || self !== top || busy) return;
+    if (op !== 'offer' || self !== top) return;
+    if (SAFARI) ask('here'); // or it would stop the background part, with what was typed
+    if (busy) return;
     calledAt = performance.now();
     if (hint?.corner || hint?.notice || sent?.isConnected && sent.value && sent.checkVisibility({ visibilityProperty: true })) return;
     if (hint) return; // the button beside a field is what the owner wants now
     show(null, TEXTS.savePassword, save, true, () => ask('drop'));
   });
 
+  const toFill = (el) => (SAFARI ? null : kindOf(el));
   let later;
   const offer = async (el, tries = 25) => {
     clearTimeout(later);
@@ -387,7 +406,7 @@
     if (busy || !(el instanceof HTMLInputElement)) return;
     if (filled.has(el) && el.value) return; // done: focus comes back, for example from the approval prompt
     const fresh = wantsNew(el);
-    const kind = fresh ? 'password' : kindOf(el);
+    const kind = fresh ? 'password' : toFill(el);
     // Every frame has an active element, but only one of them has the focus.
     const possible = () => !busy && document.hasFocus() && document.activeElement === el && editable(el) && rendered(el) && staysHere(el.form);
     if (!kind || !possible()) {
@@ -415,6 +434,8 @@
   // Who types does not need the button, and it may lie over the next field.
   addEventListener('input', (e) => {
     if (!e.isTrusted) return;
+    // Typing and pasting say what they are. macOS does not, when it fills in what is saved already.
+    if (SAFARI && !e.inputType) { typed.delete(e.target); filled.add(e.target); return; }
     filled.delete(e.target);
     typed.add(e.target);
     if (e.target.type === 'password') secret.add(e.target);
@@ -425,7 +446,7 @@
     if (e.key === 'Enter' && e.isTrusted && e.target instanceof HTMLInputElement) keep(groupOf(e.target));
     if (e.key !== 'ArrowDown' || !e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || !e.isTrusted || hint?.notice) return;
     const field = document.activeElement;
-    if (!hint || hint.corner && (wantsNew(field) || kindOf(field))) { // brings the button back, for example to choose another item
+    if (!hint || hint.corner && (wantsNew(field) || toFill(field))) { // brings the button back, for example to choose another item
       filled.delete(document.activeElement);
       if (!e.repeat) offer(document.activeElement);
       return;

@@ -8,6 +8,7 @@
 <key>TEAM.GLUON_ID.admin</key><true/>
 <key>TEAM.GLUON_ID.fill</key><true/>
 <key>TEAM.GLUON_ID.browser</key><true/>
+<key>TEAM.GLUON_ID.safari</key><true/>
 <key>TEAM.GLUON_ID.cli</key><true/>
 </dict>
 <key>LimitLoadToSessionType</key><string>Aqua</string>

@@ -1,6 +1,7 @@
 {
   "name": { "message": "Gluon（試作版）" },
   "description": { "message": "Gluon に保存したパスワードと確認コードを、承認後に入力します。" },
+  "safariDescription": { "message": "入力したパスワードの保存を勧め、強いパスワードを作ります。入力はmacOSの自動入力が行います。" },
   "openGluon": { "message": "Gluon を開いてロックを解除してください" },
   "notFound": { "message": "このページに合う項目がありません" },
   "reload": { "message": "拡張機能 Gluon を再読み込みしてください" },

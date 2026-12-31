@@ -54,7 +54,7 @@ stop.setEventHandler {
 stop.activate()
 
 let ssh = SSHDoor(agent, in: .homeDirectory.appending(path: Edition.folder, directoryHint: .isDirectory))
-let doors = [Program.app, .autofill, .chromeHost, .cli].map { Door(agent, for: $0) }
+let doors = [Program.app, .autofill, .chromeHost, .safari, .cli].map { Door(agent, for: $0) }
 let listeners = doors.compactMap { $0.listener(team: team) }
 for l in listeners { l.activate() }
 Task { await agent.watch() }

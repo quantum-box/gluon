@@ -703,7 +703,7 @@ struct AlwaysThere: Registration { // stands in for macOS
             try await alone("80-quick", 560, 400, look, QuickSearch(model: m, acts: QuickActs(model: m)))
             try await alone("80-quick-found", 560, 400, look, QuickSearch(model: m, acts: QuickActs(model: m)).task { m.quick.search = "mail" })
             try await alone("71-settings-lock", 560, 380, look, SettingsPage { LockSettings(model: m) })
-            try await alone("72-settings-browsers", 560, 1200, look, SettingsPage(height: 1200) { BrowserSettings(chrome: page, suggestions: Suggestions(m, NoSuggestions()), placed: true) })
+            try await alone("72-settings-browsers", 560, 1400, look, SettingsPage(height: 1400) { BrowserSettings(chrome: page, suggestions: Suggestions(m, NoSuggestions()), placed: true) })
         }
         // As with a phone, which this vault has not.
         for (name, phone) in [("none", nil), ("added", PhoneState(possible: true, name: "Pixel 11", opens: true)), ("later", PhoneState(possible: true, name: "Pixel 11", opens: false))] {

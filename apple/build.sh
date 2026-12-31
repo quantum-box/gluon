@@ -22,13 +22,13 @@ if [ -n "${DEVELOPMENT_TEAM:-}" ]; then
     if [ "$EDITION" = release ]; then
         # By hand, because Xcode by itself signs a build for development only. The profiles are named after the app IDs.
         set -- CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Developer ID Application" TIMESTAMP=--timestamp \
-            APP_PROFILE="$gluon_id" AGENT_PROFILE="$gluon_id.agent" FILL_PROFILE="$gluon_id.autofill" "${@:-build}"
+            APP_PROFILE="$gluon_id" AGENT_PROFILE="$gluon_id.agent" FILL_PROFILE="$gluon_id.autofill" SAFARI_PROFILE="$gluon_id.safari" "${@:-build}"
     else
         set -- CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY="Apple Development" "${@:-build}"
     fi
     # The number is seconds since 2026: it tells the app that a running agent is from another build.
     set -- DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" \
-        AGENT_ENTITLEMENTS=Agent/Agent.entitlements FILL_ENTITLEMENTS=AutoFill/AutoFill.entitlements \
+        AGENT_ENTITLEMENTS=Agent/Agent.entitlements FILL_ENTITLEMENTS=AutoFill/AutoFill.entitlements SAFARI_ENTITLEMENTS=Safari/Safari.entitlements \
         RELAY="${RELAY:-}" SYNC="${SYNC:-}" APP_ENTITLEMENTS=AutoFill/App.entitlements CURRENT_PROJECT_VERSION="$(($(date +%s) - 1767225600))" "$@"
 else
     configuration=Debug

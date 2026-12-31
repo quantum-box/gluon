@@ -586,9 +586,9 @@ import XCTest
         let s = Suggestions(m, NoSuggestions(), defaults: defaults)
         s.set(false)
         await s.running?.value
-        let w = try await show(SettingsPage(height: 1300) { BrowserSettings(chrome: chrome, suggestions: s, placed: true) }, 1300)
+        let w = try await show(SettingsPage(height: 1500) { BrowserSettings(chrome: chrome, suggestions: s, placed: true) }, 1500)
         for text in [
-            "サイトのアドレス、ユーザー名、項目を見分ける番号", "Chromeでは、まだ試していません", "Macの設定でGluonがオフの間は",
+            "サイトのアドレス、ユーザー名、項目を見分ける番号", "この機能拡張は入力をしません", "Chromeでは、まだ試していません", "Macの設定でGluonがオフの間は",
             "オフに戻すと拡張機能も止まる", "開いていたページは、読み込み直して", "ソースのフォルダから",
         ] { XCTAssertTrue(says(text, w), text) }
     }
