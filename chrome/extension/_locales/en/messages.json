@@ -14,5 +14,10 @@
   "makePassword": { "message": "Create a password" },
   "savePassword": { "message": "Save in Gluon" },
   "saved": { "message": "Saved in Gluon" },
-  "notSaved": { "message": "Not saved in Gluon" }
+  "notSaved": { "message": "Not saved in Gluon" },
+  "quiet": { "message": "Gluon shows no buttons on this site now" },
+  "notQuiet": { "message": "Gluon shows its buttons on this site again" },
+  "search": { "message": "Search in Gluon" },
+  "quietOrNot": { "message": "Show or hide buttons on this site" },
+  "noApp": { "message": "Gluon cannot be reached. Look under Browsers in the settings of Gluon" }
 }

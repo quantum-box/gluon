@@ -4,7 +4,7 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hostRequest, pageReply, saveRequest, trustedOrigin, typedAt } from '../extension/policy.js';
+import { hostRequest, pageReply, saveRequest, searchAlone, trustedOrigin, typedAt } from '../extension/policy.js';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const id = read('../extension-id.txt').trim();
@@ -17,8 +17,9 @@ test('the manifest key gives the recorded extension id', () => {
   assert.equal([...hex].map((c) => 'abcdefghijklmnop'[parseInt(c, 16)]).join(''), id);
 });
 
-test('the extension asks for native messaging only', () => {
-  assert.deepEqual(manifest.permissions, ['nativeMessaging']);
+// None of these makes Chrome warn the owner, and none lets the extension read a page.
+test('the extension asks for little', () => {
+  assert.deepEqual(manifest.permissions, ['nativeMessaging', 'storage', 'contextMenus']);
   assert.equal(manifest.host_permissions, undefined);
   assert.equal(manifest.web_accessible_resources, undefined);
   assert.equal(manifest.content_scripts[0].match_about_blank, undefined);
@@ -51,7 +52,7 @@ for (const [name, change] of Object.entries(untrusted)) {
 
 test('the site in a message is ignored', () => {
   const message = { op: 'fill', kind: 'otp', origin: 'https://bank.example', talk: '9', extra: 1 };
-  assert.deepEqual(hostRequest(message, sender(), id), { op: 'fill', origin: 'https://example.com', kind: 'otp', talk: '2' });
+  assert.deepEqual(hostRequest(message, sender(), id), { op: 'fill', origin: 'https://example.com', kind: 'otp', talk: '3' });
 });
 
 test('a frame is named by its own origin', () => {
@@ -64,7 +65,11 @@ const messages = (language) => JSON.parse(read(`../extension/_locales/${language
 test('every text is there in every language, and none is in the code', () => {
   const script = read('../extension/content.js');
   const listed = /const TEXTS = Object\.fromEntries\(\[([^\]]*)\]/.exec(script)[1].match(/\w+/g);
-  const names = ['name', 'description', 'safariDescription', ...listed].sort();
+  const inChrome = ['name', 'description', 'safariDescription', 'search', 'quietOrNot', 'noApp'];
+  const names = [...inChrome, ...listed].sort();
+  const background = read('../extension/background.js');
+  for (const name of ['search', 'quietOrNot', 'noApp', 'reload', 'update', 'openGluon']) assert.ok(background.includes(`'${name}'`), name);
+  assert.equal(manifest.action.default_title, '__MSG_search__');
   for (const language of readdirSync(new URL('../extension/_locales/', import.meta.url)).filter((n) => n !== '.DS_Store')) {
     const all = messages(language);
     assert.deepEqual(Object.keys(all).sort(), names, language);
@@ -116,7 +121,7 @@ test('what was typed is kept with the site that the browser named, and only if i
   const typed = { op: 'keep', user: 'me', password: 'p"\\パ', origin: 'https://bank.example', extra: 1 };
   const kept = typedAt(typed, sender(), id);
   assert.deepEqual(kept, { origin: 'https://example.com', user: 'me', password: typed.password });
-  assert.deepEqual(saveRequest(kept), { op: 'save', ...kept, talk: '2' });
+  assert.deepEqual(saveRequest(kept), { op: 'save', ...kept, talk: '3' });
   assert.ok(typedAt({ ...typed, user: '' }, sender(), id) && typedAt({ ...typed, password: '' }, sender(), id));
   for (const change of [{ user: 1 }, { password: undefined }, { user: '', password: '' }, { user: 'a\nb' }, { user: 'x'.repeat(257) }, { password: 'x'.repeat(513) }]) {
     assert.equal(typedAt({ ...typed, ...change }, sender(), id), null);
@@ -130,6 +135,18 @@ test('of a save the page hears only that it was done, or what helps the owner', 
   assert.deepEqual(pageReply({ op: 'save' }, { saved: 'yes', title: 't' }), { saved: 'yes' });
   assert.deepEqual(pageReply({ op: 'save' }, { error: 'openGluon' }), { error: 'openGluon' });
   for (const reply of [null, {}, { saved: 'replaced' }, { error: 'other' }]) assert.deepEqual(pageReply({ op: 'save' }, reply), refused);
+});
+
+test('a search carries what a fill does, or that nothing is to be filled in', () => {
+  assert.deepEqual(hostRequest({ op: 'search', kind: 'password' }, sender(), id), { op: 'search', origin: 'https://example.com', kind: 'password', talk: '3' });
+  assert.equal(hostRequest({ op: 'search', kind: 'none' }, sender(), id), null, 'only the background part searches without a field');
+  const all = { user: 'u', password: 'p', code: '1', title: 't' };
+  assert.deepEqual(pageReply({ op: 'search', kind: 'password' }, all), { user: 'u', password: 'p' });
+  assert.deepEqual(pageReply({ op: 'search', kind: 'password' }, { ...all, nothing: 'yes' }), { nothing: 'yes' });
+  assert.deepEqual(pageReply(searchAlone, { nothing: 'yes', title: 't' }), { nothing: 'yes' });
+  for (const reply of [null, {}, all, { nothing: 'no' }]) assert.deepEqual(pageReply(searchAlone, reply), refused);
+  assert.deepEqual(pageReply(searchAlone, { error: 'reload' }), { error: 'reload' });
+  assert.deepEqual(pageReply({ op: 'fill', kind: 'password' }, { nothing: 'yes' }), refused);
 });
 
 test('an incomplete or failed fill releases nothing', () => {
