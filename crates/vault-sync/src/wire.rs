@@ -120,6 +120,9 @@ fn three(r: &mut Reader<'_>) -> Result<(), VaultError> {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[repr(u64)]
 pub enum Role {
+    /// No device at all, but keys in a box on the server, for the Secret Key and the password to open. It may
+    /// add devices to the list, and nothing else (docs/adr/0012-start-anywhere.md).
+    Spare = 0,
     Read = 1,
     Write = 2,
     /// May also change the list of devices.
@@ -178,6 +181,7 @@ impl State {
                 1 => Role::Read,
                 2 => Role::Write,
                 3 => Role::Manage,
+                0 => Role::Spare,
                 _ => return Err(VaultError::UnsupportedFormat),
             };
             let id = keys.id();
@@ -196,6 +200,19 @@ impl State {
 
     pub fn role(&self, device: &Digest) -> Option<Role> {
         self.members.get(device).map(|m| m.role)
+    }
+
+    /// Whether the author may make this list out of the one before it.
+    pub fn follows(&self, before: &Self) -> bool {
+        match before.role(&self.author) {
+            Some(Role::Manage) => self.role(&self.author) == Some(Role::Manage),
+            // It adds devices, but no other spare, and changes nothing about those that are there.
+            Some(Role::Spare) => {
+                before.members.iter().all(|(d, m)| self.members.get(d) == Some(m))
+                    && self.members.iter().all(|(d, m)| m.role != Role::Spare || before.members.contains_key(d))
+            }
+            _ => false,
+        }
     }
 }
 

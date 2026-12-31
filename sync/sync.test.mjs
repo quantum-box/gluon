@@ -124,6 +124,48 @@ test("a group can be removed by who manages it", async () => {
   assert.equal(await get(g, mac), 404);
 });
 
+async function box(place, d, method, body, fetch) {
+  const headers = { "x-txcloud-origin-token": "door", "x-txcloud-client-ip": `10.1.0.${++address % 250}` };
+  if (d) headers.authorization = `Bearer ${d.pass}`;
+  if (fetch) headers["x-fetch"] = fetch.who ?? fetch;
+  const r = await fetch_(new URL(`/v1/box/${place}`, url), { method, headers, body });
+  return r.status === 200 && method === "GET" ? Buffer.from(await r.arrayBuffer()).toString() : r.status;
+}
+const fetch_ = globalThis.fetch;
+
+test("a box is given to who has its password, and replaced by who made it", async () => {
+  const [p, reader, writer, other] = [name(), device(), device(), device()];
+  assert.equal(await box(p, reader, "GET"), 404);
+  assert.equal(await box(p, writer, "PUT", "one", reader), 200);
+  assert.equal(await box(p, reader, "GET"), "one");
+  assert.equal(await box(p, writer, "GET"), 404);
+  assert.equal(await box(p, reader, "PUT", "two", other), 403);
+  assert.equal(await box(p, reader, "DELETE"), 403);
+  assert.equal(await box(p, writer, "PUT", "two", other), 200);
+  assert.equal(await box(p, reader, "GET"), 404);
+  assert.equal(await box(p, other, "GET"), "two");
+  assert.equal(await box(p, writer, "DELETE"), 204);
+  assert.equal(await box(p, other, "GET"), 404);
+  assert.equal(await box(p, null, "GET"), 401);
+  for (const [body, who] of [["", reader], ["x", null], ["x", "short"], ["x", writer]]) assert.equal(await box(p, writer, "PUT", body, who), 400);
+  assert.equal(await box(p, writer, "PUT", Buffer.alloc(4097, 1), reader), 413);
+  assert.equal(await box(p, writer, "POST", "x", reader), 405);
+  // It is no group, and a group of the same name is something else.
+  assert.equal(await box(p, writer, "PUT", "x", reader), 200);
+  assert.equal(await get(p, writer), 404);
+});
+
+test("passwords for a box cannot be tried without end, from however many addresses", async () => {
+  const [p, reader, writer] = [name(), device(), device()];
+  await box(p, writer, "PUT", "one", reader);
+  for (let i = 0; i < 10; i++) assert.equal(await box(p, device(), "GET"), 404);
+  assert.equal(await box(p, device(), "GET"), 429);
+  assert.equal(await box(p, reader, "GET"), 429);
+  // Replacing it does not start a new count.
+  assert.equal(await box(p, writer, "PUT", "two", reader), 200);
+  assert.equal(await box(p, reader, "GET"), 429);
+});
+
 test("one address cannot ask, or begin groups, without end", async () => {
   const mac = device(), [a, b] = ["192.0.2.1", "192.0.2.2"];
   const begin = () => call(name(), mac, "POST", 0, frames("a"), { m: mac }, a);

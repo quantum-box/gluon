@@ -174,6 +174,19 @@
     <string name="sync_full">同期サーバーがいっぱいです</string>
     <string name="sync_refused">同期サーバーから届いたものに矛盾があります。何も取り込んでいません</string>
     <string name="sync_conflicting">端末どうしの記録が食い違っています。Macで端末の一覧を確かめてください</string>
+    <string name="key_start">Secret Keyで始める</string>
+    <string name="key_when">ほかの端末が手元にないときに使います。Secret KeyのQRコードも、上のボタンで読めます</string>
+    <string name="key_where">Secret Keyは、MacのGluonで保存したPDFに書いてあります</string>
+    <string name="key_scan">Secret KeyのQRコードを読む</string>
+    <string name="key_field">Secret Key（GSK0-…）を入力</string>
+    <string name="key_read">Secret Keyを読み取りました</string>
+    <string name="key_password">このスマホでも同じパスワードを使います。後でMacの方を変えても、ここでは変わりません</string>
+    <string name="key_back">ほかの端末かコードで始める</string>
+    <string name="key_working">ほかの端末とつないでいます</string>
+    <string name="key_came">Secret Keyで加わりました</string>
+    <string name="key_wrong">Secret Keyかパスワードが違います。Secret Keyを作ったときの、Macのマスターパスワードを使ってください</string>
+    <string name="key_old">このSecret Keyは、もう使えません。いちばん新しいものを探してください</string>
+    <string name="key_tries">試した回数が多すぎます。1時間待ってから、やり直してください</string>
 
     <string name="share_people">共有する相手</string>
     <string name="share_not_in">相手も数字を確かめるのを待っています</string>

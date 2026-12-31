@@ -219,6 +219,14 @@ import UniformTypeIdentifiers
             if let hint, try await !vault.fits(password, hint) { throw OtherPassword() }
         }) { try await $0.startEmpty(password: password) }
     }
+    /// The same, for a phone that comes in with the Secret Key. Not where items would be lost by a wrong password.
+    func startByKey(_ code: String, password: String) async {
+        guard let sync, step == .empty || step == .open && items.isEmpty else { return }
+        sync.prepare(code, password: password)
+        guard sync.key != nil else { return }
+        await replace(password) { try await $0.startEmpty(password: password) }
+        sync.forgetPassword()
+    }
     /// Nothing is touched unless `check` lets it.
     private func replace(_ new: String, check: (PhoneVault) async throws -> Void = { _ in }, _ fill: (PhoneVault) async throws -> Void, then: () -> Void = {}) async {
         guard let vault, let home, !working else { return }

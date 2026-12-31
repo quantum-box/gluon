@@ -130,6 +130,36 @@ import XCTest
         await mac.vault.close()
     }
 
+    /// The Mac is lost. There are only the paper and the password.
+    func testThePhoneStartsWithTheSecretKeyAlone() async throws {
+        let mac = try await mac()
+        let code = try Message(try await mac.ask(.spareNew, [])).text(0)
+        _ = try await mac.ask(.spareMake, [.text(code), .text(Self.onMac)])
+        for _ in 0..<3 { await mac.exchange() }
+        let state = try await mac.syncer.state(mac.ask)
+        XCTAssertEqual(state.key, .ready)
+        await mac.vault.close()
+
+        let sync = PhoneSync(Syncer(server, post, every: .milliseconds(5)))
+        let phone = VaultModel(home, sync: sync)
+        await phone.appear()
+        await phone.startByKey(code, password: Self.onPhone)
+        try await wait("no") { sync.problem != nil }
+        XCTAssertEqual(sync.problem, said(Failure.badSecretKey))
+        XCTAssertEqual(sync.key, code, "nobody has to scan again for that")
+        XCTAssertEqual(sync.state?.situation, .off)
+        await phone.startByKey(code.lowercased(), password: Self.onMac)
+        try await eventually("the items", sync: sync) { phone.items.count == 4 }
+        XCTAssertNil(sync.key)
+        XCTAssertNil(sync.problem)
+        XCTAssertEqual(sync.state?.devices.filter(\.byKey).map(\.isThis), [true])
+        let handle = phone.items.map(\.name)
+        await phone.startByKey(code, password: Self.onPhone)
+        XCTAssertEqual(phone.items.map(\.name), handle, "what is here is never given up for it")
+        phone.lock()
+        await phone.closing?.value
+    }
+
     func testACodeCanBeGivenUp() async throws {
         let mac = try await mac()
         let sync = PhoneSync(Syncer(server, post, every: .milliseconds(5)))

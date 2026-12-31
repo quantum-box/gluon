@@ -10,12 +10,14 @@ mod client;
 mod ledger;
 mod pair;
 mod replica;
+mod spare;
 mod wire;
 
 pub use client::{Client, Outcome, Post, Request};
 pub use ledger::{Ledger, Local, Plan};
 pub use pair::{Applicant, Guest, Invitation, Joining, Places};
 pub use replica::{Checkpoint, Edit, History, Received, Replica, Version};
+pub use spare::{Opening, Reached, Spare, SpareRequest, SpareWhat};
 pub use wire::{Mark, Member, Role, VersionId};
 
 use sha2::{Digest as _, Sha256};

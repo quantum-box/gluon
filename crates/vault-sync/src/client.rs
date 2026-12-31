@@ -57,7 +57,7 @@ pub struct Client {
     looked: Option<u64>,
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -86,7 +86,7 @@ fn access(messages: &[Vec<u8>]) -> Result<Option<String>> {
         let may = match m.role {
             Role::Read => 'r',
             Role::Write => 'w',
-            Role::Manage => 'm',
+            Role::Manage | Role::Spare => 'm',
         };
         format!("{may}:{}", hex(&m.keys.access.0))
     };

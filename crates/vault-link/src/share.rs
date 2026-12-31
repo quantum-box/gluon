@@ -605,7 +605,8 @@ impl Sharing {
         told.sending.extend(self.open(own, vault, s, &contacts, &shared)?);
 
         let manages = own.replica().role()? == Some(Role::Manage);
-        let mine: Vec<_> = members(own)?;
+        // The spare is for the own devices only.
+        let mine: Vec<_> = members(own)?.into_iter().filter(|m| m.2 != Role::Spare).collect();
         for (group, c) in &contacts {
             let Some(link) = self.contacts.get_mut(group) else { continue };
             if manages && link.free() {
@@ -844,7 +845,7 @@ impl Link {
     }
 
     /// Whether the group can be changed now.
-    fn free(&self) -> bool {
+    pub(crate) fn free(&self) -> bool {
         !self.broken && !self.client.busy() && self.replica().joined() && !self.replica().conflicting()
     }
 

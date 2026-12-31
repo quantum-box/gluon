@@ -244,6 +244,14 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
         val hint = sync?.hint
         replace(password, check = { if (hint != null && !vault.fits(password, hint)) throw Trouble(R.string.sync_other_password) }) { vault.startEmpty(password) }
     }
+    /** Items here would be gone before it is known whether the password is right. */
+    val mayUseKey get() = step == Step.Empty || step == Step.Open && items.isEmpty()
+    /** The same, for a phone that comes in with the Secret Key. */
+    fun startByKey(code: String, password: String) {
+        val s = sync ?: return
+        if (!mayUseKey || working || !s.prepare(code, password)) return
+        replace(password, check = {}) { try { vault.startEmpty(password) } catch (e: Exception) { s.forgetPassword(); throw e } }
+    }
     /** Nothing is touched unless [check] lets it. */
     private fun replace(new: String, check: suspend () -> Unit = {}, fill: suspend () -> Unit) = work { mine ->
         check()
@@ -384,15 +392,15 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
             val devices = listOf(SyncState.Device(Bytes(byteArrayOf(0x3f, 0x22, 0x71, 0x0c)), false), SyncState.Device(Bytes(byteArrayOf(0x57, 0x15, 0x4e, 0x58)), true))
             val on = example == "sync"
             if (!on) items = emptyList()
-            sync = PhoneSync(viewModelScope, { throw IOException() }, Relay(java.net.URI("https://relay.invalid"))).also {
+            sync = PhoneSync(viewModelScope, NoServer, Relay(java.net.URI("https://relay.invalid"))).also {
                 it.show(SyncState(if (on) SyncState.Situation.On else SyncState.Situation.Off, devices, false), if (on) null else "482913")
             }
             connecting = true
         }
-        if (example in listOf("items", "item", "edit", "new")) sync = PhoneSync(viewModelScope, { throw IOException() }, Relay(java.net.URI("https://relay.invalid"))).also { it.show(SyncState(SyncState.Situation.On, emptyList(), false), null) }
+        if (example in listOf("items", "item", "edit", "new")) sync = PhoneSync(viewModelScope, NoServer, Relay(java.net.URI("https://relay.invalid"))).also { it.show(SyncState(SyncState.Situation.On, emptyList(), false), null) }
         if (example == "shared" || example == "person") {
             val (yuki, ken) = Sharing.Person(Bytes(byteArrayOf(1)), "Yuki", true) to Sharing.Person(Bytes(byteArrayOf(2)), "Ken", false)
-            sync = PhoneSync(viewModelScope, { throw IOException() }, Relay(java.net.URI("https://relay.invalid"))).also {
+            sync = PhoneSync(viewModelScope, NoServer, Relay(java.net.URI("https://relay.invalid"))).also {
                 it.show(SyncState(SyncState.Situation.On, listOf(SyncState.Device(Bytes(byteArrayOf(0x57, 0x15, 0x4e, 0x58)), true)), false), null)
                 it.show(Sharing(listOf(yuki, ken), listOf(Sharing.Share(items[2].id, yuki.id, Sharing.Role.Reads))), if (example == "person") "482913" else null)
             }
@@ -447,3 +455,9 @@ fun String.has(search: String): Boolean = plain(this).let { all -> plain(search)
 
 /** Without characters that show nothing or turn the text around. */
 val String.visible: String get() = filter { Character.getType(it).toByte() !in listOf(Character.CONTROL, Character.FORMAT, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR, Character.PRIVATE_USE) }
+
+/** For looking at the screens. */
+private object NoServer : SyncServing {
+    override fun ask(q: SyncQuestion): kotlin.Pair<Int, ByteArray> = throw IOException()
+    override fun ask(q: KeyQuestion): kotlin.Pair<Int, ByteArray> = throw IOException()
+}

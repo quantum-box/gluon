@@ -7,7 +7,7 @@ public struct Trouble: Equatable, Sendable {
     public let detail: String
     /// Tells the same slip made twice apart, so that it is said twice.
     public internal(set) var attempt = 0
-    init(_ title: String, _ detail: String) { (self.title, self.detail) = (title, detail) }
+    package init(_ title: String, _ detail: String) { (self.title, self.detail) = (title, detail) }
 }
 
 /// The password or the recovery code of today, whichever the owner has.

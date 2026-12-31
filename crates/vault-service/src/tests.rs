@@ -1236,6 +1236,10 @@ fn damaged_requests_are_refused_and_change_nothing() {
             Op::PasskeyCreate => { head(w, 8); w.u64(0).text("a.test"); wish(w, "me", b"handle", &[]); w.array(0); }
             Op::State | Op::List | Op::CancelRotation | Op::Shelves | Op::Review | Op::PasswordHint => head(w, 1),
             Op::Arrange => { head(w, 8); w.bytes(&[10; 16]).bytes(&item).bytes(&base).u64(1).u64(0).array(1).text("tag").u64(1); }
+            Op::SpareState | Op::SpareNew | Op::SpareShow | Op::SpareRequest => head(w, 1),
+            Op::SpareMake => { head(w, 3); w.text("GSK0").text(PASSWORD); }
+            Op::SpareEnter => { head(w, 4); w.text("GSK0").text(PASSWORD).u64(3); }
+            Op::SpareAnswered => { head(w, 3); w.u64(200).bytes(b"body"); }
             Op::SyncState | Op::SyncFound | Op::SyncRequest | Op::SyncStep | Op::SyncInvite => head(w, 1),
             Op::SyncConfirm | Op::SyncSettle | Op::SyncLeave => head(w, 1),
             Op::ShareState | Op::ShareGreet => head(w, 1),
@@ -1303,7 +1307,7 @@ fn the_app_uses_the_same_numbers() {
             })
             .collect()
     };
-    for (s, r, n) in [("enum Op:", "pub enum Op {", 80), ("enum Failure:", "pub enum Code {", 35)] {
+    for (s, r, n) in [("enum Op:", "pub enum Op {", 87), ("enum Failure:", "pub enum Code {", 35)] {
         let (s, r) = (numbers(swift, s, "case "), numbers(rust, r, ""));
         assert_eq!(s, r);
         assert_eq!(r.len(), n);
@@ -2128,8 +2132,10 @@ mod syncing {
             let situation = r.u64().unwrap();
             let n = r.array(32).unwrap();
             let one = |r: &mut Request<'_>| {
-                r.tuple(3).unwrap();
-                (r.digest().unwrap(), r.u64().unwrap(), r.flag().unwrap())
+                r.tuple(4).unwrap();
+                let d = (r.digest().unwrap(), r.u64().unwrap(), r.flag().unwrap());
+                r.flag().unwrap();
+                d
             };
             (situation, (0..n).map(|_| one(&mut r)).collect())
         }
@@ -2227,6 +2233,101 @@ mod syncing {
         mac.sync_all(s, &mut server);
         other.sync_all(o, &mut server);
         (server, (mac, s), (other, o))
+    }
+
+    /// Every request for the Secret Key that waits, until there is none or something else has to be sent. The
+    /// last outcome, and whether the devices have something to exchange.
+    fn spare(bed: &Bed, s: u64, server: &mut Server, boxes: &mut HashMap<String, Vec<u8>>) -> (u64, bool) {
+        let mut last = 9;
+        for _ in 0..50 {
+            let b = bed.one(Op::SpareRequest, s).unwrap();
+            let mut r = parts(&b, 2);
+            let q = r
+                .some(|r| {
+                    r.tuple(5)?;
+                    let (method, path, pass) = (r.text(9)?, r.text(200)?, r.text(64)?);
+                    let header = r.some(|r| {
+                        r.tuple(2)?;
+                        Ok((r.text(20)?, r.text(4096)?))
+                    })?;
+                    Ok((method, path, pass, header, r.anything()?))
+                })
+                .unwrap();
+            let sending = r.flag().unwrap();
+            let Some((method, path, pass, header, body)) = q else { return (last, sending) };
+            assert_eq!(pass.len(), 64);
+            let (status, body) = if let Some(place) = path.strip_prefix("/v1/box/") {
+                match method {
+                    "GET" => boxes.get(place).map_or((404, vec![]), |b| (200, b.clone())),
+                    "PUT" => (200, boxes.insert(place.into(), body.into()).map_or(vec![], |_| vec![])),
+                    _ => (204, boxes.remove(place).map_or(vec![], |_| vec![])),
+                }
+            } else {
+                let (group, at) = path.strip_prefix("/v1/").unwrap().split_once("?at=").unwrap();
+                let server = server.0.get_mut(group).unwrap();
+                let at: usize = at.parse().unwrap();
+                if method == "GET" {
+                    (200, server.messages[at..].iter().flat_map(|m| [&(m.len() as u32).to_be_bytes()[..], m].concat()).collect())
+                } else {
+                    assert_eq!(at, server.messages.len());
+                    server.access = header.unwrap().1.into();
+                    let mut b = body;
+                    while let Some((n, rest)) = b.split_first_chunk::<4>() {
+                        let (m, rest) = rest.split_at(u32::from_be_bytes(*n) as usize);
+                        server.messages.push(m.into());
+                        b = rest;
+                    }
+                    (200, vec![])
+                }
+            };
+            let b = bed.call(Op::SpareAnswered, |w| _ = w.array(3).u64(s).u64(status).bytes(&body)).unwrap();
+            last = parts(&b, 1).u64().unwrap();
+            if last != 0 {
+                return (last, false);
+            }
+        }
+        panic!("it never ends");
+    }
+
+    #[test]
+    fn the_secret_key_lets_a_new_device_in() {
+        let (mut server, (mac, s), _) = pair();
+        let mut boxes = HashMap::new();
+        let (item, _) = mac.add(s, [1; 16], [Some("t"), Some("me"), Some("dummy"), None, None]).unwrap();
+        mac.sync_all(s, &mut server);
+        let state = |bed: &Bed, s| parts(&bed.one(Op::SpareState, s).unwrap(), 1).u64().unwrap();
+        assert_eq!(state(&mac, s), 0);
+        assert_eq!(mac.one(Op::SpareShow, s), Err(Code::NotFound));
+        let b = mac.one(Op::SpareNew, s).unwrap();
+        let code = parts(&b, 1).text(64).unwrap().to_string();
+        let make = |password: &str| mac.call(Op::SpareMake, |w| _ = w.array(3).u64(s).text(&code).text(password));
+        assert_eq!(make(OTHER), Err(Code::UnlockFailed));
+        assert_eq!(state(&mac, s), 0);
+        make(PASSWORD).unwrap();
+        assert_eq!(state(&mac, s), 1);
+        while spare(&mac, s, &mut server, &mut boxes).1 {
+            mac.sync_all(s, &mut server);
+        }
+        assert_eq!((state(&mac, s), boxes.len()), (2, 1));
+        assert_eq!(parts(&mac.one(Op::SpareShow, s).unwrap(), 1).text(64).unwrap(), code);
+        // It is no device, so nobody is told of one.
+        assert_eq!(mac.sync_state(s).1.len(), 2);
+
+        let new = Bed::new();
+        let n = new.unlock();
+        let enter = |password: &str| new.call(Op::SpareEnter, |w| _ = w.array(4).u64(n).text(&code).text(password).u64(2)).unwrap();
+        enter(PASSWORD);
+        assert_eq!(spare(&new, n, &mut server, &mut HashMap::new()), (3, false));
+        assert_eq!(new.sync_state(n).0, 0);
+        enter(PASSWORD);
+        assert_eq!(spare(&new, n, &mut server, &mut boxes), (1, false));
+        new.sync_all(n, &mut server);
+        assert_eq!(new.reveal(n, item, 1, 0).unwrap(), "dummy");
+        assert_eq!((state(&new, n), new.sync_state(n).0), (3, 1));
+        assert_eq!(new.sync_state(n).1.iter().filter(|d| d.2).map(|d| d.1).collect::<Vec<_>>(), [2]);
+        assert_eq!(new.call(Op::SpareEnter, |w| _ = w.array(4).u64(n).text(&code).text(PASSWORD).u64(2)), Err(Code::AlreadyExists));
+        mac.sync_all(s, &mut server);
+        assert_eq!(mac.sync_state(s).1.len(), 3);
     }
 
     #[test]

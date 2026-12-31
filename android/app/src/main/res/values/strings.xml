@@ -175,6 +175,19 @@
     <string name="sync_full">The sync server has no room for more.</string>
     <string name="sync_refused">What came from the sync server doesn’t fit together. Nothing was taken from it.</string>
     <string name="sync_conflicting">Your devices contradict each other. Look at the list of devices on your Mac.</string>
+    <string name="key_start">Start with the Secret Key</string>
+    <string name="key_when">For when none of your devices is at hand. You can also scan the QR code of the Secret Key with the button above.</string>
+    <string name="key_where">The Secret Key is on the PDF that you saved with Gluon on your Mac.</string>
+    <string name="key_scan">Scan the Secret Key</string>
+    <string name="key_field">Secret Key (GSK0-…)</string>
+    <string name="key_read">The Secret Key was read.</string>
+    <string name="key_password">The password becomes that of this phone too. If you change it on your Mac later, it stays as it is here.</string>
+    <string name="key_back">Use another device or code</string>
+    <string name="key_working">Connecting with your other devices</string>
+    <string name="key_came">Came in with the Secret Key</string>
+    <string name="key_wrong">The Secret Key or the password is wrong. Use the master password that your Mac had when you made the Secret Key.</string>
+    <string name="key_old">This Secret Key is no longer in use. Look for the newest one.</string>
+    <string name="key_tries">There were too many tries. Wait an hour, then try again.</string>
 
     <string name="share_people">People you share with</string>
     <string name="share_not_in">Waiting until they have confirmed the digits too</string>

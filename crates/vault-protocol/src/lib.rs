@@ -241,6 +241,20 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
         Ok(self.hint.as_ref())
     }
 
+    /// Whether this password opens the vault. Slow. Unlike the hint, it is never wrong.
+    pub fn is_password(&self, s: &Session, password: &[u8]) -> Result<bool> {
+        let identity = self.check(s)?.snapshot.context.identity;
+        let bootstrap = Bootstrap::decode(&self.store.bootstrap()?)?;
+        if bootstrap.identity != identity {
+            return Err(VaultError::SessionExpired);
+        }
+        match open_root(&bootstrap, Credential::Password(password)) {
+            Ok(_) => Ok(true),
+            Err(VaultError::UnlockFailed) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
     pub fn forget_device(&mut self) {
         self.device = None;
     }

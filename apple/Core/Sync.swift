@@ -14,9 +14,21 @@ public struct SyncState: Equatable, Sendable {
         /// May also add and remove devices.
         public let manages: Bool
         public let isThis: Bool
-        package init(id: Data, manages: Bool, isThis: Bool) { (self.id, self.manages, self.isThis) = (id, manages, isThis) }
+        /// Came in with the Secret Key, so no other device was asked.
+        public let byKey: Bool
+        package init(id: Data, manages: Bool, isThis: Bool, byKey: Bool = false) { (self.id, self.manages, self.isThis, self.byKey) = (id, manages, isThis, byKey) }
         /// Short enough to compare by eye. Tells devices apart, and proves nothing.
         public var number: String { id.prefix(4).map { String(format: "%02X", $0) }.joined() }
+    }
+
+    /// What becomes of a new device that has only the Secret Key and the password.
+    public enum Key: UInt64, Sendable {
+        case none = 0
+        /// Not on the server yet, so it opens nothing.
+        case waiting
+        case ready
+        /// Another device made it, and only that one can show it.
+        case elsewhere
     }
 
     /// This build knows a sync server.
@@ -35,19 +47,20 @@ public struct SyncState: Equatable, Sendable {
     public let kept: [Data]
     /// Why something that is shared with other people did not arrive or could not be sent.
     public let sharing: Failure?
+    public let key: Key
 
     package init(
         possible: Bool, situation: Situation = .off, devices: [Device] = [], trouble: Failure? = nil, conflicts: [Data] = [], left: Int = 0, last: Date? = nil,
-        kept: [Data] = [], sharing: Failure? = nil
+        kept: [Data] = [], sharing: Failure? = nil, key: Key = .none
     ) {
         (self.possible, self.situation, self.devices, self.trouble) = (possible, situation, devices, trouble)
-        (self.conflicts, self.left, self.last, self.kept, self.sharing) = (conflicts, left, last, kept, sharing)
+        (self.conflicts, self.left, self.last, self.kept, self.sharing, self.key) = (conflicts, left, last, kept, sharing, key)
     }
     init(_ p: inout Parts) throws {
         possible = try p.flag()
         guard let s = Situation(rawValue: try p.number()) else { throw BadMessage() }
         situation = s
-        devices = try p.each(parts: 3) { Device(id: try $0.bytes(), manages: try $0.flag(), isThis: try $0.flag()) }
+        devices = try p.each(parts: 4) { Device(id: try $0.bytes(), manages: try $0.flag(), isThis: try $0.flag(), byKey: try $0.flag()) }
         trouble = Failure(number: try p.number())
         conflicts = try p.ids()
         left = try p.count()
@@ -55,12 +68,14 @@ public struct SyncState: Equatable, Sendable {
         last = l.isEmpty ? nil : Date(timeIntervalSince1970: TimeInterval(try l.number()))
         kept = try p.ids()
         sharing = Failure(number: try p.number())
+        guard let k = Key(rawValue: try p.number()) else { throw BadMessage() }
+        key = k
     }
     package var value: Value {
         .list([
-            .flag(possible), .number(situation.rawValue), .list(devices.map { .list([.bytes($0.id), .flag($0.manages), .flag($0.isThis)]) }),
+            .flag(possible), .number(situation.rawValue), .list(devices.map { .list([.bytes($0.id), .flag($0.manages), .flag($0.isThis), .flag($0.byKey)]) }),
             .number(UInt64(trouble?.rawValue ?? 0)), .list(conflicts.map(Value.bytes)), .number(UInt64(left)),
-            .maybe(last.map { .number(UInt64(max(0, $0.timeIntervalSince1970))) }), .list(kept.map(Value.bytes)), .number(UInt64(sharing?.rawValue ?? 0)),
+            .maybe(last.map { .number(UInt64(max(0, $0.timeIntervalSince1970))) }), .list(kept.map(Value.bytes)), .number(UInt64(sharing?.rawValue ?? 0)), .number(key.rawValue),
         ])
     }
 }

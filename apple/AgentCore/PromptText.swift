@@ -25,6 +25,8 @@ enum PromptText {
     static func join(_ digits: String) -> String {
         L("share this Mac’s vault with the device that shows the digits \(spaced(digits)), and take in what it has, asked for in Gluon’s window")
     }
+    static var showSecretKey: String { L("show the Secret Key, asked for in Gluon’s window") }
+    static var enter: String { L("share this Mac’s vault with your devices that belong to the Secret Key, and take in what they have, asked for in Gluon’s window") }
     private static func spaced(_ digits: String) -> String { "\(digits.prefix(3)) \(digits.dropFirst(3))" }
     static func removeDevice(_ id: Data) -> String {
         L("remove the device \(id.prefix(4).map { String(format: "%02X", $0) }.joined()), which then gets nothing new but keeps what it has, asked for in Gluon’s window")

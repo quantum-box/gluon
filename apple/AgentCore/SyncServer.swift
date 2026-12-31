@@ -25,6 +25,24 @@ package struct SyncServer: SyncServing {
             r.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
             if let access = post.access { r.setValue(access, forHTTPHeaderField: "X-Access") }
         }
+        return try await answer(to: r)
+    }
+
+    /// The vault wrote the path itself.
+    package func ask(_ q: KeyQuestion) async throws -> (status: Int, body: Data) {
+        guard let url = URL(string: q.path, relativeTo: base) else { throw Failure.syncUnreachable }
+        var r = URLRequest(url: url)
+        r.httpMethod = q.method
+        r.setValue("Bearer \(q.pass)", forHTTPHeaderField: "Authorization")
+        if let h = q.header { r.setValue(h.value, forHTTPHeaderField: h.name) }
+        if !q.body.isEmpty {
+            r.httpBody = q.body
+            r.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        }
+        return try await answer(to: r)
+    }
+
+    private func answer(to r: URLRequest) async throws -> (status: Int, body: Data) {
         let (bytes, answer) = try await session.bytes(for: r)
         guard let status = (answer as? HTTPURLResponse)?.statusCode, answer.expectedContentLength <= Self.answerMax else { throw Failure.syncUnreachable }
         var body = [UInt8]()

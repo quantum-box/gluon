@@ -3,7 +3,8 @@
 use super::*;
 use zeroize::Zeroize;
 use std::collections::{BTreeSet, VecDeque};
-use vault_link::{Answering, Greeting, Link, Met, Opened, Sharing};
+use vault_crypto::SecretKey;
+use vault_link::{Answering, Entering, Greeting, Link, Met, Opened, Sharing, SpareState, Spares, Web};
 use vault_sync::{Applicant, History, Invitation, Joining, Outcome as Answer, Replica, Role, SyncError, VersionId};
 
 /// Everything between two operations. Nothing of it outlives a lock, except what the link has on disk.
@@ -24,6 +25,8 @@ pub(crate) struct Syncing {
     applicant: Option<Applicant>,
     joining: Option<Joining>,
     joined: Option<Replica>,
+    spares: Option<Spares>,
+    entering: Option<Entering>,
 }
 
 /// How many versions of one item the owner is shown.
@@ -43,6 +46,7 @@ impl From<SyncError> for Code {
 
 fn role_number(role: Role) -> u64 {
     match role {
+        Role::Spare => 0,
         Role::Read => 1,
         Role::Write => 2,
         Role::Manage => 3,
@@ -152,11 +156,11 @@ impl Slot {
                     return reply(3, 16, |w| _ = w.u64(2).array(0).u64(0));
                 }
                 let me = replica.me();
-                let members: Vec<_> = replica.members()?.collect();
+                let members: Vec<_> = replica.members()?.filter(|(_, m)| m.role != Role::Spare).collect();
                 return reply(3, members.len() * 40, |w| {
                     w.u64(1).array(members.len());
                     for (id, m) in &members {
-                        w.array(3).bytes(&id.0).u64(role_number(m.role)).u64((**id == me).into());
+                        w.array(4).bytes(&id.0).u64(role_number(m.role)).u64((**id == me).into()).u64(replica.came_alone(id).into());
                     }
                     w.u64(replica.conflicting().into());
                 });
@@ -165,6 +169,7 @@ impl Slot {
                 expects(1)?;
                 r.end()?;
                 Sharing::leave(&shared)?; // from before, and of no use any more
+                sync.spares = None;
                 sync.link = Some(Box::new(Link::found(&folder, vault, session, &OsEntropy)?));
                 return done();
             }
@@ -194,10 +199,14 @@ impl Slot {
                 r.end()?;
                 let replica = sync.joined.take().ok_or(Code::NotFound)?;
                 Sharing::leave(&shared)?;
+                sync.spares = None;
                 sync.link = Some(Box::new(Link::join(&folder, vault, session, replica)?));
                 return done();
             }
             _ => {}
+        }
+        if op as u32 >= Op::SpareState as u32 {
+            return spare(op, count, r, sync, &folder, &shared, vault, session);
         }
         if op as u32 >= Op::ShareState as u32 {
             return share(op, count, r, sync, &shared, vault, session);
@@ -348,12 +357,7 @@ impl Slot {
                 expects(2)?;
                 let device = r.digest()?;
                 r.end()?;
-                let mut members = list(link)?;
-                let before = members.len();
-                members.retain(|(keys, _)| keys.id() != device);
-                if members.len() == before {
-                    return Err(Code::NotFound);
-                }
+                let members = link.without(&device)?.ok_or(Code::NotFound)?;
                 link.change(vault, session, &OsEntropy, members, History::All)?;
                 done()
             }
@@ -422,6 +426,125 @@ impl Slot {
 /// The versions between two people, if the own devices agree on the item.
 fn with_someone(own: &[vault_link::Choice], sharing: Option<&Sharing>, item: ItemId) -> Option<Vec<vault_link::Choice>> {
     sharing.filter(|_| own.len() < 2)?.choices(item).ok().filter(|c| c.len() > 1)
+}
+
+/// The operations for the Secret Key (docs/adr/0012-start-anywhere.md).
+#[allow(clippy::too_many_arguments)]
+fn spare(op: Op, count: usize, mut r: Request<'_>, sync: &mut Syncing, folder: &Path, shared: &Path, vault: &mut Vault<Store, Checkpoints>, session: &Session) -> Outcome<Reply> {
+    let expects = |n: usize| if count == n { Ok(()) } else { Err(Code::BadRequest) };
+    let done = || reply(0, 8, |_| ());
+    let ask = |web: Option<Web>, sending: bool| {
+        reply(2, web.as_ref().map_or(0, |w| w.body.len() + w.header.as_ref().map_or(0, |h| h.1.len())) + 512, |w| {
+            w.array(web.iter().len());
+            if let Some(q) = &web {
+                w.array(5).text(q.method).text(&q.path).text(&q.pass).array(q.header.iter().len());
+                if let Some((name, value)) = &q.header {
+                    w.array(2).text(name).text(value);
+                }
+                w.bytes(&q.body);
+            }
+            w.u64(sending.into());
+        })
+    };
+    if sync.spares.is_none() && sync.link.is_some() {
+        sync.spares = Some(Spares::open(folder, vault, session)?);
+    }
+    match op {
+        Op::SpareNew => {
+            expects(1)?;
+            r.end()?;
+            let code = SecretKey::generate(&OsEntropy)?.to_code();
+            return reply(1, 128, |w| _ = w.text(&code));
+        }
+        Op::SpareEnter => {
+            expects(4)?;
+            let (code, password) = (SecretKey::from_code(r.text(limits::SHORT_FIELD)?)?, r.text(limits::PASSWORD)?);
+            let role = match r.u64()? {
+                2 => Role::Write,
+                3 => Role::Manage,
+                _ => return Err(Code::BadRequest),
+            };
+            r.end()?;
+            if sync.link.as_ref().is_some_and(|l| l.replica().joined()) {
+                return Err(Code::AlreadyExists);
+            }
+            (sync.link, sync.spares) = (None, None);
+            sync.entering = Some(Entering::new(folder, role, code, password.as_bytes())?);
+            return done();
+        }
+        Op::SpareRequest if sync.entering.is_some() => {
+            expects(1)?;
+            r.end()?;
+            return ask(sync.entering.as_mut().map(Entering::request).transpose()?, false);
+        }
+        Op::SpareAnswered if sync.entering.is_some() => {
+            expects(3)?;
+            let (status, body) = (u16::try_from(r.u64()?).map_err(|_| Code::BadRequest)?, r.anything()?);
+            r.end()?;
+            let mut entering = sync.entering.take().ok_or(Code::NotFound)?;
+            let outcome = entering.answered(vault, session, &OsEntropy, status, body)?;
+            match outcome {
+                Answer::More | Answer::Later => sync.entering = Some(entering),
+                Answer::Quiet => {
+                    Sharing::leave(shared)?;
+                    entering.finish(vault, session)?;
+                    // Read again from the disk: it may have come further while this was going on.
+                    (sync.link, sync.spares, sync.sharing) = (None, None, None);
+                }
+                _ => {}
+            }
+            return reply(1, 8, |w| _ = w.u64(outcome_number(outcome)));
+        }
+        _ => {}
+    }
+    let (Some(link), Some(spares)) = (&mut sync.link, &mut sync.spares) else {
+        return if op == Op::SpareState && count == 1 && r.end().is_ok() { reply(1, 8, |w| _ = w.u64(0)) } else { Err(Code::NotFound) };
+    };
+    match op {
+        Op::SpareState => {
+            expects(1)?;
+            r.end()?;
+            let state = match spares.state(link)? {
+                SpareState::None => 0,
+                SpareState::Waiting => 1,
+                SpareState::Ready => 2,
+                SpareState::Elsewhere => 3,
+            };
+            reply(1, 8, |w| _ = w.u64(state))
+        }
+        Op::SpareMake => {
+            expects(3)?;
+            let (code, password) = (SecretKey::from_code(r.text(limits::SHORT_FIELD)?)?, r.text(limits::PASSWORD)?.as_bytes());
+            r.end()?;
+            if !vault.is_password(session, password)? {
+                return Err(Code::UnlockFailed);
+            }
+            spares.make(link, vault, session, &OsEntropy, code, password)?;
+            done()
+        }
+        Op::SpareShow => {
+            expects(1)?;
+            r.end()?;
+            let code = spares.secret(link)?.ok_or(Code::NotFound)?.to_code();
+            reply(1, 128, |w| _ = w.text(&code))
+        }
+        Op::SpareRequest => {
+            expects(1)?;
+            r.end()?;
+            let web = spares.tend(link, vault, session, &OsEntropy)?;
+            let sending = link.request()?.send.is_some();
+            ask(web, sending)
+        }
+        Op::SpareAnswered => {
+            expects(3)?;
+            let status = u16::try_from(r.u64()?).map_err(|_| Code::BadRequest)?;
+            r.anything()?;
+            r.end()?;
+            let outcome = spares.answered(vault, session, status)?;
+            reply(1, 8, |w| _ = w.u64(outcome_number(outcome)))
+        }
+        _ => Err(Code::BadRequest),
+    }
 }
 
 /// The operations for sharing with other people (docs/adr/0009-sharing.md).

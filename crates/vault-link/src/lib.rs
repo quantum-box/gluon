@@ -10,8 +10,10 @@
 
 mod files;
 mod share;
+mod spare;
 
 pub use share::{Answering, Contact, Greeting, Incoming, Met, Shared, Sharing, Tended};
+pub use spare::{Entering, SpareState, Spares, Web};
 
 use files::Files;
 use std::collections::{BTreeMap, BTreeSet};

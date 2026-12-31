@@ -94,7 +94,7 @@ public final class AppModel {
     @ObservationIgnored private var leftOver: Unfinished?
     /// For these two, which hold only a place and what a file must look like.
     private let store: UserDefaults?
-    private static let savedKey = "recoveryCodeFile", unfinishedKey = "unfinishedRecoveryCode"
+    private static let savedKey = "recoveryCodeFile", unfinishedKey = "unfinishedRecoveryCode", strangersKey = "devicesByKey"
     /// The long job that has the whole window.
     public internal(set) var job: Job?
     /// Something typed in the editor is not saved. A lock drops it, and says so.
@@ -699,6 +699,7 @@ public final class AppModel {
         guard let s = try? await run(quietly: true, { try $0.sync($1) }) else { return }
         // Not each time anew, or every page would be drawn again.
         if sync != s { sync = s }
+        if s.situation == .on { tellOfDevices(s) }
         let all = s.situation == .on ? try? await run(quietly: true, { try $0.sharing($1) }) : Sharing()
         if phase == .open, let all, sharing != all { sharing = all }
     }
@@ -716,6 +717,39 @@ public final class AppModel {
     /// On the new device: waits for the other one, and returns the digits to compare.
     public func join(code: String) async throws -> String { try await run(quietly: true) { try $0.join($1, code: code) } }
     public func confirmJoin() async throws { try await changingSync { try $0.confirmJoin($1) } }
+    /// No other device was asked about these, so the owner has to hear of each. Once, also when it came while Gluon
+    /// was closed. Those that were there before this Mac was are no news.
+    private func tellOfDevices(_ s: SyncState) {
+        guard let store, phase == .open else { return }
+        let all = s.devices.filter { $0.byKey && !$0.isThis }, known = store.stringArray(forKey: Self.strangersKey), new = all.filter { !(known ?? []).contains($0.number) }
+        if known == nil || !new.isEmpty { store.set((known ?? []) + new.map(\.number), forKey: Self.strangersKey) }
+        guard known != nil, !new.isEmpty else { return }
+        notice = sentences(L("A new device came in with your Secret Key: \(new.map(\.number).listed)."), L("If that was not you, remove it in the settings under “Devices”, change your master password, and make a new Secret Key."))
+    }
+
+    /// Makes a Secret Key and keeps it in a file for the owner. It counts only if it can be read there again. An
+    /// earlier one stops working.
+    public func makeKey(
+        password: String, at place: URL, draw: @escaping @Sendable (String) -> Data?, read: @escaping @Sendable (Data) -> String?,
+        isShared: (URL) -> Bool = { FileManager.default.isUbiquitousItem(at: $0) }
+    ) async throws {
+        guard !isShared(place.deletingLastPathComponent()) else { throw KeyTrouble.shared }
+        let code = try await run(quietly: true) { try $0.newKey($1) }
+        let (file, kept) = try await background {
+            guard let page = draw(code) else { throw Failure.storage }
+            let file = CodeFile(page, at: place)
+            return (file, try file.write(page, with: code, read: read))
+        }
+        do { try await changingSync { try $0.makeKey($1, kept, password: password) } } catch {
+            // Nobody knows whether it counts if no answer came.
+            if ![.unreachable, .indeterminate].contains(error as? Failure) { try? await background { file.discard() } }
+            throw error
+        }
+    }
+    public enum KeyTrouble: Error { case shared }
+    public func showKey() async throws -> String { try await run(quietly: true) { try $0.showKey($1) } }
+    /// On the new device, without any other. Returns when it is in.
+    public func enter(key: String, password: String) async throws { try await changingSync { try $0.enter($1, key: key, password: password) } }
     /// Nobody wants to add a device any more.
     public func part() async {
         let client = client

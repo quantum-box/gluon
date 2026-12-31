@@ -4,8 +4,10 @@
 mod code;
 #[cfg(feature = "hybrid")]
 pub mod hybrid;
+mod secret_key;
 mod totp;
 
+pub use secret_key::{SecretKey, SpareKey, SparePass, SpareSeal};
 pub use totp::{parse_totp, totp_code};
 
 use argon2::{Algorithm, Argon2, Block, Params, Version};

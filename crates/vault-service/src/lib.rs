@@ -275,7 +275,7 @@ pub enum Op {
     UnlockKept = 50,
     /// Sync between devices (docs/adr/0008-sync.md), from here to `SyncLeave`. A trial, only for what can be replaced.
     ///
-    /// `[session]` → `[situation, [[device, role, this one]...], conflicting]`. Situations: 0 this vault does not
+    /// `[session]` → `[situation, [[device, role, this one, came with the Secret Key]...], conflicting]`. Situations: 0 this vault does not
     /// sync, 1 it does, 2 not let in yet, 3 its keys were replaced, so it must be added again as a new device.
     /// Roles: 1 reads, 2 writes, 3 also manages the devices.
     SyncState = 51,
@@ -358,10 +358,31 @@ pub enum Op {
     PasswordHint = 79,
     /// `[password, hint]` → `[flag]`. Needs no handle. Slow. `UnsupportedFormat` for a hint from a later version.
     PasswordFits = 80,
+    /// The Secret Key, with which a new device starts without another one (docs/adr/0012-start-anywhere.md), from
+    /// here on. A trial, for dummies only. The code is what the owner keeps.
+    ///
+    /// `[session]` → `[state]`: 0 none, 1 made, but it opens nothing yet, 2 works, 3 made on another device.
+    SpareState = 81,
+    /// `[session]` → `[code]`: a new one. Nothing is kept of it here.
+    SpareNew = 82,
+    /// `[session, code, password]` → `[]`, once the owner has kept the code: it takes the place of an earlier one.
+    /// Slow. `UnlockFailed` if this is not the password of the vault.
+    SpareMake = 83,
+    /// `[session]` → `[code]`, on the device that made it. The caller asks the owner first.
+    SpareShow = 84,
+    /// `[session, code, password, role]` → `[]`: starts to join the devices of this Secret Key. Slow. Go on with
+    /// `SpareRequest` until `SpareAnswered` gives 1.
+    SpareEnter = 85,
+    /// `[session]` → `[[method, path, password, [header, value]?, body]?, something to send]`, for the sync server.
+    /// While not joining, ask after `SyncStep` has nothing more to send. If there is something now, go on there.
+    SpareRequest = 86,
+    /// `[session, status, body]` → `[outcome]`, as for `SyncAnswered`. While joining, 1: this device is in, 3: no
+    /// such Secret Key, or another password, 4: the Secret Key is no longer in use.
+    SpareAnswered = 87,
 }
 
 impl Op {
-    pub const ALL: [Op; 80] = [
+    pub const ALL: [Op; 87] = [
         Op::Open, Op::Close, Op::Create, Op::Unlock, Op::Lock, Op::State, Op::List, Op::Reveal, Op::OneTimeCode, Op::Add, Op::Edit,
         Op::Delete, Op::PrepareRecovery, Op::ConfirmRecovery, Op::PrepareRotation, Op::Rotate, Op::CancelRotation, Op::Backup,
         Op::VerifyBackup, Op::Restore, Op::PreviewImport, Op::CommitImport, Op::CheckPassword, Op::SuggestPassword,
@@ -374,6 +395,7 @@ impl Op {
         Op::SyncChoose, Op::SyncSettle, Op::SyncLeave, Op::ShareState, Op::ShareGreet, Op::ShareGreeted, Op::ShareAnswer,
         Op::ShareAnswered, Op::ShareKeep, Op::ShareItem, Op::ShareFollow, Op::ShareForget,
         Op::Shelves, Op::Arrange, Op::Review, Op::PasswordHint, Op::PasswordFits,
+        Op::SpareState, Op::SpareNew, Op::SpareMake, Op::SpareShow, Op::SpareEnter, Op::SpareRequest, Op::SpareAnswered,
     ];
 
     fn from_number(n: u32) -> Option<Self> {
@@ -967,7 +989,7 @@ impl Slot {
         if *now != claimed {
             return Err(Code::SessionExpired);
         }
-        if (Op::SyncState as u32..=Op::ShareForget as u32).contains(&(op as u32)) {
+        if (Op::SyncState as u32..=Op::ShareForget as u32).contains(&(op as u32)) || op as u32 >= Op::SpareState as u32 {
             return self.sync(op, count, r);
         }
         // All ways of programs to an item. A rule may be from before its owner took the permission back.

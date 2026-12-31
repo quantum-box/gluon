@@ -82,6 +82,13 @@ package enum Op: UInt32, CaseIterable, Sendable {
     case review = 78
     case passwordHint = 79
     case passwordFits = 80
+    case spareState = 81
+    case spareNew = 82
+    case spareMake = 83
+    case spareShow = 84
+    case spareEnter = 85
+    case spareRequest = 86
+    case spareAnswered = 87
 }
 
 public enum Failure: Int32, Error, CaseIterable, Sendable {
@@ -149,6 +156,9 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
     case syncShut = 124
     case syncFull = 125
     case badSyncCode = 126
+    case badSecretKey = 127
+    case oldSecretKey = 128
+    case tooManyTries = 129
 
     public var message: String {
         switch self {
@@ -210,6 +220,9 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
         case .syncShut: L("The sync server does not let this Mac in any more. It may have been removed on another device. What is on this Mac still works")
         case .syncFull: L("The sync server has no room for more. What is on this Mac still works")
         case .badSyncCode: L("This is not a code for adding a device, or it no longer works. Show a new one on the other device, and copy all of it")
+        case .badSecretKey: L("The Secret Key or the password is wrong. Use the master password that your other devices had when you made the Secret Key")
+        case .oldSecretKey: L("This Secret Key is no longer in use. Look for the newest one, or add this device from another one")
+        case .tooManyTries: L("There were too many tries. Wait an hour, and then try again")
         case .unsigned: L("This Gluon is not signed, so it cannot open the vault")
         }
     }
@@ -319,6 +332,14 @@ package enum AgentOp: UInt32, CaseIterable, Sendable {
     case fillSearched = 1036
     /// `[]` → `[]`. The search is closed, so the page gets nothing.
     case endSearch = 1037
+    /// `[session]` → `[code]`. A new Secret Key, which opens nothing before `syncKeyMake`.
+    case syncKeyNew = 1038
+    /// `[session, code, password]` → `[]`. The password has to be that of the vault, so nothing else is asked.
+    case syncKeyMake = 1039
+    /// `[session]` → `[code]`. Asks the owner.
+    case syncKeyShow = 1040
+    /// `[session, code, password]` → `[]`, on the new device. Asks the owner, and joins the others.
+    case syncKeyEnter = 1041
 }
 
 /// Asked by the programs that fill in pages, which can ask nothing else but `hello`. `wanted` is a `Wanted`.

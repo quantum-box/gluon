@@ -72,17 +72,12 @@ impl Files {
             }
             f.sync_all().map_err(io)?;
         }
-        let new = self.folder.join("record-new");
-        let mut f = OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&new).map_err(io)?;
-        f.write_all(record).map_err(io)?;
-        f.sync_all().map_err(io)?;
-        fs::rename(&new, self.record()).map_err(io)?;
-        self.sync_folder()
+        replace(&self.record(), record)
     }
 
     /// The record goes first: without it the messages mean nothing.
     pub fn remove(&self) -> Result<()> {
-        for path in [self.record(), self.folder.join("record-new"), self.messages()] {
+        for path in [self.record(), self.folder.join("record-new"), self.messages(), self.folder.join("spare"), self.folder.join("spare-new")] {
             match fs::remove_file(path) {
                 Err(e) if e.kind() != ErrorKind::NotFound => return Err(io(e)),
                 _ => {}
@@ -92,6 +87,21 @@ impl Files {
     }
 
     fn sync_folder(&self) -> Result<()> {
-        File::open(&self.folder).and_then(|d| d.sync_all()).map_err(io)
+        sync(&self.folder)
     }
+}
+
+fn sync(folder: &Path) -> Result<()> {
+    File::open(folder).and_then(|d| d.sync_all()).map_err(io)
+}
+
+/// Either the old one or the new one is there, whatever happens. The other name is this one with `-new`.
+pub fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
+    let (folder, mut name) = (path.parent().ok_or(VaultError::Storage)?, path.as_os_str().to_owned());
+    name.push("-new");
+    let mut f = OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&name).map_err(io)?;
+    f.write_all(bytes).map_err(io)?;
+    f.sync_all().map_err(io)?;
+    fs::rename(&name, path).map_err(io)?;
+    sync(folder)
 }

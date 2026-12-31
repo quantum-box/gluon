@@ -731,6 +731,16 @@ struct AlwaysThere: Registration { // stands in for macOS
             ("off", SyncState(possible: true)), ("waiting", SyncState(possible: true, situation: .waiting)), ("on", SyncState(possible: true, situation: .on, devices: devices, last: .now)),
             ("trouble", SyncState(possible: true, situation: .on, devices: devices, trouble: .syncUnreachable, conflicts: m.items.prefix(1).map(\.id), left: 1)),
         ] { try await alone("75-settings-devices-\(name)", 560, 620, .light, SettingsPage(height: 620) { SyncSettings(model: m, showing: sync) }) }
+        let key = "GSK0-ABCDE-FGHJK-MNPQR-STVWX-YZ012-34567-89"
+        for (name, state) in [("ready", SyncState.Key.ready), ("waiting", .waiting), ("elsewhere", .elsewhere)] {
+            let all = devices + [SyncState.Device(id: Data(repeating: 0x51, count: 32), manages: false, isThis: false, byKey: true)]
+            try await alone("75-settings-key-\(name)", 560, 760, .light, SettingsPage(height: 760) { SyncSettings(model: m, showing: SyncState(possible: true, situation: .on, devices: all, last: .now, key: state)) })
+        }
+        try await alone("76-key-make", 480, 420, .light, MakeSecretKeySheet(model: m))
+        try await alone("76-key-show", 460, 480, .light, KeySheet(model: m, code: key))
+        try await alone("76-key-enter", 480, 400, .light, EnterKeySheet(model: m))
+        if let page = KeyPage.make(key).flatMap(NSImage.init(data:)) { try await alone("76-key-page", 595, 842, .light, Image(nsImage: page)) }
+        XCTAssertEqual(KeyPage.make(key).flatMap(KeyPage.code(in:)), key)
         try await alone("76-invite", 460, 560, .light, InviteSheet(model: m, code: SyncCode.text(Data(repeating: 7, count: 65))))
         try await alone("76-digits", 460, 320, .light, InviteSheet(model: m, digits: "123456"))
         try await alone("76-answers", 460, 400, .light, InviteSheet(model: m, digits: "123456", phone: true))

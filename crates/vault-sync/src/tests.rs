@@ -316,3 +316,48 @@ fn the_server_sees_no_plaintext() {
     let members: BTreeMap<_, _> = g.mac.members().unwrap().collect();
     assert_eq!(members.len(), 2);
 }
+
+/// Whoever opens the box can add a device, and must not be able to throw out the others or hide it.
+#[test]
+fn a_spare_adds_devices_and_does_nothing_else() {
+    let with_spare = || {
+        let mut g = group();
+        let spare = Device::generate(RNG).unwrap();
+        let mut list: Vec<_> = g.mac.members().unwrap().map(|(_, m)| (m.keys.clone(), m.role)).collect();
+        list.push((spare.public().clone(), Role::Spare));
+        for m in g.mac.change(RNG, list, History::All).unwrap() {
+            g.mac.receive(&m).unwrap();
+            g.phone.receive(&m).unwrap();
+            g.messages.push(m);
+        }
+        let mut spare = Replica::empty(spare, g.mac.group(), g.mac.start().unwrap());
+        g.messages.iter().for_each(|m| assert!(spare.receive(m).is_ok()));
+        (g, spare)
+    };
+    type Break = fn(&mut State, Digest, Member);
+    let wrong: [(Break, bool); 7] = [
+        (|_, _, _| (), true),
+        (|s, phone, _| _ = s.members.remove(&phone), false),
+        (|s, _, _| _ = s.members.remove(&s.author), false),
+        (|s, phone, _| s.members.get_mut(&phone).unwrap().role = Role::Manage, false),
+        (|s, _, _| s.members.get_mut(&s.author).unwrap().role = Role::Manage, false),
+        (|s, _, new| _ = s.members.insert(new.keys.id(), new), true),
+        (|s, _, new| _ = s.members.insert(new.keys.id(), Member { role: Role::Spare, ..new }), false),
+    ];
+    for (i, (change, right)) in wrong.into_iter().enumerate() {
+        let (mut g, spare) = with_spare();
+        let phone = g.phone.me();
+        let new = Member { keys: Device::generate(RNG).unwrap().public().clone(), role: Role::Manage, since: 1 };
+        let mut s = State { number: 4, author: spare.me(), ..g.next() };
+        change(&mut s, phone, new.clone());
+        let m = sign(&s, &spare);
+        for to in [&mut g.mac, &mut g.phone] {
+            assert_eq!(to.receive(&m), if right { Ok(Received::New) } else { Err(SyncError::Refused) }, "case {i}");
+            assert_eq!(to.came_alone(&new.keys.id()), i == 5);
+            assert!(!to.came_alone(&phone) && !to.conflicting());
+        }
+    }
+    let (_, spare) = with_spare();
+    assert!(spare.commit(RNG, &[Edit { item: ITEM, replaces: vec![], content: Some(b"x") }]) == Err(SyncError::NotAllowed));
+    assert!(spare.invite(RNG).is_err());
+}

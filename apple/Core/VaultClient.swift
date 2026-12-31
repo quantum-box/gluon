@@ -229,7 +229,7 @@ public struct VaultClient: Sendable {
 
     public func sync(_ s: Session) throws -> SyncState {
         var p = try Parts(try call(AgentOp.sync.rawValue, [.number(s.number)]), 1)
-        var state = try Parts(try p.next(), 9)
+        var state = try Parts(try p.next(), 10)
         return try SyncState(&state)
     }
     public func startSync(_ s: Session) throws { _ = try call(.syncFound, s) }
@@ -248,6 +248,12 @@ public struct VaultClient: Sendable {
     /// On the new device. Returns the digits to compare.
     public func join(_ s: Session, code: String) throws -> String { try syncText(.syncJoin, [.number(s.number), .text(code)]) }
     public func confirmJoin(_ s: Session) throws { _ = try Parts(try call(AgentOp.syncConfirm.rawValue, [.number(s.number)]), 0) }
+    /// Opens nothing yet.
+    public func newKey(_ s: Session) throws -> String { try syncText(.syncKeyNew, [.number(s.number)]) }
+    public func makeKey(_ s: Session, _ code: String, password: String) throws { _ = try Parts(try call(AgentOp.syncKeyMake.rawValue, [.number(s.number), .text(code), .text(password)]), 0) }
+    public func showKey(_ s: Session) throws -> String { try syncText(.syncKeyShow, [.number(s.number)]) }
+    /// On the new device.
+    public func enter(_ s: Session, key: String, password: String) throws { _ = try Parts(try call(AgentOp.syncKeyEnter.rawValue, [.number(s.number), .text(key), .text(password)]), 0) }
     public func part() throws { _ = try Parts(try call(AgentOp.syncPart.rawValue, []), 0) }
     public func removeDevice(_ s: Session, _ device: Data) throws { _ = try call(.syncRemove, s, [.bytes(device)]) }
     /// The owner trusts the devices in the list, although something contradicted itself.

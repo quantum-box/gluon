@@ -361,7 +361,8 @@ extension Listening {
                 try m.expect(0)
                 endSearch()
                 return Self.reply()
-            case .sync, .syncInvite, .syncHint, .syncMeet, .syncAdmit, .syncJoin, .syncConfirm, .syncPart, .share, .shareInvite, .shareMeet, .shareJoin, .shareKeep:
+            case .sync, .syncInvite, .syncHint, .syncMeet, .syncAdmit, .syncJoin, .syncConfirm, .syncPart, .share, .shareInvite, .shareMeet, .shareJoin, .shareKeep,
+                 .syncKeyNew, .syncKeyMake, .syncKeyShow, .syncKeyEnter:
                 return try await meet(op, m, client)
             }
         }
@@ -371,7 +372,8 @@ extension Listening {
         case .open, .close, .unlockEnrolling, .unlockDevice, .forgetDevice, .siteOrigin, .pageOrigin, .match, .fill,
              .passkeyCheck, .passkeyMatch, .passkeySign, .passkeyPlan, .passkeyCreate, .sshAnswer, .ruleCheck, .httpPrepare, .httpCheck, .locate, .keepBackup, .unlockKeeping, .unlockKept,
              .syncState, .syncRequest, .syncAnswered, .syncStep, .syncInvite, .syncApplicant, .syncAdmit, .syncJoin, .syncJoined, .syncConfirm,
-             .shareState, .shareGreet, .shareGreeted, .shareAnswer, .shareAnswered, .shareKeep, .passwordHint, .passwordFits:
+             .shareState, .shareGreet, .shareGreeted, .shareAnswer, .shareAnswered, .shareKeep, .passwordHint, .passwordFits,
+             .spareState, .spareNew, .spareMake, .spareShow, .spareEnter, .spareRequest, .spareAnswered:
             throw Failure.notAllowed
         case .checkPassword, .suggestPassword:
             return try await vault(op, m)
@@ -521,7 +523,7 @@ extension Listening {
             syncer?.part(client)
             return Self.reply()
         }
-        try m.expect([.syncJoin, .shareJoin, .shareKeep].contains(op) ? 2 : 1)
+        try m.expect([.syncKeyMake, .syncKeyEnter].contains(op) ? 3 : [.syncJoin, .shareJoin, .shareKeep].contains(op) ? 2 : 1)
         guard let open, try m.number(0) == open.session else { throw Failure.sessionExpired }
         guard let syncer else {
             guard op == .sync else { throw Failure.notAllowed } // nor is anybody known
@@ -530,11 +532,15 @@ extension Listening {
         syncer.begin(open.session)
         let (ask, before) = (toVault(open.session), locks)
         let kind = op.rawValue < AgentOp.share.rawValue ? SyncCode.Kind.device : .person
+        func sure(_ text: String) async throws {
+            _ = try await present(client, text)
+            guard clients[client] != nil, before == locks else { throw Failure.notConfirmed }
+            lastPresence = clock()
+        }
         func approve(_ text: (String) -> String) async throws {
             let digits = try syncer.digits(kind, client)
-            _ = try await present(client, text(digits))
-            guard clients[client] != nil, before == locks, try syncer.digits(kind, client) == digits else { throw Failure.notConfirmed }
-            lastPresence = clock()
+            try await sure(text(digits))
+            guard try syncer.digits(kind, client) == digits else { throw Failure.notConfirmed }
         }
         switch op {
         case .sync:
@@ -561,6 +567,16 @@ extension Listening {
         case .syncConfirm:
             try await approve(PromptText.join)
             _ = try await ask(.syncConfirm, [])
+        case .syncKeyNew:
+            return try await ask(.spareNew, [])
+        case .syncKeyMake:
+            _ = try await ask(.spareMake, [try m.value(1), try m.value(2)])
+        case .syncKeyShow:
+            try await sure(PromptText.showSecretKey)
+            return try await ask(.spareShow, [])
+        case .syncKeyEnter:
+            try await sure(PromptText.enter)
+            try await syncer.enter(try m.text(1), password: try m.text(2), manages: true, client, ask)
         default:
             throw Failure.badRequest
         }
