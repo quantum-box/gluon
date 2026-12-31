@@ -29,6 +29,7 @@ import GluonCore
 
     package func follow() {
         agent.changed = { [weak self] in self?.show() }
+        agent.openSearch = { [weak self] in self?.search() }
         show()
     }
 

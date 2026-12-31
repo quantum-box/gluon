@@ -14,5 +14,10 @@
   "makePassword": { "message": "強いパスワードを作る" },
   "savePassword": { "message": "Gluon に保存" },
   "saved": { "message": "Gluon に保存しました" },
-  "notSaved": { "message": "Gluon に保存しませんでした" }
+  "notSaved": { "message": "Gluon に保存しませんでした" },
+  "quiet": { "message": "このサイトでは、Gluon のボタンを出しません" },
+  "notQuiet": { "message": "このサイトで、Gluon のボタンを出します" },
+  "search": { "message": "Gluon で探す" },
+  "quietOrNot": { "message": "このサイトでボタンを出す・出さない" },
+  "noApp": { "message": "Gluon につながりません。Gluon の設定の「ブラウザ」を見てください" }
 }

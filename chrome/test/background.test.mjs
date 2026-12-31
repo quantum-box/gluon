@@ -8,26 +8,34 @@ const makePort = (sender) => ({
   postMessage(m) { this.sent.push(m); }, disconnect() { this.closed++; },
 });
 const id = 'a'.repeat(32);
-let hosts, offers, tab = 0;
-globalThis.chrome = { runtime: { id, onConnect: event(), connectNative: (name) => { hosts.push({ name, ...makePort() }); return hosts.at(-1); } }, tabs: { sendMessage: async (...a) => { offers.push(a); } } };
+let hosts, offers, shown, page, tab = 0;
+const stored = {};
+const actions = event(), menus = event();
+globalThis.chrome = { runtime: { id, onConnect: event(), connectNative: (name) => { hosts.push({ name, ...makePort() }); return hosts.at(-1); } }, tabs: { sendMessage: async (...a) => { offers.push(a); return page?.(...a); } },
+  action: { onClicked: actions, setBadgeText: async ({ text }) => { shown.push(text); }, setTitle: async ({ title }) => { shown.push(title); } },
+  contextMenus: { onClicked: menus }, i18n: { getMessage: (name) => name },
+  storage: { local: { setAccessLevel: async ({ accessLevel }) => { stored.level = accessLevel; }, get: async () => ({ quiet: ['https://quiet.example'] }), set: async (all) => { Object.assign(stored, all); } } } };
+chrome.runtime.onInstalled = event();
 mock.timers.enable({ apis: ['setTimeout', 'Date'] });
 await import('../extension/background.js');
+const soon = () => new Promise((resolve) => { setImmediate(resolve); });
+await soon(); // it has read what is stored
 
 const connect = (change) => {
-  const page = makePort({ id, tab: { id: tab }, frameId: 0, documentLifecycle: 'active', origin: 'https://example.com', ...change });
-  chrome.runtime.onConnect.fire(page);
-  return page;
+  const port = makePort({ id, tab: { id: tab }, frameId: 0, documentLifecycle: 'active', origin: 'https://example.com', ...change });
+  chrome.runtime.onConnect.fire(port);
+  return port;
 };
 const fill = { op: 'fill', kind: 'password' };
 const available = { op: 'available', kind: 'password' };
 const secret = { user: 'u', password: 'dummy' };
-beforeEach(() => { mock.timers.tick(400_000); hosts = []; offers = []; tab++; });
+beforeEach(() => { mock.timers.tick(400_000); hosts = []; offers = []; shown = []; page = null; tab++; });
 
 test('one question goes to the host and one answer comes back', () => {
   const page = connect();
   page.onMessage.fire({ ...fill, origin: 'https://bank.example' });
   assert.equal(hosts[0].name, 'com.quantum_box.gluon_dev');
-  assert.deepEqual(hosts[0].sent, [{ ...fill, origin: 'https://example.com', talk: '2' }]);
+  assert.deepEqual(hosts[0].sent, [{ ...fill, origin: 'https://example.com', talk: '3' }]);
   page.onMessage.fire(fill);
   hosts[0].onMessage.fire(secret);
   hosts[0].onMessage.fire({ ...secret, password: 'second' });
@@ -134,7 +142,7 @@ test('what was typed is offered to the page in the tab every second, without say
 test('it is saved for the site where it was typed, whatever page the tab shows then', () => {
   ask(typed);
   const page = ask({ ...save, password: 'another', origin: 'https://bank.example' }, { origin: 'https://next.example' });
-  assert.deepEqual(hosts[0].sent, [{ op: 'save', origin: 'https://example.com', user: 'me', password: 'typed', talk: '2' }]);
+  assert.deepEqual(hosts[0].sent, [{ op: 'save', origin: 'https://example.com', user: 'me', password: 'typed', talk: '3' }]);
   mock.timers.tick(1000);
   assert.equal(offers.length, 0, 'not while the owner is asked');
   assert.deepEqual(ask(save).sent, [{ error: 'refused' }], 'nor twice');
@@ -188,4 +196,84 @@ test('a name from the page before goes with the password, on the same site only'
   ask({ ...typed, user: '' }, { origin: 'https://other.example' });
   ask(save);
   assert.equal(hosts[1].sent[0].user, '');
+});
+
+// As Chrome does it, and as the page then does.
+const searches = { op: 'search', kind: 'password' };
+const pressed = async (event, ...a) => { event.fire(...a); await soon(); };
+
+test('the button in the toolbar has the page ask, once and at once', async () => {
+  assert.deepEqual(ask(searches).sent, [{ error: 'refused' }], 'never by itself');
+  let asking;
+  page = (_, { op }) => { asking = ask({ op, kind: 'password' }); return true; };
+  await pressed(actions, { id: tab });
+  assert.deepEqual(offers, [[tab, { op: 'search' }, { frameId: 0 }]]);
+  assert.deepEqual(hosts.map((h) => h.sent), [[{ ...searches, origin: 'https://example.com', talk: '3' }]]);
+  assert.deepEqual(ask(searches).sent, [{ error: 'refused' }], 'one press, one search');
+  hosts[0].onMessage.fire({ ...secret, title: 't' });
+  assert.deepEqual(asking.sent, [secret]);
+  assert.deepEqual(shown, ['', 'search']);
+});
+
+test('a press counts for the outer page of its tab, and not for long', async () => {
+  page = () => true;
+  await pressed(actions, { id: tab });
+  for (const change of [{ tab: { id: -tab } }, { frameId: 2 }, { origin: 'http://example.com' }]) assert.deepEqual(ask(searches, change).sent, [{ error: 'refused' }]);
+  assert.deepEqual(ask({ op: 'quiet' }).sent, [{ error: 'refused' }], 'nor for something else');
+  mock.timers.tick(1000);
+  assert.deepEqual([ask(searches).sent, hosts.length], [[{ error: 'refused' }], 0]);
+});
+
+test('where the page takes nothing, the search opens without a page', async () => {
+  for (const answer of [() => false, () => undefined, () => { throw new Error('no script there'); }]) {
+    page = answer;
+    hosts = [];
+    await pressed(actions, { id: tab });
+    assert.deepEqual(hosts.map((h) => h.sent), [[{ op: 'search', origin: '', kind: 'none', talk: '3' }]]);
+    hosts[0].onMessage.fire({ nothing: 'yes' });
+  }
+  hosts = [];
+  page = () => new Promise(() => {}); // a page that hangs
+  await pressed(actions, { id: tab });
+  assert.equal(hosts.length, 0);
+  mock.timers.tick(1000);
+  await soon();
+  assert.equal(hosts.length, 1);
+});
+
+test('what went wrong without a page is said at the button', async () => {
+  for (const [end, said] of [[(h) => h.onDisconnect.fire(), 'noApp'], [(h) => h.onMessage.fire({ error: 'reload' }), 'reload'], [(h) => h.onMessage.fire({ error: 'toString' }), 'noApp']]) {
+    await pressed(actions, { id: tab });
+    shown = [];
+    end(hosts.at(-1));
+    assert.deepEqual(shown, ['!', said]);
+  }
+});
+
+test('on a site that the owner made quiet nothing comes up by itself', async () => {
+  assert.equal(stored.level, 'TRUSTED_CONTEXTS');
+  const there = { origin: 'https://quiet.example' };
+  assert.deepEqual([ask(available, there).sent, hosts.length], [[{ state: 'none' }], 0]);
+  ask(typed, there);
+  mock.timers.tick(3000);
+  assert.equal(offers.length, 0);
+  ask({ ...available, called: true }, there);
+  assert.equal(hosts.length, 1, 'but it does when it is called');
+  ask({ ...typed, made: true }, there);
+  mock.timers.tick(1000);
+  assert.equal(offers.length, 1, 'and nobody else knows a password that we made');
+  ask({ op: 'drop' }, there);
+
+  page = () => true;
+  await pressed(menus, { menuItemId: 'quiet' }, { id: tab });
+  const off = ask({ op: 'quiet' }, there);
+  await soon();
+  assert.deepEqual([off.sent, stored.quiet], [[{ quiet: 'no' }], []]);
+  await pressed(menus, { menuItemId: 'quiet' }, { id: tab });
+  const on = ask({ op: 'quiet', origin: 'https://bank.example' });
+  await soon();
+  assert.deepEqual([on.sent, stored.quiet], [[{ quiet: 'yes' }], ['https://example.com']]);
+  await pressed(menus, { menuItemId: 'quiet' }, { id: tab });
+  ask({ op: 'quiet' });
+  await soon();
 });

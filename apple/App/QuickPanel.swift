@@ -37,7 +37,7 @@ import SwiftUI
     }
 
     private func close() {
-        model.quick.asking.forget()
+        model.quick.end()
         panel?.orderOut(nil)
         panel?.contentView = nil
     }
@@ -50,6 +50,7 @@ import SwiftUI
         (p.level, p.hidesOnDeactivate, p.isReleasedWhenClosed, p.isRestorable) = (.floating, false, false, false)
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         p.delegate = self
+        p.cancel = { [weak self] in self?.close() }
         return p
     }
 
@@ -61,10 +62,11 @@ import SwiftUI
 
     private final class Panel: NSPanel {
         var act: (NSEvent) -> Bool = { _ in false }
+        var cancel: () -> Void = {}
         override var canBecomeKey: Bool { true }
         /// Before the menus, whose same keys mean the item in the window.
         override func performKeyEquivalent(with event: NSEvent) -> Bool { act(event) || super.performKeyEquivalent(with: event) }
-        override func cancelOperation(_ sender: Any?) { orderOut(nil) }
+        override func cancelOperation(_ sender: Any?) { cancel() }
     }
 }
 
@@ -97,6 +99,7 @@ import SwiftUI
     }
 
     func doMain() {
+        if quick.fits { return finish { await quick.fill() } }
         switch quick.main {
         case .copy(let part): copy(part)
         case .copyCode: copyCode()
@@ -159,6 +162,7 @@ struct QuickSearch: View {
             model.quick.begin()
             acts.front()
         }
+        .task(id: model.phase) { if model.phase == .open { await model.quick.lookForPage() } }
     }
 }
 
@@ -175,6 +179,12 @@ private struct QuickList: View {
             }
             .padding(.horizontal, 18).frame(height: 54 * zoom)
             Hairline()
+            if let page = quick.page {
+                Label(page.isFitted ? L("Fill in the page \(page.site) in Chrome") : L("Nothing here fits the page \(page.site) in Chrome, but you can copy"), systemImage: "globe")
+                    .styled(.callout).foregroundStyle(Color.soft).lineLimit(1).truncationMode(.middle)
+                    .frame(maxWidth: .infinity, minHeight: 30 * zoom, alignment: .leading).padding(.horizontal, 18)
+                Hairline()
+            }
             if quick.found.isEmpty {
                 Nothing(nil, quick.search.isEmpty ? L("There is nothing here yet") : L("“\(quick.search.visible.short(20))” was not found"), quick.search.isEmpty ? L("Items that you add appear here") : L("Searched in names, user names, sites and kinds"))
             } else { list }
@@ -212,8 +222,8 @@ private struct QuickList: View {
                 HStack(spacing: 16) {
                     if let main { key("↩", main) { acts.doMain() } }
                     if let item = quick.selected, !item.damaged {
-                        if let part = acts.mainPart, quick.main != .copy(part) { key("⇧⌘C", item.name(of: part)) { acts.copyMain() } }
-                        if item.hasCode, quick.main != .copyCode { key("⌥⌘C", L("Code")) { acts.copyCode() } }
+                        if let part = acts.mainPart, quick.fits || quick.main != .copy(part) { key("⇧⌘C", item.name(of: part)) { acts.copyMain() } }
+                        if item.hasCode, quick.fits || quick.main != .copyCode { key("⌥⌘C", L("Code")) { acts.copyCode() } }
                         if !item.username.isEmpty { key("⇧⌘U", L("User Name")) { acts.copyUsername() } }
                         if acts.site != nil { key("⌘O", L("Open Site")) { acts.openSite() } }
                     }
@@ -223,7 +233,8 @@ private struct QuickList: View {
         .frame(maxWidth: .infinity, minHeight: 40 * zoom, alignment: .leading).padding(.horizontal, 18)
     }
     private var main: String? {
-        switch quick.main {
+        if quick.fits { return L("Fill In") }
+        return switch quick.main {
         case .copy(let part): quick.selected.map { L("Copy \($0.name(of: part))") }
         case .copyCode: L("Copy Code")
         case .copyPublicKey: L("Copy Public Key")

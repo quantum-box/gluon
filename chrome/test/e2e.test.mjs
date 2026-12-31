@@ -207,7 +207,7 @@ afterEach(async () => { for (const f of [hold, `${hold}-available`]) rmSync(f, {
 test('focus shows a hint without a username and releases nothing', async () => {
   await visit('/login');
   assert.equal((await hintFor('pass')).text, text('fillPassword'));
-  assert.deepEqual(calls(), [{ caller, op: 'available', origin: base, kind: 'password', talk: '2' }]);
+  assert.deepEqual(calls(), [{ caller, op: 'available', origin: base, kind: 'password', talk: '3' }]);
   assert.equal(await values(), '|');
 });
 
@@ -216,7 +216,7 @@ test('focus shows a hint without a username and releases nothing', async () => {
 test('every text has room on the button, in every language', async () => {
   await visit('/login');
   for (const [l, { name, description, safariDescription, ...all }] of Object.entries(MESSAGES)) {
-    for (const [key, { message }] of Object.entries(all)) {
+    for (const [key, { message }] of Object.entries(all).filter(([k]) => !['search', 'quietOrNot', 'noApp'].includes(k))) { // Chrome shows those
       const { width, height } = await page.run(`(() => { const s = document.createElement('span'); s.style = 'font:13px/1.2 system-ui;position:fixed;' + ${JSON.stringify(/^(fill|unlock|make|savePass)/.test(key) ? 'white-space:nowrap' : 'width:168px')};
         s.textContent = ${JSON.stringify(message)}; document.body.append(s); const { width, height } = s.getBoundingClientRect(); return { width, height }; })()`);
       assert.ok(width > 0 && width <= (/^(fill|unlock|make|savePass)/.test(key) ? 136 : 168) && height <= 38, `${l}: ${key} is ${width} × ${height}`);
@@ -230,7 +230,7 @@ test('a click fills the username and password, and nothing else learns them', as
   await hintFor('pass');
   await clickHint();
   await until(async () => (await values()) === `dummy-user|${PASSWORD}`, 'the values');
-  assert.deepEqual(calls('fill'), [{ caller, op: 'fill', origin: base, kind: 'password', talk: '2' }]);
+  assert.deepEqual(calls('fill'), [{ caller, op: 'fill', origin: base, kind: 'password', talk: '3' }]);
   assert.deepEqual(await page.run('seen'), ['input', 'change', 'input', 'change'].map((n) => [n, null, null]));
   assert.equal(await page.run('document.documentElement.outerHTML.includes("dummy-") || localStorage.length + sessionStorage.length > 0'), false);
   assert.deepEqual(page.logs(), []);
@@ -1042,6 +1042,84 @@ for (const [name, state, address] of [['Gluon cannot be asked', undefined, '/new
   });
 }
 
+// The button in the toolbar cannot be reached by the page, nor by this test, so its event is played.
+const inToolbar = async (event, ...before) => {
+  await settled(); // our script is there
+  const tab = await worker("chrome.tabs.query({ active: true, lastFocusedWindow: true }).then(([t]) => t.id)");
+  await worker(`chrome.${event}.dispatch(${[...before, `{ id: ${tab} }`].join(', ')})`);
+};
+const search = () => inToolbar('action.onClicked');
+const badge = () => worker("chrome.tabs.query({ active: true, lastFocusedWindow: true }).then(([t]) => chrome.action.getBadgeText({ tabId: t.id }))");
+
+test('what is chosen in the search goes into the page, whether or not a field has the focus', async () => {
+  for (const field of ['', 'pass.focus()']) {
+    await visit('/login');
+    await page.run(field);
+    await search();
+    await until(async () => (await values()) === `dummy-user|${PASSWORD}`, 'the values');
+    assert.deepEqual(calls('search').at(-1), { caller, op: 'search', origin: base, kind: 'password', talk: '3' });
+    assert.equal(calls('fill').length, 0);
+    await page.close();
+  }
+  await visit('/digits');
+  await search();
+  await until(async () => (await values()) === '1|2|3|4|5|6', 'the code');
+});
+
+test('a search that was closed changes nothing in the page and says nothing', async () => {
+  answer({ search: { nothing: 'yes' } });
+  await visit('/login');
+  await search();
+  await until(() => calls('search').length, 'the search');
+  await settled();
+  assert.deepEqual([await values(), await page.hint()], ['|', null]);
+});
+
+for (const [what, name] of [['without a login', '/shop-search'], ['that sends to another host', '/cross-action'], ['for a new account', '/sign-up']]) {
+  test(`a page ${what} can be searched from, and takes nothing`, async () => {
+    await visit(name);
+    const before = await values();
+    await search();
+    const [call] = await until(() => calls('search').length && calls('search'), 'the search');
+    assert.deepEqual(call, { caller, op: 'search', origin: '', kind: 'none', talk: '3' });
+    await settled();
+    assert.deepEqual([await values(), await badge()], [before, '']);
+  });
+}
+
+test('without the app the button in the toolbar says so', async () => {
+  rmSync(manifest);
+  await visit('/shop-search');
+  await search();
+  await until(async () => (await badge()) === '!', 'the sign');
+});
+
+test('a page cannot open the search by itself', async () => {
+  await visit('/login');
+  assert.deepEqual(await beside({ op: 'search', kind: 'password' }), [{ error: 'refused' }]);
+  assert.deepEqual(await beside({ op: 'quiet' }), [{ error: 'refused' }]);
+  assert.deepEqual(calls(), []);
+  assert.deepEqual(await page.beside("chrome.storage.local.get().then(() => 'read', () => 'refused')"), ['refused']);
+});
+
+test('a site made quiet shows no button until it is called for', async () => {
+  await visit('/login');
+  await inToolbar('contextMenus.onClicked', "{ menuItemId: 'quiet' }");
+  await notice('quiet');
+  await page.close();
+  await visit('/login');
+  await focus('pass');
+  await settled();
+  assert.deepEqual([await page.hint(), calls().length], [null, 0]);
+  await page.key('ArrowDown', 1);
+  assert.equal((await until(page.hint, 'the hint')).text, text('fillPassword'));
+  await inToolbar('contextMenus.onClicked', "{ menuItemId: 'quiet' }");
+  await notice('notQuiet');
+  await page.close();
+  await visit('/login');
+  await hintFor('pass');
+});
+
 // From here on the shipped host's code answers, and only the agent is played.
 
 test('the real host fills a password for the page that the browser named', async () => {
@@ -1054,6 +1132,14 @@ test('the real host fills a password for the page that the browser named', async
     `2001 list([GluonCore.Value.number(1), GluonCore.Value.number(1), GluonCore.Value.text("${secure}")])`,
     `2002 list([GluonCore.Value.number(1), GluonCore.Value.number(1), GluonCore.Value.text("${secure}"), GluonCore.Value.list([])])`,
   ]);
+});
+
+test('the real host opens the search, and passes on what was chosen there', async () => {
+  swiftHost();
+  await visit('/login');
+  await search();
+  await until(async () => (await values()) === `dummy-user|${PASSWORD}`, 'the values');
+  assert.deepEqual(agentCalls(), [`2007 list([GluonCore.Value.number(1), GluonCore.Value.number(1), GluonCore.Value.text("${base}")])`]);
 });
 
 test('the real host fills a one-time code', async () => {

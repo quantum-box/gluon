@@ -278,6 +278,7 @@ struct BrowserSettings: View {
                     Button(L("Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([chrome.extensionFolder]) }.disabled(!placed)
                 }
                 step(3, L("Press “Register” below. Reload the pages that were already open in Chrome.")) { EmptyView() }
+                Text(L("To search from Chrome, press the puzzle piece at the top right there and pin Gluon. Its button opens the search. Right-click it to hide Gluon’s buttons on the site you are on, or to show them again.")).help()
             }
             LabeledContent(L("State now")) {
                 switch chrome.state {
