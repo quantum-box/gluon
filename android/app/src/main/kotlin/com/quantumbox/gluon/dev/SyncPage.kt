@@ -39,7 +39,8 @@ fun SyncPage(model: VaultModel, sync: PhoneSync, scanFor: (Boolean) -> Unit) = P
         state == null -> Waiting(R.string.sync_moment)
         state.situation == SyncState.Situation.Off -> when {
             // Joined with items of its own, the Mac would get some of them a second time.
-            model.items.isNotEmpty() -> Start(model)
+            // The code is only scanned after that here, so the password can't be compared.
+            model.items.isNotEmpty() -> Start(model, false)
             digits != null -> {
                 Text(stringResource(R.string.sync_same))
                 Text(digits.chunked(3).joinToString(" "), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.displaySmall)
