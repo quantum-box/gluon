@@ -47,7 +47,7 @@ struct RuleSheet: View {
         ScrollViewReader { reader in
             SheetPage(title: title, note: note) {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text(sentences(Rule.anybody, draft.forGit ? L("Besides commits, it can be used for tags and signed pushes. It cannot be limited to a repository.") : Rule.unlimited)).help()
+                    Text(sentences(Rule.anybody, draft.forGit ? L("Besides commits, it can be used for tags and signed pushes. It cannot be limited to a repository.") : Rule.unlimited, L("It works for \(Rule.days) days from each time you say yes."))).help()
                     row(.name, L("Name"), draft.forGit ? "" : L("A short name that the AI uses in the command.")) { Plain(L("Name"), $draft.name, prompt: draft.forGit ? "" : L("Example: status")).focused($focus, equals: .name) }
                     if !draft.forGit { server }
                     row(.perHour, L("Limit")) {
@@ -105,7 +105,7 @@ struct RuleSheet: View {
                     return nil
                 }
                 dismiss()
-                model.asking.say(draft.before == nil ? L("The rule “\(rule.shortName)” is allowed. It works until you press “Stop” or edit the item") : L("The rule “\(rule.shortName)” was changed"))
+                model.asking.say(draft.before == nil ? L("The rule “\(rule.shortName)” is allowed for \(Rule.days) days. It stops earlier if you press “Stop” or edit the item") : L("The rule “\(rule.shortName)” was changed"))
                 return nil
             }
             await soon { if focus == nil, !conflict { focus = was ?? .name } }

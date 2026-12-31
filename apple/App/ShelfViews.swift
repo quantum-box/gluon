@@ -66,6 +66,11 @@ struct AdviceLines: View {
         return (r.isWeak ? [L("This password is easy to guess. Make a new one at the site, and save it here.")] : [])
             + (r.others > 0 ? [L("The same password is in \(r.others) other items. If one site leaks it, the others are open too.")] : [])
             + (item.openSite == nil ? [] : [L("The saved site is not encrypted (http). If the site has an https address, save that one.")])
+            + item.rules.filter { $0.isEnding() }.map(ending)
+    }
+    private func ending(_ r: Rule) -> String {
+        guard let left = r.daysLeft(), left > 0 else { return L("The rule “\(r.shortName)” has ended. Renew it below if you still need it, or stop it.") }
+        return L("The rule “\(r.shortName)” works for \(left) more days. Renew it below if you still need it.")
     }
 }
 

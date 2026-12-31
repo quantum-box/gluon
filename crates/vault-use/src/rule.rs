@@ -2,9 +2,15 @@
 
 use std::collections::HashMap;
 use vault_format::Rule;
-use vault_types::RuleId;
+use vault_types::{RuleId, limits};
 
 const HOUR: u64 = 60 * 60;
+
+/// Whether it has not ended, in Unix seconds. One that seems to last longer than any can was made before the
+/// clock was put back, which must not give it more time. A day is left for a clock that was only corrected.
+pub fn lasts(rule: &Rule, now: u64) -> bool {
+    rule.until.is_none_or(|end| now < end && end - now <= limits::RULE_LIFE + 24 * HOUR)
+}
 
 /// The uses of the last hour, in seconds of a clock that only goes forward. Kept in memory across locks:
 /// opening the vault again must not start a new count. A new process starts from nothing, but it cannot
@@ -35,7 +41,17 @@ mod tests {
     use vault_format::Allows;
 
     fn rule(id: u8, per_hour: u64) -> Rule {
-        Rule { id: RuleId([id; 16]), name: "dummy".into(), per_hour, allows: Allows::SignGit }
+        Rule { id: RuleId([id; 16]), name: "dummy".into(), per_hour, allows: Allows::SignGit, until: None }
+    }
+
+    #[test]
+    fn a_rule_ends_and_a_clock_put_back_gives_it_no_more_time() {
+        let made = 1_800_000_000;
+        let r = Rule { until: Some(made + limits::RULE_LIFE), ..rule(1, 1) };
+        let at = |t: u64| lasts(&r, t);
+        assert!(at(made) && at(made - 60) && at(made + limits::RULE_LIFE - 1));
+        assert!(!at(made + limits::RULE_LIFE) && !at(u64::MAX) && !at(made - 25 * HOUR) && !at(0));
+        assert!(lasts(&rule(1, 1), u64::MAX), "one from before has no end");
     }
 
     #[test]

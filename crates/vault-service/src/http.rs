@@ -13,6 +13,8 @@ enum Judged {
     NoRule = 3,
     TooMany = 4,
     NotInRule = 8,
+    /// The rule has ended.
+    Ended = 15,
 }
 
 /// The rules of that name, each with its item.
@@ -52,6 +54,9 @@ pub(crate) fn prepare(vault: &Vault<Store, Checkpoints>, s: &Session, barred: &[
     let found = named(vault, s, barred, name)?;
     let [(p, rule)] = &found[..] else { return answer(Judged::NoRule, None, None) };
     let Allows::Http(h) = &rule.allows else { return answer(Judged::NoRule, None, None) };
+    if !vault_use::rule::lasts(rule, unix_time()) {
+        return answer(Judged::Ended, Some((rule, &p.title)), None);
+    }
     let (Some(url), Some((header, secrets))) = (http::judge(h, wanted), credential(p, h)) else {
         return answer(Judged::NotInRule, Some((rule, &p.title)), None);
     };

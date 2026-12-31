@@ -107,6 +107,7 @@ final class Desk {
     }
     func addRule() { if canSave, let item, mayAddRule(to: item) { sheet = .rule(item, nil) } }
     func change(_ rule: Rule) { if canSave, let item { sheet = .rule(item, rule) } }
+    func renew(_ rule: Rule) { if canSave, let item { Task { await model.renewAsked(rule, of: item) } } }
     func stop(_ rule: Rule) { if canSave, let item { Task { await model.stopAsked(rule, of: item) } } }
     /// Also in place of the sheet for a new item.
     func makeKey(_ name: String = "") { if model.readOnly == nil, !model.asking.waiting { sheet = .makeKey(name: name) } }

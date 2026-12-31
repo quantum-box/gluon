@@ -6,7 +6,7 @@
 //!
 //! **Fixed for ever.** Vaults, backups and recovery codes made with these must stay readable by every later
 //! version, so nothing here is changed: a later version adds a number and keeps reading the old ones. The
-//! files in `vectors/v1` and `vectors/v2`, and tests with bytes written out for what those files do not hold, fail if it happens
+//! files in `vectors/v1`, `v2` and `v3`, and tests with bytes written out for what those files do not hold, fail if it happens
 //! by accident. How a change is made, and what an older program does with it, is in
 //! docs/adr/0005-lasting-format.md.
 
@@ -25,9 +25,10 @@ pub const KDF_ARGON2ID: u64 = 1;
 /// What the encrypted contents may hold. An item is written with the lowest number that has a place for
 /// everything in it, and the list of items with the highest number that any item ever needed. An older
 /// program reads the list first, so it stops there, before it can lose or change anything.
-pub const SCHEMA: u64 = 2;
+pub const SCHEMA: u64 = 3;
 
-/// Where every vault starts. 2 added what an owner arranges, and passwords from before (`Shelf`).
+/// Where every vault starts. 2 added what an owner arranges, and passwords from before (`Shelf`). 3 added the
+/// end of a rule.
 pub const FIRST_SCHEMA: u64 = 1;
 
 /// The tables of the database. 1 and 2 were trial versions.

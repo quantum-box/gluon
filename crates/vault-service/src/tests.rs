@@ -1524,6 +1524,26 @@ impl Bed {
         r.tuple(3)?;
         Ok((r.message()?.to_vec(), r.u64()?, used(&mut r)?))
     }
+    fn revision(&self, s: u64, item: [u8; 16]) -> [u8; 16] {
+        let vault = self.service.slots.lock().unwrap()[&self.handle].clone();
+        let slot = vault.lock().unwrap();
+        slot.vault.as_ref().unwrap().revision(slot.current(s).unwrap(), ItemId(item)).unwrap().0
+    }
+    /// Changes when the one rule of an item ends, as no program outside could. Gives what is there then.
+    fn ends(&self, s: u64, item: [u8; 16], change: impl Fn(Option<u64>) -> Option<u64>) -> Option<u64> {
+        let vault = self.service.slots.lock().unwrap()[&self.handle].clone();
+        let mut slot = vault.lock().unwrap();
+        let slot = &mut *slot;
+        let (_, session) = slot.session.as_ref().filter(|(n, _)| *n == s).unwrap();
+        let v = slot.vault.as_mut().unwrap();
+        let (base, mut p) = v.read(session, ItemId(item)).unwrap();
+        let old = p.rules[0].until;
+        p.rules[0].until = change(old);
+        if p.rules[0].until != old {
+            v.put(session, RequestId(random(&OsEntropy).unwrap()), ItemId(item), Some(base), &p).unwrap();
+        }
+        p.rules[0].until
+    }
     /// The one rule of an item, as the list shows it.
     fn rules(&self, s: u64) -> Vec<(Vec<u8>, String, u64)> {
         let mut all = Vec::new();
@@ -1709,6 +1729,57 @@ const OTHER_TOKEN: &str = "ghp_Jd83hQp0ZsX5nYcA";
 fn web(w: &mut Writer, id: &[u8], name: &str, path: &str) {
     w.array(4).bytes(id).text(name).u64(2);
     w.array(7).u64(2).text("api.test").u64(443).u64(5).text(path).array(1).u64(1).u64(10);
+}
+
+#[test]
+fn a_rule_ends_after_thirty_days_and_begins_again_with_a_new_yes() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let key = bed.set_rule(s, bed.ssh_key(s), &[], "r", 9).unwrap();
+    let token = bed.allow(s, bed.add(s, [1; 16], [Some("a"), None, Some(TOKEN), None, None]).unwrap(), &[], "web", "/*").unwrap();
+    let ask = wanted(&bed.expected(s, key, &[]).0, &for_git(1));
+    let results = || (bed.ssh(s, 0, &ask).unwrap(), bed.http(s, 0, "web", "GET", "/a").unwrap());
+    let both = || { let (a, b) = results(); (a.1, b.0) };
+    let now = unix_time();
+    for item in [key, token] {
+        let left = bed.ends(s, item.0, |t| t).unwrap() - now;
+        assert!((limits::RULE_LIFE - 60..=limits::RULE_LIFE + 60).contains(&left));
+    }
+    assert_eq!(both(), (1, 1));
+    for end in [now, now + 2 * limits::RULE_LIFE] {
+        for item in [key, token] {
+            bed.ends(s, item.0, |_| Some(end));
+        }
+        let (signed, sent) = results();
+        assert_eq!((&*signed.0, signed.1, signed.2.as_deref()), (&vault_use::ssh::REFUSED[..], 15, Some("r of CANARY-key")));
+        assert_eq!((sent.0, sent.1.as_deref(), sent.2.is_none()), (15, Some("web of a"), true));
+    }
+    // Those from before end only when the owner says so.
+    for item in [key, token] {
+        bed.ends(s, item.0, |_| None);
+    }
+    assert_eq!(both(), (1, 1));
+    bed.ends(s, key.0, |_| Some(1));
+    let (id, base) = (bed.rules(s).into_iter().find(|r| r.1 == "r").unwrap().0, bed.revision(s, key.0));
+    bed.set_rule(s, (key.0, base), &id, "r", 9).unwrap();
+    assert_eq!(both().0, 1);
+}
+
+/// The same key in two items: the one that still works counts.
+#[test]
+fn an_ended_rule_does_not_stand_before_another() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let one = bed.set_rule(s, bed.ssh_key(s), &[], "r", 9).unwrap();
+    let copy = bed.reveal(s, one.0, 1, 0).unwrap();
+    let two = bed.call(Op::Add, |w| { w.array(4).u64(s).bytes(&[2; 16]).u64(4); simple(w, [Some("t"), None, Some(&copy), None, None]); }).unwrap();
+    let two = bed.set_rule(s, at(two), &[], "r", 9).unwrap();
+    let ask = wanted(&bed.expected(s, one, &[]).0, &for_git(1));
+    for (gone, kept) in [(one, two), (two, one)] {
+        bed.ends(s, gone.0, |_| Some(1));
+        bed.ends(s, kept.0, |_| None);
+        assert_eq!(bed.ssh(s, 0, &ask).unwrap().1, 1);
+    }
 }
 
 type Sent = (String, Vec<(String, String)>, Vec<String>);

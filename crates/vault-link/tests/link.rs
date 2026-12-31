@@ -89,7 +89,7 @@ fn the_owner_can_keep_the_one_in_the_vault() {
 #[test]
 fn rules_stay_on_the_device_where_they_were_allowed() {
     let (mut server, mut mac, mut other) = pair();
-    let rule = |n| Rule { id: RuleId([n; 16]), name: "dummy".into(), per_hour: 1, allows: Allows::SignGit };
+    let rule = |n| Rule { id: RuleId([n; 16]), name: "dummy".into(), per_hour: 1, allows: Allows::SignGit, until: None };
     let with = |secret, n| {
         let mut p = login(secret);
         p.rules.push(rule(n));
@@ -113,7 +113,7 @@ fn rules_stay_on_the_device_where_they_were_allowed() {
 #[test]
 fn a_vault_from_a_backup_joins_without_doubling_anything() {
     let (mut server, mut mac, mut other) = pair();
-    let rule = Rule { id: RuleId([1; 16]), name: "dummy".into(), per_hour: 1, allows: Allows::SignGit };
+    let rule = Rule { id: RuleId([1; 16]), name: "dummy".into(), per_hour: 1, allows: Allows::SignGit, until: None };
     for n in 2..5 {
         mac.set(ItemId([n; 16]), &login("three times"));
     }
@@ -277,7 +277,7 @@ fn content(schema: u64, p: &ItemPayload) -> Vec<u8> {
 #[test]
 fn what_cannot_be_read_is_left_out_and_told() {
     let mut with_rule = login("dummy");
-    with_rule.rules.push(Rule { id: RuleId([1; 16]), name: "dummy".into(), per_hour: 1, allows: Allows::SignGit });
+    with_rule.rules.push(Rule { id: RuleId([1; 16]), name: "dummy".into(), per_hour: 1, allows: Allows::SignGit, until: None });
     let raw = Raw(vec![
         (ItemId([1; 16]), content(1, &login("good"))),
         (ItemId([2; 16]), content(2, &login("later"))),

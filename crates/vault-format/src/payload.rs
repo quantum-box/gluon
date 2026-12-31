@@ -98,6 +98,8 @@ pub struct Rule {
     pub per_hour: u64,
     #[zeroize(skip)]
     pub allows: Allows,
+    /// When it ends, in Unix seconds. Since schema 3: those from before have no end.
+    pub until: Option<u64>,
 }
 
 /// Each kind of use has a number and its own limits. Nothing is allowed that is not named here.
@@ -316,7 +318,18 @@ impl ItemPayload {
         if !self.later.is_empty() {
             return format::SCHEMA + 1;
         }
-        if self.shelf == Shelf::default() { format::FIRST_SCHEMA } else { 2 }
+        if self.rules.iter().any(|x| x.until.is_some()) {
+            3
+        } else if self.shelf != Shelf::default() {
+            2
+        } else {
+            format::FIRST_SCHEMA
+        }
+    }
+
+    /// How many fields an item has. 3 only added one to a rule.
+    fn fields(schema: u64) -> u64 {
+        10 + u64::from(schema >= 2) + u64::from(schema > format::SCHEMA)
     }
 
     pub fn encode(&self) -> Result<Zeroizing<Vec<u8>>> {
@@ -328,7 +341,7 @@ impl ItemPayload {
             + self.urls.iter().map(|u| u.url.len() + 8).sum::<usize>()
             + self.fields.iter().map(|f| f.name.len() + f.value.len() + 32).sum::<usize>()
             + self.passkeys.iter().map(|k| k.rp_id.len() + k.credential_id.len() + k.user_handle.len() + k.user_name.len() + 96).sum::<usize>()
-            + self.rules.iter().map(|x| x.name.len() + 48 + x.allows.room()).sum::<usize>()
+            + self.rules.iter().map(|x| x.name.len() + 48 + 10 * x.until.iter().len() + x.allows.room()).sum::<usize>()
             + self.shelf.tags.iter().map(|t| t.len() + 8).sum::<usize>()
             + self.shelf.earlier.iter().map(|e| e.secret.len() + 24).sum::<usize>();
         if !short(&self.title)
@@ -348,7 +361,7 @@ impl ItemPayload {
             return Err(VaultError::ResourceLimit);
         }
         let mut w = Writer::with_capacity(size);
-        w.map(9 + self.schema()).f(0).u64(self.kind as u64).f(1).text(&self.title).f(2).text(&self.username);
+        w.map(Self::fields(self.schema())).f(0).u64(self.kind as u64).f(1).text(&self.title).f(2).text(&self.username);
         w.f(3).text(&self.secret).f(4).array(self.totp.iter().len());
         if let Some(t) = &self.totp {
             w.map(4).f(0).bytes(&t.seed).f(1).u64(t.hash as u64).f(2).u64(t.digits).f(3).u64(t.period);
@@ -368,8 +381,11 @@ impl ItemPayload {
         }
         w.f(9).array(self.rules.len());
         for x in &self.rules {
-            w.map(4).f(0).bytes(&x.id.0).f(1).text(&x.name).f(2).u64(x.per_hour).f(3);
+            w.map(4 + x.until.iter().len() as u64).f(0).bytes(&x.id.0).f(1).text(&x.name).f(2).u64(x.per_hour).f(3);
             x.allows.write(&mut w);
+            if let Some(t) = x.until {
+                w.f(4).u64(t);
+            }
         }
         if self.schema() >= 2 {
             let s = &self.shelf;
@@ -392,7 +408,7 @@ impl ItemPayload {
     /// `schema` is the number in the envelope around it.
     pub fn decode(schema: u64, bytes: &[u8]) -> Result<Self> {
         let mut r = Reader::new(bytes, limits::ITEM_PLAIN)?;
-        r.map(9 + schema)?;
+        r.map(Self::fields(schema))?;
         let kind = match r.f(0)?.u64()? {
             1 => ItemKind::Login,
             2 => ItemKind::Note,
@@ -450,12 +466,17 @@ impl ItemPayload {
             p.passkeys.push(k);
         }
         for _ in 0..r.f(9)?.array(limits::RULES)? {
-            r.map(4)?;
+            let ends = match (r.map_len(5)?, schema) {
+                (4, _) => false,
+                (5, 3..) => true,
+                _ => return Err(VaultError::IntegrityFailure),
+            };
             let x = Rule {
                 id: RuleId(r.f(0)?.fixed()?),
                 name: r.f(1)?.text(limits::SHORT_FIELD)?.into(),
                 per_hour: r.f(2)?.u64()?,
                 allows: Allows::read(r.f(3)?)?,
+                until: if ends { Some(r.f(4)?.u64()?) } else { None },
             };
             if !x.is_valid() {
                 return Err(VaultError::IntegrityFailure);
@@ -474,10 +495,13 @@ impl ItemPayload {
                 r.map(2)?;
                 p.shelf.earlier.push(Earlier { secret: r.f(0)?.text(limits::ITEM_PLAIN)?.into(), until: r.f(1)?.u64()? });
             }
-            // One with nothing in it is written as schema 1.
-            if !p.shelf.is_valid() || schema == 2 && p.shelf == Shelf::default() {
+            if !p.shelf.is_valid() {
                 return Err(VaultError::IntegrityFailure);
             }
+        }
+        // Whatever needs less is written with a lower number.
+        if schema <= format::SCHEMA && p.schema() != schema {
+            return Err(VaultError::IntegrityFailure);
         }
         #[cfg(feature = "rehearsal")]
         if schema > format::SCHEMA {

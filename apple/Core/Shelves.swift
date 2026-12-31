@@ -30,7 +30,7 @@ public extension Item {
 }
 
 extension AppModel {
-    public func needsAttention(_ i: Item) -> Bool { !i.shelf.archived && (reviews[i.id] != nil || i.openSite != nil) }
+    public func needsAttention(_ i: Item) -> Bool { !i.shelf.archived && (reviews[i.id] != nil || i.openSite != nil || i.rules.contains { $0.isEnding() }) }
 
     func isListed(_ i: Item) -> Bool {
         if filter == .archive { return i.shelf.archived }

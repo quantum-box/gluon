@@ -472,7 +472,7 @@ struct RanCLI: Sendable {
 
     func testTheOwnerSeesTheWholeRule() async throws {
         let m = try await ready([rule(perHour: 7) { ($0.port, $0.methods, $0.auth, $0.maxBody) = (8443, [.post, .get], .header("X-Api-Key"), 300) }])
-        XCTAssertEqual(rig.touch.texts.last, "Gluonの画面から、「Example」（ユーザー名「me」）のルール「api」を保存し、どのプログラムからでも、「https://api.example.test:8443/v1/*」（その下のすべてのパス）へのGET・POSTを、秘密の値を「X-Api-Key」ヘッダーとして付けて送ること（本文は300バイトまで）を、確認なしで1時間に7回まで許可")
+        XCTAssertEqual(rig.touch.texts.last, "Gluonの画面から、「Example」（ユーザー名「me」）のルール「api」を保存し、どのプログラムからでも、「https://api.example.test:8443/v1/*」（その下のすべてのパス）へのGET・POSTを、秘密の値を「X-Api-Key」ヘッダーとして付けて送ること（本文は300バイトまで）を、30日間、確認なしで1時間に7回まで許可")
         guard case .http(let h) = m.items[0].rules[0].allows else { return XCTFail() }
         XCTAssertEqual(h, Rule.Http(host: Self.host, port: 8443, methods: [.get, .post], path: "/v1/*", auth: .header("X-Api-Key"), maxBody: 300))
         let long = String(repeating: "a", count: 40) + "." + String(repeating: "b", count: 40) + ".test"

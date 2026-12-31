@@ -132,6 +132,9 @@ struct UseSection: View {
             HStack(alignment: .firstTextBaseline, spacing: 16) {
                 Text(verbatim: r.shortName).fontWeight(.semibold).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
+                if r.until == nil || r.isEnding() {
+                    TextButton(L("Renew…")) { if !isRepeat { desk.renew(r) } }.accessibilityLabel(L("Renew the rule “\(r.shortName)”")).help(L("Allows the same for \(Rule.days) days from now")).fixedSize()
+                }
                 TextButton(L("Change…")) { desk.change(r) }.accessibilityLabel(L("Change the rule “\(r.shortName)”")).fixedSize()
                 TextButton(L("Stop")) { if !isRepeat { desk.stop(r) } }.accessibilityLabel(L("Stop the rule “\(r.shortName)”")).help(L("Stops it at once, without asking")).fixedSize()
             }

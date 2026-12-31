@@ -125,7 +125,7 @@ impl<'a> Request<'a> {
             }),
             _ => return Err(Code::BadRequest),
         };
-        Ok((id, Rule { id: RuleId([0; 16]), name, per_hour, allows }))
+        Ok((id, Rule { id: RuleId([0; 16]), name, per_hour, allows, until: None }))
     }
     /// `method, path and query, headers, body size`, as some program wrote them.
     pub fn wanted_request(&mut self) -> Outcome<WantedRequest<'a>> {
@@ -257,7 +257,7 @@ pub(crate) fn list(vault: &Vault<Store, Checkpoints>, s: &Session) -> Outcome<Re
         }
         w.array(p.rules.len());
         for x in &p.rules {
-            w.array(4).bytes(&x.id.0).text(&x.name).u64(x.per_hour);
+            w.array(5).bytes(&x.id.0).text(&x.name).u64(x.per_hour);
             match &x.allows {
                 Allows::SignGit => _ = w.array(1).u64(1),
                 Allows::Http(h) => {
@@ -265,6 +265,10 @@ pub(crate) fn list(vault: &Vault<Store, Checkpoints>, s: &Session) -> Outcome<Re
                     h.auth.write(&mut w);
                     w.u64(h.max_body);
                 }
+            }
+            w.array(x.until.iter().len());
+            if let Some(t) = x.until {
+                w.u64(t);
             }
         }
         let key = signing::signer(&p);

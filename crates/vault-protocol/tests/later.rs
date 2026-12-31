@@ -1,5 +1,5 @@
 //! A rehearsal of the next change to the format, with this program as its next version might be: items get
-//! one more field. It reads what versions 1 and 2 wrote, and moves a vault on without a moment in which it is lost.
+//! one more field. It reads what versions 1 to 3 wrote, and moves a vault on without a moment in which it is lost.
 //!
 //! cargo test -p vault-protocol --features rehearsal --test later
 
@@ -60,7 +60,7 @@ fn an_old_vault_is_read_and_stays_readable_for_the_old_program_until_something_n
     let s = v.unlock(BY_PASSWORD).unwrap();
     v.put(&s, RequestId([2; 16]), ItemId([1; 16]), Some(old.revision), &new_kind()).unwrap();
     drop(v);
-    assert_eq!(needs(&c), 3);
+    assert_eq!(needs(&c), format::SCHEMA + 1);
     let mut v = load(&c);
     let s = v.unlock(BY_PASSWORD).unwrap();
     assert!(v.read(&s, ItemId([1; 16])).unwrap().1.later == new_kind().later);
@@ -69,11 +69,11 @@ fn an_old_vault_is_read_and_stays_readable_for_the_old_program_until_something_n
     v.backup(&s, &c.at("copy"), BY_PASSWORD).unwrap();
     let new = Copied(tempfile::tempdir().unwrap());
     restore(&c.at("copy"), BY_PASSWORD, None, &new.at("vault"), &mut new.note(), PASSWORD, &OsEntropy).unwrap();
-    assert_eq!(needs(&new), 3);
+    assert_eq!(needs(&new), format::SCHEMA + 1);
     let (rotation, code) = v.prepare_rotation(&s, BY_PASSWORD).unwrap();
     assert!(v.rotate(&s, rotation, &Key::from_code(&code).unwrap(), b"another").unwrap());
     drop(v);
-    assert_eq!(needs(&c), 3);
+    assert_eq!(needs(&c), format::SCHEMA + 1);
 
     // The number never goes down: a backup or an older list may still hold what needed it.
     let mut v = load(&c);
@@ -81,7 +81,7 @@ fn an_old_vault_is_read_and_stays_readable_for_the_old_program_until_something_n
     let base = v.revision(&s, ItemId([1; 16])).unwrap();
     v.delete(&s, RequestId([3; 16]), ItemId([1; 16]), base).unwrap();
     drop(v);
-    assert_eq!(needs(&c), 3);
+    assert_eq!(needs(&c), format::SCHEMA + 1);
 }
 
 /// The other ways for something new to get in.
@@ -98,13 +98,13 @@ fn an_import_and_a_rescue_raise_the_number_as_well() {
     let s = v.unlock(BY_PASSWORD).unwrap();
     v.add_all(&s, RequestId([2; 16]), &[nothing_new(), new_kind(), nothing_new()]).unwrap();
     drop(v);
-    assert_eq!(needs(&c), 3);
+    assert_eq!(needs(&c), format::SCHEMA + 1);
 
     let new = Copied(tempfile::tempdir().unwrap());
     let shown = examine(&c.at("vault"), BY_PASSWORD).unwrap();
     assert_eq!((shown.items, shown.lost.len()), (9, 0));
     rescue(&c.at("vault"), BY_PASSWORD, shown, &new.at("vault"), &mut new.note(), PASSWORD, &OsEntropy).unwrap();
-    assert_eq!(needs(&new), 3);
+    assert_eq!(needs(&new), format::SCHEMA + 1);
     let mut v = load(&new);
     let s = v.unlock(BY_PASSWORD).unwrap();
     let kept = v.items(&s).unwrap().into_iter().filter(|id| v.read(&s, *id).unwrap().1.later == new_kind().later).count();
@@ -186,7 +186,7 @@ fn the_step_can_be_cut_at_any_moment() {
 
         let there = cut != Cut::BeforeCommit;
         assert_eq!(saved.is_ok(), there && cut != Cut::AfterCommit, "{cut:?}");
-        assert_eq!(needs(&c), if there { 3 } else { 1 }, "{cut:?}");
+        assert_eq!(needs(&c), if there { format::SCHEMA + 1 } else { 1 }, "{cut:?}");
         let mut v = load(&c);
         let s = v.unlock(BY_PASSWORD).unwrap();
         assert_eq!(v.status(&s), Ok(Status::Normal));
@@ -212,11 +212,24 @@ fn a_vault_of_version_2_is_read_the_same_way() {
     p.later = new_kind().later.clone();
     v.put(&s, RequestId([3; 16]), item, Some(base), &p).unwrap();
     drop(v);
-    assert_eq!(needs(&c), 3);
+    assert_eq!(needs(&c), format::SCHEMA + 1);
     let mut v = load(&c);
     let s = v.unlock(BY_PASSWORD).unwrap();
     let p = v.read(&s, item).unwrap().1;
     assert!(p.shelf == shelf() && p.later == new_kind().later);
+}
+
+#[test]
+fn rules_with_an_end_are_read_the_same_way() {
+    let c = Copied::of("v3");
+    let mut v = load(&c);
+    let s = v.unlock(BY_PASSWORD).unwrap();
+    let item = v.items(&s).unwrap().into_iter().find(|i| v.read(&s, *i).unwrap().1.schema() == 3).unwrap();
+    let (base, mut p) = v.read(&s, item).unwrap();
+    p.later = new_kind().later.clone();
+    v.put(&s, RequestId([3; 16]), item, Some(base), &p).unwrap();
+    let p = v.read(&s, item).unwrap().1;
+    assert!(p.rules == ending() && p.later == new_kind().later);
 }
 
 /// This made `vectors/later`, once for each number, which today's program must refuse. Refuses to replace anything.

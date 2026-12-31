@@ -106,5 +106,12 @@ import XCTest
         XCTAssertTrue(m.needsAttention(i))
         i.shelf.archived = true
         XCTAssertFalse(m.needsAttention(i))
+        // So does a rule that is about to stop working, or has.
+        var ruled = imported("https://example.com"), rule = Rule(name: "r", allows: .signGit)
+        for (days, needs) in [(20.0, false), (3, true), (-1, true)] {
+            rule.until = .now + days * 86400
+            ruled.rules = [rule]
+            XCTAssertEqual(m.needsAttention(ruled), needs, "\(days)")
+        }
     }
 }

@@ -60,7 +60,8 @@ enum PromptText {
         return lost.isEmpty ? L("delete \(name(i)), asked for in Gluon’s window") : L("delete \(name(i)) together with \(lost.joined(separator: L(" and "))), asked for in Gluon’s window")
     }
     static func forgetEarlier(_ i: Item) -> String { L("delete the earlier passwords of \(name(i)), asked for in Gluon’s window") }
-    /// All of the rule, because nobody is asked again afterwards.
+    /// All of the rule, because nobody is asked again until it ends. The days as text: only the times decide
+    /// between one and many.
     static func allow(_ i: Item, _ r: Rule) throws -> String {
         let what: String
         switch r.allows {
@@ -71,7 +72,7 @@ enum PromptText {
             guard i.kind == .token || i.kind == .login, i.hasSecret else { throw Failure.badCredential }
             what = L("any program to send \(methods(h)) to \(address(h)) with \(auth(i, h)) (at most \(h.maxBody) bytes of content)")
         }
-        return L("save the rule “\(clean(r.name))” of \(name(i)), which allows \(what), without asking, up to \(r.perHour) times an hour, asked for in Gluon’s window")
+        return L("save the rule “\(clean(r.name))” of \(name(i)), which allows \(what), without asking, for \(String(Rule.days)) days, up to \(r.perHour) times an hour, asked for in Gluon’s window")
     }
     // Never shortened: the vault takes only short ones in plain letters.
     private static func address(_ h: Rule.Http) -> String {

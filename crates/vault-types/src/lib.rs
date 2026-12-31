@@ -26,6 +26,8 @@ pub mod limits {
     /// In characters. The owner is shown the whole name before a rule counts, and longer ones are cut there.
     pub const RULE_NAME: usize = 60;
     pub const RULE_PER_HOUR: u64 = 1000;
+    /// How long a rule lasts after the owner's yes, in seconds.
+    pub const RULE_LIFE: u64 = 30 * 24 * 60 * 60;
     /// A request to the SSH agent. Those that we grant are far smaller.
     pub const SSH_MESSAGE: usize = 16 * 1024;
     /// Of a rule for HTTP. Short enough that the owner is shown all of it.

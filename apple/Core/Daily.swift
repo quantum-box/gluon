@@ -120,6 +120,15 @@ extension AppModel {
         settling = false
     }
 
+    /// The same rule for another 30 days. The agent asks with all of it, as for a new one.
+    public func renewAsked(_ rule: Rule, of item: Item) async {
+        guard !stopping, !settling else { return }
+        await asking(refused: L("Canceled. Nothing was changed")) { [self] in
+            try await allow(rule, for: item)
+            return L("The rule “\(rule.shortName)” works for another \(Rule.days) days")
+        }
+    }
+
     public func deleteAsked(_ item: Item) async {
         await asking(refused: L("Canceled. Nothing was changed")) { [self] in
             try await delete(item)
