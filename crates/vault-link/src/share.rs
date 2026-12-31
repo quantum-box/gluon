@@ -799,10 +799,10 @@ impl Sharing {
         let link = self.of(item)?.1;
         let Scope::Item { here: item, there, ours: false } = link.scope else { return Err(SyncError::NotAllowed) };
         let [version] = &heads(link, there)?[..] else { return Err(SyncError::Conflicting) };
-        let (base, rules) = here(vault, s, item).map_err(SyncError::Vault)?;
+        let (base, rules, shelf) = here(vault, s, item).map_err(SyncError::Vault)?;
         let mut payload = version.content.as_ref().map(|c| incoming(c)).transpose().map_err(SyncError::Vault)?;
         if let Some(p) = &mut payload {
-            p.rules = rules;
+            (p.rules, p.shelf) = (rules, shelf);
         }
         if base.is_some() || payload.is_some() {
             vault.bring(s, &[(item, base, payload)]).map_err(SyncError::Vault)?;
@@ -896,9 +896,9 @@ impl Link {
                     // Nobody else deletes an item of its owner.
                     Ok(None) if ours => {}
                     Ok(payload) => {
-                        let (base, rules) = here(vault, s, item).map_err(SyncError::Vault)?;
+                        let (base, rules, shelf) = here(vault, s, item).map_err(SyncError::Vault)?;
                         let payload = payload.map(|mut p| {
-                            p.rules = rules;
+                            (p.rules, p.shelf) = (rules, shelf);
                             p
                         });
                         vault.bring(s, &[(item, base, payload)]).map_err(SyncError::Vault)?;

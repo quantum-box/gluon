@@ -10,6 +10,7 @@ struct GluonApp: App {
     @State private var suggestions: Suggestions
     @State private var chrome = ChromePage(ChromeSetup(app: Bundle.main.bundleURL))
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.openWindow) private var openWindow
 
     @State private var tab = SettingsTab.general
     private let runout = Runout(of: Bundle.main.bundleURL)
@@ -28,11 +29,26 @@ struct GluonApp: App {
             worked: UserDefaults.standard.bool(forKey: Self.worked),
             greet: { try agent.greet() })
         _setup = State(initialValue: setup)
+        // The window may not be there, so the search finds its way to the vault alone.
+        let quick = QuickPanel(model, reach: {
+            await setup.reach()
+            await model.follow(setup)
+        }, openGluon: {
+            NSApplication.shared.activate()
+            Ending.openWindow()
+        })
+        model.showQuick = { quick.toggle() }
         #if GLUON_RELEASE
         let updates = SparkleUpdates(model, setup)
         _updates = State(initialValue: updates)
         Ending.started = { updates?.start() }
         #endif
+    }
+
+    /// Started for the search alone, the window stays away until somebody opens it.
+    private func launch(_ open: OpenWindowAction) -> SceneLaunchBehavior {
+        Ending.openWindow = { open(id: "main") }
+        return CommandLine.arguments.contains(quickArgument) ? .suppressed : .presented
     }
 
     var body: some Scene {
@@ -49,6 +65,7 @@ struct GluonApp: App {
         }
         .defaultSize(width: 960, height: 620)
         .windowResizability(.contentMinSize)
+        .defaultLaunchBehavior(launch(openWindow))
         .restorationBehavior(.disabled) // nothing of a vault is kept by macOS for the next start
         .commands { VaultCommands(model: model, setup: setup, updates: updates) { tab = $0; openSettings() } }
 
@@ -60,8 +77,18 @@ struct GluonApp: App {
 @MainActor private final class Ending: NSObject, NSApplicationDelegate {
     static weak var model: AppModel?
     static var started: () -> Void = {}
+    static var openWindow: () -> Void = {}
 
-    func applicationDidFinishLaunching(_ note: Notification) { Self.started() }
+    func applicationDidFinishLaunching(_ note: Notification) {
+        Self.started()
+        if CommandLine.arguments.contains(quickArgument) { Self.model?.showQuick() }
+    }
+    /// So that the search opens at once the next time.
+    func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { false }
+    func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasVisibleWindows { Self.openWindow() }
+        return true
+    }
 
     func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
         guard let model = Self.model, let lost = model.lostByQuitting else { return .terminateNow }

@@ -22,11 +22,11 @@ IDはストアが付ける。アプリは決まったIDの拡張しか受け付�
 
 | 欄 | 案 |
 | --- | --- |
-| 単一の用途 | Fills in a password or one-time code from the Gluon app on the same Mac, when the user presses the button beside a login field and approves it in the app. |
+| 単一の用途 | Fills in and saves passwords and one-time codes with the Gluon app on the same Mac, when the user presses the button that is shown and approves it in the app. |
 | `nativeMessaging`の理由 | The passwords are only in the Gluon app. This is how the extension asks the app for the one item that the user approved. |
-| 全部のhttpsのページで動く理由 | Login fields can be on any site. The script looks for a login field, shows a button beside it, and fills it in after the user has approved. It does not read other content of the page and sends nothing over the network. |
+| 全部のhttpsのページで動く理由 | Login fields can be on any site. The script looks for a login field, shows a button beside it, and fills it in after the user has approved. It offers to save a password that the user typed to log in. It does not read other content of the page and sends nothing over the network. |
 | リモートのコード | 使わない。 |
-| 扱うデータ | 「認証情報」。パスワードと確認コードが、アプリからページの欄へ、このMacの中だけで通る。開発者にも、ほかの誰にも送らない。 |
+| 扱うデータ | 「認証情報」。パスワードと確認コードが、アプリからページの欄へ、保存を押したときは欄からアプリへ、このMacの中だけで通る。開発者にも、ほかの誰にも送らない。 |
 
 必ず要る画像は、128×128のアイコン（`extension/icons/128.png`）と、1280×800か640×400の画面の写真を1枚以上。
 

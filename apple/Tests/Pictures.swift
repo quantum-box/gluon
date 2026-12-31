@@ -252,6 +252,28 @@ struct AlwaysThere: Registration { // stands in for macOS
         painted.origin.withLock { $0 = nil }
     }
 
+    func testShelves() async throws {
+        let (m, _) = try await vault()
+        func item(_ title: String) throws -> Item { try XCTUnwrap(m.items.first { $0.name == title }) }
+        var p = Patch()
+        p.secret = "password1"
+        try await m.edit(try item("Example Mail"), p)
+        for (title, tags) in [("Example Mail", ["仕事", "メール"]), ("図書館カード", ["家"])] { await m.arrangeAsked(try item(title)) { ($0.favorite, $0.tags) = (true, tags) } }
+        await m.archiveAsked(try item("旅行の予約番号"))
+        await m.refreshReviews()
+        let v = await window(m)
+        for look in [Look.light, .dark] { try await shot("81-tags-and-advice", 960, 760, look, of: v) { _ in select(m, "Example Mail") } }
+        try await shot("81-tags-and-advice-largest", 900, 660, size: .largest, of: v) { _ in select(m, "Example Mail") }
+        try await shot("82-favorites", of: v) { _ in m.filter = .favorites }
+        try await shot("83-archive", of: v) { _ in
+            m.filter = .archive
+            select(m, "旅行の予約番号")
+        }
+        try await shot("84-nothing-with-that", 760, 480, of: v) { _ in m.filter = .kind(.note) }
+        let mail = try item("Example Mail")
+        try await shot("85-tags", 420, 380, tools: false, of: TagSheet(model: m, item: mail).tint(nil as Color?).background(Color(nsColor: .windowBackgroundColor)))
+    }
+
     func testLongAndBanner() async throws {
         let (m, painted) = try await vault(long: true)
         painted.status.withLock { $0 = Status.interrupted.rawValue }
@@ -677,6 +699,9 @@ struct AlwaysThere: Registration { // stands in for macOS
             try await alone("70-settings-general", 560, 380, look, SettingsPage { GeneralSettings(model: m, setup: setup, runout: far) })
             try await alone("70-settings-general-near", 560, 440, look, SettingsPage(height: 440) { GeneralSettings(model: m, setup: setup, runout: near) })
             try await shot("70-window-near", 960, 620, look, of: RootView(model: m, setup: setup, runout: near))
+            m.quick.begin()
+            try await alone("80-quick", 560, 400, look, QuickSearch(model: m, acts: QuickActs(model: m)))
+            try await alone("80-quick-found", 560, 400, look, QuickSearch(model: m, acts: QuickActs(model: m)).task { m.quick.search = "mail" })
             try await alone("71-settings-lock", 560, 380, look, SettingsPage { LockSettings(model: m) })
             try await alone("72-settings-browsers", 560, 1200, look, SettingsPage(height: 1200) { BrowserSettings(chrome: page, suggestions: Suggestions(m, NoSuggestions()), placed: true) })
         }

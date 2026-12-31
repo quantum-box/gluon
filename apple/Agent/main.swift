@@ -34,6 +34,7 @@ let agent = Agent(
     folder: .applicationSupportDirectory.appending(path: Program.agent.id, directoryHint: .isDirectory),
     group: group, build: Identity.build, engine: RustVault(), touch: ThisMacTouch(), around: ThisMac(), clipboard: SystemClipboard(),
     rules: Rules(stored: UserDefaults.standard.dictionary(forKey: "rules") ?? [:]), keep: { UserDefaults.standard.set($0.stored, forKey: "rules") },
+    trust: TrustKeychain(group: group),
     // Beside the vault's folder and not in it. macOS asks nobody about this place.
     keeper: Keeper(
         usual: .applicationSupportDirectory.appending(path: "\(Program.app.id).backups", directoryHint: .isDirectory),
@@ -68,6 +69,6 @@ Task {
 }
 NSApplication.shared.setActivationPolicy(.accessory)
 let window = OurWindow()
-let menuBar = MenuBar(agent, window, runout: Runout(of: window.place))
+let menuBar = MenuBar(agent, window, runout: Runout(of: window.place), keys: SystemKeys())
 menuBar.follow()
 NSApplication.shared.run()

@@ -9,7 +9,7 @@ enum ChromeHost {
     /// Of what we and the extension say to each other, as in its policy.js. Either of us can be the newer one: the
     /// extension comes and is loaded at other times than the app. Raised whenever the other side could take a
     /// message for something else than it means, or would miss something.
-    static let talk = 1
+    static let talk = 2
     static let messageMax = 4096
 
     /// Answers once. A caller who should not be here learns nothing but `refused`.
@@ -33,9 +33,12 @@ enum ChromeHost {
     }
 
     struct Request: Equatable {
-        enum Op: String { case available, fill }
+        enum Op: String { case available, fill, save }
+        struct Typed: Equatable { let user: String, password: String }
         let op: Op
         let wanted: Wanted
+        /// Only to save it.
+        let typed: Typed?
         /// Only passed on: the vault alone reads it.
         let origin: String
 
@@ -57,7 +60,14 @@ enum ChromeHost {
             return Request(m).map(Asked.request)
         }
         private init?(_ m: [String: String]) {
-            guard m.count == 4, let op = m["op"].flatMap(Op.init), let origin = m["origin"] else { return nil }
+            guard let op = m["op"].flatMap(Op.init), let origin = m["origin"] else { return nil }
+            if op == .save {
+                guard m.count == 5, let user = m["user"], let password = m["password"] else { return nil }
+                (self.op, self.origin, wanted, typed) = (op, origin, .password, Typed(user: user, password: password))
+                return
+            }
+            guard m.count == 4 else { return nil }
+            typed = nil
             switch m["kind"] {
             case "password": wanted = .password
             case "otp": wanted = .code
@@ -82,6 +92,10 @@ enum ChromeHost {
                 let r = try client.password(page)
                 return ["user": r.username, "password": r.password]
             case (.fill, .code): return ["code": try client.code(page).code]
+            case (.save, _):
+                guard let t = r.typed else { throw Failure.badRequest }
+                try client.save(page, username: t.user, password: t.password)
+                return ["saved": "yes"]
             }
         } catch {
             // Only what helps the owner. Everything else looks the same.

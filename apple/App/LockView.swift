@@ -5,6 +5,8 @@ import SwiftUI
 /// One field and one button. Must be replaced on every lock, because it holds what the owner typed.
 struct LockView: View {
     let model: AppModel
+    /// For the small search. That one asks for Touch ID at once, and leaves what is rare to the window.
+    var openGluon: (() -> Void)?
     @State private var useCode = false
     @State private var text = ""
     @State private var visible = false
@@ -57,7 +59,9 @@ struct LockView: View {
                     }
                     HStack(spacing: 20) {
                         TextButton(useCode ? L("Open with Password") : L("Open with Recovery Code")) { (useCode, text, problem) = (!useCode, "", nil) }
-                        TextButton(L("If You Cannot Open It…")) { (stuck, text) = (true, "") }
+                        if let openGluon { TextButton(L("Open Gluon"), action: openGluon) } else {
+                            TextButton(L("If You Cannot Open It…")) { (stuck, text) = (true, "") }
+                        }
                     }
                     .disabled(opening).opacity(opening ? 0.4 : 1).padding(.top, 20)
                 }
@@ -67,6 +71,11 @@ struct LockView: View {
         .background(Color.page)
         .task(id: opening) { if !opening { await model.refreshTouchID() } }
         .task { await followCapsLock() }
+        .task {
+            guard openGluon != nil else { return }
+            await model.refreshTouchID()
+            if byTouch { open() }
+        }
     }
 
     private var hint: String? {

@@ -18,6 +18,11 @@ pub fn check(password: &str) -> (u8, bool) {
     (score, score >= 3 && password.chars().count() >= SHORTEST)
 }
 
+/// Whether it would last if a site lost its list of passwords. `known` is what is written beside it.
+pub fn is_strong(secret: &str, known: &[&str]) -> bool {
+    zxcvbn::zxcvbn(secret, known).guesses() >= 10_000_000_000
+}
+
 /// Whether a program may get to try guesses against it, at about a hundred million an hour. `known` is what
 /// others may know, such as the user name.
 pub fn is_unguessable(secret: &str, known: &[&str]) -> bool {

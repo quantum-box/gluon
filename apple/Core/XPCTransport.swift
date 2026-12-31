@@ -47,7 +47,7 @@ public final class XPCTransport: VaultTransport {
         // Every window starts with a look. Its other requests may take as long as they need.
         let limit: Double? = switch op {
         case AgentOp.look.rawValue, FillOp.find.rawValue, FillOp.findPasskeys.rawValue: patience
-        case FillOp.fill.rawValue, FillOp.signIn.rawValue, FillOp.createPasskey.rawValue: patience * 4 // up to three questions of half a minute
+        case FillOp.fill.rawValue, FillOp.signIn.rawValue, FillOp.createPasskey.rawValue, FillOp.save.rawValue: patience * 4 // up to three questions of half a minute
         case CliOp.read.rawValue: patience * 4 // one question, which the phone may take longer to answer
         case CliOp.http.rawValue: patience * 4 // more than the agent waits for the server
         default: nil
@@ -189,6 +189,10 @@ package struct FillClient: Sendable {
         var p = try fill(.code, page, item)
         return (try p.text(), try p.count())
     }
+    /// What the owner typed there, for the owner to agree to.
+    package func save(_ page: Page, username: String, password: String) throws {
+        _ = try ask(.save, page.values + [.text(username), .text(password)], 0)
+    }
 
     package func passkeys(for l: Login) throws -> (ready: Ready, choices: [Choice]) {
         var p = try ask(.findPasskeys, [.text(l.site), Self.list(l.allowed)])
@@ -281,6 +285,7 @@ private final class Ears: NSObject, WindowLink {
     func opened() { act(.opened) }
     func changed() { act(.changed) }
     func showSettings() { act(.settings) }
+    func showQuick() { act(.quick) }
 }
 
 private final class Answer: Sendable {

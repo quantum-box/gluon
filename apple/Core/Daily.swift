@@ -18,7 +18,7 @@ struct Copied: Equatable {
 
 extension AppModel {
     static let kept = 60.0
-    private static var next: String { L("The password was copied. Next is the code") }
+    static var next: String { L("The password was copied. Next is the code") }
 
     /// The one place that decides it.
     public var main: MainAction? {

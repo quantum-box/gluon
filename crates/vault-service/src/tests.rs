@@ -550,6 +550,20 @@ fn a_repeated_wish_gets_the_same_passkey_and_no_second_item() {
     }
 }
 
+/// It would be a passkey that cannot sign in. The site's own list still counts it.
+#[test]
+fn a_passkey_in_the_archive_is_never_given_out_again() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let first = bed.create(s, "example.com", "me", b"one", &[], None).unwrap();
+    let (_, told) = bed.plan(s, "example.com", "me", b"one", &[]).unwrap();
+    bed.arrange(s, told.unwrap(), false, true, &[], true).unwrap();
+    assert_eq!(bed.plan(s, "example.com", "me", b"one", &[]).unwrap(), (0, None));
+    assert_eq!(bed.plan(s, "example.com", "me", b"one", &[&first.0]).unwrap().0, 2);
+    assert_ne!(bed.create(s, "example.com", "me", b"one", &[], None).unwrap().0, first.0);
+    assert_eq!(bed.passkeys(s, "example.com", &[]).unwrap().len(), 1);
+}
+
 /// The site may have revoked it because the key leaked, or may still have it and take no passkey twice.
 #[test]
 fn a_passkey_that_was_used_or_is_older_is_never_given_out_again() {
@@ -1085,7 +1099,8 @@ fn damaged_requests_are_refused_and_change_nothing() {
             Op::PasskeySign => { head(w, 7); w.text("a.test").bytes(&[0; 32]).array(0).bytes(&item).bytes(&base).bytes(&[1; 16]); }
             Op::PasskeyPlan => { head(w, 7); w.u64(0).text("a.test"); wish(w, "me", b"handle", &[&[1; 16]]); }
             Op::PasskeyCreate => { head(w, 8); w.u64(0).text("a.test"); wish(w, "me", b"handle", &[]); w.array(0); }
-            Op::State | Op::List | Op::CancelRotation => head(w, 1),
+            Op::State | Op::List | Op::CancelRotation | Op::Shelves | Op::Review => head(w, 1),
+            Op::Arrange => { head(w, 8); w.bytes(&[10; 16]).bytes(&item).bytes(&base).u64(1).u64(0).array(1).text("tag").u64(1); }
             Op::SyncState | Op::SyncFound | Op::SyncRequest | Op::SyncStep | Op::SyncInvite => head(w, 1),
             Op::SyncConfirm | Op::SyncSettle | Op::SyncLeave => head(w, 1),
             Op::ShareState | Op::ShareGreet => head(w, 1),
@@ -1153,7 +1168,7 @@ fn the_app_uses_the_same_numbers() {
             })
             .collect()
     };
-    for (s, r, n) in [("enum Op:", "pub enum Op {", 75), ("enum Failure:", "pub enum Code {", 35)] {
+    for (s, r, n) in [("enum Op:", "pub enum Op {", 78), ("enum Failure:", "pub enum Code {", 35)] {
         let (s, r) = (numbers(swift, s, "case "), numbers(rust, r, ""));
         assert_eq!(s, r);
         assert_eq!(r.len(), n);
@@ -1200,6 +1215,145 @@ fn any_damaged_file_still_leaves_the_ways_out() {
             bed.unlock_with(1, OTHER).unwrap();
         }
     }
+}
+
+type Shelved = ([u8; 16], bool, bool, Vec<String>, usize);
+
+impl Bed {
+    fn shelves(&self, s: u64) -> Vec<Shelved> {
+        let b = self.call(Op::Shelves, |w| _ = w.array(1).u64(s)).unwrap();
+        let mut r = Request::new(&b).ok().unwrap();
+        (0..r.array(100).unwrap())
+            .map(|_| {
+                r.tuple(5).unwrap();
+                let (id, favorite, archived) = (r.id().unwrap(), r.flag().unwrap(), r.flag().unwrap());
+                let tags = (0..r.array(100).unwrap()).map(|_| r.text(999).unwrap().into()).collect();
+                let times = r.array(100).unwrap();
+                (0..times).for_each(|_| assert!(r.u64().unwrap() > 1_700_000_000));
+                (id, favorite, archived, tags, times)
+            })
+            .collect()
+    }
+    fn arrange(&self, s: u64, (item, base): ([u8; 16], [u8; 16]), favorite: bool, archived: bool, tags: &[&str], keep: bool) -> Outcome<[u8; 16]> {
+        let b = self.call(Op::Arrange, |w| {
+            w.array(8).u64(s).bytes(&random::<16>(&OsEntropy).unwrap()).bytes(&item).bytes(&base).u64(favorite.into()).u64(archived.into()).array(tags.len());
+            tags.iter().for_each(|t| _ = w.text(t));
+            w.u64(keep.into());
+        })?;
+        let mut r = Request::new(&b)?;
+        r.tuple(3)?;
+        assert_eq!(r.id()?, item);
+        r.id()
+    }
+    fn patch(&self, s: u64, (item, base): ([u8; 16], [u8; 16]), patch: [Option<&str>; 5]) -> Outcome<[u8; 16]> {
+        let b = self.call(Op::Edit, |w| {
+            w.array(5).u64(s).bytes(&random::<16>(&OsEntropy).unwrap()).bytes(&item).bytes(&base);
+            simple(w, patch);
+        })?;
+        let mut r = Request::new(&b)?;
+        r.tuple(3)?;
+        r.id()?;
+        r.id()
+    }
+}
+
+#[test]
+fn a_replaced_password_can_still_be_read_until_the_owner_lets_it_go() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let (item, mut base) = bed.add(s, [1; 16], [Some("a"), None, Some("first"), None, None]).unwrap();
+    assert!(bed.shelves(s).is_empty());
+    base = bed.patch(s, (item, base), [Some("b"), None, None, None, None]).unwrap();
+    base = bed.patch(s, (item, base), [None, None, Some("first"), None, None]).unwrap();
+    assert!(bed.shelves(s).is_empty(), "nothing was replaced");
+    for secret in ["second", "third", "first"] {
+        base = bed.patch(s, (item, base), [None, None, Some(secret), None, None]).unwrap();
+    }
+    assert_eq!(bed.shelves(s), [(item, false, false, vec![], 3)]);
+    assert_eq!([0, 1, 2].map(|i| bed.reveal(s, item, 6, i).unwrap()), ["third", "second", "first"]);
+    assert_eq!(bed.reveal(s, item, 6, 3), Err(Code::NotFound));
+    for n in 0..30 {
+        base = bed.patch(s, (item, base), [None, None, Some(&format!("n{n}")), None, None]).unwrap();
+    }
+    assert_eq!(bed.shelves(s)[0].4, limits::EARLIER);
+    // A long one leaves less room for the others, and is saved all the same.
+    let long = "x".repeat(limits::ITEM_PLAIN - 500);
+    base = bed.patch(s, (item, base), [None, None, Some(&long), None, None]).unwrap();
+    assert!((1..limits::EARLIER).contains(&bed.shelves(s)[0].4));
+    base = bed.arrange(s, (item, base), true, false, &[], true).unwrap();
+    assert!(bed.shelves(s)[0].4 > 0);
+    bed.arrange(s, (item, base), false, false, &[], false).unwrap();
+    assert!(bed.shelves(s).is_empty());
+}
+
+#[test]
+fn tags_are_kept_as_they_were_given_or_refused() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let at = bed.add(s, [1; 16], [Some("a"), None, Some("x"), None, None]).unwrap();
+    let many: Vec<String> = (0..=limits::TAGS).map(|n| n.to_string()).collect();
+    let many: Vec<&str> = many.iter().map(|s| &**s).collect();
+    let long = "名".repeat(limits::TAG_NAME + 1);
+    for tags in [&["a", "a"][..], &[""], &[" a"], &["a\nb"], &[&long], &many] {
+        assert_eq!(bed.arrange(s, at, true, false, tags, true), Err(Code::BadRequest), "{tags:?}");
+    }
+    bed.arrange(s, at, true, false, &["仕事", &long[..3 * limits::TAG_NAME]], true).unwrap();
+    assert_eq!(bed.shelves(s), [(at.0, true, false, vec!["仕事".into(), long[..3 * limits::TAG_NAME].into()], 0)]);
+    assert_eq!(bed.arrange(s, at, false, false, &[], true), Err(Code::RevisionConflict));
+}
+
+#[test]
+fn what_is_in_the_archive_is_read_but_not_used() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let b = bed.call(Op::Add, |w| {
+        w.array(4).u64(s).bytes(&[1; 16]).u64(1).array(8);
+        [Some("site"), Some("me"), Some("dummy"), None].into_iter().for_each(|t| optional(w, t));
+        w.array(1).array(1).array(2).text("https://a.test").u64(0).array(0).array(0).array(0);
+    });
+    let b = b.unwrap();
+    let mut r = Request::new(&b).ok().unwrap();
+    r.tuple(3).unwrap();
+    let at = (r.id().unwrap(), r.id().unwrap());
+    let found = || {
+        let b = bed.call(Op::Match, |w| _ = w.array(4).u64(s).u64(1).u64(1).text("https://a.test")).unwrap();
+        Request::new(&b).ok().unwrap().array(9).unwrap()
+    };
+    let locate = || bed.call(Op::Locate, |w| _ = w.array(2).u64(s).text("op://Gluon/site/password")).map(|_| ());
+    let fill = |base: [u8; 16]| bed.call(Op::Fill, |w| _ = w.array(7).u64(s).u64(1).u64(1).text("https://a.test").bytes(&at.0).bytes(&base).u64(0)).map(|_| ());
+    assert_eq!((found(), locate(), fill(at.1)), (1, Ok(()), Ok(())));
+    let base = bed.arrange(s, at, false, true, &[], true).unwrap();
+    assert_eq!((found(), locate(), fill(base)), (0, Err(Code::NotFound), Err(Code::NotFound)));
+    assert_eq!(bed.reveal(s, at.0, 1, 0).unwrap(), "dummy");
+    let base = bed.arrange(s, (at.0, base), false, false, &[], true).unwrap();
+    assert_eq!((found(), locate(), fill(base)), (1, Ok(()), Ok(())));
+}
+
+#[test]
+fn weak_and_repeated_passwords_are_told_without_showing_any() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let good = "kT9#vLq2!xWz7@pR";
+    let add = |n: u8, user: &str, secret: &str| bed.add(s, [n; 16], [Some("t"), Some(user), Some(secret), None, None]).unwrap();
+    let (weak, a, b) = (add(1, "me", "password1"), add(2, "me", good), add(3, "me", good));
+    add(4, "me", "Qz8$mNc4&yHb6*dJ");
+    let named = add(5, "hanakoyamada1987", "hanakoyamada1987!");
+    let review = || {
+        let bytes = bed.call(Op::Review, |w| _ = w.array(1).u64(s)).unwrap();
+        assert!(!bytes.windows(good.len()).any(|w| w == good.as_bytes()));
+        let mut r = Request::new(&bytes).ok().unwrap();
+        let mut all: Vec<_> = (0..r.array(99).unwrap())
+            .map(|_| {
+                r.tuple(3).unwrap();
+                (r.id().unwrap(), r.flag().unwrap(), r.u64().unwrap())
+            })
+            .collect();
+        all.sort();
+        all
+    };
+    assert_eq!(review(), [(weak.0, true, 0), (a.0, false, 1), (b.0, false, 1), (named.0, true, 0)]);
+    bed.arrange(s, b, false, true, &[], true).unwrap();
+    assert_eq!(review(), [(weak.0, true, 0), (named.0, true, 0)]);
 }
 
 /// `vectors` holds a vault from before the format was fixed, and one that a later version wrote.

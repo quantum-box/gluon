@@ -21,7 +21,20 @@ struct ItemPage: View {
                         Text(verbatim: item.name).styled(.title, .semibold).lineLimit(3).fixedSize(horizontal: false, vertical: true)
                             .help(Text(verbatim: item.name)).accessibilityAddTraits(.isHeader)
                         Text(item.onlyPasskey ? L("Login (only a passkey)") : item.kind.name).foregroundStyle(Color.soft)
+                        if !item.shelf.tags.isEmpty {
+                            Label { Text(verbatim: item.shelf.tags.map(\.visible).joined(separator: ", ")).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: "tag") }
+                                .styled(.callout).foregroundStyle(Color.soft).accessibilityElement(children: .ignore)
+                                .accessibilityLabel(L("Tags: \(item.shelf.tags.map(\.visible).listed)"))
+                        }
                     }
+                    Spacer(minLength: 0)
+                    IconButton(item.shelf.favorite ? "star.fill" : "star", item.shelf.favorite ? L("Remove from Favorites") : L("Add to Favorites")) { desk.toggleFavorite() }.disabled(!desk.canSave)
+                }
+                if item.shelf.archived {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(L("In the archive. It is not filled in, and no program gets it.")).help()
+                        TextButton(L("Take Out of the Archive")) { desk.toggleArchive() }.disabled(!desk.canSave)
+                    }.padding(.top, 10)
                 }
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 10) { buttons }.fixedSize()
@@ -32,7 +45,9 @@ struct ItemPage: View {
                     .onGeometryChange(for: Bool.self) { g in
                         g.bounds(of: .scrollView).map { $0.minY <= 8 && $0.maxY >= g.size.height - 8 } ?? true
                     } action: { told = $0 }
+                AdviceLines(model: model, item: item)
                 VStack(spacing: 0) { rows }.disabled(waiting)
+                if !item.shelf.earlier.isEmpty { EarlierSection(model: model, desk: desk, item: item).disabled(waiting) }
                 if model.sync?.situation == .on { ShareSection(model: model, desk: desk, item: item).disabled(waiting) }
                 // The vault refuses it for what came from someone else, unless they allow it.
                 if !model.sharing.barred.contains(item.id) { UseSection(model: model, desk: desk, item: item).disabled(waiting) }

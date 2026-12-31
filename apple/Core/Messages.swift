@@ -77,6 +77,9 @@ package enum Op: UInt32, CaseIterable, Sendable {
     case shareItem = 73
     case shareFollow = 74
     case shareForget = 75
+    case shelves = 76
+    case arrange = 77
+    case review = 78
 }
 
 public enum Failure: Int32, Error, CaseIterable, Sendable {
@@ -259,9 +262,9 @@ package enum AgentOp: UInt32, CaseIterable, Sendable {
     /// `[on]` → `[]`. This window shows a new password or code that the owner is about to keep, or no longer does. Meanwhile
     /// idleness locks only after the agent's own limit, although the owner may have chosen less.
     case paper = 1011
-    /// `[]` → `[idle minutes, Touch ID, menu bar, this Mac has Touch ID]`
+    /// `[]` → `[idle minutes, Touch ID, menu bar, keys for the search, this Mac has Touch ID]`
     case rules = 1012
-    /// `[idle minutes, Touch ID, menu bar]` → `[]`. Asks the owner before anything gets looser.
+    /// `[idle minutes, Touch ID, menu bar, keys for the search]` → `[]`. Asks the owner before anything gets looser.
     case setRules = 1013
     /// `[]` → as `Backups` reads it: `[folder, usual, [seconds]?, items, failure or 0, late]`.
     case backups = 1014
@@ -330,6 +333,11 @@ package enum FillOp: UInt32, CaseIterable, Sendable {
     /// said yes and the passkey is on disk. `alreadyExists`, also only after a yes, if the site excludes one
     /// that is here. Algorithms are COSE numbers without their minus sign.
     case createPasskey = 2005
+
+    /// Only for the browser. `[named, page, user name, password]` → `[]`, after the owner said yes and what was
+    /// typed there is on disk: as the new password of the item with this user name, or as a new item. Which of
+    /// the two it was is not told. A locked vault is opened by Touch ID first, which is a question of its own.
+    case save = 2006
 }
 
 /// Asked by `vlt`, which can ask nothing else but `hello`. There is no way to ask what there is. Everything
@@ -386,6 +394,28 @@ public struct Item: Identifiable, Equatable, Sendable {
     public var publicKey: String?
     /// Its contents cannot be read. It can only be deleted.
     public var damaged = false
+    public var shelf = Shelf()
+}
+
+/// How the owner keeps an item. Nobody it is shared with sees any of this.
+public struct Shelf: Equatable, Sendable {
+    public static let mostTags = 32, longestTag = 60
+    public var favorite = false
+    /// Out of the way: still to be read here, but filled in nowhere and given to no program.
+    public var archived = false
+    public var tags: [String] = []
+    /// When each earlier password was replaced, the latest first.
+    public var earlier: [Date] = []
+    public init() {}
+}
+
+/// What the owner may want to change about a password. Told by the vault, which says nothing else of it.
+public struct Review: Equatable, Sendable {
+    /// Guessed too easily.
+    public var isWeak = false
+    /// How many other items have the same one.
+    public var others = 0
+    public init(isWeak: Bool = false, others: Int = 0) { (self.isWeak, self.others) = (isWeak, others) }
 }
 
 /// Lets an item be used without a question. Only the owner's yes makes one, and every edit of the item ends it.
@@ -573,12 +603,15 @@ public struct Found: Equatable, Sendable {
 public enum SecretPart: Hashable, Sendable {
     case secret, notes
     case field(Int)
+    /// A password from before, the latest first.
+    case earlier(Int)
 
     var values: [Value] {
         switch self {
         case .secret: [.number(1), .number(0)]
         case .notes: [.number(2), .number(0)]
         case .field(let i): [.number(3), .number(UInt64(i))]
+        case .earlier(let i): [.number(6), .number(UInt64(i))]
         }
     }
 }
@@ -611,7 +644,7 @@ public struct Patch: Equatable, Sendable {
 
     public init() {}
 
-    var value: Value {
+    package var value: Value {
         func text(_ s: String?) -> Value { .maybe(s.map(Value.text)) }
         return .list([
             text(title), text(username), text(secret), text(oneTimeCode),
@@ -710,11 +743,11 @@ public struct ImportPreview: Equatable, Sendable {
         public var name: String {
             switch reason {
             case 1: L("Files and attachments")
-            case 2: L("History of old passwords")
+            case 2: L("Old passwords beyond the latest 20")
             case 3: L("One-time code setups that could not be read")
             case 4: L("Second and further one-time codes")
             case 5: L("Fields of an unknown kind")
-            case 6: L("Tags and favorites")
+            case 6: L("Tags that are too long or too many")
             case 7: L("Items that are too large")
             case 8: L("Item That Cannot Be Read")
             default: L("Other")

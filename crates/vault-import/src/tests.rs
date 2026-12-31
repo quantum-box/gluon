@@ -41,15 +41,17 @@ fn a_login_keeps_everything_that_has_a_place() {
                 {"title": "att", "id": "a", "value": {"file": {"fileName": "x"}}},
                 {"title": "blank", "id": "c", "value": {"string": ""}}
             ]}],
-            "passwordHistory": [{"value": "old", "time": 1}]
+            "passwordHistory": [{"value": "older", "time": 1}, {"value": "old", "time": 2}, {"value": ""}]
         },
-        "overview": {"title": "Dummy", "url": "https://example.test/", "tags": ["t"],
+        "overview": {"title": "Dummy", "url": "https://example.test/", "tags": ["t", " t ", "a/b", "x\ny"],
             "urls": [{"label": "", "url": "https://example.test/"}, {"url": "https://other.test/"}]}
     }]));
     assert_eq!((i.items.len(), i.archived), (1, 1));
     let p = &i.items[0];
     assert!(p.kind == ItemKind::Login && p.title == "Dummy" && p.username == "me" && p.secret == "dummy-password");
     assert!(p.notes == "a *note*" && p.urls == ["https://example.test/", "https://other.test/"].map(Site::exact) && p.totp.is_some());
+    assert!(p.shelf.favorite && p.shelf.archived && p.shelf.tags == ["t", "a/b"]);
+    assert!(p.shelf.earlier.iter().map(|e| (e.secret.as_str(), e.until)).eq([("old", 2), ("older", 1)]));
     let fields: Vec<_> = p.fields.iter().map(|f| (f.name.as_str(), f.value.as_str(), f.hidden)).collect();
     assert!(fields == [
         ("colour", "blue", false),
@@ -62,7 +64,7 @@ fn a_login_keeps_everything_that_has_a_place() {
         ("Security / mail", "me@example.test", false),
     ]);
     let left: Vec<_> = i.left.into_iter().collect();
-    assert_eq!(left, [(Left::File, 1), (Left::OldPassword, 1), (Left::CodeAsField, 1), (Left::ExtraCode, 1), (Left::UnknownField, 1), (Left::Tag, 2)]);
+    assert_eq!(left, [(Left::File, 1), (Left::CodeAsField, 1), (Left::ExtraCode, 1), (Left::UnknownField, 1), (Left::Tag, 1)]);
 }
 
 #[test]

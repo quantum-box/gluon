@@ -8,9 +8,9 @@ const makePort = (sender) => ({
   postMessage(m) { this.sent.push(m); }, disconnect() { this.closed++; },
 });
 const id = 'a'.repeat(32);
-let hosts, tab = 0;
-globalThis.chrome = { runtime: { id, onConnect: event(), connectNative: (name) => { hosts.push({ name, ...makePort() }); return hosts.at(-1); } } };
-mock.timers.enable({ apis: ['setTimeout'] });
+let hosts, offers, tab = 0;
+globalThis.chrome = { runtime: { id, onConnect: event(), connectNative: (name) => { hosts.push({ name, ...makePort() }); return hosts.at(-1); } }, tabs: { sendMessage: async (...a) => { offers.push(a); } } };
+mock.timers.enable({ apis: ['setTimeout', 'Date'] });
 await import('../extension/background.js');
 
 const connect = (change) => {
@@ -21,13 +21,13 @@ const connect = (change) => {
 const fill = { op: 'fill', kind: 'password' };
 const available = { op: 'available', kind: 'password' };
 const secret = { user: 'u', password: 'dummy' };
-beforeEach(() => { hosts = []; tab++; });
+beforeEach(() => { mock.timers.tick(400_000); hosts = []; offers = []; tab++; });
 
 test('one question goes to the host and one answer comes back', () => {
   const page = connect();
   page.onMessage.fire({ ...fill, origin: 'https://bank.example' });
   assert.equal(hosts[0].name, 'com.quantum_box.gluon_dev');
-  assert.deepEqual(hosts[0].sent, [{ ...fill, origin: 'https://example.com', talk: '1' }]);
+  assert.deepEqual(hosts[0].sent, [{ ...fill, origin: 'https://example.com', talk: '2' }]);
   page.onMessage.fire(fill);
   hosts[0].onMessage.fire(secret);
   hosts[0].onMessage.fire({ ...secret, password: 'second' });
@@ -52,7 +52,7 @@ test('a page that leaves takes the question back, and a late answer goes nowhere
   assert.deepEqual(page.sent, []);
 });
 
-for (const [op, limit, reply] of [['fill', 140_000, { error: 'refused' }], ['available', 10_000, { state: 'no' }]]) {
+for (const [op, limit, reply] of [['fill', 140_000, { error: 'refused' }], ['available', 10_000, { state: 'none' }]]) {
   test(`an answer after the time limit is not used (${op})`, () => {
     const page = connect();
     page.onMessage.fire({ op, kind: 'password' });
@@ -101,7 +101,7 @@ test('a tab that goes through many sites has only a few hosts at a time', () => 
   const pages = Array.from({ length: 10 }, (_, i) => ask(available, { origin: `https://${i}.example` }));
   assert.equal(hosts.length, 4);
   assert.deepEqual(pages.map((page) => page.sent.length), [0, 0, 0, 0, 1, 1, 1, 1, 1, 1]);
-  assert.deepEqual(pages[9].sent, [{ state: 'no' }]);
+  assert.deepEqual(pages[9].sent, [{ state: 'none' }]);
   ask(available, { tab: { id: -tab } });
   assert.equal(hosts.length, 5, 'another tab has its own');
   hosts[0].onMessage.fire({ state: 'no' });
@@ -116,4 +116,76 @@ test('after a fill the tab is told anew, because the vault may be open now', () 
   hosts[1].onMessage.fire(secret);
   assert.deepEqual(page.sent, [secret]);
   assert.deepEqual([ask().sent, hosts.length], [[], 3]);
+});
+
+const typed = { op: 'keep', user: 'me', password: 'typed' };
+const save = { op: 'save' };
+
+test('what was typed is offered to the page in the tab every second, without saying what it is, and for a minute', () => {
+  assert.deepEqual(ask(typed).sent, [{}]);
+  assert.deepEqual([hosts.length, offers.length], [0, 0]);
+  for (let i = 0; i < 3; i++) mock.timers.tick(1000);
+  assert.deepEqual(offers, Array(3).fill([tab, { op: 'offer' }, { frameId: 0 }]));
+  for (let i = 0; i < 100; i++) mock.timers.tick(1000);
+  assert.equal(offers.length, 59);
+  assert.deepEqual([ask(save).sent, hosts.length], [[{ error: 'refused' }], 0]);
+});
+
+test('it is saved for the site where it was typed, whatever page the tab shows then', () => {
+  ask(typed);
+  const page = ask({ ...save, password: 'another', origin: 'https://bank.example' }, { origin: 'https://next.example' });
+  assert.deepEqual(hosts[0].sent, [{ op: 'save', origin: 'https://example.com', user: 'me', password: 'typed', talk: '2' }]);
+  mock.timers.tick(1000);
+  assert.equal(offers.length, 0, 'not while the owner is asked');
+  assert.deepEqual(ask(save).sent, [{ error: 'refused' }], 'nor twice');
+  hosts[0].onMessage.fire({ saved: 'yes' });
+  assert.deepEqual(page.sent, [{ saved: 'yes' }]);
+  mock.timers.tick(5000);
+  assert.deepEqual([ask(save).sent, hosts.length, offers.length], [[{ error: 'refused' }], 1, 0]);
+});
+
+test('only the outer page of the same tab can save it or let it go', () => {
+  ask(typed);
+  for (const change of [{ tab: { id: -tab } }, { frameId: 2 }, { origin: 'http://next.example' }]) {
+    for (const op of ['save', 'drop']) assert.deepEqual(ask({ op }, change).sent, [{ error: 'refused' }]);
+  }
+  assert.equal(hosts.length, 0);
+  assert.deepEqual(ask({ op: 'drop' }).sent, [{}]);
+  mock.timers.tick(2000);
+  assert.equal(offers.length, 0);
+});
+
+test('a page that leaves during the question takes it back, and the next one is offered it again', () => {
+  ask(typed);
+  ask(save).onDisconnect.fire();
+  assert.equal(hosts[0].closed, 1);
+  mock.timers.tick(1000);
+  assert.equal(offers.length, 1);
+});
+
+test('a no is final, except where the owner can do something first, or where nobody knows the password', () => {
+  for (const [message, reply, again] of [[typed, { error: 'refused' }, 0], [typed, { error: 'openGluon' }, 1], [{ ...typed, made: true }, { error: 'refused' }, 1], [{ ...typed, made: true }, { saved: 'yes' }, 0]]) {
+    tab++;
+    offers = [];
+    ask(message);
+    ask(save);
+    hosts.at(-1).onMessage.fire(reply);
+    mock.timers.tick(1000);
+    assert.equal(offers.length, again);
+    ask({ op: 'drop' });
+  }
+});
+
+test('a name from the page before goes with the password, on the same site only', () => {
+  const name = { op: 'keep', user: 'first', password: '' };
+  ask(name);
+  mock.timers.tick(1000);
+  assert.equal(offers.length, 0, 'a name alone is not offered');
+  ask({ ...typed, user: '' });
+  ask(save);
+  assert.equal(hosts[0].sent[0].user, 'first');
+  hosts[0].onMessage.fire({ saved: 'yes' });
+  ask({ ...typed, user: '' }, { origin: 'https://other.example' });
+  ask(save);
+  assert.equal(hosts[1].sent[0].user, '');
 });

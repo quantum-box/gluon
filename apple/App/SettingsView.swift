@@ -59,7 +59,14 @@ struct GeneralSettings: View {
         Section {
             LabeledContent(L("Text size")) { Segments(name: L("Text size"), all: TextSize.allCases.map { ($0, $0.name) }, value: $size) }
             if setup.step == .ready {
-                if let rules = model.rules { Toggle(L("Show in the menu bar"), isOn: rule(\.menuBar, rules, model, asking)).disabled(asking.waiting) }
+                if let rules = model.rules {
+                    Toggle(L("Show in the menu bar"), isOn: rule(\.menuBar, rules, model, asking)).disabled(asking.waiting)
+                    Picker(selection: rule(\.quick, rules, model, asking)) { ForEach(QuickKey.allCases, id: \.self) { Text($0 == .off ? L("Off") : $0.keys) } } label: {
+                        Text(L("Search from any app"))
+                        Text(L("Finds an item and copies from it, without leaving the app that you are in.")).help()
+                    }
+                    .disabled(asking.waiting)
+                }
                 LabeledContent(L("Gluon’s background helper")) {
                     HStack {
                         Text(L("Running")).foregroundStyle(Color.soft)
@@ -101,6 +108,11 @@ struct LockSettings: View {
             Section {
                 Picker(L("When not in use"), selection: rule(\.idleMinutes, rules, model, asking)) { ForEach(1...Rules.longest, id: \.self) { Text(L("Lock after \($0) minutes")) } }
                 if model.canUseTouch { Toggle(L("Open with Touch ID"), isOn: rule(\.touch, rules, model, asking)) }
+                Toggle(isOn: rule(\.asks, rules, model, asking)) {
+                    Text(L("Ask each time before showing or copying"))
+                    Text(L("When this is off, Gluon’s window and its small search show and copy without asking while the vault is open. Changes, AutoFill and the terminal still ask.")).help()
+                }
+                .disabled(asking.waiting)
             } footer: { if asking.outcome != .none { OutcomeLine(outcome: asking.outcome) { asking.stop() } } }
             Section { Text(L("Gluon also always locks when your Mac sleeps, when the screen is locked, and 8 hours after you opened it. After your Mac restarts, you always need your master password.")).help() }
         }

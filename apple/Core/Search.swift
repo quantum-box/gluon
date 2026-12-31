@@ -1,6 +1,6 @@
 import Foundation
 
-/// Finds by name, user name, site and kind, whatever the case, width or kana. What starts with it comes first.
+/// Finds by name, user name, site, kind and tag, whatever the case, width or kana. What starts with it comes first.
 /// Making the texts alike is the slow part, so it is done once for each list.
 package struct Index {
     private let items: [(item: Item, name: String, all: String)]
@@ -9,7 +9,7 @@ package struct Index {
         self.items = items.map { i in
             let name = plain(i.name)
             // A word that is looked for has no line break in it, so it cannot run from one text into the next.
-            let rest = i.damaged ? [L("damaged")] : [i.username, i.kind.name] + i.sites.map(\.url)
+            let rest = i.damaged ? [L("damaged")] : [i.username, i.kind.name] + i.sites.map(\.url) + i.shelf.tags
             return (i, name, ([name] + rest.map(plain)).joined(separator: "\n"))
         }
     }

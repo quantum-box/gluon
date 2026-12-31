@@ -1,4 +1,4 @@
-import { hostRequest, LIMIT, pageReply } from './policy.js';
+import { hostRequest, LIMIT, pageReply, saveRequest, trustedOrigin, typedAt } from './policy.js';
 
 const HOST = 'com.quantum_box.gluon_dev';
 const FRESH = 3000; // milliseconds that an answer to `available` counts
@@ -47,6 +47,37 @@ const look = (request, tab, done) => {
 // A fill may have opened the vault.
 const forget = (tab) => { for (const l of looks) if (l.tab === tab && l.reply) looks.delete(l); };
 
+// What was typed, until the owner has answered whether to save it: mostly the page is another one by then. Only in
+// memory, one for each tab, and not for long. The page in the tab is asked again and again to offer it, because
+// nothing tells us that there is a new one without a permission for it. That also keeps this worker running.
+const KEPT = 60_000;
+const KEPT_IF_MADE = 300_000; // nobody knows a password that we made
+const NAME_KEPT = 300_000;
+const AGAIN = 1000;
+const kept = new Map();
+const names = new Map(); // from a page that asked for the name alone
+
+const drop = (tab) => { clearTimeout(kept.get(tab)?.timer); kept.delete(tab); };
+const keep = (typed, tab, made) => {
+  if (!typed.password) {
+    names.set(tab, typed);
+    setTimeout(() => { if (names.get(tab) === typed) names.delete(tab); }, NAME_KEPT);
+    return;
+  }
+  const name = names.get(tab);
+  drop(tab);
+  const user = typed.user || (name?.origin === typed.origin ? name.user : '');
+  const k = { ...typed, user, until: Date.now() + (made ? KEPT_IF_MADE : KEPT), made, saving: false };
+  const offer = () => {
+    if (Date.now() >= k.until) return drop(tab);
+    k.timer = setTimeout(offer, AGAIN);
+    // Fails where our script does not run. Nothing of what was typed is said.
+    if (!k.saving) chrome.tabs.sendMessage(tab, { op: 'offer' }, { frameId: 0 }).catch(() => {});
+  };
+  k.timer = setTimeout(offer, AGAIN);
+  kept.set(tab, k);
+};
+
 // One question for each connection. The connection ends with the page's document, and the host of a fill with
 // it, so the owner is not left with a question for a page that has gone.
 chrome.runtime.onConnect.addListener((page) => {
@@ -58,9 +89,31 @@ chrome.runtime.onConnect.addListener((page) => {
     if (asked || gone) return;
     asked = true;
     const answer = (reply) => { stop = null; if (!gone) page.postMessage(reply); };
-    const request = hostRequest(message, page.sender, chrome.runtime.id);
+    const { sender } = page;
+    if (message?.op === 'keep') {
+      const typed = typedAt(message, sender, chrome.runtime.id);
+      if (typed) keep(typed, sender.tab.id, message.made === true);
+      return answer({});
+    }
+    if (['save', 'drop'].includes(message?.op)) {
+      const k = trustedOrigin(sender, chrome.runtime.id) && sender.frameId === 0 ? kept.get(sender.tab.id) : null;
+      if (!k || k.saving) return answer({ error: 'refused' });
+      if (message.op === 'drop') { drop(sender.tab.id); return answer({}); }
+      k.saving = true;
+      const cancel = askHost(saveRequest(k), (reply) => {
+        k.saving = false;
+        forget(sender.tab.id);
+        // Offered once more where the owner can do something about it first, or may not know the password.
+        const again = !reply.saved && (k.made || ['openGluon', 'reload', 'update'].includes(reply.error));
+        if (!again && kept.get(sender.tab.id) === k) drop(sender.tab.id);
+        answer(reply);
+      });
+      stop = () => { k.saving = false; cancel(); }; // the page has gone: the next one offers it again
+      return;
+    }
+    const request = hostRequest(message, sender, chrome.runtime.id);
     if (!request) return answer({ error: 'refused' });
-    const tab = page.sender.tab.id;
+    const tab = sender.tab.id;
     if (request.op === 'available') return look(request, tab, answer);
     stop = askHost(request, (reply) => { forget(tab); answer(reply); });
   });

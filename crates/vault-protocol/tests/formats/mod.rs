@@ -57,6 +57,12 @@ impl Entropy for Fixed {
     }
 }
 
+/// Everything that schema 2 added.
+pub fn shelf() -> Shelf {
+    let earlier = |secret: &str, until| Earlier { secret: secret.into(), until };
+    Shelf { favorite: true, archived: true, tags: vec!["仕事".into(), "example/a".into()], earlier: vec![earlier("dummy-before-2", 1_800_000_000), earlier("dummy-before-1", 0)] }
+}
+
 /// Everything that version 1 can store.
 pub fn contents() -> Vec<ItemPayload> {
     let mut login = ItemPayload::new(ItemKind::Login, "Example ログイン");

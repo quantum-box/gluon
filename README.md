@@ -82,6 +82,11 @@ TEST_RUNNER_GLUON_PICTURES=/tmp/gluon-pictures apple/build.sh test -only-testing
 ```
 
 - The vault stays open when you close the window, and even when you quit Gluon. To close the vault, choose **Lock** (⌘L).
+- ⇧⌥Space opens a small search from any app. Find an item, press ↩ to copy, and you are back where you were. You can change the keys in Settings (⌘,) under **General**, also to ⇧⌘Space as in 1Password.
+- **All Items**, above the list, narrows it to favorites, a kind, a tag, **Needs Attention** or the archive. **Needs Attention** shows passwords that are easy to guess or used twice, and sites on http. This is worked out on your Mac. Passwords are not compared with lists of leaked ones.
+- When you change a password, the earlier ones stay at the bottom of the item's page, up to the latest 20, in case the site did not take the new one. You can delete them all at once.
+- To skip Touch ID each time you show or copy something, turn off **Ask each time before showing or copying** in Settings under **Locking**. It is on at first. While it is off, anyone who sits down at your Mac with the vault open can read everything in it. Changes, AutoFill and the terminal still ask.
+- You can still read an item in the archive, but AutoFill, `vlt` and Git signing no longer use it.
 - The padlock in the menu bar shows whether the vault is open. You can also lock it from there. It never shows item names.
 - Select one item and press ↩ to copy its password. Switch to another app and back, then press ↩ again to copy its one-time code.
 - Every time you show, copy, edit or delete a secret, Touch ID or your Mac password confirms that it is you. Read the site and item name in the message before you allow it.
@@ -106,6 +111,8 @@ Passwords and passkeys have been tried on a real Mac in Safari and in an everyda
 - A new passkey always goes into a new item. Existing items are not changed. If you register again on the same site, Gluon makes a new item with a new key. The earlier item stays, so delete it if you do not need it. To tell them apart, the new item's name gets a number, such as `example.com 2`. Only when the reply to a registration did not arrive does Gluon hand over the same passkey again, within 5 minutes and if it has never been used. The item's page shows the site and username.
 - Usernames can be suggested under the login fields in Safari and other apps. To do this, Gluon **gives macOS the site's address, the username and a number that identifies the item (for a passkey, its own number too).** macOS keeps these outside the vault, and they stay when the vault locks. Passwords, codes and item names are not given. This is on at first. If you turn it off in Settings under **Browsers**, everything that was given is deleted. That cannot be done while Gluon is turned off in the Mac's settings, so it is deleted when you turn Gluon back on there and open it. Gluon’s background helper still confirms every time you choose a suggestion.
 - In Chrome, press the button that appears near the field, or press ⌥↓ (Option and the down arrow) while you are in the field. It also works when the username and password are on separate pages, when a code is split into one box per digit, and in embedded frames from the same site.
+- In Chrome, when you log in with a password that you typed yourself, a **Save in Gluon** button appears at the top right of the page. Pressing it makes a new item, or replaces the password of the item with the same username. Gluon’s background helper says which of the two it is and confirms first. The replaced password stays in the item. The button goes away after a minute, or when you press ✕ or Esc.
+- In fields for a new password, Chrome shows **Create a password**. It fills in a strong password and offers to save it. It is not in the vault until you save it, so do that before you close the tab.
 
 To set it up, go to Settings (⌘,) and open **Browsers**.
 
