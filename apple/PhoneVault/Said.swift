@@ -12,9 +12,13 @@ func saidOfPeople(_ error: any Error) -> String {
     }
 }
 
+/// The owner has only one to remember, so what was typed here has to be the one of the Mac.
+struct OtherPassword: Error {}
+
 /// What went wrong, for the owner of a phone. The words of the Mac speak of things that are not here.
 func said(_ error: any Error) -> String {
     switch error {
+    case is OtherPassword: String(localized: "That isn’t the master password of your Mac. Type it again.")
     case Failure.unlockFailed: String(localized: "That password didn’t open it.")
     case Failure.notABackup: String(localized: "This isn’t a Gluon backup, or it’s damaged.")
     case Failure.unsupportedFormat: String(localized: "This was made with a newer Gluon. Update this app first.")

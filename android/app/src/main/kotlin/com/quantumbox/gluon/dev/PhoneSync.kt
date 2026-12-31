@@ -139,6 +139,8 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
     /** Scanned before there was a vault, or while the camera's app was in front and the vault had to be opened again. */
     private var scanned by mutableStateOf<kotlin.Pair<String, Long>?>(null)
     val holds get() = scanned != null
+    /** What the Mac told of its password with that code. */
+    val hint get() = scanned?.let { hint(it.first) }
 
     fun begin(vault: PhoneVault, session: Long) {
         stop()
@@ -361,6 +363,7 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
         private const val MEETING = 5 * 60_000L
         private const val REQUESTS = 2000
         private const val DEVICE = "gluon-sync:1:"
+        private const val SAME = "gluon-same:1:"
         private const val PERSON = "gluon-share:1:"
 
         const val SYNC_STATE = 51
@@ -383,6 +386,12 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
         fun built(scope: CoroutineScope): PhoneSync? {
             if (BuildConfig.sync.isEmpty() || BuildConfig.relay.isEmpty()) return null
             return PhoneSync(scope, SyncServer(URI(BuildConfig.sync)), Relay(URI(BuildConfig.relay)))
+        }
+
+        /** Null if the Mac gave none, or this app is too old for it. */
+        fun hint(code: String): ByteArray? {
+            val h = code.trim().split(Regex("\\s+")).drop(1).find { it.startsWith(SAME) } ?: return null
+            return try { Base64.getDecoder().decode(h.removePrefix(SAME)) } catch (_: IllegalArgumentException) { null }
         }
 
         private fun isPerson(code: String) = read(code, true) != null

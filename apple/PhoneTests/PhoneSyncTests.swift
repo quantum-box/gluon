@@ -62,15 +62,21 @@ import XCTest
         XCTAssertNil(sync.held)
 
         // The code comes first, and waits for the password.
-        let code = SyncCode.both(try await mac.syncer.invite(.device, mac.me, mac.ask), "gluon-phone:1:x")
+        let told = try await mac.ask(.passwordHint, []).withUnsafeBytes { try Value(reading: $0) }
+        var list = try Parts(told, 1)
+        var hint = try Parts(try list.next(), 1)
+        let code = SyncCode.all(try await mac.syncer.invite(.device, mac.me, mac.ask), phone: "gluon-phone:1:x", hint: try hint.bytes())
+        // A good password, but not the Mac's. One in 1024 passes by chance, so look for one that does not.
+        var other = Self.onPhone
+        while try await mac.vault.fits(other, XCTUnwrap(SyncCode.hint(code))) { other += "!" }
         async let there = mac.syncer.applicant(.device, mac.me, mac.ask)
         sync.hold(code)
         XCTAssertNil(sync.problem)
-        await phone.startEmpty(password: "short")
+        await phone.startEmpty(password: other)
         XCTAssertEqual(phone.step, .empty)
-        XCTAssertNotNil(phone.problem)
         XCTAssertEqual(sync.held, code, "nobody has to scan again for that")
-        await phone.startEmpty(password: Self.onPhone)
+        XCTAssertEqual(phone.problem, said(OtherPassword()))
+        await phone.startEmpty(password: Self.onMac)
         XCTAssertEqual(phone.step, .open)
         XCTAssertTrue(phone.items.isEmpty)
         try await wait("the digits") { sync.digits != nil }
@@ -103,9 +109,9 @@ import XCTest
         // Only the password is another one. The page has to notice, or it would go on showing the old one.
         let before = try XCTUnwrap(phone.items.first { $0.name == "Added on the Mac" })
         let theirs = try await mac.vault.items().first { $0.name == "Added on the Mac" }
-        var other = Patch()
-        other.secret = "dummy-other"
-        try VaultClient(Direct(handle: XCTUnwrap(handle))).edit(.init(number: mac.session), XCTUnwrap(theirs), other)
+        var changed = Patch()
+        changed.secret = "dummy-other"
+        try VaultClient(Direct(handle: XCTUnwrap(handle))).edit(.init(number: mac.session), XCTUnwrap(theirs), changed)
         try await eventually("the new password", mac, sync: sync) { phone.items.first { $0.id == before.id }.map { $0.revision != before.revision } == true }
 
         // It goes on after the app was away, and nothing is asked again.

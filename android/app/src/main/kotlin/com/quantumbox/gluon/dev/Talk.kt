@@ -44,7 +44,7 @@ class Pair private constructor(private val secret: ByteArray, val relay: URI, va
 
     companion object {
         /** The one that stands after another code, in a picture that serves for both. */
-        fun beside(code: String): Pair? = code.trim().split(Regex("\\s+")).takeIf { it.size == 2 }?.let { read(it[1]) }
+        fun beside(code: String): Pair? = code.trim().split(Regex("\\s+")).drop(1).firstNotNullOfOrNull(::read)
 
         fun read(code: String): Pair? {
             val parts = code.split(":", limit = 4)

@@ -232,7 +232,8 @@ public struct VaultClient: Sendable {
     /// For a phone that reads the picture, to compare the password typed there.
     public func passwordHint(_ s: Session) throws -> Data? {
         var p = try Parts(try call(AgentOp.syncHint.rawValue, [.number(s.number)]), 1)
-        return try p.maybe { try $0.bytes() }
+        var hint = try Parts(try p.next())
+        return hint.isEmpty ? nil : try hint.bytes()
     }
     /// Waits for it. Returns the digits to compare.
     public func meet(_ s: Session) throws -> String { try syncText(.syncMeet, [.number(s.number)]) }
