@@ -159,7 +159,7 @@ import XCTest
         await phone.appear()
         await phone.startEmpty(password: Self.onPhone)
         try await wait("the state") { sync.state?.situation == .off }
-        let code = SyncCode.text(try await code(mac))
+        let code = try await mac.syncer.invite(.device, mac.me, mac.ask)
         async let there = mac.syncer.applicant(.device, mac.me, mac.ask)
         await sync.join(code)
         let digits = try await there
@@ -171,7 +171,6 @@ import XCTest
         try await eventually("the items", mac, sync: sync) { phone.items.count == 4 && sync.sharing != nil }
         return phone
     }
-    private func code(_ mac: Mac) async throws -> Data { try XCTUnwrap(SyncCode.read(try await mac.syncer.invite(.device, mac.me, mac.ask))) }
 
     func testOneItemGoesToSomeoneElseAndComesBack() async throws {
         let (mac, other) = (try await mac(), try await mac())
@@ -180,7 +179,7 @@ import XCTest
         XCTAssertEqual(sync.sharing?.people, [])
 
         // A code for a device is none for a person.
-        await sync.meetPerson(SyncCode.text(try await code(mac)))
+        await sync.meetPerson(try await mac.syncer.invite(.device, mac.me, mac.ask))
         XCTAssertNotNil(sync.problem)
         XCTAssertNil(sync.personDigits)
         mac.syncer.part(mac.me)
