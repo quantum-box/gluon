@@ -91,8 +91,9 @@ private fun ScanMac(scan: () -> Unit) {
 private fun Start(model: VaultModel) {
     val password = remember { TextFieldState() }
     val go = { model.startEmpty(password.text.toString()); password.clearText() }
-    Secret(stringResource(R.string.bring_new), password, go)
-    Quiet(stringResource(R.string.sync_own))
+    Secret(stringResource(R.string.sync_password), password, go)
+    Quiet(stringResource(R.string.sync_same_password))
+    Quiet(stringResource(R.string.sync_changed_password))
     Quiet(stringResource(R.string.bring_days))
     if (model.step == VaultModel.Step.Open) Text(stringResource(R.string.sync_replaces))
     Big(stringResource(R.string.sync_next), password.text.isNotEmpty(), go)

@@ -113,7 +113,9 @@
     <string name="sync_why">Scan the QR code that Gluon shows on your Mac. After that, changes on your Mac arrive here by themselves.</string>
     <string name="sync_or">Use a backup instead</string>
     <string name="sync_scan">Scan your Mac’s QR code</string>
-    <string name="sync_own">Gluon on this phone has a password of its own.</string>
+    <string name="sync_password">Master password on your Mac</string>
+    <string name="sync_same_password">Use the same one here, so that you have only one to remember. Gluon can’t check that it’s the same, so choose “Show” and look at it before you continue.</string>
+    <string name="sync_changed_password">If you change it on your Mac later, it stays as it is here.</string>
     <string name="sync_moment">One moment…</string>
     <string name="sync_1">1. In Gluon’s settings on your Mac, open “Devices”</string>
     <string name="sync_2">2. Choose “Start Syncing” or, if you already have, “Add a Device…”</string>
