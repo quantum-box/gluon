@@ -39,6 +39,8 @@ struct EnclaveKey: PhoneKey {
 struct Bond: Codable {
     let pair: Pair
     let key: Data
+    /// The Mac's owner has not said yes, as far as this phone knows.
+    var waits: Bool? = nil
 
     private static var item: [CFString: Any] {
         [kSecClass: kSecClassGenericPassword, kSecAttrService: "gluon-mac", kSecAttrAccount: "mac", kSecAttrSynchronizable: false]

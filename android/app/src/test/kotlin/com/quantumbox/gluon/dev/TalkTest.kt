@@ -24,7 +24,7 @@ class TalkTest {
     private val pair = Pair.read(v.getString("code"))!!
 
     @Test fun `it speaks as the Mac does`() {
-        assertEquals(listOf("hello", "question", "answer").map(v::getString), Letter.entries.map(pair::place))
+        assertEquals(listOf("hello", "question", "answer").map(v::getString), listOf(Letter.hello, Letter.question, Letter.answer).map(pair::place))
         val bytes = pair.open(data("letter"), Letter.question)
         val q = Question.read(bytes)!!
         assertEquals(v.getString("text"), q.text)
@@ -46,6 +46,34 @@ class TalkTest {
         val c = v.getString("code")
         assertNotNull(Pair.read(c))
         for (bad in listOf("", "x", "gluon-phone:1:YQ==:https://relay.example", c.replace("https", "http"), "$c/path", "$c?a", c.replace("https://", "https://a@"), c.replace(":1:", ":2:"))) assertNull(bad, Pair.read(bad))
+    }
+
+    @Test fun `the Mac says yes to this phone once`() {
+        val letters = mutableMapOf<String, ByteArray>()
+        val box = object : Mailbox {
+            override fun put(letter: ByteArray, place: String) { letters[place] = letter }
+            override fun take(place: String) = letters[place]
+            override fun remove(place: String) { letters.remove(place) }
+        }
+        val key = object : PhoneKey {
+            override val public = ByteArray(0)
+            override suspend fun agree(partners: List<java.security.PublicKey>) = emptyList<ByteArray>()
+        }
+        val phone = Approver(pair, key, box)
+        assertEquals(false, phone.welcomed())
+        letters[pair.place(Letter.welcome)] = pair.seal(ByteArray(0), Letter.hello)
+        assertEquals("another kind of letter", false, phone.welcomed())
+        letters[pair.place(Letter.welcome)] = pair.seal(ByteArray(0), Letter.welcome)
+        assertEquals(true, phone.welcomed())
+        assertEquals(false, phone.welcomed())
+    }
+
+    @Test fun `it is also found beside the code for syncing`() {
+        val c = v.getString("code")
+        assertEquals(c, Pair.beside("gluon-sync:1:AQID $c")!!.code)
+        for (none in listOf(c, "gluon-sync:1:AQID", "gluon-sync:1:AQID x", "")) assertNull(none, Pair.beside(none))
+        assertNull(Pair.read("gluon-sync:1:AQID $c"))
+        assertEquals(listOf<Byte>(1, 2, 3), PhoneSync.read("gluon-sync:1:AQID $c")!!.toList())
     }
 
     @Test fun `a point off the curve is refused`() {
