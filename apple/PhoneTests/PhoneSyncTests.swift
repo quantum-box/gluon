@@ -37,10 +37,10 @@ import XCTest
     }
 
     /// Some time passes on both.
-    private func eventually(_ what: String, _ m: Mac, _ sync: PhoneSync, _ yes: () -> Bool) async throws {
+    private func eventually(_ what: String, _ macs: Mac..., sync: PhoneSync, _ yes: () -> Bool) async throws {
         for _ in 0..<200 {
             if yes() { return }
-            await m.exchange()
+            for m in macs { await m.exchange() }
             sync.hurry()
             sync.tend()
             await sync.refresh()
@@ -88,7 +88,7 @@ import XCTest
         _ = try await mac.ask(.syncAdmit, [.number(3)])
         mac.syncer.part(mac.me)
 
-        try await eventually("the items", mac, sync) { phone.items.count == 4 }
+        try await eventually("the items", mac, sync: sync) { phone.items.count == 4 }
         XCTAssertEqual(phone.items.map(\.name), ["Deploy Token", "Example Bank", "GitHub", "Wi-Fi"])
         XCTAssertEqual(sync.state?.situation, .on)
         let secret = await phone.reveal(phone.items[2], .secret)
@@ -98,7 +98,7 @@ import XCTest
         (new.title, new.secret) = ("Added on the Mac", "dummy-new")
         let handle = await mac.vault.handle
         _ = try VaultClient(Direct(handle: XCTUnwrap(handle))).add(.init(number: mac.session), request: UUID(), .token, new)
-        try await eventually("the new item", mac, sync) { phone.items.count == 5 }
+        try await eventually("the new item", mac, sync: sync) { phone.items.count == 5 }
 
         // Only the password is another one. The page has to notice, or it would go on showing the old one.
         let before = try XCTUnwrap(phone.items.first { $0.name == "Added on the Mac" })
@@ -106,7 +106,7 @@ import XCTest
         var other = Patch()
         other.secret = "dummy-other"
         try VaultClient(Direct(handle: XCTUnwrap(handle))).edit(.init(number: mac.session), XCTUnwrap(theirs), other)
-        try await eventually("the new password", mac, sync) { phone.items.first { $0.id == before.id }.map { $0.revision != before.revision } == true }
+        try await eventually("the new password", mac, sync: sync) { phone.items.first { $0.id == before.id }.map { $0.revision != before.revision } == true }
 
         // It goes on after the app was away, and nothing is asked again.
         phone.lock()
@@ -151,5 +151,101 @@ import XCTest
         phone.lock()
         await phone.closing?.value
         await mac.vault.close()
+    }
+
+    /// A phone that is one of the owner's devices.
+    private func phone(of mac: Mac, _ sync: PhoneSync) async throws -> VaultModel {
+        let phone = VaultModel(home, sync: sync)
+        await phone.appear()
+        await phone.startEmpty(password: Self.onPhone)
+        try await wait("the state") { sync.state?.situation == .off }
+        let code = try await mac.syncer.invite(.device, mac.me, mac.ask)
+        async let there = mac.syncer.applicant(.device, mac.me, mac.ask)
+        await sync.join(code)
+        let digits = try await there
+        XCTAssertEqual(sync.digits, digits)
+        await sync.confirm()
+        await mac.exchange()
+        _ = try await mac.ask(.syncAdmit, [.number(3)])
+        mac.syncer.part(mac.me)
+        try await eventually("the items", mac, sync: sync) { phone.items.count == 4 && sync.sharing != nil }
+        return phone
+    }
+
+    func testOneItemGoesToSomeoneElseAndComesBack() async throws {
+        let (mac, other) = (try await mac(), try await mac())
+        let sync = PhoneSync(Syncer(server, post, every: .milliseconds(5)))
+        let phone = try await phone(of: mac, sync)
+        XCTAssertEqual(sync.sharing?.people, [])
+
+        // A code for a device is none for a person.
+        await sync.meetPerson(try await mac.syncer.invite(.device, mac.me, mac.ask))
+        XCTAssertNotNil(sync.problem)
+        XCTAssertNil(sync.personDigits)
+        mac.syncer.part(mac.me)
+
+        let showing = Task { await sync.invitePerson() }
+        try await wait("the code") { sync.personCode != nil }
+        let theirs = try await other.syncer.join(.person, XCTUnwrap(sync.personCode), other.me, other.ask)
+        await showing.value
+        XCTAssertEqual(sync.personDigits, theirs)
+        XCTAssertNil(sync.personCode)
+        XCTAssertNil(sync.digits, "this is no device")
+
+        // Nothing without the owner's face.
+        let prove = sync.prove
+        sync.prove = { _ in throw Latch.Shut.cancelled }
+        let refused = await sync.keepPerson("Yuki")
+        XCTAssertFalse(refused)
+        XCTAssertNil(sync.problem, "they know that they said no")
+        XCTAssertEqual(sync.personDigits, theirs, "and can try again")
+        XCTAssertEqual(sync.sharing?.people, [])
+        sync.prove = prove
+        let kept = await sync.keepPerson(" Yuki ")
+        XCTAssertTrue(kept)
+        XCTAssertNil(sync.personDigits)
+        XCTAssertEqual(sync.sharing?.people.map(\.name), ["Yuki"])
+        _ = try await other.ask(.shareKeep, [.text("Hanako")])
+        other.syncer.part(other.me)
+        try await eventually("both have confirmed", mac, other, sync: sync) { sync.sharing?.people.first?.isIn == true }
+
+        let person = try XCTUnwrap(sync.sharing?.people.first)
+        let item = try XCTUnwrap(phone.items.first { $0.name == "Example Bank" })
+        sync.prove = { _ in throw Latch.Shut.failed }
+        let without = await sync.share(item, with: person, .reads, programs: false)
+        XCTAssertFalse(without)
+        XCTAssertNotNil(sync.problem)
+        XCTAssertEqual(sync.sharing?.given(item.id), [])
+        sync.prove = prove
+        let shared = await sync.share(item, with: person, .reads, programs: false)
+        XCTAssertTrue(shared)
+        XCTAssertNil(sync.problem)
+        XCTAssertEqual(sync.sharing?.given(item.id).map(\.role), [.reads])
+        XCTAssertEqual(sync.sharing?.hasNothing(with: person), false)
+        var there = 0
+        for _ in 0..<200 where there < 5 {
+            await other.exchange()
+            sync.hurry()
+            sync.tend()
+            there = try await other.vault.items().count
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(there, 5, "their own four, and this one")
+
+        // Taking it back asks nobody.
+        sync.prove = { _ in throw Latch.Shut.failed }
+        await sync.takeBack(try XCTUnwrap(sync.sharing?.given(item.id).first))
+        XCTAssertNil(sync.problem)
+        try await eventually("it is taken back", mac, other, sync: sync) { sync.sharing?.given(item.id).isEmpty == true }
+        await sync.forget(person)
+        XCTAssertNil(sync.problem)
+        XCTAssertEqual(sync.sharing?.people, [])
+        XCTAssertEqual(phone.items.count, 4)
+
+        phone.lock()
+        XCTAssertNil(sync.sharing)
+        await phone.closing?.value
+        await mac.vault.close()
+        await other.vault.close()
     }
 }

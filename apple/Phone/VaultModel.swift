@@ -39,6 +39,7 @@ import UniformTypeIdentifiers
     init(_ home: Home? = .shared, sync: PhoneSync? = .built()) {
         (self.home, vault, self.sync) = (home, home.map(PhoneVault.init), sync)
         sync?.arrived = { [weak self] in await self?.reload() }
+        sync?.prove = { [weak self] in try await self?.prove($0) ?? { throw Failure.sessionExpired }() }
     }
 
     // MARK: Opening and closing
@@ -100,6 +101,21 @@ import UniformTypeIdentifiers
                 latch.countFailure(home)
             }
         }
+    }
+
+    /// That it is still the owner, while the vault is open. The passcode does not count, as when it is opened.
+    private func prove(_ reason: String) async throws {
+        touched()
+        guard let home, step == .open else { throw Failure.sessionExpired }
+        guard let latch = Latch.load(home) else { throw Latch.Shut.over }
+        do { _ = try await latch.open(reason) } catch Latch.Shut.over {
+            Latch.remove(home)
+            throw Latch.Shut.over
+        } catch Latch.Shut.failed {
+            latch.countFailure(home)
+            throw Latch.Shut.failed
+        }
+        touched()
     }
 
     private func opened(_ mine: Int) async throws {
@@ -230,7 +246,7 @@ import UniformTypeIdentifiers
         UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: text]], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(60)])
         tell(String(localized: "Copied. It’s cleared after 60 seconds."))
     }
-    private func tell(_ text: String) {
+    func tell(_ text: String) {
         note = text
         UIAccessibility.post(notification: .announcement, argument: text)
         Task {

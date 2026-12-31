@@ -12,9 +12,6 @@ struct SyncPage: View {
     @Environment(\.dismiss) private var dismiss
     @State private var password = ""
     @State private var stopping = false
-    /// Nil until the owner has answered. The scanner does not start by itself after that.
-    @State private var camera: Bool?
-    @State private var codes = 0
     @State private var joined = false
 
     var body: some View {
@@ -27,7 +24,7 @@ struct SyncPage: View {
             .navigationTitle("Sync with your Mac").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(model.working) } }
         }
-        .interactiveDismissDisabled(model.working || sync.digits != nil)
+        .interactiveDismissDisabled(model.working || sync.digits != nil || sync.personDigits != nil)
         .confirmationDialog("Stop syncing on this iPhone?", isPresented: $stopping, titleVisibility: .visible) {
             Button("Stop syncing", role: .destructive) { Task { await sync.leave() } }
         } message: { Text("The items stay here, but no longer change with your Mac. Also remove this iPhone in Settings on your Mac.") }
@@ -87,18 +84,7 @@ struct SyncPage: View {
                 Text("2. Choose “Start Syncing” or, if you already have, “Add a Device…”")
                 Text("3. Scan the QR code on your Mac")
             }
-            Section {
-                if camera == false { Text("Allow the camera for this app in the iPhone’s Settings, then try again.") } else if DataScannerViewController.isSupported {
-                    // A new one for the next try, because each reads only once.
-                    if camera == true {
-                        Scanner { code in
-                            codes += 1
-                            found(code)
-                        }.id(codes).frame(height: 320).listRowInsets(EdgeInsets())
-                    }
-                } else { Text("This iPhone can’t scan codes") }
-            }
-            .task { camera = await AVCaptureDevice.requestAccess(for: .video) }
+            CameraSection(found: found)
         }
     }
 
@@ -130,6 +116,7 @@ struct SyncPage: View {
                 LabeledContent { if d.isThis { Text("This iPhone") } } label: { Text(verbatim: d.number).monospaced() }
             }
         }
+        if let people = sync.sharing { PeopleSection(sync: sync, sharing: people) }
         stop
     }
     private var stop: some View {
@@ -137,5 +124,28 @@ struct SyncPage: View {
     }
     private func waiting(_ what: LocalizedStringKey) -> some View {
         Section { HStack(spacing: 12) { ProgressView(); Text(what) } }
+    }
+}
+
+/// Reads a code within a form.
+struct CameraSection: View {
+    let found: @MainActor (String) -> Void
+    /// Nil until the owner has answered. The scanner does not start by itself after that.
+    @State private var camera: Bool?
+    @State private var codes = 0
+
+    var body: some View {
+        Section {
+            if camera == false { Text("Allow the camera for this app in the iPhone’s Settings, then try again.") } else if DataScannerViewController.isSupported {
+                // A new one for the next try, because each reads only once.
+                if camera == true {
+                    Scanner { code in
+                        codes += 1
+                        found(code)
+                    }.id(codes).frame(height: 320).listRowInsets(EdgeInsets())
+                }
+            } else { Text("This iPhone can’t scan codes") }
+        }
+        .task { camera = await AVCaptureDevice.requestAccess(for: .video) }
     }
 }
