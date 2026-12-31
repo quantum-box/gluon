@@ -177,7 +177,7 @@ import XCTest
 
     func testTheProgramInSafariPassesOnOnlyWhatItMay() async throws {
         let m = try await ready()
-        let (transport, made) = (rig.transport(as: .safari), Mutex(0))
+        let transport = rig.transport(as: .safari), made = Mutex(0)
         let s = SafariSaver { made.withLock { $0 += 1 }; return FillClient(transport) }
         func ask(_ more: [String: String]) async throws -> [String: String] {
             try await background { s.answer(["origin": "https://example.test", "talk": "2", "call": "1"].merging(more) { $1 }) }
