@@ -96,6 +96,85 @@ import XCTest
         assertNothingFilled()
     }
 
+    private func addCard(_ m: AppModel, _ title: String = "Visa") async throws {
+        var d = Draft()
+        (d.kind, d.title, d.username, d.secret) = (.card, title, "HANAKO SAMPLE", "4111 1111 1111 1111")
+        d.fields[0].value = "12/30"
+        d.fields[1].value = "123"
+        try await m.add(.card, d.patch, request: UUID())
+    }
+
+    func testACardAndAnAddressAreFilledInOnAnyPageAfterAYesThatNamesIt() async throws {
+        let m = try await ready()
+        try await addCard(m)
+        var d = Draft()
+        (d.kind, d.title, d.username) = (.address, "Home", "見本 花子")
+        for (name, value) in ["postal-code": "100-0001", "tel": "03-1234-5678"] { d.fields[try XCTUnwrap(d.fields.firstIndex { $0.name == name })].value = value }
+        try await m.add(.address, d.patch, request: UUID())
+        let c = fill(.chromeHost)
+        for page in ["https://shop.test", "https://example.test:444"] {
+            let card = try await background { try c.parts(.card, .address(page)) }
+            XCTAssertEqual(card, ["cc-number": "4111111111111111", "cc-name": "HANAKO SAMPLE", "cc-exp-month": "12", "cc-exp-year": "2030", "cc-csc": "123"])
+            XCTAssertEqual(rig.touch.texts.last, "Chromeから、\(page.dropFirst(8))のページに、「Visa」のカードの番号、有効期限、セキュリティコード、名前を入力")
+        }
+        let home = try await background { try c.parts(.address, .address("https://shop.test")) }
+        XCTAssertEqual(home["name"], "見本 花子")
+        XCTAssertEqual(home["postal-code"], "100-0001")
+        XCTAssertEqual(rig.touch.texts.last, "Chromeから、shop.testのページに、「Home」の氏名、住所、電話番号、メールアドレスを入力")
+        XCTAssertEqual(rig.touch.texts.count, 3)
+        await assertThrows(.badPage) { _ = try await background { try c.parts(.card, .address("http://shop.test")) } }
+        // Of two the owner chooses, and is asked then.
+        try await addCard(m, "Other")
+        rig.touch.choice = 0
+        _ = try await background { try c.parts(.card, .address("https://shop.test")) }
+        XCTAssertEqual(rig.touch.offered.last.map(Set.init), ["「Visa」", "「Other」"])
+        XCTAssertEqual(rig.touch.texts.suffix(2).first, "Chromeから、shop.testのページに入力するカードを選んでください")
+        rig.touch.owner = .no
+        await assertThrows(.notConfirmed) { _ = try await background { try c.parts(.address, .address("https://shop.test")) } }
+    }
+
+    /// Every page can ask, so not even that there is one may be learned.
+    func testNoPageLearnsWhetherThereIsACard() async throws {
+        let m = try await ready(), c = fill(.chromeHost)
+        for wanted in [Wanted.card, .address] {
+            var r = try await find(c, wanted)
+            XCTAssertEqual(r.ready, .yes)
+            await assertThrows(.badPage) { _ = try await self.find(c, wanted, .address("http://example.test")) }
+            await assertThrows(.notFound) { _ = try await background { try c.parts(wanted, Self.page) } }
+            try await addCard(m)
+            r = try await find(c, wanted)
+            XCTAssertEqual(r.ready, .yes)
+            XCTAssertEqual(r.choices, [])
+            try await m.delete(try item(m, "Visa"))
+        }
+        XCTAssertEqual(rig.touch.texts.filter { $0.contains("入力") }, [])
+    }
+
+    func testAYesThatOpensTheVaultFillsNoCardYet() async throws {
+        let m = try await ready()
+        try await addCard(m)
+        await locked(m)
+        let c = fill(.chromeHost)
+        _ = try await background { try c.parts(.card, .address("https://shop.test")) }
+        XCTAssertEqual(rig.touch.texts.suffix(2), [
+            "Chromeから、shop.testのページにカードを入力するため、保管庫のロックを解除（この後、もう一度確認します）",
+            "Chromeから、shop.testのページに、「Visa」のカードの番号、有効期限、セキュリティコード、名前を入力",
+        ])
+    }
+
+    func testACardIsChosenInTheSearchLikeAnythingElse() async throws {
+        let m = try await ready(), q = m.quick
+        try await addCard(m)
+        let asked = await searching(.card, .address("https://shop.test"))
+        q.begin()
+        await q.lookForPage()
+        XCTAssertEqual(q.found.first?.title, "Visa")
+        XCTAssertTrue(q.fits)
+        _ = await q.fill()
+        guard case .parts(let all) = try await asked.value else { return XCTFail("no card") }
+        XCTAssertEqual(all["cc-csc"], "123")
+    }
+
     func testNamesInTheListCannotMislead() async throws {
         let m = try await opened()
         try await add(m, "a\u{202e}b\n", Site(url: "https://example.test"), user: "x\u{200b}y")
@@ -308,11 +387,11 @@ import XCTest
         let transport = rig.transport(as: .safari), made = Mutex(0)
         let s = SafariSaver { made.withLock { $0 += 1 }; return FillClient(transport) }
         func ask(_ more: [String: String]) async throws -> [String: String] {
-            try await background { s.answer(["origin": "https://example.test", "talk": "3", "call": "1"].merging(more) { $1 }) }
+            try await background { s.answer(["origin": "https://example.test", "talk": "4", "call": "1"].merging(more) { $1 }) }
         }
         let refused = ["error": "refused"]
         for wrong in [
-            ["op": "fill", "kind": "password"], ["op": "fill", "kind": "otp"], ["op": "search", "kind": "password"], ["op": "available"], ["op": "cancel"], ["op": "list", "kind": "password"],
+            ["op": "fill", "kind": "password"], ["op": "fill", "kind": "otp"], ["op": "available"], ["op": "cancel"], ["op": "list", "kind": "password"],
             ["op": "save", "user": "me"], ["op": "save", "user": "me", "password": String(repeating: "x", count: 5000)],
         ] {
             let got = try await ask(wrong)
@@ -322,7 +401,7 @@ import XCTest
         XCTAssertEqual(s.answer([:]), refused)
         var got = try await ask(["op": "available", "kind": "password", "talk": "1"])
         XCTAssertEqual(got["state"], "reload")
-        got = try await ask(["op": "available", "kind": "password", "talk": "4"])
+        got = try await ask(["op": "available", "kind": "password", "talk": "5"])
         XCTAssertEqual(got["state"], "update")
         XCTAssertEqual(made.withLock { $0 }, 0, "the agent has heard nothing")
         got = try await ask(["op": "available", "kind": "password"])
@@ -336,7 +415,7 @@ import XCTest
         let m = try await ready()
         let transport = rig.transport(as: .safari), s = SafariSaver { FillClient(transport) }
         rig.touch.owner = .silent
-        let question = Task { try await background { s.answer(["op": "save", "origin": "https://example.test", "user": "you", "password": "typed", "talk": "3", "call": "7"]) } }
+        let question = Task { try await background { s.answer(["op": "save", "origin": "https://example.test", "user": "you", "password": "typed", "talk": "4", "call": "7"]) } }
         await eventually { self.rig.touch.texts.count == 1 }
         XCTAssertEqual(s.answer(["op": "cancel", "call": "8"]), [:], "another question")
         XCTAssertEqual(rig.touch.cancelled, 0)
@@ -823,7 +902,7 @@ import XCTest
         let (id, page) = (Value.bytes(try item(m, "Example").id), Value.text("https://example.test"))
         let fillOp = FillOp.fill.rawValue, findOp = FillOp.find.rawValue
         let both: [(UInt32, [Value])] = [
-            (findOp, []), (findOp, [.number(1), .number(1)]), (findOp, [.number(3), .number(1), page]), (findOp, [.number(1), .number(3), page]), (fillOp, [.number(3), .number(1), page, .list([])]),
+            (findOp, []), (findOp, [.number(1), .number(1)]), (findOp, [.number(5), .number(1), page]), (findOp, [.number(1), .number(3), page]), (fillOp, [.number(5), .number(1), page, .list([])]),
             (findOp, [.number(1), .number(1), id]), (fillOp, [.number(1), .number(1), page]), (fillOp, [.number(1), .number(1), page, id]),
             (fillOp, [.number(1), .number(1), page, .list([id, id])]), (fillOp, [.number(1), .number(1), page, .list([.text("x")])]),
         ]
@@ -834,12 +913,16 @@ import XCTest
                 try await self.send(t, findOp, [.number(1), .number(1), page], FileHandle(forReadingAtPath: "/dev/null"))
             }
         }
+        for p in [Program.autofill, .safari] {
+            let t = rig.transport(as: p)
+            for wanted in [UInt64(3), 4] { await assertThrows(.badRequest, "only for Chrome") { try await self.send(t, findOp, [.number(wanted), .number(1), page]) } }
+        }
         // Chrome always knows the address, and has never seen an item.
         let t = rig.transport(as: .chromeHost)
         for values in [[], [.number(1), page, .text("me")], [.number(1), page, .text("me"), id], [.number(1), page, .text(String(repeating: "x", count: 257)), .text("typed")], [.number(3), page, .text("me"), .text("typed")]] as [[Value]] {
             await assertThrows(.badRequest, "save \(values.count)") { try await self.send(t, FillOp.save.rawValue, values) }
         }
-        for values in [[], [.number(0), .number(1), page], [.number(0), .number(2), .text("")], [.number(3), .number(1), page], [.number(1), .number(2), .text("example.test")], [.number(1), .number(1), page, .list([])]] as [[Value]] {
+        for values in [[], [.number(0), .number(1), page], [.number(0), .number(2), .text("")], [.number(5), .number(1), page], [.number(1), .number(2), .text("example.test")], [.number(1), .number(1), page, .list([])]] as [[Value]] {
             await assertThrows(.badRequest, "search \(values.count)") { try await self.send(t, FillOp.search.rawValue, values) }
         }
         await assertThrows(.badRequest) { try await self.send(t, fillOp, [.number(1), .number(1), page, .list([id])]) }

@@ -3,6 +3,7 @@
 use super::*;
 use vault_format::{Auth, Http, Rule, Shelf};
 use vault_use::http::Wanted as WantedRequest;
+use vault_use::site::fitting;
 use vault_use::reference::{self, Part};
 use vault_import::Left;
 use zeroize::Zeroize;
@@ -61,6 +62,8 @@ impl<'a> Request<'a> {
         match self.u64()? {
             1 => Ok(Wanted::Password),
             2 => Ok(Wanted::Code),
+            3 => Ok(Wanted::Card),
+            4 => Ok(Wanted::Address),
             _ => Err(Code::BadRequest),
         }
     }
@@ -222,6 +225,8 @@ pub(crate) fn kind(n: u64) -> Outcome<ItemKind> {
         2 => Ok(ItemKind::Note),
         3 => Ok(ItemKind::ApiToken),
         4 => Ok(ItemKind::SshKey),
+        5 => Ok(ItemKind::Card),
+        6 => Ok(ItemKind::Address),
         _ => Err(Code::BadRequest),
     }
 }
@@ -285,16 +290,28 @@ pub(crate) fn list(vault: &Vault<Store, Checkpoints>, s: &Session) -> Outcome<Re
 pub(crate) enum Wanted {
     Password,
     Code,
+    Card,
+    Address,
 }
 
 impl Wanted {
     pub fn is_in(self, p: &ItemPayload) -> bool {
-        p.kind == ItemKind::Login
-            && !p.shelf.archived
+        !p.shelf.archived
             && match self {
-                Self::Password => !p.secret.is_empty(),
-                Self::Code => p.totp.is_some(),
+                Self::Password => p.kind == ItemKind::Login && !p.secret.is_empty(),
+                Self::Code => p.kind == ItemKind::Login && p.totp.is_some(),
+                Self::Card => p.kind == ItemKind::Card && !p.secret.is_empty(),
+                Self::Address => p.kind == ItemKind::Address,
             }
+    }
+    /// The saved address that lets the item be used at this page. A card or an address belongs to no site, so it
+    /// may go to any page, and it is empty: the owner has to be shown where it goes.
+    pub fn fits(self, p: &ItemPayload, page: &Origin) -> Option<String> {
+        match self {
+            _ if !self.is_in(p) => None,
+            Self::Password | Self::Code => fitting(&p.urls, page, true).map(|o| o.to_string()),
+            Self::Card | Self::Address => Some(String::new()),
+        }
     }
 }
 
@@ -326,13 +343,13 @@ pub(crate) fn each_stored(vault: &Vault<Store, Checkpoints>, s: &Session, mut sh
 pub(crate) fn usable(vault: &Vault<Store, Checkpoints>, s: &Session, wanted: Wanted, page: &Origin) -> Outcome<Reply> {
     let mut found = Vec::new();
     each_item(vault, s, |id, revision, p| {
-        if let Some(saved) = fitting(&p.urls, page, true).filter(|_| wanted.is_in(&p)) {
+        if let Some(saved) = wanted.fits(&p, page) {
             found.push((id, revision, p, saved));
         }
     })?;
     reply(found.len(), found.len() * 512, |w| {
         for (id, revision, p, saved) in &found {
-            w.array(5).bytes(&id.0).bytes(&revision.0).text(&p.title).text(&p.username).text(&saved.to_string());
+            w.array(5).bytes(&id.0).bytes(&revision.0).text(&p.title).text(&p.username).text(saved);
         }
     })
 }

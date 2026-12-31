@@ -70,6 +70,31 @@ struct Segments<Value: Hashable>: NSViewRepresentable {
     }
     func sizeThatFits(_: ProposedViewSize, nsView s: NSSegmentedControl, context: Context) -> CGSize? { s.fittingSize }
 }
+/// One of several that are too many to stand beside each other.
+struct Choices<Value: Hashable>: NSViewRepresentable {
+    let name: String; let all: [(Value, String)]; @Binding var value: Value
+    @Environment(\.zoom) private var zoom
+    final class Target: NSObject {
+        var pick: (Int) -> Void = { _ in }
+        @objc @MainActor func picked(_ b: NSPopUpButton) { pick(b.indexOfSelectedItem) }
+    }
+    func makeCoordinator() -> Target { Target() }
+    func makeNSView(context: Context) -> NSPopUpButton {
+        let b = NSPopUpButton(frame: .zero, pullsDown: false)
+        b.addItems(withTitles: all.map(\.1))
+        (b.target, b.action) = (context.coordinator, #selector(Target.picked))
+        b.setAccessibilityLabel(name)
+        return b
+    }
+    func updateNSView(_ b: NSPopUpButton, context: Context) {
+        context.coordinator.pick = { value = all[$0].0 }
+        b.font = .systemFont(ofSize: 13 * zoom)
+        b.controlSize = zoom > 1 ? .large : .regular
+        b.isEnabled = context.environment.isEnabled
+        b.selectItem(at: all.firstIndex { $0.0 == value } ?? -1)
+    }
+    func sizeThatFits(_: ProposedViewSize, nsView b: NSPopUpButton, context: Context) -> CGSize? { b.fittingSize }
+}
 struct Hairline: View { var body: some View { Rectangle().fill(Color.rule).frame(height: 1).accessibilityHidden(true) } }
 
 // MARK: Notice

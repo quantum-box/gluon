@@ -85,6 +85,8 @@ private extension Kind {
         case .note: "note.text"
         case .token: "curlybraces"
         case .sshKey: "terminal"
+        case .card: "creditcard"
+        case .address: "house"
         }
     }
 }
@@ -123,7 +125,7 @@ struct ItemPage: View {
                 Section { Text("This item can’t be read. Look at it on your Mac.") }
             } else {
                 Section {
-                    if !item.username.isEmpty { plain(Text("User name"), item.username.visible, copying: item.username) }
+                    if !item.username.isEmpty { plain([.card, .address].contains(item.kind) ? Text(verbatim: item.kind.usernameName) : Text("User name"), item.username.visible, copying: item.username) }
                     if item.hasSecret { secret(.secret) }
                     if item.hasCode { CodeRow(model: model, item: item) }
                 }

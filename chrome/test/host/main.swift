@@ -14,8 +14,10 @@ struct Script: Decodable {
     var closed = false
     var failure: Int32 = 0
     var user = "dummy-user", password = "dummy-password-not-secret", code = "123456"
+    /// Of a card or an address.
+    var parts = [String: String]()
 
-    enum Key: CodingKey { case build, ready, closed, failure, user, password, code }
+    enum Key: CodingKey { case build, ready, closed, failure, user, password, code, parts }
     init(from d: any Decoder) throws {
         let c = try d.container(keyedBy: Key.self)
         build = try c.decodeIfPresent(String.self, forKey: .build) ?? build
@@ -25,6 +27,7 @@ struct Script: Decodable {
         user = try c.decodeIfPresent(String.self, forKey: .user) ?? user
         password = try c.decodeIfPresent(String.self, forKey: .password) ?? password
         code = try c.decodeIfPresent(String.self, forKey: .code) ?? code
+        parts = try c.decodeIfPresent([String: String].self, forKey: .parts) ?? parts
     }
 }
 
@@ -66,6 +69,11 @@ final class StandIn: NSObject, AgentLink, NSXPCListenerDelegate, Sendable {
         if op == FillOp.save.rawValue { return answer() }
         guard case .list(let parts) = v, parts.count == (op == FillOp.search.rawValue ? 3 : 4) else { return reply(1, Data()) }
         if op == FillOp.search.rawValue, script.closed || parts[0] == .number(0) { return answer() }
+        if [Wanted.card, .address].contains(where: { parts[0] == .number($0.rawValue) }) {
+            var out = [UInt8]()
+            Value.list(script.parts.map { .list([.text($0), .text($1)]) }).write(to: &out)
+            return reply(0, Data(out))
+        }
         if parts[0] == .number(Wanted.password.rawValue) { answer(.text(script.user), .text(script.password)) } else {
             answer(.text(script.code), .number(20))
         }

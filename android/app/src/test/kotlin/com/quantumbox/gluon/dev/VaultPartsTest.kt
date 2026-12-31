@@ -65,6 +65,30 @@ class VaultPartsTest {
         for (n in 12..40) assertEquals(n, Editing.password(n, n % 2 == 0).length)
     }
 
+    @Test fun `a card and an address have a place for each of their parts`() {
+        val none = emptyList<Any>()
+        val new = Editing()
+        new.title = "Visa"
+        val before = new.change()
+        new.turnInto(Item.CARD)
+        assertEquals(listOf("cc-exp", "cc-csc"), new.extras.map { it.name })
+        assertEquals("an empty place is nothing", before, new.change())
+        new.extras[1].value.setTextAndPlaceCursorAtEnd("123")
+        assertEquals(listOf(listOf(listOf("cc-csc", true, none, listOf("123")))), new.change()[6])
+        new.turnInto(Item.ADDRESS)
+        assertEquals("what was typed stays", "cc-csc", new.extras.last().name)
+        new.extras.removeAt(new.extras.lastIndex)
+        new.turnInto(Item.LOGIN)
+        assertEquals(before, new.change())
+
+        val e = Editing(Item(Bytes(byteArrayOf(1)), Item.ADDRESS, "Home", "Hanako", emptyList(), false, false, false, listOf("tel", "note", "postal-code"), emptyList(), whole = emptyList(), hidden = listOf(false, false, false)))
+        assertEquals(false, e.changed)
+        assertEquals(listOf("name-kana", "organization", "tel", "note", "postal-code", "address-level1"), e.extras.map { it.name }.take(6))
+        e.remove(e.extras[2])
+        assertEquals("tel", e.extras[2].name)
+        assertEquals(listOf(listOf(listOf("note", false, listOf(1), none), listOf("postal-code", false, listOf(2), none))), e.change()[6])
+    }
+
     private val page = "https://example.com"
     private fun input(type: String = "text", auto: String = "", at: String? = page) = Field(html = mapOf("type" to type, "autocomplete" to auto), page = at)
 

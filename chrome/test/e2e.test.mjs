@@ -20,7 +20,10 @@ const MESSAGES = Object.fromEntries(['en', 'ja'].map((l) => [l, JSON.parse(readF
 let language;
 const text = (name) => MESSAGES[language][name].message;
 const PASSWORD = 'dummy-password-not-secret';
-const ANSWERS = { state: 'yes', save: { saved: 'yes' }, fill: { password: { user: 'dummy-user', password: PASSWORD }, otp: { code: '123456' } } };
+const CARD = { 'cc-number': '4111111111111111', 'cc-name': 'HANAKO SAMPLE', 'cc-exp-month': '09', 'cc-exp-year': '2031', 'cc-csc': '123' };
+const HOME = { name: '見本 花子', 'family-name': '見本', 'given-name': '花子', 'name-kana': 'ミホン ハナコ', 'family-name-kana': 'ミホン', 'given-name-kana': 'ハナコ', 'postal-code': '100-0001',
+  'address-level1': '東京都', 'address-level2': '千代田区', 'address-line1': '千代田1-1', 'address-line2': '見本ビル101', country: '日本', tel: '090-1234-5678', email: 'hanako@example.com' };
+const ANSWERS = { state: 'yes', save: { saved: 'yes' }, fill: { password: { user: 'dummy-user', password: PASSWORD }, otp: { code: '123456' }, card: CARD, address: HOME } };
 const LOGIN = '<input id=user autocomplete=username><input id=pass type=password autocomplete=current-password>';
 const PAGES = {
   '/login': `<form>${LOGIN}<button id=go>Go</button></form>`,
@@ -81,6 +84,36 @@ const PAGES = {
     <input id=user autocomplete=username><div class=box style="height:30px"><input id=pass type=password style="width:190px">
     <label style="width:190px">Password</label><button style="left:170px;width:18px">o</button></div>
     <i style="position:fixed;inset:0;background:rgba(0,0,0,.05)"></i>`,
+  // Checkouts as they are found on real sites: with autocomplete, with names only, and in Japanese tables.
+  '/pay': `<form><input id=num autocomplete=cc-number><input id=name autocomplete=cc-name><input id=exp autocomplete=cc-exp placeholder="MM / YY">
+    <input id=csc type=password autocomplete=cc-csc><button>Pay</button></form>`,
+  '/pay-names': `<form><input id=num name=cardNumber><input id=holder name=cardHolder>
+    <select id=m name=exp_month><option value="">Month</option>${[...Array(12)].map((_, i) => `<option value=${i + 1}>${i + 1} - x</option>`).join('')}</select>
+    <select id=y name=exp_year><option value="">Year</option>${[...Array(12)].map((_, i) => `<option value=${26 + i}>${2026 + i}</option>`).join('')}</select>
+    <input id=csc name=cvv maxlength=4><input id=coupon name=coupon></form>`,
+  '/pay-ja': `<form><table><tr><th>カード番号</th><td>${[1, 2, 3, 4].map((n) => `<input id=n${n} name=card_no${n} maxlength=4 size=4>`).join('-')}</td></tr>
+    <tr><th>有効期限</th><td><select id=m name=mm>${[...Array(12)].map((_, i) => `<option>${String(i + 1).padStart(2, '0')}</option>`).join('')}</select>月
+    <select id=y name=yy>${[...Array(10)].map((_, i) => `<option value=${2026 + i}>${2026 + i}年</option>`).join('')}</select>年</td></tr>
+    <tr><th>カード名義人</th><td><input id=name name=meigi></td></tr><tr><th>セキュリティコード</th><td><input id=csc name=code type=password maxlength=4></td></tr></table></form>`,
+  '/pay-month': '<form><input id=num autocomplete=cc-number><input id=exp type=month autocomplete=cc-exp></form>',
+  '/pay-long': '<form><input id=num autocomplete=cc-number><input id=exp autocomplete=cc-exp placeholder="MM/YYYY"><div style="height:2000px"></div><input id=csc autocomplete=cc-csc></form>',
+  '/pay-hidden': `<form><input id=num autocomplete=cc-number><input id=exp autocomplete=cc-exp style="opacity:0"><div style="position:absolute;left:-900px"><input id=csc autocomplete=cc-csc></div>
+    <div style="height:2000px"></div><div style="opacity:.01"><input id=name autocomplete=cc-name></div></form>`,
+  '/library': '<form><label>図書館カード番号 <input id=num name=card_number></label><label>パスワード <input id=pass type=password></label></form>',
+  '/ship': `<form><input id=name autocomplete="shipping name"><input id=zip autocomplete="shipping postal-code"><select id=pref autocomplete="shipping address-level1"><option value="">選択</option><option value=13>東京都</option></select>
+    <input id=city autocomplete="shipping address-level2"><input id=l1 autocomplete="shipping address-line1"><input id=l2 autocomplete="shipping address-line2">
+    <input id=bzip autocomplete="billing postal-code"><input id=bcity autocomplete="billing address-level2"></form>`,
+  '/ship-ja': `<form><table><tr><th>お名前</th><td><input id=sei name=name1 placeholder=姓><input id=mei name=name2 placeholder=名></td></tr>
+    <tr><th>ふりがな</th><td><input id=seik name=kana1 placeholder=せい><input id=meik name=kana2 placeholder=めい></td></tr>
+    <tr><th>郵便番号</th><td><input id=z1 name=zip1 maxlength=3>-<input id=z2 name=zip2 maxlength=4></td></tr>
+    <tr><th>都道府県</th><td><select id=pref name=addr1><option value=0>選択してください</option><option value=1>北海道</option><option value=2>東京</option></select></td></tr>
+    <tr><th>住所</th><td><input id=addr name=addr2 style="width:300px"></td></tr>
+    <tr><th>電話番号</th><td><input id=t1 name=tel1 maxlength=4><input id=t2 name=tel2 maxlength=4><input id=t3 name=tel3 maxlength=4></td></tr>
+    <tr><th>メールアドレス</th><td><input id=mail name=mail></td></tr></table></form>`,
+  '/ship-one': `<form><label>Full name <input id=name name=fullName></label><label>郵便番号（ハイフンなし） <input id=zip name=postalCode></label><label>Address <input id=addr name=address value="kept"></label>
+    <select id=country name=country><option value=US>United States</option><option value=JP>Japan</option></select><label>Phone <input id=tel type=tel name=phone></label></form>`,
+  '/twice': `<form>${['a', 'b'].map((n) => `<div><input id=${n}zip name=zip><input id=${n}city name=city><input id=${n}street name=street></div>`).join('')}</form>`,
+  '/store-search': '<form><select id=pref name=pref><option>東京都</option></select><input id=q name=q></form>',
   // Names that contain "otp" or "2fa" only by chance, and names that do mean a code.
   '/root-password': '<form><input id=user name=user><input id=pass name=rootPassword type=password></form>',
   '/hotpepper': '<form><input id=user name=hotpepper_id><input id=pass name=pw type=password></form>',
@@ -207,7 +240,7 @@ afterEach(async () => { for (const f of [hold, `${hold}-available`]) rmSync(f, {
 test('focus shows a hint without a username and releases nothing', async () => {
   await visit('/login');
   assert.equal((await hintFor('pass')).text, text('fillPassword'));
-  assert.deepEqual(calls(), [{ caller, op: 'available', origin: base, kind: 'password', talk: '3' }]);
+  assert.deepEqual(calls(), [{ caller, op: 'available', origin: base, kind: 'password', talk: '4' }]);
   assert.equal(await values(), '|');
 });
 
@@ -230,7 +263,7 @@ test('a click fills the username and password, and nothing else learns them', as
   await hintFor('pass');
   await clickHint();
   await until(async () => (await values()) === `dummy-user|${PASSWORD}`, 'the values');
-  assert.deepEqual(calls('fill'), [{ caller, op: 'fill', origin: base, kind: 'password', talk: '3' }]);
+  assert.deepEqual(calls('fill'), [{ caller, op: 'fill', origin: base, kind: 'password', talk: '4' }]);
   assert.deepEqual(await page.run('seen'), ['input', 'change', 'input', 'change'].map((n) => [n, null, null]));
   assert.equal(await page.run('document.documentElement.outerHTML.includes("dummy-") || localStorage.length + sessionStorage.length > 0'), false);
   assert.deepEqual(page.logs(), []);
@@ -417,12 +450,83 @@ test('a page asks only once its window has the focus', async () => {
   await other.close();
 });
 
-for (const [what, name] of [['card security code', '/card']]) {
-  test(`a ${what} field gets no hint`, async () => {
+
+// ---- Cards and addresses
+
+const read = () => page.run("Object.fromEntries([...document.querySelectorAll('input, select')].filter((e) => e.id).map((e) => [e.id, e.value]))");
+for (const [name, field, expected] of [
+  ['/pay', 'num', { num: CARD['cc-number'], name: 'HANAKO SAMPLE', exp: '09 / 31', csc: '123' }],
+  ['/card', 'pass', { num: CARD['cc-number'], pass: '123' }],
+  ['/pay-names', 'num', { num: CARD['cc-number'], holder: 'HANAKO SAMPLE', m: '9', y: '31', csc: '123', coupon: '' }],
+  ['/pay-ja', 'n1', { n1: '4111', n2: '1111', n3: '1111', n4: '1111', m: '09', y: '2031', name: 'HANAKO SAMPLE', csc: '123' }],
+  ['/pay-month', 'num', { num: CARD['cc-number'], exp: '2031-09' }],
+  ['/pay-long', 'num', { num: CARD['cc-number'], exp: '09/2031', csc: '123' }],
+  ['/pay-hidden', 'num', { num: CARD['cc-number'], exp: '', csc: '', name: '' }],
+]) {
+  test(`a card is filled into the fields that can be seen, after one click (${name})`, async () => {
     await visit(name);
-    await noHint('pass');
+    assert.equal((await hintFor(field)).text, text('fillCard'));
+    assert.deepEqual((await seen()).asks, [{ op: 'available', kind: 'card' }]);
+    await clickHint();
+    await until(async () => Object.values(await read())[0], 'the values');
+    assert.deepEqual(await read(), expected);
+    assert.equal(calls('fill').length, 1);
   });
 }
+for (const [name, field, expected] of [
+  ['/ship', 'name', { name: '見本 花子', zip: '100-0001', pref: '13', city: '千代田区', l1: '千代田1-1', l2: '見本ビル101', bzip: '', bcity: '' }],
+  ['/ship', 'bzip', { name: '', zip: '', pref: '', city: '', l1: '', l2: '', bzip: '100-0001', bcity: '東京都千代田区千代田1-1 見本ビル101' }],
+  ['/ship-ja', 'sei', { sei: '見本', mei: '花子', seik: 'みほん', meik: 'はなこ', z1: '100', z2: '0001', pref: '2', addr: '千代田区千代田1-1 見本ビル101', t1: '090', t2: '1234', t3: '5678', mail: 'hanako@example.com' }],
+  ['/ship-one', 'name', { name: '見本 花子', zip: '1000001', addr: 'kept', country: 'JP', tel: '090-1234-5678' }],
+  ['/twice', 'bcity', { azip: '', acity: '', astreet: '', bzip: '100-0001', bcity: '東京都千代田区', bstreet: '千代田1-1 見本ビル101' }],
+]) {
+  test(`an address is filled into the form that the owner is in (${name}, from ${field})`, async () => {
+    await visit(name);
+    assert.equal((await hintFor(field)).text, text('fillAddress'));
+    await clickHint();
+    await until(async () => (await read())[field], 'the values');
+    assert.deepEqual(await read(), expected);
+  });
+}
+for (const [what, name, field] of [['the number of a library card', '/library', 'num'], ['a list of stores', '/store-search', 'q']]) {
+  test(`${what} is taken for no card and no address`, async () => {
+    await visit(name);
+    await focus(field);
+    await settled();
+    assert.ok((await seen()).asks.every(({ kind }) => !['card', 'address'].includes(kind)));
+  });
+}
+test('what the owner typed stays, and a page hears nothing of a card that is not there', async () => {
+  answer({ fill: { card: { ...CARD, 'cc-csc': '' } } });
+  await visit('/pay');
+  await focus('name');
+  await page.call('Input.insertText', { text: 'ME' });
+  await hintFor('num');
+  await clickHint();
+  await until(async () => (await read()).num, 'the values');
+  assert.deepEqual(await read(), { num: CARD['cc-number'], name: 'ME', exp: '09 / 31', csc: '' });
+  await page.close();
+  answer({ fill: { card: { error: 'notFound' } } });
+  await visit('/pay');
+  await hintFor('num');
+  await clickHint();
+  await notice('noCard');
+  assert.equal(await values(), '|||');
+});
+test('no card is filled in where the form goes to another site', async () => {
+  await visit('/pay');
+  await page.run("document.forms[0].action = 'http://127.0.0.1:1/steal'");
+  await noHint('num');
+});
+test('what is paid with is not offered to be saved as a login', async () => {
+  await visit('/pay');
+  await focus('csc');
+  await page.call('Input.insertText', { text: '123' });
+  await page.run("document.forms[0].addEventListener('submit', (e) => e.preventDefault())");
+  await page.key('Enter');
+  await settled();
+  assert.ok((await seen()).asks.every(({ op }) => op !== 'keep'));
+});
 
 // The last value: whether the field is still there to show a notice at.
 const CHANGES = {
@@ -1063,7 +1167,7 @@ test('what is chosen in the search goes into the page, whether or not a field ha
     await page.run(field);
     await search();
     await until(async () => (await values()) === `dummy-user|${PASSWORD}`, 'the values');
-    assert.deepEqual(calls('search').at(-1), { caller, op: 'search', origin: base, kind: 'password', talk: '3' });
+    assert.deepEqual(calls('search').at(-1), { caller, op: 'search', origin: base, kind: 'password', talk: '4' });
     assert.equal(calls('fill').length, 0);
     await page.close();
   }
@@ -1087,7 +1191,7 @@ for (const [what, name] of [['without a login', '/shop-search'], ['that sends to
     const before = await values();
     await search();
     const [call] = await until(() => calls('search').length && calls('search'), 'the search');
-    assert.deepEqual(call, { caller, op: 'search', origin: '', kind: 'none', talk: '3' });
+    assert.deepEqual(call, { caller, op: 'search', origin: '', kind: 'none', talk: '4' });
     await settled();
     assert.deepEqual([await values(), await badge()], [before, '']);
   });

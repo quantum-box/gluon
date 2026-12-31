@@ -19,19 +19,23 @@ class Editing(val item: Item? = null) {
         var whole by mutableStateOf(whole)
     }
     /** [saved] is the position in the saved item, or null for a new one. */
-    class Extra(name: String = "", val hidden: Boolean = true, val saved: Int? = null) {
+    class Extra(name: String = "", val hidden: Boolean = true, val saved: Int? = null, part: KnownPart? = null) {
+        /** The place that the kind has for it. Its name stays, and as long as nothing is typed there is none. */
+        var part by mutableStateOf(part)
         var name by mutableStateOf(name)
         val value = TextFieldState()
     }
 
     var kind by mutableStateOf(item?.kind ?: Item.LOGIN)
+        private set
     var title by mutableStateOf(item?.title.orEmpty())
     var user by mutableStateOf(item?.user.orEmpty())
     val secret = TextFieldState()
     val code = TextFieldState()
     var notes by mutableStateOf("")
     val sites = mutableStateListOf<Address>().apply { if (item == null) add(Address()) else item.sites.forEachIndexed { i, s -> add(Address(s, item.whole[i])) } }
-    val extras = mutableStateListOf<Extra>().apply { item?.fields?.forEachIndexed { i, name -> add(Extra(name, item.hidden[i], i)) } }
+    val extras = mutableStateListOf<Extra>().apply { item?.fields?.forEachIndexed { i, name -> add(Extra(name, item.hidden[i], i, KnownPart.of(item.kind, name))) } }
+    init { offerParts() }
     val removedPasskeys = mutableStateListOf<Int>()
     var removesSecret by mutableStateOf(false)
     var removesCode by mutableStateOf(false)
@@ -64,6 +68,28 @@ class Editing(val item: Item? = null) {
     /** Allowed, as some sites ask for a password alone, but easily missed. */
     val lacksUser get() = kind == Item.LOGIN && user.isBlank() && !removesSecret && (secret.text.isNotEmpty() || item?.hasSecret == true)
 
+    /** What was typed stays, also where the new kind has no place for it. */
+    fun turnInto(new: Int) {
+        if (new == kind) return
+        kind = new
+        extras.removeAll { it.part != null && it.saved == null && it.value.text.isEmpty() }
+        for (f in extras) f.part = null
+        offerParts()
+    }
+    /** Every part that is missing, each after the one it follows. What is there stays in its order. */
+    private fun offerParts() {
+        var at = 0
+        for (p in KnownPart.of(kind)) {
+            val i = extras.indexOfLast { it.part?.name == p.name }
+            if (i >= 0) at = maxOf(at, i + 1) else if (p.offered) extras.add(at++, Extra(p.name, p.hidden, part = p))
+        }
+    }
+    /** The place for a part stays, but what was in it goes. */
+    fun remove(f: Extra) {
+        val p = f.part
+        if (p?.offered == true) extras[extras.indexOf(f)] = Extra(p.name, p.hidden, part = p) else extras.remove(f)
+    }
+
     fun show(saved: String) { notes = saved; notesBefore = saved }
 
     /** As vault-service reads it: an empty list leaves that part as it is. */
@@ -71,7 +97,7 @@ class Editing(val item: Item? = null) {
         fun new(now: String, before: String?) = if (now == before) emptyList() else listOf(now)
         fun secret(removed: Boolean, typed: String) = if (removed) listOf("") else if (typed.isEmpty()) emptyList() else listOf(typed)
         val addresses = sites.map { listOf(it.url.trim(), it.whole) }.filter { it[0] != "" }
-        val fields = extras.filter { it.saved != null || it.name.isNotEmpty() || it.value.text.isNotEmpty() }.map { f ->
+        val fields = extras.filter { it.saved != null || it.part == null && it.name.isNotEmpty() || it.value.text.isNotEmpty() }.map { f ->
             val typed = f.value.text.toString()
             if (f.saved != null && typed.isEmpty()) listOf(f.name, f.hidden, listOf(f.saved), emptyList<Any>()) else listOf(f.name, f.hidden, emptyList<Any>(), listOf(typed))
         }

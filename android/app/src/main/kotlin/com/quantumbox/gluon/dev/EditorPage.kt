@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -52,17 +53,19 @@ fun EditorPage(model: VaultModel, e: Editing, scan: () -> Unit) = Page {
     if (item?.hasRules == true) Text(stringResource(R.string.edit_rules))
 
     if (item == null) Column {
-        for ((kind, name) in listOf(Item.LOGIN to R.string.kind_login, Item.TOKEN to R.string.kind_token, Item.NOTE to R.string.kind_note))
-            Row(Modifier.fillMaxWidth().selectable(e.kind == kind, role = Role.RadioButton) { e.kind = kind }, verticalAlignment = Alignment.CenterVertically) {
+        for ((kind, name) in listOf(Item.LOGIN to R.string.kind_login, Item.CARD to R.string.kind_card, Item.ADDRESS to R.string.kind_address, Item.TOKEN to R.string.kind_token, Item.NOTE to R.string.kind_note))
+            Row(Modifier.fillMaxWidth().selectable(e.kind == kind, role = Role.RadioButton) { e.turnInto(kind) }, verticalAlignment = Alignment.CenterVertically) {
                 RadioButton(e.kind == kind, null, Modifier.padding(12.dp))
                 Text(stringResource(name))
             }
     }
     Entry(R.string.edit_name, e.title) { e.title = it }
-    if (e.kind == Item.LOGIN || e.kind == Item.SSH_KEY || e.user.isNotEmpty() || !item?.user.isNullOrEmpty()) Entry(R.string.user, e.user, KeyboardType.Email) { e.user = it }
+    val ofNoSite = e.kind == Item.CARD || e.kind == Item.ADDRESS
+    if (ofNoSite) Entry(KnownPart.user(e.kind), e.user) { e.user = it }
+    else if (e.kind == Item.LOGIN || e.kind == Item.SSH_KEY || e.user.isNotEmpty() || !item?.user.isNullOrEmpty()) Entry(R.string.user, e.user, KeyboardType.Email) { e.user = it }
     if (e.lacksUser) Quiet(stringResource(R.string.edit_no_user))
 
-    if (e.kind != Item.NOTE || e.secret.text.isNotEmpty() || item?.hasSecret == true) Group(if (e.kind == Item.LOGIN) R.string.password else R.string.edit_secret) {
+    if (e.kind != Item.NOTE && e.kind != Item.ADDRESS || e.secret.text.isNotEmpty() || item?.hasSecret == true) Group(KnownPart.secret(e.kind)) {
         if (item?.hasSecret == true && (!e.opensSecret || e.removesSecret)) Kept(e.removesSecret, { e.opensSecret = true }, { e.removesSecret = true; e.secret.clearText() }) { e.removesSecret = false }
         else {
             Secret(stringResource(if (item != null) R.string.edit_new_value else if (e.kind == Item.LOGIN) R.string.password else R.string.edit_contents), e.secret)
@@ -95,11 +98,20 @@ fun EditorPage(model: VaultModel, e: Editing, scan: () -> Unit) = Page {
         }
     }
 
-    if (e.extras.isNotEmpty()) Group(R.string.extra) {
-        for (f in e.extras) key(f) {
+    if (ofNoSite) for (f in e.extras) f.part?.let { p -> key(f) {
+        val label = stringResource(p.label)
+        if (p.hidden) Secret(if (f.saved == null) label else "$label (${stringResource(R.string.edit_kept)})", f.value)
+        else OutlinedTextField(f.value, Modifier.fillMaxWidth(), lineLimits = TextFieldLineLimits.SingleLine, label = { Text(label) },
+            placeholder = { Text(if (f.saved != null) stringResource(R.string.edit_kept) else if (p.name == "cc-exp") "MM/YY" else "") },
+            supportingText = if (f.saved == null) null else { { Text(stringResource(R.string.edit_kept)) } },
+            keyboardOptions = KeyboardOptions(keyboardType = p.keyboard, autoCorrectEnabled = false))
+        if (f.saved != null) TextButton({ e.remove(f) }) { Text(stringResource(R.string.edit_drop_field), color = MaterialTheme.colorScheme.error) }
+    } }
+    if (e.extras.any { it.part == null }) Group(R.string.extra) {
+        for (f in e.extras) if (f.part == null) key(f) {
             Entry(R.string.edit_field_name, f.name) { f.name = it }
             Secret(stringResource(if (f.saved == null) R.string.edit_contents else R.string.edit_kept), f.value)
-            TextButton({ e.extras.remove(f) }) { Text(stringResource(R.string.edit_drop_field), color = MaterialTheme.colorScheme.error) }
+            TextButton({ e.remove(f) }) { Text(stringResource(R.string.edit_drop_field), color = MaterialTheme.colorScheme.error) }
         }
     }
 

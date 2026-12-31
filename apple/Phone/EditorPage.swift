@@ -65,17 +65,19 @@ struct EditorPage: View {
     @ViewBuilder private var names: some View {
         Section {
             if item == nil {
-                Picker("Kind", selection: $editing.draft.kind) { ForEach([Kind.login, .token, .note], id: \.self) { Text(verbatim: $0.name).tag($0) } }
+                Picker("Kind", selection: $editing.draft.kind) { ForEach([Kind.login, .card, .address, .token, .note], id: \.self) { Text(verbatim: $0.name).tag($0) } }
             }
             LabeledContent("Name") { TextField("Name", text: $editing.draft.title) }
-            if draft.kind == .login || draft.kind == .sshKey || !draft.username.isEmpty || item?.username.isEmpty == false {
+            if [.card, .address].contains(draft.kind) {
+                LabeledContent { TextField(text: $editing.draft.username) { Text(verbatim: draft.kind.usernameName) }.autocorrectionDisabled() } label: { Text(verbatim: draft.kind.usernameName) }
+            } else if draft.kind.hasNameOfItsOwn || !draft.username.isEmpty || item?.username.isEmpty == false {
                 LabeledContent("User name") { TextField("User name", text: $editing.draft.username).exact(.emailAddress) }
             }
         } footer: { if draft.lacksUsername { Text("The user name is empty. Only the password will be filled in.") } }
     }
 
     @ViewBuilder private var secret: some View {
-        if draft.kind != .note || !draft.secret.isEmpty || item?.hasSecret == true {
+        if draft.kind.isForSecret || !draft.secret.isEmpty || item?.hasSecret == true {
             Section(draft.kind.secretName) {
                 if item?.hasSecret == true, !editing.opened.contains(.secret) || draft.removesSecret {
                     kept(removed: draft.removesSecret) { editing.opened.insert(.secret) } remove: { (editing.draft.removesSecret, editing.draft.secret) = (true, "") } back: { editing.draft.removesSecret = false }
@@ -150,17 +152,36 @@ struct EditorPage: View {
     }
 
     @ViewBuilder private var fields: some View {
-        if !draft.fields.isEmpty {
+        let parts = draft.fields.filter { $0.part != nil }.count
+        if parts > 0 {
+            Section { ForEach($editing.draft.fields) { $f in if let part = f.part { known(part, $f) } } } header: { Text(verbatim: draft.kind.name) }
+        }
+        if draft.fields.count > parts {
             Section("More") {
                 ForEach($editing.draft.fields) { $f in
-                    HStack {
-                        TextField("Name of the field", text: $f.name)
-                        minus("Delete field") { editing.draft.fields.removeAll { $0.id == f.id } }
+                    if f.part == nil {
+                        HStack {
+                            TextField("Name of the field", text: $f.name)
+                            minus("Delete field") { editing.draft.remove(f.id) }
+                        }
+                        SecretField(title: f.saved == nil ? "Contents" : "Not changed", text: $f.value, inForm: true)
                     }
-                    SecretField(title: f.saved == nil ? "Contents" : "Not changed", text: $f.value, inForm: true)
                 }
             }
         }
+    }
+    /// Its name is beside it, because it does not say anything else once something is typed.
+    private func known(_ part: Kind.Part, _ f: Binding<Draft.Field>) -> some View {
+        let kept = f.wrappedValue.saved != nil
+        return LabeledContent {
+            HStack {
+                if part.hidden { SecretField(title: kept ? "Not changed" : "Contents", text: f.value, inForm: true) } else {
+                    TextField(text: f.value, prompt: kept ? Text("Not changed") : part.name == "cc-exp" ? Text(verbatim: "MM/YY") : nil) { Text(verbatim: part.label) }
+                        .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(part.keyboard)
+                }
+                if kept { minus("Delete field") { editing.draft.remove(f.wrappedValue.id) } }
+            }
+        } label: { Text(verbatim: part.label) }
     }
 
     @ViewBuilder private var notes: some View {
@@ -222,6 +243,17 @@ private struct CodePage: View {
             if other { Section { Problem(text: String(localized: "This isn’t a QR code for one-time codes. The site shows it where you turn on two-step sign-in.")) } }
         }
         .navigationTitle("One-time code").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private extension Kind.Part {
+    var keyboard: UIKeyboardType {
+        switch name {
+        case "cc-exp", "postal-code": .numbersAndPunctuation
+        case "tel": .phonePad
+        case "email": .emailAddress
+        default: .default
+        }
     }
 }
 

@@ -22,13 +22,13 @@ IDはストアが付ける。アプリは決まったIDの拡張しか受け付�
 
 | 欄 | 案 |
 | --- | --- |
-| 単一の用途 | Fills in and saves passwords and one-time codes with the Gluon app on the same Mac, when the user presses a button of the extension and approves it in the app. |
+| 単一の用途 | Fills in passwords, one-time codes, cards and addresses, and saves passwords, with the Gluon app on the same Mac, when the user presses a button of the extension and approves it in the app. |
 | `nativeMessaging`の理由 | The passwords are only in the Gluon app. This is how the extension asks the app for the one item that the user approved. |
 | `storage`の理由 | It keeps the list of sites on which the user turned the buttons off. No passwords and no other browsing data are stored. |
 | `contextMenus`の理由 | The menu of the toolbar button has one entry, which turns the buttons on the current site off and on. |
-| 全部のhttpsのページで動く理由 | Login fields can be on any site. The script looks for a login field, shows a button beside it, and fills it in after the user has approved. It offers to save a password that the user typed to log in. It does not read other content of the page and sends nothing over the network. |
+| 全部のhttpsのページで動く理由 | Login, card and address fields can be on any site. The script looks for such a field, shows a button beside it, and fills it in after the user has approved. It offers to save a password that the user typed to log in. It does not read other content of the page and sends nothing over the network. |
 | リモートのコード | 使わない。 |
-| 扱うデータ | 「認証情報」。パスワードと確認コードが、アプリからページの欄へ、保存を押したときは欄からアプリへ、このMacの中だけで通る。開発者にも、ほかの誰にも送らない。 |
+| 扱うデータ | 「認証情報」「財務情報」「個人を特定できる情報」。パスワード、確認コード、カード、住所が、アプリからページの欄へ、保存を押したときは欄からアプリへ、このMacの中だけで通る。開発者にも、ほかの誰にも送らない。 |
 
 必ず要る画像は、128×128のアイコン（`extension/icons/128.png`）と、1280×800か640×400の画面の写真を1枚以上。
 

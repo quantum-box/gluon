@@ -10,10 +10,15 @@ public struct Draft: Equatable, Sendable {
         public let saved: Int?
         /// For a saved field, empty until a new value is typed.
         public var value = ""
+        /// One that the kind has a place for. Its name stays, and as long as nothing is typed there is none.
+        public private(set) var part: Kind.Part?
 
         public init(name: String = "", hidden: Bool = true, saved: Int? = nil) {
             (self.name, self.hidden, self.saved) = (name, hidden, saved)
         }
+        init(_ part: Kind.Part, saved: Int? = nil) { (name, hidden, self.saved, self.part) = (part.name, part.hidden, saved, part) }
+        /// Under another kind the name has no meaning, so it becomes what the owner read beside it.
+        mutating func leave() { if let part { (name, self.part) = (part.label, nil) } }
     }
     public struct Address: Identifiable, Equatable, Sendable {
         public let id = UUID()
@@ -22,7 +27,14 @@ public struct Draft: Equatable, Sendable {
         public init(_ site: Site = Site(url: "")) { self.site = site }
     }
 
-    public var kind = Kind.login
+    public var kind = Kind.login {
+        didSet {
+            guard kind != oldValue else { return }
+            fields.removeAll { $0.part != nil && $0.saved == nil && $0.value.isEmpty }
+            for i in fields.indices { fields[i].leave() }
+            offerParts()
+        }
+    }
     public var title = ""
     public var username = ""
     /// For a saved one, empty until a new value is typed: like the extra fields, empty means keep.
@@ -51,7 +63,28 @@ public struct Draft: Equatable, Sendable {
         (before, notesBefore) = (item, item.hasNotes ? nil : "")
         (kind, title, username) = (item.kind, item.title, item.username)
         addresses = item.sites.map(Address.init)
-        fields = item.fields.enumerated().map { Field(name: $1.name, hidden: $1.hidden, saved: $0) }
+        fields = item.fields.enumerated().map { i, f in
+            var field = item.kind.part(named: f.name).map { Field($0, saved: i) } ?? Field(name: f.name, saved: i)
+            field.hidden = f.hidden
+            return field
+        }
+        offerParts()
+    }
+
+    /// Every part that is missing, each after the one it follows. What is there stays in its order.
+    private mutating func offerParts() {
+        var at = 0
+        for part in kind.parts {
+            if let i = fields.lastIndex(where: { $0.part?.name == part.name }) { at = max(at, i + 1) } else if part.offered {
+                fields.insert(Field(part), at: at)
+                at += 1
+            }
+        }
+    }
+    /// The place for a part stays, but what was in it goes.
+    public mutating func remove(_ field: Field.ID) {
+        guard let i = fields.firstIndex(where: { $0.id == field }) else { return }
+        if let part = fields[i].part, part.offered { fields[i] = Field(part) } else { fields.remove(at: i) }
     }
 
     public mutating func show(notes: String) { (self.notes, notesBefore) = (notes, notes) }
@@ -77,7 +110,7 @@ public struct Draft: Equatable, Sendable {
         if removesNotes { p.notes = "" } else if let notesBefore, notes != notesBefore { p.notes = notes }
         let sites = addresses.map { Site(url: $0.site.url.trimmingCharacters(in: .whitespaces), wholeSite: $0.site.wholeSite) }.filter { !$0.url.isEmpty }
         if sites != before?.sites ?? [] { p.sites = sites }
-        let wanted = fields.filter { $0.saved != nil || !$0.name.isEmpty || !$0.value.isEmpty }.map { f in
+        let wanted = fields.filter { $0.saved != nil || $0.part == nil && !$0.name.isEmpty || !$0.value.isEmpty }.map { f in
             Patch.Field(name: f.name, hidden: f.hidden, content: f.saved.flatMap { f.value.isEmpty ? .kept($0) : nil } ?? .new(f.value))
         }
         let unchanged = (before?.fields ?? []).enumerated().map { Patch.Field(name: $1.name, hidden: $1.hidden, content: .kept($0)) }

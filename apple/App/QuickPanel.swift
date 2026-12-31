@@ -224,7 +224,7 @@ private struct QuickList: View {
                     if let item = quick.selected, !item.damaged {
                         if let part = acts.mainPart, quick.fits || quick.main != .copy(part) { key("⇧⌘C", item.name(of: part)) { acts.copyMain() } }
                         if item.hasCode, quick.fits || quick.main != .copyCode { key("⌥⌘C", L("Code")) { acts.copyCode() } }
-                        if !item.username.isEmpty { key("⇧⌘U", L("User Name")) { acts.copyUsername() } }
+                        if !item.username.isEmpty { key("⇧⌘U", item.kind.usernameName) { acts.copyUsername() } }
                         if acts.site != nil { key("⌘O", L("Open Site")) { acts.openSite() } }
                     }
                 }

@@ -43,6 +43,33 @@ private struct Interrupting: VaultTransport {
         XCTAssertFalse(d.lacksUsername)
     }
 
+    func testACardAndAnAddressHaveAPlaceForEachOfTheirParts() async throws {
+        let m = try await opened()
+        var d = Draft()
+        d.title = "Visa"
+        let login = d
+        d.kind = .card
+        XCTAssertEqual(d.fields.compactMap(\.part?.label), ["有効期限", "セキュリティコード"])
+        XCTAssertNil(d.patch.fields, "an empty place is nothing")
+        d.fields[1].value = "123"
+        try await m.add(.card, d.patch, request: UUID())
+        let card = try XCTUnwrap(m.items.first)
+        XCTAssertEqual(card.kind, .card)
+        XCTAssertEqual(card.name(of: .field(0)), "セキュリティコード")
+        var saved = Draft(card)
+        XCTAssertEqual(saved.fields.map(\.name), ["cc-exp", "cc-csc"])
+        XCTAssertEqual(saved.patch, Patch())
+        saved.remove(saved.fields[1].id)
+        XCTAssertEqual(saved.patch.fields, [])
+        XCTAssertEqual(saved.fields.map(\.name), ["cc-exp", "cc-csc"], "the place stays")
+
+        d.kind = .address
+        XCTAssertEqual(d.fields.last?.name, "セキュリティコード", "what was typed stays, under the name that the owner read")
+        d.fields.removeLast()
+        d.kind = .login
+        XCTAssertEqual(d, login)
+    }
+
     func testAnItemIsAddedFoundEditedCopiedAndDeleted() async throws {
         let m = try await opened()
         var d = Draft()

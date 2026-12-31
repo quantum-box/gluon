@@ -83,7 +83,7 @@ struct UseSection: View {
     var body: some View {
         Fold(title: item.kind == .sshKey ? L("Use with Git, in the Terminal and with AI") : L("Use in the Terminal and with AI"), open: $open) {
             VStack(alignment: .leading, spacing: 22) {
-                if item.kind != .note { rules }
+                if ![.note, .card, .address].contains(item.kind) { rules }
                 names
             }
         }

@@ -24,8 +24,8 @@ test('it differs from the one for Chrome only in the files for Safari', () => {
   assert.equal(ours.version, chromes.version);
   assert.deepEqual([ours.background, ours.icons], [chromes.background, chromes.icons]);
   assert.deepEqual([ours.permissions, ours.action], [['nativeMessaging'], undefined], 'the button in the toolbar is only in Chrome');
-  assert.deepEqual(ours.content_scripts[0].js, ['safari.js', 'content.js']);
-  for (const name of ['content.js', 'background.js', 'policy.js']) assert.ok(readFileSync(join(made, name)).equals(readFileSync(path(`../extension/${name}`))), name);
+  assert.deepEqual(ours.content_scripts[0].js, ['safari.js', 'forms.js', 'content.js']);
+  for (const name of ['content.js', 'forms.js', 'background.js', 'policy.js']) assert.ok(readFileSync(join(made, name)).equals(readFileSync(path(`../extension/${name}`))), name);
 });
 
 test('the app is asked once, and told when a question is taken back', async () => {
@@ -96,7 +96,17 @@ before(async () => {
 });
 after(async () => { await browser?.stop(); server?.closeAllConnections(); server?.close(); rmSync(dir, { recursive: true, force: true }); });
 beforeEach(() => worker?.("asked = []; state = 'yes'"));
-afterEach(async () => { await page?.close(); page = null; });
+// When a test failed, how the page and the background part were.
+const how = async (t) => {
+  const limited = (p) => Promise.race([p, sleep(2000, 'no answer', { ref: false })]).catch(String);
+  t.diagnostic(JSON.stringify({
+    page: await limited(page.run('[document.hasFocus(), document.visibilityState, document.activeElement?.id, location.pathname, matchMedia("(prefers-color-scheme: dark)").matches]')),
+    hint: await limited(page.hint()), asked: await limited(worker('asked')),
+    answers: await limited(page.beside("new Promise((done) => { const p = chrome.runtime.connect(); p.onMessage.addListener(done); p.onDisconnect.addListener(() => done('ended')); p.postMessage({ op: 'available', kind: 'password' }); })")),
+    logs: page.logs().map((l) => l.params).slice(-3),
+  }));
+};
+afterEach(async (t) => { if (page && t.passed === false) await how(t); await page?.close(); page = null; });
 
 const visit = async (name) => { page = await browser.open(base + name); await until(async () => (await page.beside('1')).length, 'our script'); };
 const type = async (field, value) => {
@@ -137,7 +147,7 @@ test('what was typed is offered on the next page, and saved after the click', as
   assert.deepEqual(await asked('save'), []);
   await click();
   const [{ call, ...saved }] = await until(async () => { const all = await asked('save'); return all.length && all; }, 'the question');
-  assert.deepEqual(saved, { op: 'save', origin: base, user: 'me', password: 'typed', talk: '3' });
+  assert.deepEqual(saved, { op: 'save', origin: base, user: 'me', password: 'typed', talk: '4' });
   assert.ok(call);
   assert.deepEqual(await asked('fill'), []);
 });

@@ -143,7 +143,7 @@ final class FillModel {
                     let r = try client.create(new)
                     return .created(new, credential: r.credential, attestation: r.attestation)
                 } catch Failure.alreadyExists { return .excluded }
-            case .fill(_, nil): throw Failure.badRequest
+            case .suggested(.card, _, _), .suggested(.address, _, _), .fill(_, nil): throw Failure.badRequest // never suggested
             }
         } then: { [self] (filled: Filled) in
             let done = done
@@ -236,6 +236,8 @@ extension Wanted {
         switch self {
         case .password: L("password")
         case .code: L("one-time code")
+        case .card: L("card") // never asked for here
+        case .address: L("address")
         }
     }
 }

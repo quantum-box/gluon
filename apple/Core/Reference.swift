@@ -40,9 +40,9 @@ public extension Item {
     /// Only those that work. A name that two fields share means neither of them.
     func references(among items: [Item]) -> [Reference] {
         guard !damaged, whyNoReference(among: items) == nil else { return [] }
-        let secret = switch kind { case .login: "password"; case .token: "credential"; case .sshKey: "private key"; case .note: "" }
+        let secret = switch kind { case .login: "password"; case .token: "credential"; case .sshKey: "private key"; case .card: "number"; case .note, .address: "" }
         var all = [(String, String)]()
-        if !username.isEmpty { all.append((L("User Name"), "username")) }
+        if !username.isEmpty { all.append((kind.usernameName, "username")) }
         if hasSecret { all.append((kind.secretName, secret)) }
         if hasCode { all.append((L("Code"), "one-time password")) }
         all += fields.enumerated().map { (name(of: .field($0.offset)), $0.element.name) }

@@ -20,6 +20,8 @@ struct Filling: Sendable {
         if let named, named.count > 1 { throw BadMessage() }
         guard !suggested || item != nil else { throw BadMessage() }
         guard program != .safari || wanted == .password else { throw BadMessage() }
+        // macOS never asks its extension for these.
+        guard program == .chromeHost || !wanted.isOfNoSite else { throw BadMessage() }
         // An extension beside the page always knows the address. And it has never seen an item that it could name.
         if [.chromeHost, .safari].contains(program), try m.number(1) != 1 || item != nil { throw BadMessage() }
     }

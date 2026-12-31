@@ -8,7 +8,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
 use vault_crypto::parse_totp;
-use vault_format::{Earlier, Field, ItemKind, ItemPayload, Site};
+use vault_format::{Earlier, Field, ItemKind, ItemPayload, Site, part};
 use vault_types::limits;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -137,6 +137,8 @@ impl Import {
         }
         let kind = match text(&v["categoryUuid"]) {
             "001" | "005" => ItemKind::Login,
+            "002" => ItemKind::Card,
+            "004" => ItemKind::Address,
             "112" => ItemKind::ApiToken,
             "114" => ItemKind::SshKey,
             _ => ItemKind::Note,
@@ -166,6 +168,9 @@ impl Import {
             for f in list(&section["fields"]) {
                 self.field(&mut p, text(&section["title"]), f);
             }
+        }
+        if p.kind == ItemKind::Address {
+            name(&mut p);
         }
         if details["documentAttributes"].is_object() {
             self.leave(Left::File, 1);
@@ -226,6 +231,9 @@ impl Import {
         if value.is_null() || value.as_str() == Some("") {
             return;
         }
+        if place(p, text(&f["id"]), kind, value) {
+            return;
+        }
         let plain: Option<Zeroizing<String>> = match kind.as_str() {
             "concealed" | "string" | "url" | "phone" | "menu" | "gender" | "creditCardNumber" | "creditCardType" => value.as_str().map(|s| s.to_string().into()),
             "email" => value.as_str().or(value["email_address"].as_str()).map(|s| s.to_string().into()),
@@ -266,6 +274,65 @@ impl Import {
         } else {
             push(p, &name, std::mem::take(&mut *plain), hidden);
         }
+    }
+}
+
+/// Puts what a card or an address always has where Gluon looks for it. Whether it did: only the first of a kind has
+/// a place, and the rest is kept under the name that it had.
+fn place(p: &mut ItemPayload, id: &str, kind: &str, value: &Value) -> bool {
+    let plain = value.as_str().unwrap_or_default();
+    let fields: Vec<(&str, String)> = match (p.kind, id, kind) {
+        (ItemKind::Card, "ccnum", _) if p.secret.is_empty() && !plain.is_empty() => {
+            p.secret = plain.into();
+            return true;
+        }
+        (ItemKind::Card, "cardholder", _) if p.username.is_empty() && !plain.is_empty() => {
+            p.username = plain.into();
+            return true;
+        }
+        (ItemKind::Card, "cvv", _) => vec![(part::SECURITY_CODE, plain.into())],
+        (ItemKind::Card, "expiry", _) => vec![(part::EXPIRY, value.as_i64().map(month).unwrap_or_default())],
+        (ItemKind::Address, "firstname", _) => vec![(part::GIVEN_NAME, plain.into())],
+        (ItemKind::Address, "lastname", _) => vec![(part::FAMILY_NAME, plain.into())],
+        (ItemKind::Address, "company", _) => vec![(part::ORGANIZATION, plain.into())],
+        (ItemKind::Address, _, "phone") => vec![(part::TELEPHONE, plain.into())],
+        (ItemKind::Address, "email", _) => vec![(part::EMAIL, value.as_str().or(value["email_address"].as_str()).unwrap_or_default().into())],
+        (ItemKind::Address, "address", "address") => {
+            let mut lines = text(&value["street"]).lines().map(str::trim).filter(|l| !l.is_empty());
+            let first = lines.next().unwrap_or_default().to_string();
+            let rest = lines.collect::<Vec<_>>().join(" ");
+            let of = |k: &str| text(&value[k]).to_string();
+            vec![
+                (part::POSTAL_CODE, of("zip")), (part::REGION, of("state")), (part::CITY, of("city")), (part::LINE_1, first), (part::LINE_2, rest),
+                (part::COUNTRY, of("country")),
+            ]
+        }
+        // Of a web site, and not the name of the person.
+        (ItemKind::Address, "username", _) if !plain.is_empty() => {
+            push(p, id, plain.into(), false);
+            return true;
+        }
+        _ => return false,
+    };
+    let fields: Vec<_> = fields.into_iter().filter(|(_, v)| !v.is_empty()).collect();
+    if fields.is_empty() || fields.iter().any(|(n, _)| p.field(n).is_some()) {
+        return false;
+    }
+    for (name, value) in fields {
+        push(p, name, value, name == part::SECURITY_CODE);
+    }
+    true
+}
+
+/// The full name from its two halves, in the order in which it is written. They stay beside it only if a page that
+/// asks for them apart could not be given the same ones from the full name.
+fn name(p: &mut ItemPayload) {
+    let [given, family] = [part::GIVEN_NAME, part::FAMILY_NAME].map(|n| p.field(n).unwrap_or_default().to_string());
+    let family_first = given.chars().chain(family.chars()).any(|c| c as u32 >= 0x2e80);
+    p.username = if family_first { format!("{family} {given}") } else { format!("{given} {family}") }.trim().into();
+    let is_clear = if family_first { !family.contains(char::is_whitespace) } else { !family.contains(char::is_whitespace) && !family.is_empty() };
+    if is_clear && !given.is_empty() {
+        p.fields.retain(|f| f.name != part::GIVEN_NAME && f.name != part::FAMILY_NAME);
     }
 }
 

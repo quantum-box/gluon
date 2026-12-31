@@ -190,7 +190,21 @@ package struct FillClient: Sendable {
         var p = try fill(.code, page, item)
         return (try p.text(), try p.count())
     }
-    package enum Found: Equatable, Sendable { case nothing, login(username: String, password: String), code(String) }
+    /// Everything in a card or an address that a page may ask for, by the names of HTML's autocomplete.
+    package func parts(_ wanted: Wanted, _ page: Page) throws -> [String: String] {
+        guard wanted.isOfNoSite else { throw Failure.badRequest }
+        var p = try ask(.fill, [.number(wanted.rawValue)] + page.values + [.maybe(nil)], nil)
+        return try Self.parts(&p)
+    }
+    private static func parts(_ p: inout Parts) throws -> [String: String] {
+        var all = [String: String]()
+        while !p.isEmpty {
+            var one = try Parts(try p.next(), 2)
+            all[try one.text()] = try one.text()
+        }
+        return all
+    }
+    package enum Found: Equatable, Sendable { case nothing, login(username: String, password: String), code(String), parts([String: String]) }
     /// Opens Gluon's own search. Without `wanted` there is nothing to fill in, and the page is not looked at.
     package func search(_ wanted: Wanted?, _ page: Page) throws -> Found {
         var p = try ask(.search, [.number(wanted?.rawValue ?? 0)] + page.values, nil)
@@ -198,6 +212,7 @@ package struct FillClient: Sendable {
         switch wanted {
         case .password: return .login(username: try p.text(), password: try p.text())
         case .code: return .code(try p.text())
+        case .card, .address: return .parts(try Self.parts(&p))
         case nil: throw BadMessage()
         }
     }

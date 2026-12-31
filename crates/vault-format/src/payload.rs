@@ -12,6 +12,31 @@ pub enum ItemKind {
     Note = 2,
     ApiToken = 3,
     SshKey = 4,
+    /// A payment card. The number is the secret, and the name on it the user name. Since schema 4, like the next one.
+    Card = 5,
+    /// A person's name, address and telephone number. The full name is the user name.
+    Address = 6,
+}
+
+/// What the fields of a card or an address are called. The names are stored, so they never change. Those that
+/// HTML has a word for in `autocomplete` are called the same. Any other field is one of the owner's own.
+pub mod part {
+    /// Month and year as the owner typed them, or `2030-12`.
+    pub const EXPIRY: &str = "cc-exp";
+    pub const SECURITY_CODE: &str = "cc-csc";
+    pub const KANA: &str = "name-kana";
+    /// Only where the full name does not tell them apart, as after an import.
+    pub const GIVEN_NAME: &str = "given-name";
+    pub const FAMILY_NAME: &str = "family-name";
+    pub const ORGANIZATION: &str = "organization";
+    pub const POSTAL_CODE: &str = "postal-code";
+    pub const REGION: &str = "address-level1";
+    pub const CITY: &str = "address-level2";
+    pub const LINE_1: &str = "address-line1";
+    pub const LINE_2: &str = "address-line2";
+    pub const COUNTRY: &str = "country";
+    pub const TELEPHONE: &str = "tel";
+    pub const EMAIL: &str = "email";
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -293,6 +318,11 @@ pub struct ItemPayload {
 }
 
 impl ItemPayload {
+    /// The value of the first field with this name, if it is not empty.
+    pub fn field(&self, name: &str) -> Option<&str> {
+        self.fields.iter().find(|f| f.name == name).map(|f| &*f.value).filter(|v| !v.is_empty())
+    }
+
     pub fn new(kind: ItemKind, title: &str) -> Self {
         Self {
             kind,
@@ -318,7 +348,9 @@ impl ItemPayload {
         if !self.later.is_empty() {
             return format::SCHEMA + 1;
         }
-        if self.rules.iter().any(|x| x.until.is_some()) {
+        if matches!(self.kind, ItemKind::Card | ItemKind::Address) {
+            4
+        } else if self.rules.iter().any(|x| x.until.is_some()) {
             3
         } else if self.shelf != Shelf::default() {
             2
@@ -327,7 +359,7 @@ impl ItemPayload {
         }
     }
 
-    /// How many fields an item has. 3 only added one to a rule.
+    /// How many fields an item has. 3 only added one to a rule, and 4 only kinds.
     fn fields(schema: u64) -> u64 {
         10 + u64::from(schema >= 2) + u64::from(schema > format::SCHEMA)
     }
@@ -414,6 +446,8 @@ impl ItemPayload {
             2 => ItemKind::Note,
             3 => ItemKind::ApiToken,
             4 => ItemKind::SshKey,
+            5 if schema >= 4 => ItemKind::Card,
+            6 if schema >= 4 => ItemKind::Address,
             _ => return Err(VaultError::UnsupportedFormat),
         };
         let mut p = Self::new(kind, r.f(1)?.text(limits::SHORT_FIELD)?);

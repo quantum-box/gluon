@@ -99,7 +99,7 @@ struct ItemPage: View {
     /// What the item does not have is left out.
     private var all: [Row] {
         let name: [Row] = item.username.isEmpty ? [] : [.username], secret: [Row] = item.hasSecret ? [.secret] : []
-        return (item.kind == .login ? name + secret : (item.publicKey == nil ? [] : [.publicKey]) + secret + name) + (item.hasCode ? [.code] : [])
+        return ([.login, .address].contains(item.kind) ? name + secret : (item.publicKey == nil ? [] : [.publicKey]) + secret + name) + (item.hasCode ? [.code] : [])
             + item.sites.indices.map(Row.site) + item.passkeys.indices.map(Row.passkey) + item.fields.indices.map(Row.field)
             + (item.hasNotes && item.kind != .note ? [.notes] : [])
     }
@@ -120,7 +120,7 @@ struct ItemPage: View {
     @ViewBuilder private func row(_ r: Row, last: Bool) -> some View {
         switch r {
         case .username:
-            FieldRow(L("User Name"), last: last) { Stored(item.username.visible) } action: { IconButton("doc.on.doc", L("Copy User Name (⇧⌘U)")) { desk.copyUsername() } }
+            FieldRow(item.kind.usernameName, last: last) { Stored(item.username.visible) } action: { IconButton("doc.on.doc", L("Copy \(item.kind.usernameName) (⇧⌘U)")) { desk.copyUsername() } }
         case .publicKey:
             FieldRow(L("Public Key"), last: last) {
                 VStack(alignment: .leading, spacing: 3) {
