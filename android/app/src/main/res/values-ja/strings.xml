@@ -69,7 +69,7 @@
     <string name="bring_days">このスマホで14日に1回必要です。その間は、指か顔で開きます。</string>
     <string name="bring">このスマホに取り込む</string>
     <string name="bring_copy">このスマホの項目は、見るためのものです。Macでの変更は、新しいバックアップを取り込むと届きます。</string>
-    <string name="search">名前、ユーザー名、サイト</string>
+    <string name="search">名前、ユーザー名、サイト、タグ</string>
     <string name="none">項目がありません</string>
     <string name="damaged">読めない項目</string>
     <string name="damaged_text">この項目は読めません。Macで確かめてください。</string>
@@ -249,4 +249,28 @@
     <string name="edit_bad_key">この鍵は使えません。使えるのは、パスフレーズのないEd25519のSSH鍵だけです</string>
     <string name="edit_changed_first">先にほかの場所で、この項目が変わりました。中身を見てから、もう一度試してください</string>
     <string name="edit_uncertain">保存できたか、確かめられませんでした。項目を見てから、もう一度試してください</string>
+    <string name="filter_shown">表示: %1$s</string>
+    <string name="filter_all">すべての項目</string>
+    <string name="filter_favorites">お気に入り</string>
+    <string name="filter_attention">見直したいもの</string>
+    <string name="filter_archive">アーカイブ</string>
+    <string name="filter_tag">タグ: %1$s</string>
+    <string name="items_other">ほかの項目</string>
+    <string name="tags_of">タグ: %1$s</string>
+    <string name="tags">タグ</string>
+    <string name="tags_choose">タグを選ぶ</string>
+    <string name="tags_new">新しいタグ</string>
+    <string name="tags_long">1つのタグは%1$d文字までです。</string>
+    <string name="tags_many">1つの項目に付けられるタグは%1$d個までです。</string>
+    <string name="favorite_add">お気に入りに追加</string>
+    <string name="favorite_remove">お気に入りから外す</string>
+    <string name="archive_in">アーカイブに移す</string>
+    <string name="archive_out">アーカイブから戻す</string>
+    <string name="archive_text">アーカイブに入っています。自動入力には出ません。</string>
+    <string name="advice_weak">このパスワードは当てられやすいものです。サイトで新しいものに変えて、ここに保存してください。</string>
+    <string name="advice_same">同じパスワードを、ほかの%1$d件でも使っています。どれか1つのサイトから漏れると、ほかも開けられます。</string>
+    <string name="advice_open">保存したサイトは暗号化されていません（http）。httpsのアドレスがあれば、そちらを保存してください。</string>
+    <string name="earlier_show">前のパスワードを見る（%1$d件）</string>
+    <string name="earlier_hide">前のパスワードを閉じる（%1$d件）</string>
+    <string name="earlier_until">%1$sまで</string>
 </resources>

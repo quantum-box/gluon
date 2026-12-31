@@ -56,7 +56,7 @@ class FillActivity : ChoosingActivity<Login>() {
     }
     override suspend fun find(vault: PhoneVault): List<Login> {
         form.page?.let { return vault.logins(form.wanted, it) }
-        val all = vault.items().filter { i -> i.kind == Item.LOGIN && (if (form.wanted == Wanted.Code) i.hasCode else i.hasSecret) && i.sites.any { AppLink.origin(it) != null } }
+        val all = vault.items().filter { i -> i.kind == Item.LOGIN && !i.shelf.archived && (if (form.wanted == Wanted.Code) i.hasCode else i.hasSecret) && i.sites.any { AppLink.origin(it) != null } }
         sites = all.associate { i -> i.id to i.sites.mapNotNull(AppLink::origin).distinct() }
         return all.sortedWith(compareBy<Item> { i -> i.sites.none { AppLink.looksLike(it, form.app) } }.thenBy(Collator.getInstance()) { it.title }).map { Login(it.id, it.revision, it.title, it.user) }
     }

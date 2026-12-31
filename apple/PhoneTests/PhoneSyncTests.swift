@@ -239,6 +239,26 @@ import XCTest
         XCTAssertNil(phone.items.first { $0.name == "Too late" })
         phone.dropEditing()
 
+        // How it is kept goes both ways, and the password from before stays to be read.
+        let bank = try XCTUnwrap(phone.items.first { $0.name == "Example Bank" })
+        await phone.arrange(bank) { ($0.favorite, $0.tags) = (true, ["Money"]) }
+        try await reaches("the tag") { _ in try await macs("Example Bank")?.shelf.tags == ["Money"] }
+        let onMac = try await macs("Example Bank")
+        XCTAssertEqual(onMac?.shelf.favorite, true)
+        phone.filter = .tag("Money")
+        phone.edit(try XCTUnwrap(phone.items.first { $0.name == "Example Bank" }))
+        try XCTUnwrap(phone.editing).draft.secret = "dummy-Bank-new"
+        await phone.save()
+        let after = try XCTUnwrap(phone.items.first { $0.name == "Example Bank" })
+        XCTAssertEqual(after.shelf.earlier.count, 1)
+        XCTAssertEqual(after.shelf.tags, ["Money"])
+        let before = await phone.reveal(after, .earlier(0))
+        XCTAssertEqual(before, "dummy-Bank-2")
+        await phone.arrange(after) { $0.archived = true }
+        XCTAssertEqual(phone.filter, .all, "nothing in use has the tag")
+        XCTAssertFalse(phone.items.filter(phone.isListed).contains { $0.name == "Example Bank" })
+        try await reaches("the archive") { _ in try await macs("Example Bank")?.shelf.archived == true }
+
         await phone.delete(try XCTUnwrap(phone.items.first { $0.name == "Wi-Fi" }))
         XCTAssertEqual(phone.items.count, 4)
         try await reaches("the deletion") { _ in try await macs("Wi-Fi") == nil }

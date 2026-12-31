@@ -23,7 +23,10 @@ import XCTest
 
         let (vault, phone) = (VaultModel(home), PhoneModel())
         try await shot("1-empty", RootView(vault: vault, phone: phone))
-        vault.choose(try backup())
+        var entries = Self.usual
+        (entries[0].shelf.favorite, entries[0].shelf.tags) = (true, ["Work", "Shared"])
+        entries.append(Entry(title: "Example Shop", user: "hanako", secret: "dummy-Bank-2", site: "https://shop.example.com"))
+        vault.choose(try backup(entries))
         let b = try XCTUnwrap(vault.backup)
         try await shot("2-bring", BringView(model: vault, backup: b).tint(Color.mark))
         await vault.bring(b, password: Self.onMac, new: Self.onMac)
@@ -32,6 +35,10 @@ import XCTest
         let one = try XCTUnwrap(vault.items.first { $0.name == "GitHub" })
         try await shot("4-item", NavigationStack { ItemPage(model: vault, item: one) }.tint(Color.mark))
         try await shot("4-item-dark", dark: true, NavigationStack { ItemPage(model: vault, item: one) }.tint(Color.mark))
+        try await wait("the advice") { !vault.reviews.isEmpty }
+        let shop = try XCTUnwrap(vault.items.first { $0.name == "Example Shop" })
+        try await shot("4-advice", NavigationStack { ItemPage(model: vault, item: shop) }.tint(Color.mark))
+        try await shot("4-tags", TagPage(model: vault, item: one).tint(Color.mark))
         await vault.lockHere()
         try await shot("5-locked", VaultView(model: vault).tint(Color.mark))
 

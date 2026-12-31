@@ -125,7 +125,8 @@ actor PhoneVault {
         return try Raw.reply(handle, op.rawValue, Raw.bytes([.number(s)] + values)) { Data($0) }
     }
 
-    func items() throws -> [Item] { try VaultClient(Direct(handle: try opened())).items(.init(number: session)) }
+    func items() throws -> [Item] { try VaultClient(Direct(handle: try opened())).keptItems(.init(number: session)) }
+    func review() throws -> [Data: Review] { try VaultClient(Direct(handle: try opened())).review(.init(number: session)) }
 
     /// With the same number again, it is added only once.
     func add(_ kind: Kind, _ patch: Patch, request: UUID) throws -> Data {
@@ -133,6 +134,7 @@ actor PhoneVault {
     }
     /// Refused if the item is no longer the one that was looked at.
     func edit(_ item: Item, _ patch: Patch) throws { try VaultClient(Direct(handle: try opened())).edit(.init(number: session), item, patch) }
+    func arrange(_ item: Item, _ shelf: Shelf) throws { try VaultClient(Direct(handle: try opened())).arrange(.init(number: session), item, shelf) }
     func delete(_ item: Item) throws { try VaultClient(Direct(handle: try opened())).delete(.init(number: session), item) }
 
     func reveal(_ item: Data, _ part: SecretPart) throws -> String {

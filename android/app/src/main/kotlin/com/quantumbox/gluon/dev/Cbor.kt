@@ -78,5 +78,6 @@ class Parts(v: Any, size: Int? = null) {
     fun bytes(): ByteArray = next() as? ByteArray ?: throw BadMessage()
     /** Of a list that is only counted. */
     fun count(): Int = (next() as? List<*> ?: throw BadMessage()).size
+    fun <T> rest(read: (Parts) -> T): List<T> = buildList { while (!isEmpty) add(read(this@Parts)) }
     fun <T> each(size: Int? = null, read: (Parts) -> T): List<T> = (next() as? List<*> ?: throw BadMessage()).map { read(Parts(it!!, size)) }
 }

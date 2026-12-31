@@ -166,7 +166,9 @@ class PhoneSyncTest {
         eventually("the new password", mac, phone) { phone.vault.reveal(before.id, Part.secret) == "dummy-changed" }
         val after = phone.vault.items().first { it.title == "Work" }
         assertFalse(before == after)
-        assertEquals(before, after.copy(revision = before.revision))
+        assertEquals(before, after.copy(revision = before.revision, shelf = before.shelf))
+        assertEquals(1, after.shelf.earlier.size)
+        assertEquals("dummy-Work", phone.vault.reveal(after.id, Part.earlier(0)))
 
         // And the other way round. What nobody touched stays.
         val mine = phone.vault.items().first { it.title == "GitHub" }
@@ -181,6 +183,10 @@ class PhoneSyncTest {
         val renamed = phone.vault.items().first { it.title == "GitHub at work" }
         phone.vault.edit(renamed, Editing(renamed).apply { title = "GitHub" }.change())
         eventually("the deletion", mac, phone) { mac.titles() == listOf("GitHub", "Work") }
+
+        // How it is kept goes along, and the password from before stays.
+        phone.vault.arrange(phone.vault.items().first { it.title == "Work" }, Shelf(favorite = true, archived = true, tags = listOf("Job")))
+        eventually("the archive", mac, phone) { mac.vault.items().first { it.title == "Work" }.shelf.let { it.favorite && it.archived && it.tags == listOf("Job") && it.earlier.size == 1 } }
 
         server.down = true
         eventually("trouble", phone) { phone.sync.trouble == R.string.sync_unreachable }
