@@ -922,7 +922,7 @@ import XCTest
         for values in [[], [.number(1), page, .text("me")], [.number(1), page, .text("me"), id], [.number(1), page, .text(String(repeating: "x", count: 257)), .text("typed")], [.number(3), page, .text("me"), .text("typed")]] as [[Value]] {
             await assertThrows(.badRequest, "save \(values.count)") { try await self.send(t, FillOp.save.rawValue, values) }
         }
-        for values in [[], [.number(0), .number(1), page], [.number(0), .number(2), .text("")], [.number(3), .number(1), page], [.number(1), .number(2), .text("example.test")], [.number(1), .number(1), page, .list([])]] as [[Value]] {
+        for values in [[], [.number(0), .number(1), page], [.number(0), .number(2), .text("")], [.number(5), .number(1), page], [.number(1), .number(2), .text("example.test")], [.number(1), .number(1), page, .list([])]] as [[Value]] {
             await assertThrows(.badRequest, "search \(values.count)") { try await self.send(t, FillOp.search.rawValue, values) }
         }
         await assertThrows(.badRequest) { try await self.send(t, fillOp, [.number(1), .number(1), page, .list([id])]) }
