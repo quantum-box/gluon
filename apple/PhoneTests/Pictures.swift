@@ -50,7 +50,7 @@ import XCTest
         await other.appear()
         try await shot("8-empty-with-sync", RootView(vault: other, phone: PhoneModel()))
         try await shot("8-sync-scan", SyncPage(model: other, sync: sync).tint(Color.mark))
-        sync.hold(SyncCode.text(Data([1])))
+        sync.hold(SyncCode.all(SyncCode.text(Data([1])), phone: nil, hint: Data(count: 19)))
         try await shot("8-sync-password", SyncPage(model: other, sync: sync).tint(Color.mark))
         sync.cancel()
         await other.startEmpty(password: Self.onPhone)

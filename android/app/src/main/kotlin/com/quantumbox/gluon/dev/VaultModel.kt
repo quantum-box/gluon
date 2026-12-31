@@ -214,8 +214,14 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
         dropBackup()
     }
     /** An empty vault on this phone, to be filled by sync. What was here is gone, but the Mac has it. */
-    fun startEmpty(password: String) = replace(password) { vault.startEmpty(password) }
-    private fun replace(new: String, fill: suspend () -> Unit) = work { mine ->
+    fun startEmpty(password: String) {
+        val hint = sync?.hint
+        replace(password, check = { if (hint != null && !vault.fits(password, hint)) throw Trouble(R.string.sync_other_password) }) { vault.startEmpty(password) }
+    }
+    /** Nothing is touched unless [check] lets it. */
+    private fun replace(new: String, check: suspend () -> Unit = {}, fill: suspend () -> Unit) = work { mine ->
+        check()
+        if (mine != turn) return@work
         sync?.stop()
         if (step == Step.Open) { items = emptyList(); shown = null; step = Step.Locked }
         vault.look()

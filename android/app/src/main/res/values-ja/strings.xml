@@ -112,7 +112,11 @@
     <string name="sync_why">MacのGluonに出るQRコードを読み取ると、Macの項目が入ります。その後の変更も自動で届きます。</string>
     <string name="sync_or">バックアップから取り込む</string>
     <string name="sync_scan">MacのQRコードを読み取る</string>
-    <string name="sync_own">このスマホのGluonだけで使うパスワードです。</string>
+    <string name="sync_password">Macのマスターパスワード</string>
+    <string name="sync_same_password">このスマホでも同じものを使うと、覚えるのは1つで済みます。Gluonは同じかどうかを確かめられないので、「表示」で見直してから進んでください。</string>
+    <string name="sync_compared">覚えるパスワードは1つだけです。Macと同じかどうかを、このスマホの中で確かめてから進みます。</string>
+    <string name="sync_other_password">Macのマスターパスワードと違います。もう一度入力してください。</string>
+    <string name="sync_changed_password">あとでMacのパスワードを変えても、このスマホのパスワードは変わりません。</string>
     <string name="sync_moment">お待ちください…</string>
     <string name="sync_1">1. MacのGluonの設定で「端末」を開きます</string>
     <string name="sync_2">2. 「同期を始める」を押します。もう始めているときは「端末を追加…」を押します</string>

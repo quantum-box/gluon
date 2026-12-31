@@ -196,11 +196,17 @@ import UniformTypeIdentifiers
     }
     /// An empty vault on this phone, to be filled by sync. What was here is gone, but the Mac has it.
     func startEmpty(password: String) async {
-        await replace(password) { try await $0.startEmpty(password: password) }
+        let hint = sync?.hint
+        await replace(password, check: { vault in
+            if let hint, try await !vault.fits(password, hint) { throw OtherPassword() }
+        }) { try await $0.startEmpty(password: password) }
     }
-    private func replace(_ new: String, _ fill: (PhoneVault) async throws -> Void, then: () -> Void = {}) async {
+    /// Nothing is touched unless `check` lets it.
+    private func replace(_ new: String, check: (PhoneVault) async throws -> Void = { _ in }, _ fill: (PhoneVault) async throws -> Void, then: () -> Void = {}) async {
         guard let vault, let home, !working else { return }
         await work { [self] mine in
+            try await check(vault)
+            guard mine == turn else { return }
             sync?.stop()
             if step == .open { (items, step) = ([], .locked) }
             await closing?.value

@@ -62,9 +62,10 @@ struct SyncPage: View {
     @ViewBuilder private var first: some View { if sync.held == nil { scan(sync.hold) } else { start } }
 
     @ViewBuilder private var start: some View {
-        Section { SecretField(title: "New password for this iPhone", text: $password, inForm: true, submit: begin) } footer: {
+        Section { SecretField(title: "Master password on your Mac", text: $password, inForm: true, submit: begin) } footer: {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Gluon on this iPhone has a password of its own.")
+                if sync.hint != nil { Text("You have only one password to remember. Gluon compares it on this iPhone before it continues.") } else { Text("Use the same one here, so that you have only one to remember. Gluon can’t check that it’s the same, so look at it with the eye before you continue.") }
+                Text("If you change it on your Mac later, it stays as it is here.")
                 Text("You need it here once every 14 days. In between, Face ID or Touch ID opens the vault.")
                 if model.step == .open { Text("What’s on this iPhone now is replaced by the items of your Mac.") }
             }
@@ -130,22 +131,34 @@ struct SyncPage: View {
 /// Reads a code within a form.
 struct CameraSection: View {
     let found: @MainActor (String) -> Void
+    /// Another answer only in tests: a simulator has no camera.
+    var supported = DataScannerViewController.isSupported
+    var ask: @MainActor () async -> Bool = { await AVCaptureDevice.requestAccess(for: .video) }
     /// Nil until the owner has answered. The scanner does not start by itself after that.
     @State private var camera: Bool?
     @State private var codes = 0
+    @State private var failed = false
 
     var body: some View {
+        // One row from the start. What is on a section without rows never runs, and the owner would not be asked.
         Section {
-            if camera == false { Text("Allow the camera for this app in the iPhone’s Settings, then try again.") } else if DataScannerViewController.isSupported {
-                // A new one for the next try, because each reads only once.
-                if camera == true {
-                    Scanner { code in
+            VStack {
+                if !supported { Text("This iPhone can’t scan codes") } else if camera == false {
+                    Text("Allow the camera for this app in the iPhone’s Settings, then try again.")
+                } else if failed {
+                    Text("The camera didn’t start. Close other apps that use it, then try again.")
+                    Button("Try again") { failed = false }.buttonStyle(.bordered)
+                } else if camera == true {
+                    // A new one for the next try, because each reads only once.
+                    Scanner(found: { code in
                         codes += 1
                         found(code)
-                    }.id(codes).frame(height: 320).listRowInsets(EdgeInsets())
-                }
-            } else { Text("This iPhone can’t scan codes") }
+                    }, failed: { failed = true }).id(codes).frame(height: 320)
+                } else { ProgressView().frame(height: 320) }
+            }
+            .frame(maxWidth: .infinity)
+            .listRowInsets(camera == true && !failed ? EdgeInsets() : nil)
+            .task { if supported { camera = await ask() } }
         }
-        .task { camera = await AVCaptureDevice.requestAccess(for: .video) }
     }
 }

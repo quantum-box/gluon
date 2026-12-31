@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use vault_crypto::{DeviceSecret, Key, OsEntropy, RecoverySecret, parse_totp, random, totp_code};
+use vault_crypto::{DeviceSecret, Key, OsEntropy, PasswordHint, RecoverySecret, parse_totp, random, totp_code};
 use vault_format::cbor::{Reader, Writer};
 use vault_format::{Allows, Field, Freshness, ItemKind, ItemPayload, Passkey, Site};
 use vault_import::{Import, ImportError, read_1pux};
@@ -348,10 +348,15 @@ pub enum Op {
     /// `[session]` → `[[item, weak, group]...]`: the logins whose password is easy to guess, or used by several.
     /// Those with the same one have the same group, and 0 is for one of its own. Not those in the archive.
     Review = 78,
+    /// `[session]` → `[hint?]`, for the picture that a new device reads. None unless a password opened the vault
+    /// since it was loaded.
+    PasswordHint = 79,
+    /// `[password, hint]` → `[flag]`. Needs no handle. Slow. `UnsupportedFormat` for a hint from a later version.
+    PasswordFits = 80,
 }
 
 impl Op {
-    pub const ALL: [Op; 78] = [
+    pub const ALL: [Op; 80] = [
         Op::Open, Op::Close, Op::Create, Op::Unlock, Op::Lock, Op::State, Op::List, Op::Reveal, Op::OneTimeCode, Op::Add, Op::Edit,
         Op::Delete, Op::PrepareRecovery, Op::ConfirmRecovery, Op::PrepareRotation, Op::Rotate, Op::CancelRotation, Op::Backup,
         Op::VerifyBackup, Op::Restore, Op::PreviewImport, Op::CommitImport, Op::CheckPassword, Op::SuggestPassword,
@@ -363,7 +368,7 @@ impl Op {
         Op::SyncApplicant, Op::SyncAdmit, Op::SyncJoin, Op::SyncJoined, Op::SyncConfirm, Op::SyncRemove, Op::SyncChoices,
         Op::SyncChoose, Op::SyncSettle, Op::SyncLeave, Op::ShareState, Op::ShareGreet, Op::ShareGreeted, Op::ShareAnswer,
         Op::ShareAnswered, Op::ShareKeep, Op::ShareItem, Op::ShareFollow, Op::ShareForget,
-        Op::Shelves, Op::Arrange, Op::Review,
+        Op::Shelves, Op::Arrange, Op::Review, Op::PasswordHint, Op::PasswordFits,
     ];
 
     fn from_number(n: u32) -> Option<Self> {
@@ -450,6 +455,13 @@ impl Service {
                 r.end()?;
                 let (score, accepted) = password::check(password);
                 return reply(2, 32, |w| _ = w.u64(score.into()).u64(accepted.into()));
+            }
+            Op::PasswordFits => {
+                r.tuple(2)?;
+                let (password, hint) = (r.text(limits::PASSWORD)?, PasswordHint::decode(r.anything()?)?);
+                r.end()?;
+                let fits = !password.is_empty() && hint.fits(password.as_bytes())?;
+                return reply(1, 8, |w| _ = w.u64(fits.into()));
             }
             Op::SuggestPassword => {
                 r.nothing()?;
@@ -1105,6 +1117,17 @@ impl Slot {
                 expects(1)?;
                 r.end()?;
                 shelves(vault, session)
+            }
+            Op::PasswordHint => {
+                expects(1)?;
+                r.end()?;
+                let hint = vault.password_hint(session)?.map(PasswordHint::encode);
+                reply(1, 32, |w| {
+                    w.array(hint.iter().len());
+                    if let Some(h) = &hint {
+                        w.bytes(h);
+                    }
+                })
             }
             Op::Review => {
                 expects(1)?;

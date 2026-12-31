@@ -120,6 +120,8 @@ class PhoneVault(private val folder: File) {
         ask(CREATE, password, true)
         dropOthers()
     }
+    /** Whether this is the password that the Mac meant with what it showed. Of the wrong ones, one in 1024 passes. */
+    suspend fun fits(password: String, hint: ByteArray): Boolean = alone { Parts(call(0, PASSWORD_FITS, listOf(password, hint)), 1).flag() }
     /** A Mac keeps a vault that was replaced. Here it is only an older copy, and one more thing to steal. */
     private fun dropOthers() = try {
         for (r in (ask(LIST_RESCUABLE) as List<*>).map { Parts(it!!, 3) }) {
@@ -213,6 +215,7 @@ class PhoneVault(private val folder: File) {
         const val PASSKEY_SIGN = 37
         const val UNLOCK_KEEPING = 49
         const val UNLOCK_KEPT = 50
+        const val PASSWORD_FITS = 80
 
         fun call(handle: Long, op: Int, values: List<Any> = emptyList()): Any {
             val request = Cbor.write(values)

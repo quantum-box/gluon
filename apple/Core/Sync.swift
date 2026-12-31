@@ -178,8 +178,16 @@ package enum SyncCode {
     /// The vault tells the two kinds of codes apart as well. This is for the owner to see which it is.
     package enum Kind: String { case device = "gluon-sync:1:", person = "gluon-share:1:" }
     package static func text(_ code: Data, _ kind: Kind = .device) -> String { kind.rawValue + code.base64EncodedString() }
-    /// What a phone reads at once: also the code that lets it answer the Mac's questions.
-    package static func both(_ code: String, _ phone: String?) -> String { phone.map { code + " " + $0 } ?? code }
+    /// What a phone reads at once: also the code that lets it answer the Mac's questions, and what tells whether the
+    /// Mac's password was typed there. Neither is in the code that is copied.
+    package static func all(_ code: String, phone: String?, hint: Data?) -> String {
+        ([code] + [phone, hint.map { same + $0.base64EncodedString() }].compactMap { $0 }).joined(separator: " ")
+    }
+    private static let same = "gluon-same:1:"
+    /// Nil if the Mac gave none, or this app is too old for it.
+    package static func hint(_ text: String) -> Data? {
+        text.split(whereSeparator: \.isWhitespace).dropFirst().first { $0.hasPrefix(same) }.flatMap { Data(base64Encoded: String($0.dropFirst(same.count))) }
+    }
     /// Forgives what copying adds around it, and leaves the phone's part alone.
     package static func read(_ text: String, _ kind: Kind = .device) -> Data? {
         let (t, start) = (text.split(whereSeparator: \.isWhitespace).first ?? "", kind.rawValue)

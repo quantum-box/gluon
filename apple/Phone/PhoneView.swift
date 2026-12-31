@@ -109,18 +109,43 @@ struct PhoneView: View {
 /// Reads one QR code.
 struct Scanner: UIViewControllerRepresentable {
     let found: @MainActor (String) -> Void
+    var failed: @MainActor () -> Void = {}
 
-    func makeCoordinator() -> Coordinator { Coordinator(found) }
+    func makeCoordinator() -> Coordinator { Coordinator(found, failed) }
     func makeUIViewController(context: Context) -> DataScannerViewController {
         let c = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])], isHighlightingEnabled: true)
         c.delegate = context.coordinator
+        context.coordinator.start(c)
         return c
     }
-    func updateUIViewController(_ c: DataScannerViewController, context: Context) { try? c.startScanning() }
+    func updateUIViewController(_ c: DataScannerViewController, context: Context) {}
+    static func dismantleUIViewController(_ c: DataScannerViewController, coordinator: Coordinator) { coordinator.stop(c) }
 
     @MainActor final class Coordinator: DataScannerViewControllerDelegate {
         private var found: (@MainActor (String) -> Void)?
-        init(_ found: @escaping @MainActor (String) -> Void) { self.found = found }
+        private let failed: @MainActor () -> Void
+        private var starting: Task<Void, Never>?
+        init(_ found: @escaping @MainActor (String) -> Void, _ failed: @escaping @MainActor () -> Void) { (self.found, self.failed) = (found, failed) }
+
+        /// It cannot start before it is on the screen, or while another app has the camera, so once is not enough.
+        func start(_ c: DataScannerViewController) {
+            starting = Task { [weak self, weak c] in
+                for _ in 0..<25 {
+                    try? await Task.sleep(for: .milliseconds(200))
+                    guard let self, let c, !Task.isCancelled, found != nil else { return }
+                    guard c.viewIfLoaded?.window != nil else { continue }
+                    if c.isScanning { return }
+                    try? c.startScanning()
+                    if c.isScanning { return }
+                }
+                if let self, !Task.isCancelled { failed() }
+            }
+        }
+        func stop(_ c: DataScannerViewController) {
+            starting?.cancel()
+            c.stopScanning()
+        }
+        func dataScanner(_ s: DataScannerViewController, becameUnavailableWithError error: DataScannerViewController.ScanningUnavailable) { failed() }
         func dataScanner(_ s: DataScannerViewController, didAdd items: [RecognizedItem], allItems: [RecognizedItem]) {
             for case .barcode(let b) in items {
                 guard let text = b.payloadStringValue, let act = found else { continue }

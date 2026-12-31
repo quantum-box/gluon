@@ -180,6 +180,18 @@ class PhoneSyncTest {
         for (d in listOf(mac, phone)) { withContext(thread) { d.sync.stop() }; d.vault.close() }
     }
 
+    @Test fun aPhoneTellsWhetherItIsTheMacsPassword() = runBlocking {
+        val mac = Device("mac")
+        mac.open()
+        val hint = Parts((mac.ask(79) as List<*>)[0]!!, 1).bytes()
+        val phone = PhoneVault(File(places, "phone")) // nothing is there yet
+        assertTrue(phone.fits(password, hint))
+        // One in 1024 passes by chance.
+        assertTrue(listOf("$password ", "another password", "x").any { !phone.fits(it, hint) })
+        withContext(thread) { mac.sync.stop() }
+        mac.vault.close()
+    }
+
     /** The camera is another app, and the vault locks behind it. */
     @Test fun aCodeThatWasScannedWhileLockedIsUsedAfterOpening() = runBlocking {
         val (mac, phone) = Device("mac") to Device("phone")

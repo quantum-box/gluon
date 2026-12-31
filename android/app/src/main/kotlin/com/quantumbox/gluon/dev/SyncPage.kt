@@ -35,11 +35,12 @@ fun SyncPage(model: VaultModel, sync: PhoneSync, scanFor: (Boolean) -> Unit) = P
     val digits = sync.digits
     when {
         model.working -> Waiting(R.string.sync_moment)
-        model.step != VaultModel.Step.Open -> if (sync.holds) Start(model) else ScanMac(scan)
+        model.step != VaultModel.Step.Open -> if (sync.holds) Start(model, sync.hint != null) else ScanMac(scan)
         state == null -> Waiting(R.string.sync_moment)
         state.situation == SyncState.Situation.Off -> when {
             // Joined with items of its own, the Mac would get some of them a second time.
-            model.items.isNotEmpty() -> Start(model)
+            // The code is only scanned after that here, so the password can't be compared.
+            model.items.isNotEmpty() -> Start(model, false)
             digits != null -> {
                 Text(stringResource(R.string.sync_same))
                 Text(digits.chunked(3).joinToString(" "), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.displaySmall)
@@ -88,11 +89,12 @@ private fun ScanMac(scan: () -> Unit) {
 }
 
 @Composable
-private fun Start(model: VaultModel) {
+private fun Start(model: VaultModel, compared: Boolean) {
     val password = remember { TextFieldState() }
     val go = { model.startEmpty(password.text.toString()); password.clearText() }
-    Secret(stringResource(R.string.bring_new), password, go)
-    Quiet(stringResource(R.string.sync_own))
+    Secret(stringResource(R.string.sync_password), password, go)
+    Quiet(stringResource(if (compared) R.string.sync_compared else R.string.sync_same_password))
+    Quiet(stringResource(R.string.sync_changed_password))
     Quiet(stringResource(R.string.bring_days))
     if (model.step == VaultModel.Step.Open) Text(stringResource(R.string.sync_replaces))
     Big(stringResource(R.string.sync_next), password.text.isNotEmpty(), go)
