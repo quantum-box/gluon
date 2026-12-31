@@ -24,8 +24,8 @@ test('it differs from the one for Chrome only in the files for Safari', () => {
   assert.equal(ours.version, chromes.version);
   assert.deepEqual([ours.background, ours.icons], [chromes.background, chromes.icons]);
   assert.deepEqual([ours.permissions, ours.action], [['nativeMessaging'], undefined], 'the button in the toolbar is only in Chrome');
-  assert.deepEqual(ours.content_scripts[0].js, ['safari.js', 'content.js']);
-  for (const name of ['content.js', 'background.js', 'policy.js']) assert.ok(readFileSync(join(made, name)).equals(readFileSync(path(`../extension/${name}`))), name);
+  assert.deepEqual(ours.content_scripts[0].js, ['safari.js', 'forms.js', 'content.js']);
+  for (const name of ['content.js', 'forms.js', 'background.js', 'policy.js']) assert.ok(readFileSync(join(made, name)).equals(readFileSync(path(`../extension/${name}`))), name);
 });
 
 test('the app is asked once, and told when a question is taken back', async () => {
@@ -137,7 +137,7 @@ test('what was typed is offered on the next page, and saved after the click', as
   assert.deepEqual(await asked('save'), []);
   await click();
   const [{ call, ...saved }] = await until(async () => { const all = await asked('save'); return all.length && all; }, 'the question');
-  assert.deepEqual(saved, { op: 'save', origin: base, user: 'me', password: 'typed', talk: '3' });
+  assert.deepEqual(saved, { op: 'save', origin: base, user: 'me', password: 'typed', talk: '4' });
   assert.ok(call);
   assert.deepEqual(await asked('fill'), []);
 });

@@ -15,8 +15,8 @@ const caller = `chrome-extension://${id}/`;
 const PASSWORD = 'dummy-password-not-secret';
 const dir = mkdtempSync(join(tmpdir(), 'gluon-host-'));
 const refused = { error: 'refused' };
-const ask = { op: 'fill', origin: 'https://example.com', kind: 'password', talk: '3' };
-const save = { op: 'save', origin: 'https://example.com', user: 'me', password: PASSWORD, talk: '3' };
+const ask = { op: 'fill', origin: 'https://example.com', kind: 'password', talk: '4' };
+const save = { op: 'save', origin: 'https://example.com', user: 'me', password: PASSWORD, talk: '4' };
 let host, standIn;
 
 const packed = (body, length) => {
@@ -72,6 +72,11 @@ test('the program itself contains no vault and no stand-in', () => {
   assert.doesNotMatch(symbols, /_gl_call|StandIn/);
 });
 
+test('a card and an address are handed over as the parts that the agent gave', async () => {
+  const parts = { 'cc-number': '4111111111111111', 'cc-csc': '123' };
+  for (const kind of ['card', 'address']) assert.deepEqual(await call({ ...ask, kind }, { script: { parts } }), parts);
+});
+
 const wrongArguments = {
   'another extension': [`chrome-extension://${'a'.repeat(32)}/`], 'no caller': [], 'no final slash': [caller.slice(0, -1)], 'a path': [`${caller}x`],
   'upper case': [caller.toUpperCase()], 'something before': [` ${caller}`], 'one more argument': [caller, 'x'], 'our caller second': ['x', caller],
@@ -85,8 +90,8 @@ for (const [name, args] of Object.entries(wrongArguments)) {
 
 const wrongMessages = {
   'broken JSON': ['{'], 'no JSON': ['hello'], 'a list': [['fill']], 'text after the message': [`${JSON.stringify(ask)}{}`], nothing: ['', 0],
-  'an unknown operation': [{ ...ask, op: 'list' }], 'an unknown kind': [{ ...ask, kind: 'all' }], 'no kind': [{ op: 'fill', origin: 'x', talk: '3' }],
-  'no origin': [{ op: 'fill', kind: 'otp', talk: '3' }], 'no number of the talk': [{ op: 'fill', kind: 'otp', origin: 'x' }],
+  'an unknown operation': [{ ...ask, op: 'list' }], 'an unknown kind': [{ ...ask, kind: 'all' }], 'no kind': [{ op: 'fill', origin: 'x', talk: '4' }],
+  'no origin': [{ op: 'fill', kind: 'otp', talk: '4' }], 'no number of the talk': [{ op: 'fill', kind: 'otp', origin: 'x' }],
   'a number that is no text': [{ ...ask, talk: 1 }], 'a text that is no number': [{ ...ask, talk: 'x' }], 'an extra field': [{ ...ask, item: 'x' }], 'an origin that is no text': [{ ...ask, origin: { a: 1 } }],
   'a save without a name': [(({ user, ...rest }) => rest)(save)], 'a save of a kind': [{ ...save, kind: 'password' }], 'a fill with a password': [{ ...ask, password: 'x' }], 'a fill of nothing': [{ ...ask, kind: 'none' }], 'a search of nothing for a page': [{ ...ask, op: 'search', kind: 'none' }],
   'more than 4096 bytes': [{ ...ask, origin: `https://${'a'.repeat(4096)}` }], 'a huge length': [ask, 0xffffffff],
@@ -113,7 +118,7 @@ test('refuses a message that is cut off, and says nothing', async () => {
 
 test('talks as the extension in the same app does', () => {
   assert.ok(read('../../apple/Core/PageRequest.swift').includes('static let talk = 3\n'));
-  assert.ok(read('../extension/policy.js').includes("const TALK = '3';"));
+  assert.ok(read('../extension/policy.js').includes("const TALK = '4';"));
 });
 
 test('has the older one of the two renewed, whatever is asked', async () => {

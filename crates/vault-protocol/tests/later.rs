@@ -240,7 +240,7 @@ fn cards_and_addresses_are_read_the_same_way() {
     for item in v.items(&s).unwrap().into_iter().filter(|i| v.read(&s, *i).unwrap().1.schema() == 4).collect::<Vec<_>>() {
         let (base, mut p) = v.read(&s, item).unwrap();
         p.later = new_kind().later.clone();
-        v.put(&s, RequestId(item.0), item, Some(base), &p).unwrap();
+        v.put(&s, RequestId(item.0.map(|b| !b)), item, Some(base), &p).unwrap();
         let mut p = v.read(&s, item).unwrap().1;
         assert!(p.later == new_kind().later);
         p.later.clear();

@@ -1,6 +1,6 @@
 {
   "name": { "message": "Gluon（試作版）" },
-  "description": { "message": "Gluon に保存したパスワードと確認コードを、承認後に入力します。" },
+  "description": { "message": "Gluon に保存したパスワード、確認コード、カード、住所を、承認後に入力します。" },
   "safariDescription": { "message": "入力したパスワードの保存を勧め、強いパスワードを作ります。入力はmacOSの自動入力が行います。" },
   "openGluon": { "message": "Gluon を開いてロックを解除してください" },
   "notFound": { "message": "このページに合う項目がありません" },
@@ -10,6 +10,10 @@
   "failed": { "message": "入力できませんでした" },
   "fillPassword": { "message": "Gluon で入力" },
   "fillCode": { "message": "Gluon でコード入力" },
+  "fillCard": { "message": "Gluon でカードを入力" },
+  "fillAddress": { "message": "Gluon で住所を入力" },
+  "noCard": { "message": "Gluon に入力できるカードがありません" },
+  "noAddress": { "message": "Gluon に入力できる住所がありません" },
   "unlockAndFill": { "message": "ロックを解除して入力" },
   "makePassword": { "message": "強いパスワードを作る" },
   "savePassword": { "message": "Gluon に保存" },

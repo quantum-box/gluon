@@ -35,7 +35,7 @@ test('one question goes to the host and one answer comes back', () => {
   const page = connect();
   page.onMessage.fire({ ...fill, origin: 'https://bank.example' });
   assert.equal(hosts[0].name, 'com.quantum_box.gluon_dev');
-  assert.deepEqual(hosts[0].sent, [{ ...fill, origin: 'https://example.com', talk: '3' }]);
+  assert.deepEqual(hosts[0].sent, [{ ...fill, origin: 'https://example.com', talk: '4' }]);
   page.onMessage.fire(fill);
   hosts[0].onMessage.fire(secret);
   hosts[0].onMessage.fire({ ...secret, password: 'second' });
@@ -142,7 +142,7 @@ test('what was typed is offered to the page in the tab every second, without say
 test('it is saved for the site where it was typed, whatever page the tab shows then', () => {
   ask(typed);
   const page = ask({ ...save, password: 'another', origin: 'https://bank.example' }, { origin: 'https://next.example' });
-  assert.deepEqual(hosts[0].sent, [{ op: 'save', origin: 'https://example.com', user: 'me', password: 'typed', talk: '3' }]);
+  assert.deepEqual(hosts[0].sent, [{ op: 'save', origin: 'https://example.com', user: 'me', password: 'typed', talk: '4' }]);
   mock.timers.tick(1000);
   assert.equal(offers.length, 0, 'not while the owner is asked');
   assert.deepEqual(ask(save).sent, [{ error: 'refused' }], 'nor twice');
@@ -208,7 +208,7 @@ test('the button in the toolbar has the page ask, once and at once', async () =>
   page = (_, { op }) => { asking = ask({ op, kind: 'password' }); return true; };
   await pressed(actions, { id: tab });
   assert.deepEqual(offers, [[tab, { op: 'search' }, { frameId: 0 }]]);
-  assert.deepEqual(hosts.map((h) => h.sent), [[{ ...searches, origin: 'https://example.com', talk: '3' }]]);
+  assert.deepEqual(hosts.map((h) => h.sent), [[{ ...searches, origin: 'https://example.com', talk: '4' }]]);
   assert.deepEqual(ask(searches).sent, [{ error: 'refused' }], 'one press, one search');
   hosts[0].onMessage.fire({ ...secret, title: 't' });
   assert.deepEqual(asking.sent, [secret]);
@@ -229,7 +229,7 @@ test('where the page takes nothing, the search opens without a page', async () =
     page = answer;
     hosts = [];
     await pressed(actions, { id: tab });
-    assert.deepEqual(hosts.map((h) => h.sent), [[{ op: 'search', origin: '', kind: 'none', talk: '3' }]]);
+    assert.deepEqual(hosts.map((h) => h.sent), [[{ op: 'search', origin: '', kind: 'none', talk: '4' }]]);
     hosts[0].onMessage.fire({ nothing: 'yes' });
   }
   hosts = [];

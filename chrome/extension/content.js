@@ -8,8 +8,11 @@
   if (self.origin === 'null' || [...location.ancestorOrigins].some((origin) => origin !== self.origin)) return;
   const TEXT = ['text', 'email', 'tel'];
   // In the language of Chrome. All at once, because an extension that was reloaded can no longer ask for them.
-  const TEXTS = Object.fromEntries(['openGluon', 'notFound', 'reload', 'update', 'changed', 'failed', 'fillPassword', 'fillCode', 'unlockAndFill', 'makePassword', 'savePassword', 'saved', 'notSaved', 'quiet', 'notQuiet']
+  const TEXTS = Object.fromEntries(['openGluon', 'notFound', 'reload', 'update', 'changed', 'failed', 'fillPassword', 'fillCode', 'unlockAndFill', 'makePassword', 'savePassword', 'saved', 'notSaved', 'quiet', 'notQuiet', 'fillCard', 'fillAddress', 'noCard', 'noAddress']
     .map((name) => [name, chrome.i18n.getMessage(name)]));
+  const { sectionOf, value } = globalThis.gluonForms;
+  const LABEL = { password: TEXTS.fillPassword, otp: TEXTS.fillCode, card: TEXTS.fillCard, address: TEXTS.fillAddress };
+  const NONE = { card: TEXTS.noCard, address: TEXTS.noAddress };
   const PROBLEM = { openGluon: TEXTS.openGluon, notFound: TEXTS.notFound, reload: TEXTS.reload, update: TEXTS.update };
   // A form control named "action" hides form.action, so read it through the prototype.
   const actionOf = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'action').get;
@@ -79,6 +82,9 @@
   };
   const editable = (el) => !el.matches(':disabled') && !el.readOnly;
   const usable = (el) => editable(el) && visible(el);
+  // Long forms go on below the window. There nothing can cover a field yet, but it must be one that would be seen.
+  const inWindow = (el) => { const { x, y, width, height } = el.getBoundingClientRect(); return x + width / 2 >= 0 && y + height / 2 >= 0 && x + width / 2 < innerWidth && y + height / 2 < innerHeight; };
+  const fillable = (el) => editable(el) && (inWindow(el) ? visible(el) : rendered(el) && plain(el) && opacity(el) >= 0.5);
 
   const hintsOf = (el) => el.autocomplete.split(' ').filter((h) => h && h !== 'webauthn');
   const marked = (el) => hintsOf(el).includes('username');
@@ -110,8 +116,14 @@
     const about = form ? [form.id, form.name, form.className, URL.parse(actionOf.call(form))?.pathname] : [];
     return LOGIN.test([document.title, location.pathname, ...about, ...buttons].join(' '));
   };
+  const isCard = (el) => Boolean(sectionOf(el, 'card'));
   const kindOf = (el) => {
     if (!(el instanceof HTMLInputElement)) return null;
+    if (isCard(el)) return 'card';
+    return loginOf(el) ?? (el.type !== 'password' && !marked(el) && sectionOf(el, 'address') ? 'address' : null);
+  };
+  // A password or a code, and the user name that goes with it.
+  const loginOf = (el) => {
     const hints = hintsOf(el);
     if (hints.some((h) => h === 'new-password' || h.startsWith('cc-'))) return null;
     if (CODES.includes(el.type) && boxesOf(el)) return 'otp';
@@ -122,7 +134,7 @@
     if (TEXT.includes(el.type) && marked(el)) return 'password';
     if (!unmarked(el)) return null;
     const fields = groupOf(el).filter((f) => f === el || editable(f) && rendered(f));
-    const secrets = fields.filter((f) => f.type === 'password');
+    const secrets = fields.filter((f) => f.type === 'password' && !isCard(f));
     if (!secrets.length) return asksForName(el, fields) ? 'password' : null;
     // With two it is for a new account or a new password.
     if (secrets.length > 1 || kindOf(secrets[0]) !== 'password' || fields.some(marked)) return null;
@@ -143,13 +155,19 @@
     if (!(el instanceof HTMLInputElement) || el.type !== 'password' || el.maxLength >= 0 && el.maxLength < 12) return false;
     const hints = hintsOf(el);
     if (hints.includes('new-password')) return true;
-    if (hints.some((h) => h.startsWith('cc-') || ['current-password', 'one-time-code'].includes(h)) || namesCode(el) || OLD.test(words(el))) return false;
+    if (hints.some((h) => h.startsWith('cc-') || ['current-password', 'one-time-code'].includes(h)) || namesCode(el) || OLD.test(words(el)) || isCard(el)) return false;
     const secrets = groupOf(el).filter((f) => f === el || f.type === 'password' && editable(f) && rendered(f));
     return secrets.length === 2 || secrets.length === 3 && secrets[0] !== el;
   };
 
   const choose = (el, kind) => {
     const target = (key, field) => field && { key, el: field, form: field.form, type: field.type };
+    if (kind === 'card' || kind === 'address') {
+      const section = sectionOf(el, kind) ?? [];
+      // What the owner typed or the page knows already stays.
+      const free = (f) => f === el || !typed.has(f) && (!f.value || filled.has(f) || f instanceof HTMLSelectElement);
+      return section.filter((f) => fillable(f.el) && free(f.el)).map((f) => ({ ...target(f.part, f.el), value: (all) => value(section, f, all) }));
+    }
     if (kind === 'otp') return (boxesOf(el) ?? [el]).map((field) => target('code', field));
     const group = groupOf(el);
     const fields = group.filter(usable);
@@ -162,7 +180,7 @@
   };
   const unchanged = ({ el, form, type }) =>
     el.isConnected && el.ownerDocument === document && el.form === form && el.type === type
-    && usable(el) && staysHere(form);
+    && fillable(el) && staysHere(form);
 
   // A connection of its own, because it closes when this document goes away.
   const ask = (op, more) => new Promise((resolve) => {
@@ -305,6 +323,7 @@
   // Returns what went wrong, if anything did. With `search` the owner looks for the item in Gluon's own window first.
   const fillNow = async (targets, kind, op) => {
     const reply = targets.every(unchanged) ? await ask(op, { kind }) : null;
+    if (reply?.error === 'notFound' && NONE[kind]) return NONE[kind];
     if (!reply || reply.error) return PROBLEM[reply?.error] ?? TEXTS.failed;
     if (reply.nothing) return null;
     if (!targets.every(unchanged)) return TEXTS.changed;
@@ -319,7 +338,7 @@
       return null;
     }
     // All values first: the events run page code, which could change the form before the next field.
-    const told = targets.filter(({ key }) => reply[key]).map(({ key, el: field }) => put(field, reply[key]));
+    const told = targets.map((t) => [t.el, t.value ? t.value(reply) : reply[t.key]]).filter(([, text]) => text).map(([field, text]) => put(field, text));
     for (const tell of told) tell();
     return told.length ? null : TEXTS.failed;
   };
@@ -358,7 +377,7 @@
   const isSecret = (f) => f.type === 'password' || made.has(f) || TEXT.includes(f.type) && (secret.has(f) || hintsOf(f).some((h) => h === 'current-password' || h === 'new-password'));
   const keep = (fields) => {
     const secrets = fields.filter((f) => isSecret(f) && f.value && f.maxLength !== 1
-      && !hintsOf(f).some((h) => h.startsWith('cc-') || h === 'one-time-code') && !namesCode(f));
+      && !hintsOf(f).some((h) => h.startsWith('cc-') || h === 'one-time-code') && !namesCode(f) && !isCard(f));
     const field = secrets.find((f) => hintsOf(f).includes('new-password'))
       ?? secrets.find((f, i) => secrets.slice(i + 1).some((g) => g.value === f.value)) ?? (secrets.length === 1 ? secrets[0] : null);
     const texts = fields.filter((f) => TEXT.includes(f.type) && !isSecret(f) && f.value);
@@ -436,8 +455,7 @@
     }
     if (!['yes', 'locked', 'openGluon', 'reload', 'update'].includes(state) || !possible()) return;
     if (PROBLEM[state]) return show(el, PROBLEM[state], () => {}); // no notice: the page could tell by how it goes away
-    const label = kind === 'otp' ? TEXTS.fillCode : TEXTS.fillPassword;
-    show(el, state === 'locked' ? TEXTS.unlockAndFill : label, () => fill(el, kind), true);
+    show(el, state === 'locked' ? TEXTS.unlockAndFill : LABEL[kind], () => fill(el, kind), true);
   };
 
   document.addEventListener('focusin', (e) => {

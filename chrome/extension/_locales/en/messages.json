@@ -1,6 +1,6 @@
 {
   "name": { "message": "Gluon (prototype)" },
-  "description": { "message": "Fills in passwords and codes saved in Gluon, once you approve." },
+  "description": { "message": "Fills in passwords, codes, cards and addresses saved in Gluon, once you approve." },
   "safariDescription": { "message": "Offers to save the passwords you type, and makes strong ones. macOS fills them in." },
   "openGluon": { "message": "Open Gluon and unlock it" },
   "notFound": { "message": "No item for this page" },
@@ -10,6 +10,10 @@
   "failed": { "message": "Could not fill this in" },
   "fillPassword": { "message": "Fill in with Gluon" },
   "fillCode": { "message": "Fill in code" },
+  "fillCard": { "message": "Fill card" },
+  "fillAddress": { "message": "Fill address" },
+  "noCard": { "message": "Gluon has no card to fill in" },
+  "noAddress": { "message": "Gluon has no address to fill in" },
   "unlockAndFill": { "message": "Unlock and fill in" },
   "makePassword": { "message": "Create a password" },
   "savePassword": { "message": "Save in Gluon" },
