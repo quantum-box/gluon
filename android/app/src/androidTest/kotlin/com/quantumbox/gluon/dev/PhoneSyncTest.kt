@@ -168,6 +168,20 @@ class PhoneSyncTest {
         assertFalse(before == after)
         assertEquals(before, after.copy(revision = before.revision))
 
+        // And the other way round. What nobody touched stays.
+        val mine = phone.vault.items().first { it.title == "GitHub" }
+        val changes = Editing(mine).apply { title = "GitHub at work" }
+        phone.vault.edit(mine, changes.change())
+        val new = Editing().apply { title = "Shop"; sites[0].url = "https://shop.example.com" }
+        repeat(2) { phone.vault.add(new.kind, new.change(), new.request) }
+        eventually("the changes of the phone", mac, phone) { mac.titles() == listOf("GitHub at work", "Shop", "Work") }
+        assertEquals("dummy-GitHub", mac.vault.reveal(mine.id, Part.secret))
+        try { phone.vault.edit(mine, changes.change()); throw AssertionError("an old copy was taken") } catch (e: Failure) { assertEquals(Failure.REVISION_CONFLICT, e.code) }
+        phone.vault.delete(phone.vault.items().first { it.title == "Shop" })
+        val renamed = phone.vault.items().first { it.title == "GitHub at work" }
+        phone.vault.edit(renamed, Editing(renamed).apply { title = "GitHub" }.change())
+        eventually("the deletion", mac, phone) { mac.titles() == listOf("GitHub", "Work") }
+
         server.down = true
         eventually("trouble", phone) { phone.sync.trouble == R.string.sync_unreachable }
         assertEquals(listOf("GitHub", "Work"), phone.titles())

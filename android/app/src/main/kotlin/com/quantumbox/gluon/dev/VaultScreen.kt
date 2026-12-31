@@ -93,7 +93,7 @@ fun Look(inside: @Composable () -> Unit) {
 
 /** The owner's items, and the questions of the Mac. */
 @Composable
-fun RootScreen(vault: VaultModel, phone: PhoneModel, startAt: Int, scan: () -> Unit, scanSync: (Boolean) -> Unit, answer: (Boolean, Question) -> Unit) = Look {
+fun RootScreen(vault: VaultModel, phone: PhoneModel, startAt: Int, scan: () -> Unit, scanSync: (Boolean) -> Unit, scanCode: () -> Unit, answer: (Boolean, Question) -> Unit) = Look {
     var tab by remember { mutableIntStateOf(startAt) }
     // Somebody waits for the answer.
     LaunchedEffect(phone.asked) { if (phone.asked != null) tab = 1 }
@@ -107,13 +107,13 @@ fun RootScreen(vault: VaultModel, phone: PhoneModel, startAt: Int, scan: () -> U
         }
     }) { inner ->
         val below = PaddingValues(bottom = inner.calculateBottomPadding())
-        Box(Modifier.padding(below).consumeWindowInsets(below)) { if (tab == 0) VaultScreen(vault, scanSync) else PhoneScreen(phone, scan, answer) }
+        Box(Modifier.padding(below).consumeWindowInsets(below)) { if (tab == 0) VaultScreen(vault, scanSync, scanCode) else PhoneScreen(phone, scan, answer) }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun VaultScreen(model: VaultModel, scanSync: (Boolean) -> Unit) {
+fun VaultScreen(model: VaultModel, scanSync: (Boolean) -> Unit, scanCode: () -> Unit) {
     val context = LocalContext.current
     val said = remember { SnackbarHostState() }
     var menu by remember { mutableStateOf(false) }
@@ -122,20 +122,33 @@ fun VaultScreen(model: VaultModel, scanSync: (Boolean) -> Unit) {
     val pick = { model.startChoosing(); choose.launch(arrayOf("*/*")) }
     val copied = stringResource(R.string.copied)
     LaunchedEffect(model.copies) { if (model.copies > 0) said.showSnackbar(copied) }
+    val saved = stringResource(R.string.edit_saved)
+    LaunchedEffect(model.saves) { if (model.saves > 0) said.showSnackbar(saved) }
     // Not over the lock: the camera is another app, so the vault may have to be opened again after it.
     val sync = model.sync?.takeIf { model.connecting && model.backup == null && model.step in listOf(VaultModel.Step.Open, VaultModel.Step.Empty) }
     var backups by remember { mutableStateOf(false) }
     val leave = { model.connecting = false; sync?.giveUp(); Unit }
     BackHandler(model.shown != null) { model.shown = null }
+    // While the vault is locked it is out of sight, and what was typed waits.
+    val e = model.editing?.takeIf { model.step == VaultModel.Step.Open && sync == null && model.backup == null }
+    var discarding by remember(e) { mutableStateOf(false) }
+    val giveUp = { if (e?.changed == true) discarding = true else model.dropEditing() }
+    BackHandler(e != null) { giveUp() }
     BackHandler(sync != null) { if (!model.working) leave() }
     Scaffold(
         snackbarHost = { SnackbarHost(said) },
         topBar = {
             TopAppBar(
-                { Text(if (sync != null) stringResource(R.string.sync_title) else model.shown?.name() ?: stringResource(R.string.tab_items), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = { if (sync != null) TextButton(leave, enabled = !model.working) { Text(stringResource(R.string.back)) } else if (model.shown != null) TextButton({ model.shown = null }) { Text(stringResource(R.string.back)) } },
+                { Text(if (sync != null) stringResource(R.string.sync_title) else if (e != null) stringResource(if (e.item == null) R.string.edit_new else R.string.edit_title) else model.shown?.name() ?: stringResource(R.string.tab_items), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                navigationIcon = { if (sync != null) TextButton(leave, enabled = !model.working) { Text(stringResource(R.string.back)) } else if (e != null) TextButton(giveUp, enabled = !e.saving) { Text(stringResource(R.string.cancel)) } else if (model.shown != null) TextButton({ model.shown = null }) { Text(stringResource(R.string.back)) } },
                 actions = {
-                    if (sync == null && model.shown == null && model.step in listOf(VaultModel.Step.Open, VaultModel.Step.Locked)) {
+                    val item = model.shown
+                    if (e != null) TextButton(model::save, enabled = e.isComplete && !e.saving && !e.conflict && model.canEdit) { Text(stringResource(R.string.edit_save)) }
+                    else if (sync == null && model.canEdit) {
+                        if (item == null) TextButton(model::add) { Text(stringResource(R.string.edit_add)) }
+                        else if (!item.damaged) TextButton({ model.edit(item) }) { Text(stringResource(R.string.edit_edit)) }
+                    }
+                    if (sync == null && e == null && item == null && model.step in listOf(VaultModel.Step.Open, VaultModel.Step.Locked)) {
                         TextButton({ menu = true }) { Text(stringResource(R.string.menu)) }
                         DropdownMenu(menu, { menu = false }) {
                             if (model.step == VaultModel.Step.Open) DropdownMenuItem({ Text(stringResource(R.string.lock)) }, { menu = false; model.lockHere() })
@@ -183,10 +196,17 @@ fun VaultScreen(model: VaultModel, scanSync: (Boolean) -> Unit) {
                     Problem(model.problem)
                     OutlinedButton({ removing = true }) { Text(stringResource(R.string.remove)) }
                 }
+                e != null -> EditorPage(model, e, scanCode)
                 else -> model.shown?.let { ItemPage(model, it) } ?: Items(model)
             }
         }
     }
+    if (discarding) AlertDialog(
+        onDismissRequest = { discarding = false },
+        title = { Text(stringResource(R.string.edit_discard_title)) },
+        confirmButton = { TextButton({ discarding = false; model.dropEditing() }) { Text(stringResource(R.string.edit_discard), color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton({ discarding = false }) { Text(stringResource(R.string.edit_go_on)) } },
+    )
     if (removing) AlertDialog(
         onDismissRequest = { removing = false },
         title = { Text(stringResource(R.string.remove_title)) },
@@ -287,7 +307,7 @@ private fun Items(model: VaultModel) = Column {
 @Composable
 private fun ItemPage(model: VaultModel, item: Item) {
     val web = LocalUriHandler.current
-    if (item.damaged) return Page { Text(stringResource(R.string.damaged_text)) }
+    if (item.damaged) return Page { Text(stringResource(R.string.damaged_text)); Problem(model.problem); Deleting(model, item) }
     Column(Modifier.verticalScroll(rememberScrollState())) {
         Problem(model.problem)
         if (item.user.isNotEmpty()) Line(stringResource(R.string.user), { Text(item.user.visible) }) { TextButton({ model.put(item.user) }) { Text(stringResource(R.string.copy)) } }
@@ -301,7 +321,21 @@ private fun ItemPage(model: VaultModel, item: Item) {
         item.fields.forEachIndexed { i, name -> SecretLine(model, item, Part.field(i), name.visible.ifBlank { stringResource(R.string.extra) }) }
         if (item.hasNotes) SecretLine(model, item, Part.notes, stringResource(R.string.notes))
         model.sync?.let { s -> s.people?.let { SharingPart(model, s, it, item) } }
+        Box(Modifier.padding(16.dp)) { Deleting(model, item) }
     }
+}
+
+@Composable
+private fun Deleting(model: VaultModel, item: Item) {
+    var asked by remember(item.id) { mutableStateOf(false) }
+    if (model.canEdit) TextButton({ asked = true }) { Text(stringResource(R.string.edit_delete_item), color = MaterialTheme.colorScheme.error) }
+    if (asked) AlertDialog(
+        onDismissRequest = { asked = false },
+        title = { Text(stringResource(R.string.edit_delete_title, item.name())) },
+        text = { Text(stringResource(if (item.passkeys.isEmpty()) R.string.edit_delete_text else R.string.edit_delete_passkeys)) },
+        confirmButton = { TextButton({ asked = false; model.delete(item) }) { Text(stringResource(R.string.edit_delete), color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton({ asked = false }) { Text(stringResource(R.string.cancel)) } },
+    )
 }
 
 @Composable
