@@ -33,9 +33,8 @@ package struct Pair: Codable, Equatable, Sendable {
     }
     /// The one that stands after another code, in a picture that serves for both.
     package init?(beside code: String) {
-        let parts = code.split(whereSeparator: \.isWhitespace)
-        guard parts.count == 2 else { return nil }
-        self.init(code: String(parts[1]))
+        guard let mine = code.split(whereSeparator: \.isWhitespace).dropFirst().first(where: { $0.hasPrefix(Self.start) }) else { return nil }
+        self.init(code: String(mine))
     }
     package var code: String { Self.start + secret.base64EncodedString() + ":" + relay.absoluteString }
 

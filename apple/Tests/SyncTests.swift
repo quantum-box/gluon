@@ -119,9 +119,11 @@ import XCTest
         let (r, m) = try await mac("one")
         try await m.startSync()
         let t = r.transport()
-        for op: Op in [.syncState, .syncRequest, .syncAnswered, .syncStep, .syncInvite, .syncApplicant, .syncAdmit, .syncJoin, .syncJoined, .syncConfirm, .shareState, .shareGreet, .shareGreeted, .shareAnswer, .shareAnswered, .shareKeep] {
+        for op: Op in [.syncState, .syncRequest, .syncAnswered, .syncStep, .syncInvite, .syncApplicant, .syncAdmit, .syncJoin, .syncJoined, .syncConfirm, .shareState, .shareGreet, .shareGreeted, .shareAnswer, .shareAnswered, .shareKeep, .passwordHint, .passwordFits] {
             await assertThrows(.notAllowed, "\(op)") { _ = try await background { try t.send(op.rawValue, [0x81, 1], nil) } }
         }
+        let hint = try await m.passwordHint()
+        XCTAssertEqual(hint?.count, 19, "for the phone, in the picture")
         await assertThrows(.notFound, "no digits have been compared") { try await m.admit() }
         await assertThrows(.badSyncCode) { _ = try await m.join(code: "https://example.test") }
         let (_, n) = try await mac("two")

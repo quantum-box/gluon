@@ -702,6 +702,8 @@ public final class AppModel {
     public func trustDevices() async throws { try await changingSync { try $0.trustDevices($1) } }
     /// What the new device has to read from this screen.
     public func invite() async throws -> String { try await run(quietly: true) { try $0.invite($1) } }
+    /// What a phone needs besides, to tell whether the same password is typed there.
+    public func passwordHint() async throws -> Data? { try await run(quietly: true) { try $0.passwordHint($1) } }
     /// Waits for the new device. Returns the digits to compare.
     public func meet() async throws -> String { try await run(quietly: true) { try $0.meet($1) } }
     public func admit() async throws { try await changingSync { try $0.admit($1) } }

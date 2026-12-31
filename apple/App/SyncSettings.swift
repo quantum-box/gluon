@@ -158,6 +158,8 @@ struct InviteSheet: View {
     @State private var copied = false
     /// Lets a phone answer the Mac's questions too. Only in the picture: a Mac has no use for it.
     @State private var pair: String?
+    /// Lets a phone tell whether the Mac's password was typed there. Only in the picture too.
+    @State private var hint: Data?
     /// The device is in, and is a phone that could answer.
     @State private var phone: Bool
     @State private var asking: Asking
@@ -176,7 +178,7 @@ struct InviteSheet: View {
         SheetPage(title: kind == .device ? L("Add a device") : L("Show a code to someone"), width: 460) {
             if phone { answers } else if let digits { Digits(digits: digits, kind: kind, name: $name) } else {
                 Text(kind == .device ? L("On the new device, open Gluon, and choose to join in its settings. A phone scans this QR code. On a Mac, paste the code.") : L("The other person opens Gluon’s settings, chooses “Enter a Code…” under “Devices”, and pastes this code. Send it to them, or show it if you are together.")).fixedSize(horizontal: false, vertical: true)
-                if let code, let picture = PairSheet.picture(SyncCode.both(code, pair)) {
+                if let code, let picture = PairSheet.picture(SyncCode.all(code, phone: pair, hint: hint)) {
                     Image(nsImage: picture).interpolation(.none).resizable().frame(width: 220, height: 220).padding(12).background(.white, in: .rect(cornerRadius: 8))
                         .frame(maxWidth: .infinity).accessibilityLabel(L("QR code to scan with the other device"))
                     Button(copied ? L("Copied") : L("Copy the Code")) {
@@ -215,6 +217,7 @@ struct InviteSheet: View {
             await asking.quietly {
                 let new = try await kind == .device ? model.invite() : model.invitePerson()
                 if kind == .device {
+                    hint = try? await model.passwordHint()
                     await model.refreshPhone()
                     // Without it, the phone still joins.
                     if let p = model.phone, p.possible, p.name == nil { pair = try? await model.startPairing() }

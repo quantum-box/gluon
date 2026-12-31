@@ -109,6 +109,8 @@
 "Scan your Mac’s QR code" = "MacのQRコードを読み取る";
 "Use a backup instead" = "バックアップから取り込む";
 "Use the same one here, so that you have only one to remember. Gluon can’t check that it’s the same, so look at it with the eye before you continue." = "このiPhoneでも同じものを使うと、覚えるのは1つで済みます。Gluonは同じかどうかを確かめられないので、目のボタンで見直してから進んでください。";
+"You have only one password to remember. Gluon compares it on this iPhone before it continues." = "覚えるパスワードは1つだけです。Macと同じかどうかを、このiPhoneの中で確かめてから進みます。";
+"That isn’t the master password of your Mac. Type it again." = "Macのマスターパスワードと違います。もう一度入力してください。";
 "If you change it on your Mac later, it stays as it is here." = "あとでMacのパスワードを変えても、このiPhoneのパスワードは変わりません。";
 "Close" = "閉じる";
 "Confirm on your Mac that both show the same digits. Leave Gluon open on both." = "Macの画面で、同じ数字が出ていることを確かめてください。両方のGluonを開いたままにします。";

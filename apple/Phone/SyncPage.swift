@@ -64,7 +64,7 @@ struct SyncPage: View {
     @ViewBuilder private var start: some View {
         Section { SecretField(title: "Master password on your Mac", text: $password, inForm: true, submit: begin) } footer: {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Use the same one here, so that you have only one to remember. Gluon can’t check that it’s the same, so look at it with the eye before you continue.")
+                if sync.hint != nil { Text("You have only one password to remember. Gluon compares it on this iPhone before it continues.") } else { Text("Use the same one here, so that you have only one to remember. Gluon can’t check that it’s the same, so look at it with the eye before you continue.") }
                 Text("If you change it on your Mac later, it stays as it is here.")
                 Text("You need it here once every 14 days. In between, Face ID or Touch ID opens the vault.")
                 if model.step == .open { Text("What’s on this iPhone now is replaced by the items of your Mac.") }

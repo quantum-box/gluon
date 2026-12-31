@@ -80,6 +80,8 @@ package enum Op: UInt32, CaseIterable, Sendable {
     case shelves = 76
     case arrange = 77
     case review = 78
+    case passwordHint = 79
+    case passwordFits = 80
 }
 
 public enum Failure: Int32, Error, CaseIterable, Sendable {
@@ -284,6 +286,9 @@ package enum AgentOp: UInt32, CaseIterable, Sendable {
     case sync = 1021
     /// `[session]` → `[code]`, for the screen only.
     case syncInvite = 1022
+    /// `[session]` → `[hint?]`, for the picture beside that code. A phone finds out with it whether the owner types
+    /// the same password there. None if no password opened the vault.
+    case syncHint = 1034
     /// `[session]` → `[digits]`. Waits until another device has read the code.
     case syncMeet = 1023
     /// `[session]` → `[]`. Asks the owner, with the digits, and lets the other device in.

@@ -92,6 +92,12 @@ actor PhoneVault {
         dropOthers()
     }
 
+    /// Whether this is the password that the Mac meant with what it showed. Of the wrong ones, one in 1024 passes.
+    func fits(_ password: String, _ hint: Data) throws -> Bool {
+        var p = try Parts(try Raw.call(0, .passwordFits, [.text(password), .bytes(hint)]), 1)
+        return try p.flag()
+    }
+
     /// A Mac keeps a vault that was replaced. Here it is only an older copy, and one more thing to steal.
     private func dropOthers() {
         guard var all = try? ask(.listRescuable, [], nil) else { return }

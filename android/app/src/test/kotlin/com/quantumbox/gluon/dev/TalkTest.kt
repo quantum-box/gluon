@@ -73,6 +73,10 @@ class TalkTest {
         assertEquals(c, Pair.beside("gluon-sync:1:AQID $c")!!.code)
         for (none in listOf(c, "gluon-sync:1:AQID", "gluon-sync:1:AQID x", "")) assertNull(none, Pair.beside(none))
         assertNull(Pair.read("gluon-sync:1:AQID $c"))
+        assertEquals(c, Pair.beside("gluon-sync:1:AQID $c gluon-same:1:BAUG")!!.code)
+        assertNull(Pair.beside("gluon-sync:1:AQID gluon-same:1:BAUG"))
+        for (some in listOf("gluon-sync:1:AQID $c gluon-same:1:BAUG", "gluon-sync:1:AQID gluon-same:1:BAUG")) assertEquals(listOf<Byte>(4, 5, 6), PhoneSync.hint(some)!!.toList())
+        for (none in listOf("gluon-sync:1:AQID $c", "gluon-same:1:BAUG", "gluon-sync:1:AQID gluon-same:2:BAUG", "gluon-sync:1:AQID gluon-same:1:?")) assertNull(none, PhoneSync.hint(none))
         assertEquals(listOf<Byte>(1, 2, 3), PhoneSync.read("gluon-sync:1:AQID $c")!!.toList())
     }
 

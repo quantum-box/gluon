@@ -23,6 +23,8 @@ import Observation
     private(set) var problem: String?
     /// Read before there was an empty vault here. Used as soon as there is.
     private(set) var held: String?
+    /// What the Mac told of its password with that code.
+    var hint: Data? { held.flatMap(SyncCode.hint) }
     /// Whom the owner shares with, and what. Nil until this phone is one of their devices.
     private(set) var sharing: Sharing?
     /// For the other person to read, until they have.

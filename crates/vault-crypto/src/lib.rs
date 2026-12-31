@@ -50,6 +50,7 @@ macro_rules! usages {
 usages!(
     PasswordOutput,
     PasswordWrap = "password-wrap",
+    PasswordCheck = "password-check",
     RecoverySecret,
     RecoveryWrap = "recovery-wrap",
     DeviceSecret,
@@ -200,6 +201,40 @@ pub fn hash_password(profile: KdfProfile, password: &[u8], salt: &[u8; 16]) -> R
     memory.iter_mut().for_each(Zeroize::zeroize);
     done.map_err(|_| VaultError::ResourceLimit)?;
     Ok(out)
+}
+
+/// Tells a phone, before it makes its own vault, whether the password typed there is the one of the Mac. It is
+/// in the picture that the Mac shows, so somebody may have photographed it. With so few bits, one in 1024 wrong
+/// passwords fits, and for whoever guesses, many fit and none is confirmed. A trial, so its first byte is 0.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PasswordHint([u8; 19]);
+
+impl PasswordHint {
+    /// Not a `derive_info`: it is about the password alone, whatever vault it opens.
+    const INFO: &[u8] = b"gluon-password-check-0";
+
+    pub fn new(output: &Key<PasswordOutput>, salt: &[u8; 16]) -> Self {
+        let check: Key<PasswordCheck> = output.derive(Self::INFO);
+        let mut b = [0; 19];
+        b[1..17].copy_from_slice(salt);
+        b[17..].copy_from_slice(&(u16::from_be_bytes([check.0[0], check.0[1]]) & 0x3ff).to_be_bytes());
+        Self(b)
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self> {
+        let b: [u8; 19] = bytes.try_into().map_err(|_| VaultError::UnsupportedFormat)?;
+        if b[0] != 0 || b[17] > 3 { Err(VaultError::UnsupportedFormat) } else { Ok(Self(b)) }
+    }
+
+    pub fn encode(&self) -> [u8; 19] {
+        self.0
+    }
+
+    /// Slow, by design.
+    pub fn fits(&self, password: &[u8]) -> Result<bool> {
+        let salt = self.0[1..17].try_into().expect("16 bytes");
+        Ok(Self::new(&hash_password(KdfProfile::Argon2idV1, password, &salt)?, &salt) == *self)
+    }
 }
 
 /// Fingerprint of a requested change. Kept only inside the encrypted manifest,

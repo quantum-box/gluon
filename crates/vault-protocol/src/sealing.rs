@@ -43,9 +43,12 @@ pub(crate) fn root_keys(root: &Key<RootSeed>, id: &VaultIdentity) -> RootKeys {
     }
 }
 
+fn password_wrap(c: &SlotContext, output: &Key<PasswordOutput>) -> Key<PasswordWrap> {
+    output.derive(&derive_info(PasswordWrap::DERIVE, &c.identity, c.root_epoch, Some(c.slot)))
+}
+
 pub(crate) fn password_kek(c: &SlotContext, kdf: KdfProfile, salt: &[u8; 16], password: &[u8]) -> Result<Key<PasswordWrap>> {
-    let info = derive_info(PasswordWrap::DERIVE, &c.identity, c.root_epoch, Some(c.slot));
-    Ok(hash_password(kdf, password, salt)?.derive(&info))
+    Ok(password_wrap(c, &hash_password(kdf, password, salt)?))
 }
 
 pub(crate) fn recovery_kek(c: &SlotContext, secret: &Key<RecoverySecret>) -> Key<RecoveryWrap> {
@@ -54,13 +57,19 @@ pub(crate) fn recovery_kek(c: &SlotContext, secret: &Key<RecoverySecret>) -> Key
 
 /// Slow for a password, by design.
 pub(crate) fn open_root(b: &Bootstrap, credential: Credential<'_>) -> Result<Key<RootSeed>> {
+    open_root_hinted(b, credential).map(|(root, _)| root)
+}
+
+/// With what tells another device about a password that was right.
+pub(crate) fn open_root_hinted(b: &Bootstrap, credential: Credential<'_>) -> Result<(Key<RootSeed>, Option<PasswordHint>)> {
     for s in &b.slots {
         let (c, aad) = (&s.context, s.context.aad());
         let opened = match (&c.kind, credential) {
             (SlotKind::Password { kdf, salt }, Credential::Password(p)) => {
-                password_kek(c, *kdf, salt, p)?.unwrap_key(&aad, &s.root)
+                let output = hash_password(*kdf, p, salt)?;
+                password_wrap(c, &output).unwrap_key(&aad, &s.root).map(|root| (root, Some(PasswordHint::new(&output, salt))))
             }
-            (SlotKind::Recovery, Credential::Recovery(r)) => recovery_kek(c, r).unwrap_key(&aad, &s.root),
+            (SlotKind::Recovery, Credential::Recovery(r)) => recovery_kek(c, r).unwrap_key(&aad, &s.root).map(|root| (root, None)),
             _ => continue,
         };
         return opened.map_err(|_| VaultError::UnlockFailed);

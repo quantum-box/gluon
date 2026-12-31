@@ -332,7 +332,7 @@ extension Listening {
                 phoneHalf = nil
                 try phone?.remove()
                 return Self.reply()
-            case .sync, .syncInvite, .syncMeet, .syncAdmit, .syncJoin, .syncConfirm, .syncPart, .share, .shareInvite, .shareMeet, .shareJoin, .shareKeep:
+            case .sync, .syncInvite, .syncHint, .syncMeet, .syncAdmit, .syncJoin, .syncConfirm, .syncPart, .share, .shareInvite, .shareMeet, .shareJoin, .shareKeep:
                 return try await meet(op, m, client)
             }
         }
@@ -342,7 +342,7 @@ extension Listening {
         case .open, .close, .unlockEnrolling, .unlockDevice, .forgetDevice, .siteOrigin, .pageOrigin, .match, .fill,
              .passkeyCheck, .passkeyMatch, .passkeySign, .passkeyPlan, .passkeyCreate, .sshAnswer, .ruleCheck, .httpPrepare, .httpCheck, .locate, .keepBackup, .unlockKeeping, .unlockKept,
              .syncState, .syncRequest, .syncAnswered, .syncStep, .syncInvite, .syncApplicant, .syncAdmit, .syncJoin, .syncJoined, .syncConfirm,
-             .shareState, .shareGreet, .shareGreeted, .shareAnswer, .shareAnswered, .shareKeep:
+             .shareState, .shareGreet, .shareGreeted, .shareAnswer, .shareAnswered, .shareKeep, .passwordHint, .passwordFits:
             throw Failure.notAllowed
         case .checkPassword, .suggestPassword:
             return try await vault(op, m)
@@ -512,6 +512,8 @@ extension Listening {
             return Self.reply(try await syncer.state(ask).value)
         case .share:
             return try await ask(.shareState, [])
+        case .syncHint:
+            return try await ask(.passwordHint, [])
         case .syncInvite, .shareInvite:
             return Self.reply(.text(try await syncer.invite(kind, client, ask)))
         case .syncMeet, .shareMeet:
