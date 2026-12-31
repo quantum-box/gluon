@@ -126,6 +126,37 @@ import XCTest
         XCTAssertEqual(m.items.map(\.title), ["Example 1"])
     }
 
+    func testACsvFileSaysWhatIsThereAlreadyAndWhichRowsAreMissing() async throws {
+        let m = try await opened(), file = root.appending(path: "dummy.csv")
+        let head = "name,url,username,password,note\n"
+        try Data((head + "Example,https://example.com/,me,dummy-1,\n").utf8).write(to: file)
+        m.begin(.importing)
+        var j = try XCTUnwrap(m.job)
+        await j.readExport(file)
+        XCTAssertEqual(j.preview?.items.map(\.twin), [.alone])
+        XCTAssertEqual(j.preview?.rows, [])
+        j.pick([0])
+        await j.next()
+        XCTAssertEqual(j.page, .done)
+        j.stop()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path), "the owner deletes it")
+
+        let again = "Again,https://example.com/login,me,dummy-2,\nbroken\nNew,https://new.example/,me,dummy-3,\nTwice,https://new.example/,me,dummy-4,\n"
+        try Data((head + again).utf8).write(to: file)
+        m.begin(.importing)
+        j = try XCTUnwrap(m.job)
+        await j.readExport(file)
+        XCTAssertEqual(j.preview?.items.map(\.twin), [.here, .alone, .earlier])
+        XCTAssertEqual(j.preview?.rows, [3])
+        XCTAssertTrue(j.chosen.isEmpty)
+        let w = try await window(m)
+        XCTAssertTrue(says("もうGluonにあります", w))
+        XCTAssertTrue(says("ファイルの中の行: 3", w))
+        j.pick([0])
+        await j.next()
+        XCTAssertEqual(m.items.map(\.title).sorted(), ["Again", "Example"], "the one that was there stays")
+    }
+
     func testAnImportThatWasDoneWithoutAnAnswerIsNotDoneTwice() async throws {
         let m = try await opened(), file = root.appending(path: "x.1pux")
         try export(1, to: file)

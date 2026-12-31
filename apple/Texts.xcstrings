@@ -997,6 +997,16 @@
         }
       }
     },
+    "Choose “Export” in the File menu, and then 1PUX. A CSV file leaves out some fields.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「ファイル」メニューで書き出しを選び、形式は1PUXにします。CSVでは、一部の欄が抜けます。"
+          }
+        }
+      }
+    },
     "Choose whose password was typed on the page %@ in %@": {
       "localizations": {
         "ja": {
@@ -1017,12 +1027,72 @@
         }
       }
     },
+    "Export your vault and choose .csv, not one of the encrypted formats.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保管庫をエクスポートします。形式は、暗号化されたものではなく .csv を選びます。"
+          }
+        }
+      }
+    },
     "Extension in Safari": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "Safariの機能拡張"
+          }
+        }
+      }
+    },
+    "Import from Another App…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほかのアプリから取り込む…"
+          }
+        }
+      }
+    },
+    "Import from another app": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほかのアプリから取り込む"
+          }
+        }
+      }
+    },
+    "In Apple’s Passwords app, export all passwords to a file from the File menu.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Appleの「パスワード」アプリの「ファイル」メニューから、すべてのパスワードをファイルに書き出します。"
+          }
+        }
+      }
+    },
+    "In Google Password Manager, open the settings and download the file under “Export passwords”.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google パスワード マネージャーの設定で、「パスワードをエクスポート」のファイルをダウンロードします。"
+          }
+        }
+      }
+    },
+    "In the other app, export again as .csv, or as .1pux in 1Password. Nothing was brought in.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "元のアプリで .csv を選んで（1Passwordなら .1pux も可）、もう一度書き出してください。何も取り込んでいません。"
           }
         }
       }
@@ -1057,6 +1127,16 @@
         }
       }
     },
+    "Let the other app write its passwords to a file first. Gluon reads .csv files, and .1pux files of 1Password.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先に、元のアプリでパスワードをファイルに書き出しておきます。読めるのは .csv と、1Passwordの .1pux です。"
+          }
+        }
+      }
+    },
     "Line %@ of “%@” cannot be read as NAME=value. Nothing was started": {
       "localizations": {
         "ja": {
@@ -1073,6 +1153,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "なし（期限ができる前に許したルール）"
+          }
+        }
+      }
+    },
+    "Only what you choose is imported. Nothing changes in the other app, or in the items that you already have. If you choose something that is already in Gluon, you will have it twice.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選んだものだけが入ります。元のアプリの中身も、今ある項目も変わりません。もうGluonにあるものを選ぶと、2つになります。"
           }
         }
       }
@@ -1319,6 +1409,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "開いている保管庫の中身を、毎回の確認なしで表示、コピーすることを許可"
+          }
+        }
+      }
+    },
+    "Already in Gluon": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "もうGluonにあります"
+          }
+        }
+      }
+    },
+    "Also higher up in the file": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイルの上の方にもあります"
           }
         }
       }
@@ -1979,6 +2089,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "コミットのほか、タグと署名付きpushにも使えます。リポジトリは選べません。"
+          }
+        }
+      }
+    },
+    "bring in %@ items from an exported file, asked for in Gluon’s window": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "bring in %@ item from an exported file, asked for in Gluon’s window"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "bring in %@ items from an exported file, asked for in Gluon’s window"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonの画面から、書き出したファイルの%@件を取り込み"
           }
         }
       }
@@ -3533,6 +3671,16 @@
         }
       }
     },
+    "Gluon has not been checked by an expert yet. Choose only what you could replace if it leaked, and keep it in the other app too.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonは、まだ専門家の確認を受けていません。もれても替えられるものだけを選び、元のアプリの方も残してください。"
+          }
+        }
+      }
+    },
     "Gluon Recovery Code": {
       "localizations": {
         "ja": {
@@ -3629,16 +3777,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "このサイトに使えるパスキーもパスワードも、Gluonにありません"
-          }
-        }
-      }
-    },
-    "Gluon has not been checked by an expert yet. Choose only what you could replace if it leaked, and keep it in 1Password too.": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gluonは、まだ専門家の確認を受けていません。もれても替えられるものだけを選び、1Passwordの方も残してください。"
           }
         }
       }
@@ -4391,52 +4529,12 @@
         }
       }
     },
-    "Import from 1Password": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1Passwordから取り込む"
-          }
-        }
-      }
-    },
-    "Import from 1Password…": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1Passwordから取り込む…"
-          }
-        }
-      }
-    },
     "Import the Chosen Items": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "選んだ項目を取り込む"
-          }
-        }
-      }
-    },
-    "In 1Password, choose “Export” and save the file as .1pux.": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1Passwordで「書き出す」を選び、.1pux の形で保存しておきます。"
-          }
-        }
-      }
-    },
-    "In 1Password, export again and choose .1pux. Nothing was brought in.": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1Passwordで .1pux を選んで、もう一度書き出してください。何も取り込んでいません。"
           }
         }
       }
@@ -5519,6 +5617,16 @@
         }
       }
     },
+    "Move from another app": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほかのアプリから移す"
+          }
+        }
+      }
+    },
     "Move to the Archive": {
       "localizations": {
         "ja": {
@@ -5605,6 +5713,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "メモ"
+          }
+        }
+      }
+    },
+    "Nothing changes in the other app.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "元のアプリの中身は変わりません。"
           }
         }
       }
@@ -6079,6 +6197,16 @@
         }
       }
     },
+    "This cannot be read as a file exported from another app (.1pux or .csv)": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほかのアプリの書き出しファイル（.1pux か .csv）として読めません"
+          }
+        }
+      }
+    },
     "This device cannot change that now. Wait until syncing has finished, or use the device that manages the list": {
       "localizations": {
         "ja": {
@@ -6363,16 +6491,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Gluonを「アプリケーション」フォルダに移してから、もう一度開いてください。"
-          }
-        }
-      }
-    },
-    "Move from 1Password": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1Passwordから移す"
           }
         }
       }
@@ -6847,16 +6965,6 @@
         }
       }
     },
-    "Nothing changes in 1Password.": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1Passwordの中身は変わりません。"
-          }
-        }
-      }
-    },
     "Nothing changes until you save": {
       "localizations": {
         "ja": {
@@ -7103,16 +7211,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "書いたパスだけです。「/v1/*」と書くと、その下の全部になります。"
-          }
-        }
-      }
-    },
-    "Only what you choose is imported. Nothing changes in 1Password. If you choose something that you imported before, you will have it twice.": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "選んだものだけが入ります。1Passwordの中身は変わりません。前にも取り込んだものを選ぶと、2つになります。"
           }
         }
       }
@@ -8171,6 +8269,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "バックアップから復元"
+          }
+        }
+      }
+    },
+    "Rows in the file: %@": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイルの中の行: %@"
+          }
+        }
+      }
+    },
+    "Rows in the file: %@ and more": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイルの中の行: %@ など"
           }
         }
       }
@@ -10611,16 +10729,6 @@
         }
       }
     },
-    "This cannot be read as a file exported from 1Password (.1pux)": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1Passwordの書き出しファイル（.1pux）として読めません"
-          }
-        }
-      }
-    },
     "This cannot be undone.": {
       "localizations": {
         "ja": {
@@ -12107,34 +12215,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "どのプログラムからでも、%2$@への%1$@を、%3$@付けて送ること（本文は%4$@バイトまで）"
-          }
-        }
-      }
-    },
-    "bring in %@ items from 1Password, asked for in Gluon’s window": {
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "bring in %@ item from 1Password, asked for in Gluon’s window"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "bring in %@ items from 1Password, asked for in Gluon’s window"
-                }
-              }
-            }
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gluonの画面から、1Passwordの%@件を取り込み"
           }
         }
       }

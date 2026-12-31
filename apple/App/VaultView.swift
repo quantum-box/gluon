@@ -95,7 +95,7 @@ struct VaultView: View {
         } else if model.items.isEmpty {
             Nothing("tray", L("There is nothing here yet"), L("Items that you add appear here")) {
                 MainButton(L("Add Your First Item"), "plus", key: "⌘N") { desk.add() }.disabled(!desk.canSave)
-                TextButton(L("Import from 1Password…")) { desk.begin(.importing) }
+                TextButton(L("Import from Another App…")) { desk.begin(.importing) }
             }
         } else if model.shown.isEmpty, model.search.isEmpty {
             Nothing("tray", L("There is nothing in “\(model.filter.name.short(20))”"), L("Your other items are still there")) { MainButton(L("Show All Items")) { model.filter = .all } }

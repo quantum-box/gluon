@@ -120,11 +120,11 @@ import XCTest
         for wrong in [[], [0, 1, 2]] as [Set<Int>] { await assertThrows(.badRequest) { try await m.commitImport(request: UUID(), wrong) } }
         XCTAssertEqual(rig.touch.texts, [], "nothing that cannot be done is asked")
         await assertThrows(.notConfirmed) { try await m.commitImport(request: UUID(), [0]) }
-        XCTAssertEqual(rig.touch.texts, ["Gluonの画面から、1Passwordの1件を取り込み"])
+        XCTAssertEqual(rig.touch.texts, ["Gluonの画面から、書き出したファイルの1件を取り込み"])
         XCTAssertEqual(rig.engine.count(.commitImport), 0)
         rig.touch.meanwhile = nil
         try await m.commitImport(request: UUID(), [0, 2])
-        XCTAssertEqual(rig.touch.texts.last, "Gluonの画面から、1Passwordの2件を取り込み")
+        XCTAssertEqual(rig.touch.texts.last, "Gluonの画面から、書き出したファイルの2件を取り込み")
         XCTAssertEqual(m.items.count, 2)
     }
 
@@ -778,7 +778,7 @@ final class PromptTextTests: XCTestCase {
             try edit(new, from: ["router.local"] + old),
             "Gluonの画面から、old1.test（ほか4件）の「T」を変更（サイトに追加: 1.test、2.test、3.test、サイトから削除: 読めないアドレス、old1.test、old2.test（ほか3件））")
         XCTAssertThrowsError(try edit(new + ["https://evil.test"], from: [])) { XCTAssertEqual($0 as? Failure, .tooManySites) }
-        XCTAssertEqual(PromptText.commitImport(12), "Gluonの画面から、1Passwordの12件を取り込み")
+        XCTAssertEqual(PromptText.commitImport(12), "Gluonの画面から、書き出したファイルの12件を取り込み")
         XCTAssertEqual(PromptText.restore, "Gluonの画面から、今の保管庫の使用をやめて、バックアップから復元")
     }
     private static func bytes(_ v: Value) -> [UInt8] {

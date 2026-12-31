@@ -519,7 +519,7 @@ public final class Job {
         file = chosen
         await attempt({ error in
             error as? Failure == .notAnExport
-                ? Trouble(L("This file cannot be read"), L("In 1Password, export again and choose .1pux. Nothing was brought in."))
+                ? Trouble(L("This file cannot be read"), L("In the other app, export again as .csv, or as .1pux in 1Password. Nothing was brought in."))
                 : Trouble(L("This file cannot be read"), AppModel.describe(error))
         }) { preview = try await model.previewImport(chosen) }
         if problem == nil { go(.found) }

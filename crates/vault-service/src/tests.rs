@@ -718,8 +718,8 @@ fn only_what_was_chosen_is_imported() {
     let shown = keep_import(&slot, s, Import { items: items.into(), ..Import::default() }).unwrap();
     assert!(!shown.windows(6).any(|w| w == b"CANARY"), "no secret leaves for the list");
     let mut r = Request::new(&shown).unwrap();
-    r.tuple(3).unwrap();
-    let names = (0..r.array(10).unwrap()).map(|_| { r.tuple(3).unwrap(); [(); 3].map(|_| r.text(99).unwrap().to_owned()) }).collect::<Vec<_>>();
+    r.tuple(4).unwrap();
+    let names = (0..r.array(10).unwrap()).map(|_| { r.tuple(4).unwrap(); let n = [(); 3].map(|_| r.text(99).unwrap().to_owned()); r.u64().unwrap(); n }).collect::<Vec<_>>();
     assert_eq!(names.iter().map(|n| &n[0][..]).collect::<Vec<_>>(), ["a", "b", "c"]);
     assert_eq!(names[1][1..], ["me@b".to_owned(), String::new()]);
 
@@ -734,6 +734,38 @@ fn only_what_was_chosen_is_imported() {
     let has = |name: &[u8]| listed.windows(name.len()).any(|w| w == name);
     assert!(has(b"me@a") && has(b"me@c") && !has(b"me@b"));
     assert_eq!(commit(2, &[1]), Err(Code::NotFound), "nothing that was read is kept after it");
+}
+
+/// What is there already is only marked. Bringing it in never changes the item that was there.
+#[test]
+fn a_csv_file_is_compared_with_the_vault_and_with_itself() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let file = bed.dir.path().join("dummy.csv");
+    let look = |rows: &str| {
+        std::fs::write(&file, format!("name,url,username,password,note\n{rows}")).unwrap();
+        let shown = bed.call(Op::PreviewImport, |w| _ = w.array(2).u64(s).text(file.to_str().unwrap())).unwrap();
+        assert!(!shown.windows(6).any(|w| w == b"CANARY"), "no secret leaves for the list");
+        let mut r = Request::new(&shown).unwrap();
+        r.tuple(4).unwrap();
+        let twins = (0..r.array(99).unwrap()).map(|_| { r.tuple(4).unwrap(); (0..3).for_each(|_| _ = r.text(99).unwrap()); r.u64().unwrap() }).collect::<Vec<_>>();
+        assert_eq!(r.u64().unwrap(), 0);
+        let left = (0..r.array(9).unwrap()).map(|_| { r.tuple(2).unwrap(); (r.u64().unwrap(), r.u64().unwrap()) }).collect::<Vec<_>>();
+        let rows = (0..r.array(ROWS_TOLD).unwrap()).map(|_| r.u64().unwrap()).collect::<Vec<_>>();
+        r.end().unwrap();
+        (twins, left, rows)
+    };
+    let one = "a,https://example.com/,me,CANARY-1,\n";
+    assert_eq!(look(one), (vec![0], vec![], vec![]));
+    let commit = |request: u8| bed.call(Op::CommitImport, |w| _ = w.array(3).u64(s).bytes(&[request; 16]).array(1).u64(0)).map(|_| ());
+    commit(1).unwrap();
+    let again = "a,http://www.example.com/login,me,CANARY-2,\nb,https://example.com/,you,CANARY-3,\nbroken\n\
+        c,https://other.example.com/,me,CANARY-4,\nd,https://other.example.com/x,me,CANARY-5,\n,,,CANARY-6,\n,,,CANARY-7,\n";
+    assert_eq!(look(again), (vec![1, 0, 0, 2, 0, 0], vec![(8, 1)], vec![4]));
+    commit(2).unwrap();
+    let listed = bed.call(Op::List, |w| _ = w.array(1).u64(s)).unwrap();
+    assert_eq!(Request::new(&listed).unwrap().array(9).unwrap(), 2, "both are there");
+    assert_eq!(look(&"broken\n".repeat(30)), (vec![], vec![(8, 30)], (2..22).collect()));
 }
 
 /// The largest import there can be. Its list must still fit into one message, and what is imported stays whole.
@@ -754,9 +786,9 @@ fn long_names_are_cut_only_in_a_list_that_would_be_too_large() {
         let shown = keep_import(&slot, s, Import { items, ..Import::default() }).unwrap();
         assert!(shown.len() <= MESSAGE_MAX, "{}", shown.len());
         let mut r = Request::new(&shown).unwrap();
-        r.tuple(3).unwrap();
+        r.tuple(4).unwrap();
         assert_eq!(r.array(limits::ITEMS).unwrap(), n);
-        r.tuple(3).unwrap();
+        r.tuple(4).unwrap();
         [(); 3].map(|_| r.text(limits::SHORT_FIELD).unwrap().to_owned())
     };
     assert_eq!(show(1), [(); 3].map(|_| long.clone()));

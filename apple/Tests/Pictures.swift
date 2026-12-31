@@ -567,6 +567,16 @@ struct AlwaysThere: Registration { // stands in for macOS
         await m.job!.next()
         try await jobShot("59-import-done", m)
         m.job?.stop()
+        // The same sites once more, now from a browser, with a row that cannot be read.
+        let csv = root.appending(path: "dummy-passwords.csv")
+        let rows = (0..<6).map { "Example \($0),https://\($0 < 2 ? "" : "\($0 % 5).")example.com/,me,dummy,\n" }.joined()
+        try Data(("name,url,username,password,note\n" + rows + "broken\n").utf8).write(to: csv)
+        m.begin(.importing)
+        await m.job!.readExport(csv)
+        XCTAssertNil(m.job?.problem)
+        m.job!.chosen = [2]
+        try await looks("59-import-csv", m)
+        m.job?.stop()
     }
     /// What 1Password writes, with nothing real in it.
     private func export(_ to: URL) throws {
