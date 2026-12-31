@@ -41,7 +41,7 @@ spec:
         installCommand: npm ci
         command: npm test
         nodeVersion: "24"
-    # Holds sealed messages only (docs/adr/0008-sync.md). Dummies, until the cryptography has been reviewed.
+    # Holds sealed messages only (docs/adr/0008-sync.md). Only secrets that can be replaced, until the cryptography has been reviewed.
     - name: gluon-sync-dev
       repository:
         url: https://github.com/quantum-box/gluon

@@ -46,6 +46,9 @@ impl Server {
             return (403, vec![]);
         }
         let Some(post) = &r.send else {
+            if self.access.is_empty() || at > self.messages.len() {
+                return (404, vec![]);
+            }
             let rest = self.messages.iter().skip(at);
             return (200, rest.flat_map(|m| [&(m.len() as u32).to_be_bytes()[..], m].concat()).collect());
         };
@@ -140,6 +143,7 @@ impl Mac {
 
 pub const A: ItemId = ItemId([1; 16]);
 pub const B: ItemId = ItemId([2; 16]);
+pub const C: ItemId = ItemId([3; 16]);
 
 pub fn login(secret: &str) -> ItemPayload {
     let mut p = ItemPayload::new(ItemKind::Login, "dummy title");

@@ -6,7 +6,7 @@
 //!
 //! Drop the link when the vault is locked. It holds the keys of this device and the contents of the items.
 //!
-//! **Trial.** Only for dummies, as `vault-sync` is.
+//! **Trial.** Only for what can be replaced, as `vault-sync` is.
 
 mod files;
 mod share;

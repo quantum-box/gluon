@@ -146,7 +146,7 @@
     <string name="sync_stop_title">このスマホの同期をやめますか？</string>
     <string name="sync_stop_text">項目はここに残りますが、Macでの変更は届かなくなります。Macの設定でも、このスマホを外してください。</string>
     <string name="sync_outdated">この保管庫の鍵が作り直されたため、ほかの端末とのつながりが切れました。同期をやめてから、もう一度つないでください。</string>
-    <string name="sync_trial">同期はお試し版です。専門家が暗号を確かめるまで、ダミーのパスワードだけを同期してください。</string>
+    <string name="sync_trial">同期はお試し版です。専門家が暗号を確かめるまで、作り直せるパスワードだけを同期し、1Passwordにも残してください。</string>
     <string name="sync_wrong_code">端末を追加するコードではないか、期限が切れています。Macで新しいコードを出してください</string>
     <string name="sync_no_answer">Macから時間内に返事がありませんでした。Macで新しいコードを出し、読み取ってください</string>
     <string name="sync_unreachable">サーバーにつながりません。このスマホにあるものは使えます。あとでもう一度試します</string>

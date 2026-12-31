@@ -5,7 +5,7 @@
 #   SIMULATOR=<its name> apple/phone.sh test  also runs the tests there
 #   DEVELOPMENT_TEAM=<team ID> apple/phone.sh  signed, for a real iPhone
 #   IPHONE=<its name> DEVELOPMENT_TEAM=<team ID> apple/phone.sh   also puts it on that iPhone, connected and unlocked
-#   SYNC=https://<server> RELAY=https://<server> … apple/phone.sh   with sync, a trial for dummies only
+#   SYNC=https://<server> RELAY=https://<server> … apple/phone.sh   with sync, a trial
 #
 # Extra arguments go to xcodebuild, as for build.sh. The first time for an iPhone, these contact Apple:
 #   -allowProvisioningUpdates -allowProvisioningDeviceRegistration build

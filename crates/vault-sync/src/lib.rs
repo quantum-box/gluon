@@ -4,7 +4,7 @@
 //! a device allowed to write them, so the server can hold messages back but cannot invent, change, mix or
 //! drop one from the middle without being noticed.
 //!
-//! **Trial.** `FORMAT` is 0, and a later version may refuse all of this. Only for dummies.
+//! **Trial.** `FORMAT` is 0, and a later version may refuse all of this. Only for what can be replaced.
 
 mod client;
 mod ledger;
