@@ -280,8 +280,14 @@ test('a button that the page makes narrower is not pressed at once', async () =>
   await visit('/login');
   await hintFor('pass');
   await ready();
+  // It becomes ready again by itself, on a busy machine before we could ask. So it is written down as it happens.
+  await page.beside(`{
+    const button = chrome.dom.openOrClosedShadowRoot(document.documentElement.lastElementChild).querySelector('button'), before = button.style.color;
+    globalThis.waited = false;
+    new MutationObserver(() => { waited ||= button.style.color !== before; }).observe(button, { attributes: true, attributeFilter: ['style'] });
+  }`);
   await page.call('Emulation.setDeviceMetricsOverride', { width: 150, height: 600, deviceScaleFactor: 1, mobile: false });
-  await notReady();
+  await until(async () => (await page.beside('waited'))[0], 'a button that waits again');
 });
 
 test('a click fills on an https page', async () => {
