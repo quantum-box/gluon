@@ -60,6 +60,10 @@ data class Item(
 }
 
 data class Login(val id: Bytes, val revision: Bytes, val title: String, val user: String)
+data class Passkey(val id: Bytes, val revision: Bytes, val title: String, val user: String, val credential: Bytes)
+/** What a site asks for when it wants a passkey. Only the browser knows that the page belongs to that site. */
+class SignIn(val site: String, val hash: ByteArray, val allowed: List<ByteArray>)
+class Signed(val user: ByteArray, val authenticator: ByteArray, val signature: ByteArray)
 data class Part(val kind: Int, val index: Int = 0) {
     companion object {
         val secret = Part(1)
@@ -172,6 +176,18 @@ class PhoneVault(private val folder: File) {
         if (wanted == Wanted.Password) p.text() to p.text() else "" to p.text()
     }
 
+    /** Those of exactly this site. */
+    suspend fun passkeys(s: SignIn): List<Passkey> = alone {
+        (ask(PASSKEY_MATCH, session, s.site, s.allowed) as List<*>).map { one ->
+            Parts(one!!, 6).let { Passkey(Bytes(it.bytes()), Bytes(it.bytes()), it.text(), it.text(), Bytes(it.bytes())) }
+        }
+    }
+    /** States that the owner was verified, so only right after that. The vault compares the site itself. */
+    suspend fun sign(s: SignIn, k: Passkey): Signed = alone {
+        val p = Parts(ask(PASSKEY_SIGN, session, s.site, s.hash, s.allowed, k.id.b, k.revision.b, k.credential.b), 3)
+        Signed(p.bytes(), p.bytes(), p.bytes())
+    }
+
     private fun ask(op: Int, vararg values: Any): Any = call(handle ?: throw Failure(Failure.SESSION_EXPIRED), op, values.asList())
 
     private suspend fun <T> alone(act: () -> T): T = withContext(line) { act() }
@@ -193,6 +209,8 @@ class PhoneVault(private val folder: File) {
         const val LIST_RESCUABLE = 25
         const val MATCH = 33
         const val FILL = 34
+        const val PASSKEY_MATCH = 36
+        const val PASSKEY_SIGN = 37
         const val UNLOCK_KEEPING = 49
         const val UNLOCK_KEPT = 50
 

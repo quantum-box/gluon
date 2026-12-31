@@ -107,6 +107,8 @@
     <string name="fill_nothing">Gluon has nothing for this page. On your Mac, add the page to the sites of an item, then bring a new backup.</string>
     <string name="fill_not_owner">It wasn’t confirmed that it’s you, so nothing was filled in.</string>
     <string name="again">Try again</string>
+    <string name="passkey_choose">Choose in Gluon</string>
+    <string name="passkey_nothing">Gluon has no passkey for this site. Passkeys are made on your Mac. If you already made one there, sync or bring a new backup.</string>
     <string name="sync_title">Sync with your Mac</string>
     <string name="sync_why">Scan the QR code that Gluon shows on your Mac. After that, changes on your Mac arrive here by themselves.</string>
     <string name="sync_or">Use a backup instead</string>
