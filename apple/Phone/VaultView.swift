@@ -12,10 +12,15 @@ struct VaultView: View {
         NavigationStack {
             content
                 .navigationTitle("Items")
-                .toolbar { if [.open, .locked].contains(model.step) { menu } }
+                .toolbar {
+                    if model.canEdit { Button("New item", systemImage: "plus", action: model.add) }
+                    if [.open, .locked].contains(model.step) { menu }
+                }
         }
         .fileImporter(isPresented: $choosing, allowedContentTypes: [VaultModel.backupType]) { if case .success(let file) = $0 { model.choose(file) } }
         .sheet(item: $model.backup, onDismiss: model.dropBackup) { BringView(model: model, backup: $0) }
+        // Only the page itself ends it. While the vault is locked it is out of sight, and what was typed waits.
+        .sheet(item: Binding(get: { model.step == .open ? model.editing : nil }, set: { _ in })) { EditorPage(model: model, editing: $0).tint(Color.mark) }
         .sheet(isPresented: $connecting) { if let s = model.sync { SyncPage(model: model, sync: s) } }
         .confirmationDialog("Remove the vault from this iPhone?", isPresented: $removing, titleVisibility: .visible) {
             Button("Remove", role: .destructive) { Task { await model.remove() } }

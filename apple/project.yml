@@ -67,7 +67,7 @@ targets:
     platform: iOS
     sources:
       - path: Core
-        includes: [Backups.swift, Cbor.swift, ItemText.swift, Messages.swift, Rules.swift, Search.swift, Suggestion.swift, Sync.swift, Texts.swift, VaultClient.swift]
+        includes: [Backups.swift, Cbor.swift, Draft.swift, ItemText.swift, Messages.swift, Rules.swift, Search.swift, Suggestion.swift, Sync.swift, Texts.swift, VaultClient.swift]
     settings:
       base:
         PRODUCT_MODULE_NAME: GluonCore

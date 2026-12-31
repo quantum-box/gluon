@@ -53,6 +53,8 @@ struct ItemPage: View {
     let model: VaultModel
     private let given: Item
     @State private var shown: [SecretPart: String] = [:]
+    @State private var deleting = false
+    @Environment(\.dismiss) private var dismiss
     /// The Mac may have changed it meanwhile.
     private var item: Item { model.items.first { $0.id == given.id } ?? given }
 
@@ -93,8 +95,19 @@ struct ItemPage: View {
                 if item.hasNotes { Section { secret(.notes) } }
                 if let sync = model.sync, let s = sync.sharing { SharingSection(model: model, sync: sync, item: item, sharing: s) }
             }
+            if model.canEdit {
+                Section {
+                    Button("Delete item", role: .destructive) { deleting = true }
+                        .confirmationDialog("Delete “\(item.name)”?", isPresented: $deleting, titleVisibility: .visible) {
+                            Button("Delete", role: .destructive) { Task { await model.delete(item) } }
+                        } message: { Text(verbatim: item.lostByDeleting) }
+                } footer: { Text("It’s deleted on your other devices too.") }
+            }
         }
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar { if model.canEdit, !item.damaged { Button("Edit") { model.edit(item) } } }
+        // Deleted, here or on another device.
+        .onChange(of: model.items.contains { $0.id == given.id }) { _, there in if !there, model.step == .open { dismiss() } }
         .onAppear { model.touched() }
         .onDisappear { shown = [:] }
         .onChange(of: item.revision) { shown = [:] }

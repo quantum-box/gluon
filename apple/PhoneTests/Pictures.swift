@@ -71,6 +71,11 @@ import XCTest
         sync.show(on, people)
         try await shot("9-share", SharePage(model: other, sync: sync, item: one, sharing: people).tint(Color.mark))
         try await shot("9-shared", NavigationStack { List { SharingSection(model: other, sync: sync, item: one, sharing: people) } }.tint(Color.mark))
+        let edited = Editing(one)
+        try await shot("10-edit", EditorPage(model: other, editing: edited).tint(Color.mark))
+        let new = Editing()
+        (new.draft.title, new.draft.username) = ("Example Shop", "hanako@example.com")
+        try await shot("10-new", EditorPage(model: other, editing: new).tint(Color.mark))
         other.lock()
         await other.closing?.value
 

@@ -127,6 +127,14 @@ actor PhoneVault {
 
     func items() throws -> [Item] { try VaultClient(Direct(handle: try opened())).items(.init(number: session)) }
 
+    /// With the same number again, it is added only once.
+    func add(_ kind: Kind, _ patch: Patch, request: UUID) throws -> Data {
+        try VaultClient(Direct(handle: try opened())).add(.init(number: session), request: request, kind, patch)
+    }
+    /// Refused if the item is no longer the one that was looked at.
+    func edit(_ item: Item, _ patch: Patch) throws { try VaultClient(Direct(handle: try opened())).edit(.init(number: session), item, patch) }
+    func delete(_ item: Item) throws { try VaultClient(Direct(handle: try opened())).delete(.init(number: session), item) }
+
     func reveal(_ item: Data, _ part: SecretPart) throws -> String {
         try VaultClient(Direct(handle: try opened())).reveal(.init(number: session), item, part)
     }
