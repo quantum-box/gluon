@@ -106,13 +106,13 @@ class PhoneSyncTest {
     } catch (e: kotlinx.coroutines.TimeoutCancellationException) { throw AssertionError("still not: $what", e) }
 
     /** What the Mac's agent does, up to the owner's yes there. Returns the code, and then the digits. */
-    private suspend fun invite(mac: Device): kotlin.Pair<String, suspend () -> String> {
-        val p = Parts(mac.ask(56), 3)
-        val code = "gluon-sync:1:" + Base64.getEncoder().encodeToString(p.bytes())
+    private suspend fun invite(mac: Device, person: Boolean = false): kotlin.Pair<String, suspend () -> String> {
+        val p = Parts(mac.ask(if (person) 68 else 56), 3)
+        val code = (if (person) "gluon-share:1:" else "gluon-sync:1:") + Base64.getEncoder().encodeToString(p.bytes())
         val (request, reply) = p.text() to p.text()
         return code to suspend {
             eventually("a letter") { box.take(request) != null }
-            val a = Parts(mac.ask(57, box.take(request)!!), 2)
+            val a = Parts(mac.ask(if (person) 69 else 57, box.take(request)!!), 2)
             a.text().also { box.put(a.bytes(), reply) }
         }
     }
@@ -200,5 +200,77 @@ class PhoneSyncTest {
         assertEquals(listOf("offer $code", "withdraw"), answers.did.toList())
         for (d in listOf(mac, phone)) { withContext(thread) { d.sync.stop() }; d.vault.close() }
         assertNull(phone.sync.state)
+    }
+
+    @Test fun oneItemGoesToSomeoneElseAndComesBack() = runBlocking {
+        val (mac, other, phone) = Triple(Device("mac"), Device("other"), Device("phone"))
+        for (d in listOf(mac, other)) { d.open(); d.ask(52) }
+        mac.add("GitHub")
+        phone.open()
+        eventually("the groups", mac, other) { mac.sync.last != null && other.sync.last != null }
+        val (code, digits) = invite(mac)
+        withContext(thread) { phone.sync.join(code) }
+        digits()
+        eventually("the digits") { phone.sync.digits != null }
+        withContext(thread) { phone.sync.confirm() }
+        eventually("the wait") { phone.sync.state?.situation == SyncState.Situation.Waiting && !phone.sync.working }
+        assertNull(phone.sync.people)
+        mac.ask(58, 3)
+        eventually("the item", mac, phone) { phone.titles() == listOf("GitHub") && phone.sync.people == Sharing() }
+
+        // A code for a device is none for a person, nor the other way round.
+        val (theirCode, theirDigits) = invite(other, true)
+        for ((wrong, person) in listOf(code to true, theirCode to false)) {
+            withContext(thread) { if (person) phone.sync.meet(wrong) else phone.sync.join(wrong) }
+            eventually("a refusal") { !phone.sync.working }
+            assertEquals(if (person) R.string.share_wrong_code else R.string.sync_wrong_code, phone.sync.problem)
+        }
+        withContext(thread) { phone.sync.meet(theirCode) }
+        val there = theirDigits()
+        eventually("the digits of both") { phone.sync.personDigits != null }
+        assertEquals(there, phone.sync.personDigits)
+        assertNull("this is no device", phone.sync.digits)
+
+        // Nothing without the owner.
+        withContext(thread) { phone.sync.keepPerson("Yuki") { throw Declined() } }
+        eventually("a no") { !phone.sync.working }
+        assertNull("they know that they said no", phone.sync.problem)
+        assertEquals("and can try again", there, phone.sync.personDigits)
+        assertEquals(Sharing(), phone.sync.people)
+        withContext(thread) { phone.sync.keepPerson(" Yuki ") {} }
+        eventually("a yes") { !phone.sync.working }
+        assertNull(phone.sync.personDigits)
+        assertEquals(listOf("Yuki"), phone.sync.people?.people?.map { it.name })
+        other.ask(72, "Hanako")
+        eventually("both have confirmed", mac, other, phone) { phone.sync.people?.people?.single()?.isIn == true }
+
+        val item = phone.vault.items().single()
+        val yuki = phone.sync.people!!.people.single()
+        assertEquals(listOf(yuki), phone.sync.people!!.possible(item.id))
+        withContext(thread) { phone.sync.share(item.id, yuki, Sharing.Role.Reads, false) { throw Trouble(R.string.share_not_owner) } }
+        eventually("another no") { !phone.sync.working }
+        assertEquals(R.string.share_not_owner, phone.sync.problem)
+        assertTrue(phone.sync.people!!.given.isEmpty())
+        var done = 0
+        withContext(thread) { phone.sync.share(item.id, yuki, Sharing.Role.Reads, true, { done++ }) {} }
+        eventually("it is shared") { !phone.sync.working }
+        assertEquals(1, done)
+        assertNull(phone.sync.problem)
+        assertEquals(listOf(Sharing.Share(item.id, yuki.id, Sharing.Role.Reads, true)), phone.sync.people!!.given(item.id))
+        assertFalse(phone.sync.people!!.hasNothing(yuki))
+        eventually("it arrives", other, phone) { other.titles() == listOf("GitHub") }
+        assertEquals("dummy-GitHub", other.vault.reveal(other.vault.items()[0].id, Part.secret))
+        eventually("they see whose it is", other) { other.sync.people?.received?.singleOrNull()?.role == Sharing.Role.Reads }
+
+        withContext(thread) { phone.sync.takeBack(phone.sync.people!!.given.single()) }
+        eventually("it is taken back", mac, other, phone) { phone.sync.people?.given?.isEmpty() == true }
+        eventually("nothing is under way") { !phone.sync.working }
+        withContext(thread) { phone.sync.forget(yuki) }
+        eventually("they are forgotten") { !phone.sync.working }
+        assertNull(phone.sync.problem)
+        assertEquals(Sharing(), phone.sync.people)
+        assertEquals(listOf("GitHub"), phone.titles())
+        for (d in listOf(mac, other, phone)) { withContext(thread) { d.sync.stop() }; d.vault.close() }
+        assertNull(phone.sync.people)
     }
 }

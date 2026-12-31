@@ -93,7 +93,7 @@ fun Look(inside: @Composable () -> Unit) {
 
 /** The owner's items, and the questions of the Mac. */
 @Composable
-fun RootScreen(vault: VaultModel, phone: PhoneModel, startAt: Int, scan: () -> Unit, scanSync: () -> Unit, answer: (Boolean, Question) -> Unit) = Look {
+fun RootScreen(vault: VaultModel, phone: PhoneModel, startAt: Int, scan: () -> Unit, scanSync: (Boolean) -> Unit, answer: (Boolean, Question) -> Unit) = Look {
     var tab by remember { mutableIntStateOf(startAt) }
     // Somebody waits for the answer.
     LaunchedEffect(phone.asked) { if (phone.asked != null) tab = 1 }
@@ -113,7 +113,7 @@ fun RootScreen(vault: VaultModel, phone: PhoneModel, startAt: Int, scan: () -> U
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun VaultScreen(model: VaultModel, scanSync: () -> Unit) {
+fun VaultScreen(model: VaultModel, scanSync: (Boolean) -> Unit) {
     val context = LocalContext.current
     val said = remember { SnackbarHostState() }
     var menu by remember { mutableStateOf(false) }
@@ -300,6 +300,7 @@ private fun ItemPage(model: VaultModel, item: Item) {
         for (k in item.passkeys) Line(stringResource(R.string.passkey), { Text(k.visible) }) {}
         item.fields.forEachIndexed { i, name -> SecretLine(model, item, Part.field(i), name.visible.ifBlank { stringResource(R.string.extra) }) }
         if (item.hasNotes) SecretLine(model, item, Part.notes, stringResource(R.string.notes))
+        model.sync?.let { s -> s.people?.let { SharingPart(model, s, it, item) } }
     }
 }
 

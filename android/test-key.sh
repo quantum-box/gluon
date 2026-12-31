@@ -24,7 +24,7 @@ if [ -n "$pictures" ]; then
     mkdir -p "$pictures"
     for language in en ja; do
         adb shell cmd locale set-app-locales $app --locales $language
-        for screen in start paired question empty locked items item sync digits; do
+        for screen in start paired question empty locked items item sync digits shared person; do
             adb shell am start -S -W -n $app/.MainActivity --es example $screen
             sleep 3
             adb exec-out screencap -p >"$pictures/$screen-$language.png"
