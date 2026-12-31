@@ -23,6 +23,8 @@ import Observation
     private(set) var problem: String?
     /// Read before there was an empty vault here. Used as soon as there is.
     private(set) var held: String?
+    /// The Secret Key, scanned or typed. With the password it needs no other device.
+    private(set) var key: String?
     /// What the Mac told of its password with that code.
     var hint: Data? { held.flatMap(SyncCode.hint) }
     /// Whom the owner shares with, and what. Nil until this phone is one of their devices.
@@ -39,6 +41,8 @@ import Observation
     @ObservationIgnored var prove: @MainActor (String) async throws -> Void = { _ in throw Latch.Shut.over }
     @ObservationIgnored weak var answering: (any Answering)?
     @ObservationIgnored private let syncer: Syncer
+    /// To go on with as soon as there is an empty vault.
+    @ObservationIgnored private var password: String?
     @ObservationIgnored private var open: (vault: PhoneVault, session: UInt64)?
     /// Counts openings and ends.
     @ObservationIgnored private var turn = 0
@@ -65,22 +69,22 @@ import Observation
 
     func begin(_ vault: PhoneVault, _ session: UInt64) {
         stop()
-        let code = held
-        held = nil
+        let code = held, typed = password
+        (held, password) = (nil, nil)
         open = (vault, session)
         syncer.begin(session)
         tend()
         Task {
             await refresh()
-            if let code { await join(code) }
+            if let typed { await enter(typed) } else if let code { await join(code) }
         }
     }
     /// At a lock.
     func stop() {
         turn += 1
-        let code = held
+        let kept = (held, key, password)
         cancel()
-        held = code
+        (held, key, password) = kept
         syncer.stop()
         (open, state, sharing) = (nil, nil, nil)
     }
@@ -104,10 +108,32 @@ import Observation
     /// Whatever was read by the camera, while the owner has still to choose a password.
     func hold(_ code: String) {
         cancel()
-        if SyncCode.read(code) == nil { problem = said(Failure.badSyncCode) } else { held = code }
+        if Self.isKey(code) { key = code } else if SyncCode.read(code) == nil { problem = said(Failure.badSyncCode) } else { held = code }
+    }
+    static func isKey(_ code: String) -> Bool { code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("gsk0") }
+    /// The vault that opens next is an empty one with this password, and is to come in with the key.
+    func prepare(_ code: String, password: String) {
+        hold(code)
+        if key != nil { self.password = password }
+    }
+    /// It did not come so far.
+    func forgetPassword() { password = nil }
+    private func enter(_ password: String) async {
+        guard let open, let key, !working else { return }
+        let mine = attempt
+        (working, problem) = (true, nil)
+        do {
+            try await syncer.enter(key, password: password, manages: false, me, ask(open))
+            guard mine == attempt else { return }
+            cancel()
+            syncer.hurry()
+            tend()
+        } catch { if mine == attempt { (problem, working) = (said(error), false) } }
+        await refresh()
     }
     /// Whatever was read by the camera.
     func join(_ code: String) async {
+        if Self.isKey(code) { return hold(code) }
         guard let open, !working else { return }
         cancel()
         let mine = attempt
@@ -134,6 +160,7 @@ import Observation
         syncer.part(me)
         answering?.withdraw()
         (digits, working, problem, held) = (nil, false, nil, nil)
+        (key, password) = (nil, nil)
         (personCode, personDigits) = (nil, nil)
     }
     /// The items stay. The other devices are not told.

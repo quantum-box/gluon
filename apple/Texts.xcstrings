@@ -4421,16 +4421,6 @@
         }
       }
     },
-    "If you lose all your devices, the sync server cannot bring your vault back. For that you need a backup and your recovery code.": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "すべての端末をなくすと、同期サーバーから保管庫を取り戻すことはできません。バックアップと復旧コードが必要です。"
-          }
-        }
-      }
-    },
     "If you make a new recovery code, this one no longer works with your current vault.": {
       "localizations": {
         "ja": {
@@ -13131,6 +13121,426 @@
           "stringUnit": {
             "state": "translated",
             "value": "このMacからの確認にも、スマホで答えられるようにしますか？"
+          }
+        }
+      }
+    },
+    "The Secret Key or the password is wrong. Use the master password that your other devices had when you made the Secret Key": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Secret Keyかパスワードが違います。Secret Keyを作ったときの、ほかの端末のマスターパスワードを使ってください"
+          }
+        }
+      }
+    },
+    "This Secret Key is no longer in use. Look for the newest one, or add this device from another one": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このSecret Keyは、もう使えません。いちばん新しいものを探すか、ほかの端末からこの端末を追加してください"
+          }
+        }
+      }
+    },
+    "There were too many tries. Wait an hour, and then try again": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "試した回数が多すぎます。1時間待ってから、やり直してください"
+          }
+        }
+      }
+    },
+    "show the Secret Key, asked for in Gluon’s window": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonの画面から、Secret Keyを表示"
+          }
+        }
+      }
+    },
+    "share this Mac’s vault with your devices that belong to the Secret Key, and take in what they have, asked for in Gluon’s window": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonの画面から、このMacの保管庫をSecret Keyでつながる自分の端末と共有し、そちらの中身も取り込み"
+          }
+        }
+      }
+    },
+    "A new device came in with your Secret Key: %@.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Secret Keyを使って、新しい端末が加わりました: %@。"
+          }
+        }
+      }
+    },
+    "If that was not you, remove it in the settings under “Devices”, change your master password, and make a new Secret Key.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "心当たりがなければ、設定の「デバイス」でその端末を外し、マスターパスワードを変えて、Secret Keyを作り直してください。"
+          }
+        }
+      }
+    },
+    "Gluon Secret Key": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GluonのSecret Key"
+          }
+        }
+      }
+    },
+    "With this key and your master password, Gluon starts on a new device, even if you have lost all the others. The master password is not written here.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この鍵とマスターパスワードがあれば、ほかの端末を全部なくしても、新しい端末でGluonを始められます。マスターパスワードは、ここには書いてありません。"
+          }
+        }
+      }
+    },
+    "1. Install Gluon on the new device, and choose to start with the Secret Key.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1. 新しい端末にGluonを入れて、Secret Keyで始める方を選びます。"
+          }
+        }
+      }
+    },
+    "2. Scan the QR code below, or type the key above.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2. 下のQRコードを読むか、上の鍵を入力します。"
+          }
+        }
+      }
+    },
+    "3. Enter the master password that you had when you made this key.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3. この鍵を作ったときのマスターパスワードを入力します。"
+          }
+        }
+      }
+    },
+    "Anyone who has both this and your master password can read everything, from anywhere. Print it or move it to a USB drive, and keep it in a place that you can lock. After that, delete this file from your Mac.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "これとマスターパスワードの両方を持つ人は、どこからでも全部読めます。印刷するかUSBメモリーに移して、鍵のかかる場所にしまってください。その後、このファイルをMacから消してください。"
+          }
+        }
+      }
+    },
+    "If you make a new Secret Key, this one no longer works.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Secret Keyを新しく作ると、これは使えなくなります。"
+          }
+        }
+      }
+    },
+    "If you lose all your devices, you can start again with your Secret Key and your master password. Without them, you need a backup.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "端末を全部なくしても、Secret Keyとマスターパスワードがあれば始め直せます。どちらかがなければ、バックアップが必要です。"
+          }
+        }
+      }
+    },
+    "You have no other device at hand": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほかの端末が手元にない"
+          }
+        }
+      }
+    },
+    "Use the Secret Key…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Secret Keyを使う…"
+          }
+        }
+      }
+    },
+    "Came in with the Secret Key": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Secret Keyで加わりました"
+          }
+        }
+      }
+    },
+    "Secret Key": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Secret Key"
+          }
+        }
+      }
+    },
+    "Show…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "表示…"
+          }
+        }
+      }
+    },
+    "Not shown": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "表示しませんでした"
+          }
+        }
+      }
+    },
+    "Make It…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "作る…"
+          }
+        }
+      }
+    },
+    "Make a New One…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しく作る…"
+          }
+        }
+      }
+    },
+    "You have none yet": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "まだありません"
+          }
+        }
+      }
+    },
+    "Does not work yet. It is being sent": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "まだ使えません。送っています"
+          }
+        }
+      }
+    },
+    "Works": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使えます"
+          }
+        }
+      }
+    },
+    "Was made on another device": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほかの端末で作りました"
+          }
+        }
+      }
+    },
+    "With the Secret Key and your master password, you can start on a new device without any other one at hand.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Secret Keyとマスターパスワードがあれば、ほかの端末が手元になくても、新しい端末で始められます。"
+          }
+        }
+      }
+    },
+    "Make a Secret Key": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Secret Keyを作る"
+          }
+        }
+      }
+    },
+    "Gluon saves it as a PDF. Print it, and keep it apart from your devices.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PDFで保存します。印刷して、端末とは別の場所にしまってください。"
+          }
+        }
+      }
+    },
+    "Anyone who has both the Secret Key and your master password can read everything, from anywhere. An earlier Secret Key stops working.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Secret Keyとマスターパスワードの両方を持つ人は、どこからでも全部読めます。前のSecret Keyは使えなくなります。"
+          }
+        }
+      }
+    },
+    "New devices need this password too. If you change it later, make a new Secret Key.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しい端末では、このパスワードも必要です。後で変えたら、Secret Keyも作り直してください。"
+          }
+        }
+      }
+    },
+    "The Secret Key was not made": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Secret Keyを作れませんでした"
+          }
+        }
+      }
+    },
+    "The password is wrong.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "パスワードが違います。"
+          }
+        }
+      }
+    },
+    "On the new device, choose to start with the Secret Key. Scan this QR code or type the key, and then enter your master password.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しい端末で、Secret Keyで始める方を選びます。このQRコードを読むか、鍵を入力して、マスターパスワードを入れてください。"
+          }
+        }
+      }
+    },
+    "Do not show it to anyone else.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほかの人に見せないでください。"
+          }
+        }
+      }
+    },
+    "Start with the Secret Key": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Secret Keyで始める"
+          }
+        }
+      }
+    },
+    "Secret Key (GSK0-…)": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Secret Key（GSK0-…）"
+          }
+        }
+      }
+    },
+    "No Secret Key was found": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Secret Keyが見つかりません"
+          }
+        }
+      }
+    },
+    "Choose the PDF that you saved with Gluon, or type the key above.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonで保存したPDFを選ぶか、上の欄に鍵を入力してください。"
+          }
+        }
+      }
+    },
+    "Master password of your other devices": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほかの端末のマスターパスワード"
+          }
+        }
+      }
+    },
+    "The items of your devices are brought together with those on this Mac. Nothing is deleted. The password of this Mac stays as it is.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほかの端末の項目と、このMacの項目を合わせます。何も消えません。このMacのパスワードは、そのままです。"
           }
         }
       }

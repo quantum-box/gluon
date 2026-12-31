@@ -14,8 +14,21 @@ package struct SyncQuestion: Sendable {
     }
 }
 
+/// One request for what a new device finds with the Secret Key, or for the group while it comes in.
+package struct KeyQuestion: Sendable {
+    package let method: String, path: String, pass: String
+    package let header: (name: String, value: String)?, body: Data
+
+    init(_ p: inout Parts) throws {
+        (method, path, pass) = (try p.text(), try p.text(), try p.text())
+        header = try p.each(parts: 2) { (name: try $0.text(), value: try $0.text()) }.first
+        body = try p.bytes()
+    }
+}
+
 package protocol SyncServing: Sendable {
     func ask(_ q: SyncQuestion) async throws -> (status: Int, body: Data)
+    func ask(_ q: KeyQuestion) async throws -> (status: Int, body: Data)
 }
 
 /// Keeps the open vault and the sync server together. Decides only when: what is sent, and what becomes of an
@@ -63,6 +76,9 @@ package protocol SyncServing: Sendable {
     /// What the exchange has last found, to tell the windows when it is no longer so.
     private var found: Look?
     private var meeting: Meeting?
+    /// The window that waits until this device has come in with the Secret Key.
+    private var entering: (id: UUID, client: UUID)?
+    private var key = SyncState.Key.none
 
     /// Two devices that look for each other, for the window that asked.
     private struct Meeting: Equatable {
@@ -85,7 +101,7 @@ package protocol SyncServing: Sendable {
         running?.cancel()
         part()
         (running, session, seen, due, failures, trouble, conflicts, left, last, found) = (nil, nil, nil, nil, 0, nil, [], 0, nil, nil)
-        (kept, sharing, people, decided) = ([], nil, nil, true)
+        (kept, sharing, people, decided, key) = ([], nil, nil, true, .none)
     }
 
     // MARK: Exchanging
@@ -93,7 +109,7 @@ package protocol SyncServing: Sendable {
     /// Often, while the vault is open.
     func tend(_ session: UInt64, now: ContinuousClock.Instant, _ ask: @escaping Ask) {
         begin(session)
-        guard running == nil, due.map({ now >= $0 }) ?? true else { return }
+        guard running == nil, entering == nil, due.map({ now >= $0 }) ?? true else { return }
         start(now, ask)
     }
     /// Something was changed that others should have.
@@ -199,9 +215,42 @@ package protocol SyncServing: Sendable {
                 if more { continue }
             }
             last = time()
+            if try await tendKey(ask, still) { continue }
             return Self.every
         }
         throw Failure.syncUnreachable
+    }
+
+    /// Puts what the Secret Key opens on the server, and takes away what is over. Returns whether the devices are
+    /// to be told something first. That it did not work is no trouble for the items: it is tried again.
+    private func tendKey(_ ask: Ask, _ still: () throws -> Void) async throws -> Bool {
+        var more = false
+        for _ in 0..<8 {
+            let (q, sending) = try await keyQuestion(ask)
+            try still()
+            more = sending
+            guard let q, let answer = try? await server.ask(q) else { break }
+            try still()
+            do { guard try await outcome(answer, ask) < 2 else { break } } catch Failure.syncRefused { break }
+        }
+        let new = try await keyState(ask)
+        try still()
+        if new != key {
+            key = new
+            changed()
+        }
+        return more
+    }
+    private func keyQuestion(_ ask: Ask) async throws -> (KeyQuestion?, sending: Bool) {
+        var p = try Parts(try await ask(.spareRequest, []).withUnsafeBytes { try Value(reading: $0) }, 2)
+        return (try p.each(parts: 5) { try KeyQuestion(&$0) }.first, try p.flag())
+    }
+    private func outcome(_ answer: (status: Int, body: Data), _ ask: Ask) async throws -> UInt64 {
+        try Message(try await ask(.spareAnswered, [.number(UInt64(clamping: answer.status)), .bytes(answer.body)])).number(0)
+    }
+    private func keyState(_ ask: Ask) async throws -> SyncState.Key {
+        guard let k = SyncState.Key(rawValue: try Message(try await ask(.spareState, [])).number(0)) else { throw BadMessage() }
+        return k
     }
 
     private struct Look: Equatable {
@@ -212,14 +261,15 @@ package protocol SyncServing: Sendable {
     private func look(_ ask: Ask) async throws -> Look {
         var p = try Parts(try await ask(.syncState, []).withUnsafeBytes { try Value(reading: $0) }, 3)
         guard let s = SyncState.Situation(rawValue: try p.number()) else { throw BadMessage() }
-        let devices = try p.each(parts: 3) { SyncState.Device(id: try $0.bytes(), manages: try $0.number() == 3, isThis: try $0.flag()) }
+        let devices = try p.each(parts: 4) { SyncState.Device(id: try $0.bytes(), manages: try $0.number() == 3, isThis: try $0.flag(), byKey: try $0.flag()) }
         return Look(situation: s, devices: devices, conflicting: try p.flag())
     }
     func state(_ ask: Ask) async throws -> SyncState {
         let now = try await look(ask)
+        let key = now.situation == .on ? try await keyState(ask) : .none
         return SyncState(
             possible: true, situation: now.situation, devices: now.devices, trouble: now.conflicting ? .syncConflicting : now.situation == .off ? nil : trouble,
-            conflicts: conflicts, left: left, last: last, kept: kept, sharing: sharing)
+            conflicts: conflicts, left: left, last: last, kept: kept, sharing: sharing, key: key)
     }
 
     // MARK: Adding a device, or getting to know someone
@@ -260,6 +310,35 @@ package protocol SyncServing: Sendable {
         return try met(m, try Message(try await ask(kind == .device ? .syncJoined : .shareAnswered, [.bytes(reply)])).text(0))
     }
 
+    /// Without any other device. Returns once this one is in the list. If that ends halfway, the same device comes in
+    /// at the next try.
+    func enter(_ code: String, password: String, manages: Bool, _ client: UUID, _ ask: Ask) async throws {
+        part()
+        let mine = turn, id = UUID()
+        entering = (id, client)
+        defer { if entering?.id == id { entering = nil } }
+        func still() throws { if mine != turn { throw Failure.sessionExpired } else if entering?.id != id { throw Failure.notConfirmed } }
+        do { _ = try await ask(.spareEnter, [.text(code), .text(password), .number(manages ? 3 : 2)]) } catch Failure.codeMistyped { throw Failure.badSecretKey }
+        for _ in 0..<Self.requestsMax {
+            try still()
+            guard let q = try await keyQuestion(ask).0 else { throw BadMessage() }
+            try still()
+            let answer: (status: Int, body: Data)
+            do { answer = try await server.ask(q) } catch { throw Failure.syncUnreachable }
+            try still()
+            switch try await outcome(answer, ask) {
+            case 0: continue
+            case 1: return
+            case 2: throw answer.status == 429 ? Failure.tooManyTries : .syncUnreachable
+            case 3: throw Failure.badSecretKey
+            case 4: throw Failure.oldSecretKey
+            case 5: throw Failure.syncFull
+            default: throw BadMessage()
+            }
+        }
+        throw Failure.syncUnreachable
+    }
+
     /// The digits that this window's owner is comparing.
     func digits(_ kind: SyncCode.Kind, _ client: UUID) throws -> String {
         guard let m = meeting, m.client == client, m.kind == kind, let d = m.digits else { throw Failure.notFound }
@@ -268,6 +347,7 @@ package protocol SyncServing: Sendable {
 
     /// Nobody waits any longer. With a client, only if it was that one's.
     func part(_ client: UUID? = nil) {
+        if client == nil || entering?.client == client { entering = nil }
         guard let m = meeting, client == nil || m.client == client else { return }
         meeting = nil
         // The answer stays until the other one has taken it, or for the server's few minutes.

@@ -6,6 +6,9 @@ struct SyncSettings: View {
     let model: AppModel
     @State private var adding = false
     @State private var joining = false
+    @State private var making = false
+    @State private var entering = false
+    @State private var key: ShownKey?
     @State private var choosing: Choosing?
     @State private var asking: Asking
 
@@ -14,6 +17,7 @@ struct SyncSettings: View {
     private let people: Sharing?
 
     private struct Choosing: Identifiable { let id: Data }
+    private struct ShownKey: Identifiable { let id: String }
 
     init(model: AppModel, showing: SyncState? = nil, people: Sharing? = nil) {
         (self.model, self.showing, self.people) = (model, showing, people)
@@ -33,12 +37,13 @@ struct SyncSettings: View {
         } footer: { if asking.outcome != .none { OutcomeLine(outcome: asking.outcome) { asking.stop() } } }
         if let sync = showing ?? model.sync, sync.situation == .on {
             conflicts(sync)
+            if sync.devices.contains(where: { $0.isThis && $0.manages }) { secretKey(sync.key) }
             PeopleSettings(model: model, sharing: people ?? model.sharing, asking: asking)
         }
         Section {
             Label(L("This is a trial. Until experts have checked the encryption, keep only made-up passwords in a vault that you share between devices."), systemImage: "exclamationmark.triangle").foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true)
             Text(L("Each device has its own vault, with its own password. The sync server keeps only what is encrypted. It can see how many devices there are, when and how much they send, and the addresses they come from.")).help()
-            Text(L("If you lose all your devices, the sync server cannot bring your vault back. For that you need a backup and your recovery code.")).help()
+            Text(L("If you lose all your devices, you can start again with your Secret Key and your master password. Without them, you need a backup.")).help()
         }
         .task {
             while !Task.isCancelled { // the time of the last exchange goes on by itself
@@ -49,6 +54,9 @@ struct SyncSettings: View {
         .onChange(of: model.phase) { Task { await model.refreshSync() } }
         .sheet(isPresented: $adding) { InviteSheet(model: model).guarded() }
         .sheet(isPresented: $joining) { JoinSheet(model: model).guarded() }
+        .sheet(isPresented: $making) { MakeKeySheet(model: model).guarded() }
+        .sheet(isPresented: $entering) { EnterKeySheet(model: model).guarded() }
+        .sheet(item: $key) { KeySheet(model: model, code: $0.id).guarded() }
         .sheet(item: $choosing) { ChoiceSheet(model: model, item: $0.id).guarded() }
     }
 
@@ -61,6 +69,9 @@ struct SyncSettings: View {
         }
         LabeledContent(L("You already sync on another device")) {
             Button(L("Join It…")) { joining = true }.disabled(asking.waiting)
+        }
+        LabeledContent(L("You have no other device at hand")) {
+            Button(L("Use the Secret Key…")) { entering = true }.disabled(asking.waiting)
         }
     }
 
@@ -88,7 +99,10 @@ struct SyncSettings: View {
                     Button(L("Remove")) { ask(L("Not removed")) { try await model.removeDevice(d) } }
                         .disabled(asking.waiting).accessibilityLabel(L("Remove the device \(d.number)"))
                 }
-            } label: { Text(L("Device \(d.number)")) }
+            } label: {
+                Text(L("Device \(d.number)"))
+                if d.byKey { Text(L("Came in with the Secret Key")) }
+            }
         }
         if manages {
             LabeledContent(L("Another device")) {
@@ -103,6 +117,25 @@ struct SyncSettings: View {
         if let t = sync.sharing { Label(sentences(L("Something about the items you share with other people did not work."), t.message), systemImage: "exclamationmark.triangle").foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true) }
         if sync.left > 0 { Text(L("\(sync.left) items were left out, because they are damaged or made by a later version.")).foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true) }
         stop
+    }
+
+    @ViewBuilder private func secretKey(_ state: SyncState.Key) -> some View {
+        Section(L("Secret Key")) {
+            LabeledContent {
+                if state == .ready {
+                    Button(L("Show…")) { ask(L("Not shown")) { key = ShownKey(id: try await model.showKey()) } }.disabled(asking.waiting)
+                }
+                Button(state == .none ? L("Make It…") : L("Make a New One…")) { making = true }.disabled(asking.waiting)
+            } label: {
+                switch state {
+                case .none: Text(L("You have none yet")).foregroundStyle(Color.warn)
+                case .waiting: Text(L("Does not work yet. It is being sent"))
+                case .ready: Text(L("Works"))
+                case .elsewhere: Text(L("Was made on another device"))
+                }
+            }
+            Text(L("With the Secret Key and your master password, you can start on a new device without any other one at hand.")).help()
+        }
     }
 
     @ViewBuilder private func conflicts(_ sync: SyncState) -> some View {

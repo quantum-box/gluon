@@ -7,10 +7,13 @@ import VisionKit
 struct SyncPage: View {
     let model: VaultModel
     let sync: PhoneSync
+    /// Without the Mac.
+    @State var byKey = false
     /// Only for pictures of it.
     var still = false
     @Environment(\.dismiss) private var dismiss
     @State private var password = ""
+    @State private var typed = ""
     @State private var stopping = false
     @State private var joined = false
 
@@ -46,7 +49,7 @@ struct SyncPage: View {
             switch sync.state?.situation {
             case nil: waiting("One moment…")
             // Joined with items of its own, the Mac would get some of them a second time.
-            case .off: if let d = sync.digits { compare(d) } else if model.items.isEmpty { scan { code in Task { await sync.join(code) } } } else { first }
+            case .off: if let d = sync.digits { compare(d) } else if !model.items.isEmpty { first } else if sync.key != nil || byKey { keyed } else { scan { code in Task { await sync.join(code) } } }
             case .waiting:
                 waiting("Waiting for your Mac")
                 Section { Text("Confirm on your Mac that both show the same digits. Leave Gluon open on both.") }
@@ -59,7 +62,9 @@ struct SyncPage: View {
         } else { first }
     }
     /// The code comes first, then what the vault here needs.
-    @ViewBuilder private var first: some View { if sync.held == nil { scan(sync.hold) } else { start } }
+    @ViewBuilder private var first: some View { if mayUseKey, sync.key != nil || byKey { keyed } else if sync.held == nil { scan(sync.hold) } else { start } }
+    /// Items on this iPhone would be gone before it is known whether the password is right.
+    private var mayUseKey: Bool { model.step == .empty || model.step == .open && model.items.isEmpty }
 
     @ViewBuilder private var start: some View {
         Section { SecretField(title: "Master password on your Mac", text: $password, inForm: true, submit: begin) } footer: {
@@ -78,6 +83,36 @@ struct SyncPage: View {
         Task { await model.startEmpty(password: typed) }
     }
 
+    @ViewBuilder private var keyed: some View {
+        if sync.working { waiting("Connecting with your other devices") } else {
+            Section {
+                if sync.key != nil { Label("Secret Key", systemImage: "checkmark") } else {
+                    TextField("Secret Key", text: $typed, prompt: Text(verbatim: "GSK0-…"), axis: .vertical).monospaced().textInputAutocapitalization(.characters).autocorrectionDisabled()
+                }
+                SecretField(title: "Master password on your Mac", text: $password, inForm: true, submit: enter)
+            } footer: {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("The Secret Key is on the PDF that you saved with Gluon on your Mac.")
+                    Text("The password becomes that of this iPhone too. If you change it on your Mac later, it stays as it is here.")
+                }
+            }
+            Section {
+                Button("Continue", action: enter).frame(maxWidth: .infinity).disabled(password.isEmpty || sync.key == nil && typed.isEmpty)
+                Button("Use another device or code") {
+                    (byKey, typed) = (false, "")
+                    sync.cancel()
+                }.frame(maxWidth: .infinity)
+            }
+            if sync.key == nil { CameraSection(found: sync.hold) }
+        }
+    }
+    private func enter() {
+        let (code, secret) = (sync.key ?? typed, password)
+        password = ""
+        joined = true
+        Task { await model.startByKey(code, password: secret) }
+    }
+
     @ViewBuilder private func scan(_ found: @escaping @MainActor (String) -> Void) -> some View {
         if sync.working { waiting("Waiting for your Mac") } else {
             Section {
@@ -86,6 +121,7 @@ struct SyncPage: View {
                 Text("3. Scan the QR code on your Mac")
             }
             CameraSection(found: found)
+            if mayUseKey { Section { Button("Start with the Secret Key") { byKey = true } } footer: { Text("For when none of your devices is at hand. You can also scan the QR code of the Secret Key here.") } }
         }
     }
 
@@ -114,7 +150,10 @@ struct SyncPage: View {
         } footer: { Text("Gluon syncs while this app is open and your vault is unlocked.") }
         Section("Devices") {
             ForEach(s.devices) { d in
-                LabeledContent { if d.isThis { Text("This iPhone") } } label: { Text(verbatim: d.number).monospaced() }
+                LabeledContent { if d.isThis { Text("This iPhone") } } label: {
+                    Text(verbatim: d.number).monospaced()
+                    if d.byKey { Text("Came in with the Secret Key") }
+                }
             }
         }
         if let people = sync.sharing { PeopleSection(sync: sync, sharing: people) }

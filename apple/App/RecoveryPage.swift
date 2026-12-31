@@ -9,7 +9,8 @@ enum RecoveryPage {
     /// After the first one, "VLT1".
     static func groups(of code: String) -> [String] { code.split(separator: "-").dropFirst().map(String.init) }
 
-    static func make(_ code: String, _ now: Date = .now) -> Data? {
+    static func make(_ code: String, _ now: Date = .now) -> Data? { draw(title, text(code, now)) }
+    static func draw(_ title: String, _ text: NSAttributedString, _ picture: NSImage? = nil) -> Data? {
         let out = NSMutableData()
         var paper = CGRect(x: 0, y: 0, width: 595, height: 842) // A4
         guard let to = CGDataConsumer(data: out),
@@ -17,7 +18,11 @@ enum RecoveryPage {
         pdf.beginPDFPage(nil)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: pdf, flipped: false)
-        text(code, now).draw(with: paper.insetBy(dx: 56, dy: 56), options: .usesLineFragmentOrigin)
+        text.draw(with: paper.insetBy(dx: 56, dy: 56), options: .usesLineFragmentOrigin)
+        if let picture {
+            NSGraphicsContext.current?.imageInterpolation = .none
+            picture.draw(in: CGRect(x: paper.midX - 80, y: 56, width: 160, height: 160))
+        }
         NSGraphicsContext.restoreGraphicsState()
         pdf.endPDFPage()
         pdf.closePDF()
@@ -25,13 +30,14 @@ enum RecoveryPage {
     }
 
     /// The code in a page like that, however far it has travelled. Nil if there is none, or more than one.
-    static func code(in page: Data) -> String? {
+    static func code(in page: Data) -> String? { code(in: page, "VLT1", 58) }
+    static func code(in page: Data, _ start: String, _ length: Int) -> String? {
         guard let text = PDFDocument(data: page)?.string else { return nil }
         let plain = String(text.filter { !$0.isWhitespace && $0 != "-" })
-        let all = plain.matches(of: /VLT1[0-9A-Z]{58}/)
+        let all = plain.ranges(of: start).map { plain[$0.upperBound...].prefix(length) }.filter { $0.count == length && $0.allSatisfy { $0.isASCII && ($0.isNumber || $0.isUppercase) } }
         guard let found = all.first, all.count == 1 else { return nil }
-        let rest = Array(found.output.dropFirst(4))
-        return (["VLT1"] + stride(from: 0, to: rest.count, by: 5).map { String(rest[$0..<min($0 + 5, rest.count)]) }).joined(separator: "-")
+        let rest = Array(found)
+        return ([start] + stride(from: 0, to: rest.count, by: 5).map { String(rest[$0..<min($0 + 5, rest.count)]) }).joined(separator: "-")
     }
 
     /// Of a file that the owner chose. Ours has some 50 kB, and nothing else is worth the wait.
@@ -42,19 +48,13 @@ enum RecoveryPage {
         }.value
     }
 
-    private static func text(_ code: String, _ now: Date) -> NSAttributedString {
+    static func text(_ code: String, _ now: Date) -> NSAttributedString {
         let all = NSMutableAttributedString()
-        func add(_ s: String, _ font: NSFont, before: CGFloat = 0, indent: CGFloat = 0) {
-            let p = NSMutableParagraphStyle()
-            (p.paragraphSpacingBefore, p.lineSpacing, p.headIndent) = (before, 5, indent)
-            all.append(NSAttributedString(string: s + "\n", attributes: [.font: font, .foregroundColor: NSColor.black, .paragraphStyle: p]))
-        }
+        func add(_ s: String, _ font: NSFont, before: CGFloat = 0) { all.append(line(s, font, before: before)) }
         let (body, bold) = (NSFont.systemFont(ofSize: 11.5), NSFont.systemFont(ofSize: 12, weight: .semibold))
         add(title, .systemFont(ofSize: 24, weight: .semibold))
         add(L("This code opens your Gluon vault if you forget your master password. The master password is not written here."), body, before: 8)
-        let parts = code.split(separator: "-")
-        let lines = stride(from: 0, to: parts.count, by: 5).map { parts[$0..<min($0 + 5, parts.count)].joined(separator: "-") }
-        add(lines.joined(separator: "-\u{2028}"), .monospacedSystemFont(ofSize: 17, weight: .medium), before: 26)
+        add(lines(of: code), .monospacedSystemFont(ofSize: 17, weight: .medium), before: 26)
         add(L("Made on: \(day(now))"), body, before: 14)
         add(L("How to use it"), bold, before: 26)
         add(L("1. On Gluon’s lock screen, choose “Open with Recovery Code”."), body, before: 4)
@@ -65,8 +65,17 @@ enum RecoveryPage {
         add(L("If you make a new recovery code, this one no longer works with your current vault."), body, before: 4)
         return all
     }
+    static func line(_ s: String, _ font: NSFont, before: CGFloat = 0) -> NSAttributedString {
+        let p = NSMutableParagraphStyle()
+        (p.paragraphSpacingBefore, p.lineSpacing) = (before, 5)
+        return NSAttributedString(string: s + "\n", attributes: [.font: font, .foregroundColor: NSColor.black, .paragraphStyle: p])
+    }
+    static func lines(of code: String) -> String {
+        let parts = code.split(separator: "-")
+        return stride(from: 0, to: parts.count, by: 5).map { parts[$0..<min($0 + 5, parts.count)].joined(separator: "-") }.joined(separator: "-\u{2028}")
+    }
     /// 2026年12月30日, or December 30, 2026.
-    private static func day(_ d: Date) -> String {
+    static func day(_ d: Date) -> String {
         d.formatted(Date.FormatStyle(date: .long, time: .omitted, locale: Texts.now.locale, calendar: .init(identifier: .gregorian)))
     }
 

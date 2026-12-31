@@ -119,7 +119,7 @@ import XCTest
         let (r, m) = try await mac("one")
         try await m.startSync()
         let t = r.transport()
-        for op: Op in [.syncState, .syncRequest, .syncAnswered, .syncStep, .syncInvite, .syncApplicant, .syncAdmit, .syncJoin, .syncJoined, .syncConfirm, .shareState, .shareGreet, .shareGreeted, .shareAnswer, .shareAnswered, .shareKeep, .passwordHint, .passwordFits] {
+        for op: Op in [.syncState, .syncRequest, .syncAnswered, .syncStep, .syncInvite, .syncApplicant, .syncAdmit, .syncJoin, .syncJoined, .syncConfirm, .shareState, .shareGreet, .shareGreeted, .shareAnswer, .shareAnswered, .shareKeep, .passwordHint, .passwordFits, .spareState, .spareNew, .spareMake, .spareShow, .spareEnter, .spareRequest, .spareAnswered] {
             await assertThrows(.notAllowed, "\(op)") { _ = try await background { try t.send(op.rawValue, [0x81, 1], nil) } }
         }
         let hint = try await m.passwordHint()
@@ -195,6 +195,81 @@ import XCTest
                 return m.revealed[.secret] == "from two" && m.sync?.conflicts == []
             }
         }
+    }
+
+    // MARK: The Secret Key
+
+    /// A Mac that syncs, and whose Secret Key works. Returns the code as it is in the owner's file.
+    private func withKey() async throws -> (Rig, AppModel, String) {
+        let (r, m) = try await mac("one")
+        try await m.startSync()
+        try await m.add(.login, login("Example", secret: "dummy-to-keep"), request: UUID())
+        let file = root.appending(path: "key.pdf")
+        try await m.makeKey(password: password, at: file, draw: { KeyPage.make($0) }, read: { KeyPage.code(in: $0) }, isShared: { _ in false })
+        await eventually("on the server", ticking: [r]) {
+            await m.refreshSync()
+            return m.sync?.key == .ready
+        }
+        return (r, m, try XCTUnwrap(KeyPage.code(in: try Data(contentsOf: file))))
+    }
+
+    func testANewMacStartsWithTheSecretKeyAlone() async throws {
+        let (one, m, code) = try await withKey()
+        let shown = try await m.showKey()
+        XCTAssertEqual(shown, code)
+        one.agent.lock() // as if it were lost
+        let (two, n) = try await mac("two")
+        await assertThrows(.badSecretKey, "another password") { try await n.enter(key: code, password: "not the password") }
+        await assertThrows(.badSecretKey, "a slip") { try await n.enter(key: String(code.dropLast()) + (code.hasSuffix("0") ? "1" : "0"), password: password) }
+        two.touch.owner = .no
+        await assertThrows(.notConfirmed) { try await n.enter(key: code, password: password) }
+        two.touch.owner = .yes
+        try await n.enter(key: code, password: password)
+        await eventually("the items", ticking: [two]) { n.items.map(\.title) == ["Example"] }
+        n.selection = n.items.first?.id
+        try await n.reveal(.secret)
+        XCTAssertEqual(n.revealed[.secret], "dummy-to-keep")
+        await n.refreshSync()
+        XCTAssertEqual(n.sync?.devices.count, 2)
+        XCTAssertEqual(n.sync?.devices.filter(\.byKey).map(\.isThis), [true])
+        XCTAssertEqual(n.sync?.key, .ready)
+    }
+
+    func testTheOwnerHearsOfADeviceThatCameWithTheSecretKey() async throws {
+        let store = try XCTUnwrap(UserDefaults(suiteName: "gluon-test-\(UUID())"))
+        let (one, _, code) = try await withKey()
+        let m = AppModel(one.transport(), store: store)
+        await m.start()
+        await m.refreshSync()
+        XCTAssertNil(m.notice)
+        let (two, n) = try await mac("two")
+        try await n.enter(key: code, password: password)
+        await eventually("told", ticking: [one, two]) {
+            await m.refreshSync()
+            return m.notice != nil
+        }
+        let new = try XCTUnwrap(m.sync?.devices.first(where: \.byKey))
+        XCTAssertTrue(try XCTUnwrap(m.notice).contains(new.number))
+        m.notice = nil
+        await m.refreshSync()
+        XCTAssertNil(m.notice, "once is enough")
+    }
+
+    func testANewSecretKeyEndsTheOldOneAndAWrongPasswordMakesNone() async throws {
+        let (one, m, old) = try await withKey()
+        let file = root.appending(path: "new.pdf")
+        await assertThrows(.unlockFailed) { try await m.makeKey(password: "not the password", at: file, draw: { KeyPage.make($0) }, read: { KeyPage.code(in: $0) }, isShared: { _ in false }) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "nothing that opens nothing is left")
+        try await m.makeKey(password: password, at: file, draw: { KeyPage.make($0) }, read: { KeyPage.code(in: $0) }, isShared: { _ in false })
+        await eventually("the new one alone", ticking: [one]) {
+            await m.refreshSync()
+            let boxes = await server.boxCount
+            return m.sync?.key == .ready && boxes == 1
+        }
+        let (_, n) = try await mac("two")
+        await assertThrows(.badSecretKey) { try await n.enter(key: old, password: password) }
+        one.touch.owner = .no
+        await assertThrows(.notConfirmed) { _ = try await m.showKey() }
     }
 
     func testARemovedMacIsShutOut() async throws {

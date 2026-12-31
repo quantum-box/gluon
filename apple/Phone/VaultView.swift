@@ -7,6 +7,8 @@ struct VaultView: View {
     @State private var choosing = false
     @State private var removing = false
     @State private var connecting = false
+    /// The page is to begin with the Secret Key.
+    @State private var byKey = false
     /// The item that is open.
     @State private var path: [Data] = []
 
@@ -28,7 +30,7 @@ struct VaultView: View {
         .sheet(item: $model.backup, onDismiss: model.dropBackup) { BringView(model: model, backup: $0) }
         // Only the page itself ends it. While the vault is locked it is out of sight, and what was typed waits.
         .sheet(item: Binding(get: { model.step == .open ? model.editing : nil }, set: { _ in })) { EditorPage(model: model, editing: $0).tint(Color.mark) }
-        .sheet(isPresented: $connecting) { if let s = model.sync { SyncPage(model: model, sync: s) } }
+        .sheet(isPresented: $connecting, onDismiss: { byKey = false }) { if let s = model.sync { SyncPage(model: model, sync: s, byKey: byKey) } }
         .confirmationDialog("Remove the vault from this iPhone?", isPresented: $removing, titleVisibility: .visible) {
             Button("Remove", role: .destructive) { Task { await model.remove() } }
         } message: { Text("Only the copy on this iPhone is deleted. The vault on your Mac stays as it is.") }
@@ -71,6 +73,8 @@ struct VaultView: View {
             Text("Scan the QR code that Gluon shows on your Mac. After that, changes on your Mac arrive here by themselves.").foregroundStyle(.secondary)
             Button { connecting = true } label: { Label("Scan your Mac’s QR code", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity) }
                 .buttonStyle(.borderedProminent).tint(Color.fill).controlSize(.large)
+            Button { (byKey, connecting) = (true, true) } label: { Label("Start with the Secret Key", systemImage: "key").frame(maxWidth: .infinity) }
+                .buttonStyle(.bordered).controlSize(.large)
             DisclosureGroup("Use a backup instead") { fromBackup.buttonStyle(.bordered).padding(.top, 12) }.tint(.secondary)
         } else { fromBackup.buttonStyle(.borderedProminent).tint(Color.fill) }
         if let p = model.problem { Problem(text: p) }

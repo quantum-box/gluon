@@ -37,6 +37,9 @@ func said(_ error: any Error) -> String {
     case Failure.storage, Failure.notCommitted: String(localized: "Couldn’t read or write on this iPhone. Check that there’s free space.")
     case Failure.integrityFailure, Failure.rollbackRejected, Failure.anchorMissing, Failure.trialFormat:
         String(localized: "The vault on this iPhone is damaged. Remove it, then bring it from your Mac again.")
+    case Failure.badSecretKey: String(localized: "The Secret Key or the password is wrong. Use the master password that your Mac had when you made the Secret Key.")
+    case Failure.oldSecretKey: String(localized: "This Secret Key is no longer in use. Look for the newest one.")
+    case Failure.tooManyTries: String(localized: "There were too many tries. Wait an hour, then try again.")
     case Failure.badSyncCode: String(localized: "This isn’t a code for adding a device, or it no longer works. Show a new one on your Mac.")
     case Failure.notConfirmed: String(localized: "Your Mac didn’t answer in time. Show a new code there, and scan it.")
     case Failure.phoneUnreachable, Failure.syncUnreachable: String(localized: "Can’t reach the server. What’s on this iPhone still works, and Gluon will try again.")

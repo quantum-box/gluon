@@ -60,6 +60,7 @@ import XCTest
         sync.hold(SyncCode.all(SyncCode.text(Data([1])), phone: nil, hint: Data(count: 19)))
         try await shot("8-sync-password", SyncPage(model: other, sync: sync).tint(Color.mark))
         sync.cancel()
+        try await shot("8-sync-key", SyncPage(model: other, sync: sync, byKey: true).tint(Color.mark))
         await other.startEmpty(password: Self.onPhone)
         try await wait("the state") { sync.state != nil }
         sync.show(digits: "482913")

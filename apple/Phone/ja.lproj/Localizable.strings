@@ -263,3 +263,14 @@
 "Tags" = "タグ";
 "Take out of the archive" = "アーカイブから戻す";
 "Until %@" = "%@まで";
+"The Secret Key or the password is wrong. Use the master password that your Mac had when you made the Secret Key." = "Secret Keyかパスワードが違います。Secret Keyを作ったときの、Macのマスターパスワードを使ってください。";
+"This Secret Key is no longer in use. Look for the newest one." = "このSecret Keyは、もう使えません。いちばん新しいものを探してください。";
+"There were too many tries. Wait an hour, then try again." = "試した回数が多すぎます。1時間待ってから、やり直してください。";
+"Connecting with your other devices" = "ほかの端末とつないでいます";
+"Secret Key" = "Secret Key（長い鍵）";
+"The Secret Key is on the PDF that you saved with Gluon on your Mac." = "Secret Keyは、MacのGluonで保存したPDFに書いてあります。";
+"The password becomes that of this iPhone too. If you change it on your Mac later, it stays as it is here." = "このiPhoneでも同じパスワードを使います。後でMacの方を変えても、ここでは変わりません。";
+"Use another device or code" = "ほかの端末かコードで始める";
+"Start with the Secret Key" = "Secret Keyで始める";
+"For when none of your devices is at hand. You can also scan the QR code of the Secret Key here." = "ほかの端末が手元にないときに使います。Secret KeyのQRコードも、ここで読めます。";
+"Came in with the Secret Key" = "Secret Keyで加わりました";
