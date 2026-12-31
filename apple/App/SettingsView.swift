@@ -217,6 +217,16 @@ struct BackupSettings: View {
     }
 }
 
+/// What Safari says of our extension. The tests never ask the real one.
+@MainActor enum SafariExtension {
+    static var look: (@escaping @MainActor (Bool?) -> Void) -> Void = { tell in
+        SFSafariExtensionManager.getStateOfSafariExtension(withIdentifier: Program.safari.id) { state, _ in
+            let on = state?.isEnabled
+            Task { @MainActor in tell(on) }
+        }
+    }
+}
+
 struct BrowserSettings: View {
     let chrome: ChromePage
     let suggestions: Suggestions
@@ -298,12 +308,7 @@ struct BrowserSettings: View {
         .task { look() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in look() }
     }
-    private func look() {
-        SFSafariExtensionManager.getStateOfSafariExtension(withIdentifier: Program.safari.id) { state, _ in
-            let on = state?.isEnabled
-            Task { @MainActor in saving = on }
-        }
-    }
+    private func look() { SafariExtension.look { saving = $0 } }
     private func step(_ n: Int, _ text: String, @ViewBuilder _ act: () -> some View) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text("\(n)").foregroundStyle(Color.soft).monospacedDigit()

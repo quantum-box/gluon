@@ -221,6 +221,7 @@ let other = "another-dummy-password-entirely"
 
     override func setUp() async throws {
         root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        SafariExtension.look = { $0(false) }
     }
     override func tearDown() async throws {
         rig?.engine.end()

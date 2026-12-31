@@ -49,7 +49,13 @@ fi
 xcodegen generate --quiet --spec "$spec"
 xcodebuild -project Gluon.xcodeproj -scheme Gluon -destination 'platform=macOS,arch=arm64' \
     -configuration "$configuration" -derivedDataPath "$data" -quiet \
-    GLUON_EDITION="GLUON_$(echo "$EDITION" | tr a-z A-Z)" GLUON_ID="$gluon_id" GLUON_NAME="$gluon_name" GLUON_CHROME="$gluon_chrome" "$@"
+    GLUON_EDITION="GLUON_$(echo "$EDITION" | tr a-z A-Z)" GLUON_ID="$gluon_id" GLUON_NAME="$gluon_name" GLUON_CHROME="$gluon_chrome" "$@" || {
+    # -quiet names the tests that failed, but not why.
+    for r in "$data"/Logs/Test/*.xcresult; do
+        if [ -e "$r" ]; then xcrun xcresulttool get test-results summary --path "$r" >&2 || :; fi
+    done
+    exit 1
+}
 ./check.sh "$app" "${DEVELOPMENT_TEAM:-}"
 if [ -z "${DEVELOPMENT_TEAM:-}" ]; then
     ./check-test.sh "$app"
