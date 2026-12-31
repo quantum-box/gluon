@@ -130,22 +130,34 @@ struct SyncPage: View {
 /// Reads a code within a form.
 struct CameraSection: View {
     let found: @MainActor (String) -> Void
+    /// Another answer only in tests: a simulator has no camera.
+    var supported = DataScannerViewController.isSupported
+    var ask: @MainActor () async -> Bool = { await AVCaptureDevice.requestAccess(for: .video) }
     /// Nil until the owner has answered. The scanner does not start by itself after that.
     @State private var camera: Bool?
     @State private var codes = 0
+    @State private var failed = false
 
     var body: some View {
+        // One row from the start. What is on a section without rows never runs, and the owner would not be asked.
         Section {
-            if camera == false { Text("Allow the camera for this app in the iPhone’s Settings, then try again.") } else if DataScannerViewController.isSupported {
-                // A new one for the next try, because each reads only once.
-                if camera == true {
-                    Scanner { code in
+            VStack {
+                if !supported { Text("This iPhone can’t scan codes") } else if camera == false {
+                    Text("Allow the camera for this app in the iPhone’s Settings, then try again.")
+                } else if failed {
+                    Text("The camera didn’t start. Close other apps that use it, then try again.")
+                    Button("Try again") { failed = false }.buttonStyle(.bordered)
+                } else if camera == true {
+                    // A new one for the next try, because each reads only once.
+                    Scanner(found: { code in
                         codes += 1
                         found(code)
-                    }.id(codes).frame(height: 320).listRowInsets(EdgeInsets())
-                }
-            } else { Text("This iPhone can’t scan codes") }
+                    }, failed: { failed = true }).id(codes).frame(height: 320)
+                } else { ProgressView().frame(height: 320) }
+            }
+            .frame(maxWidth: .infinity)
+            .listRowInsets(camera == true && !failed ? EdgeInsets() : nil)
+            .task { if supported { camera = await ask() } }
         }
-        .task { camera = await AVCaptureDevice.requestAccess(for: .video) }
     }
 }

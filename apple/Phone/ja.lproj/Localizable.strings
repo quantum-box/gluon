@@ -31,6 +31,7 @@
 "Scan QR code" = "QRコードを読み取る";
 "Decline" = "断る";
 "Allow" = "許可";
+"The camera didn’t start. Close other apps that use it, then try again." = "カメラを起動できませんでした。カメラを使っているほかのアプリを閉じてから、もう一度試してください";
 "This iPhone can’t scan codes" = "このiPhoneでは読み取れません";
 "1. In Gluon on your Mac, choose “Make a Backup…”" = "1. MacのGluonで「バックアップを作る…」を選びます";
 "2. Send the file to this iPhone with AirDrop" = "2. できたファイルを、AirDropでこのiPhoneに送ります";
