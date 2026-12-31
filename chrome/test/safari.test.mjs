@@ -96,7 +96,17 @@ before(async () => {
 });
 after(async () => { await browser?.stop(); server?.closeAllConnections(); server?.close(); rmSync(dir, { recursive: true, force: true }); });
 beforeEach(() => worker?.("asked = []; state = 'yes'"));
-afterEach(async () => { await page?.close(); page = null; });
+// When a test failed, how the page and the background part were.
+const how = async (t) => {
+  const limited = (p) => Promise.race([p, sleep(2000, 'no answer', { ref: false })]).catch(String);
+  t.diagnostic(JSON.stringify({
+    page: await limited(page.run('[document.hasFocus(), document.visibilityState, document.activeElement?.id, location.pathname, matchMedia("(prefers-color-scheme: dark)").matches]')),
+    hint: await limited(page.hint()), asked: await limited(worker('asked')),
+    answers: await limited(page.beside("new Promise((done) => { const p = chrome.runtime.connect(); p.onMessage.addListener(done); p.onDisconnect.addListener(() => done('ended')); p.postMessage({ op: 'available', kind: 'password' }); })")),
+    logs: page.logs().map((l) => l.params).slice(-3),
+  }));
+};
+afterEach(async (t) => { if (page && t.passed === false) await how(t); await page?.close(); page = null; });
 
 const visit = async (name) => { page = await browser.open(base + name); await until(async () => (await page.beside('1')).length, 'our script'); };
 const type = async (field, value) => {
