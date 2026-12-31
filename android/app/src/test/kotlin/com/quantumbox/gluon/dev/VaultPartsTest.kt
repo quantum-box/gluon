@@ -97,6 +97,21 @@ class VaultPartsTest {
         assertEquals(mapOf(Use.User to 0, Use.Password to 2), Fields.choose(both, 2))
     }
 
+    @Test fun `a site names the app that its logins are for`() {
+        val key = List(32) { "%02X".format(it) }.joinToString(":")
+        fun said(app: String = "com.example.app", relation: String = "delegate_permission/common.get_login_creds", space: String = "android_app", keys: String = key) =
+            """[{"relation":["x"]}, 7, {"relation":["$relation"],"target":{"namespace":"$space","package_name":"$app","sha256_cert_fingerprints":["$keys"]}}]"""
+        assertArrayEquals(ByteArray(32) { it.toByte() }, AppLink.keys(said(), "com.example.app").single())
+        for (other in listOf(said(app = "com.example.app2"), said(relation = "delegate_permission/common.handle_all_urls"), said(space = "web"), said(keys = key.drop(3)), "{}", "[", "", "[{\"target\":7}]"))
+            assertEquals(other, 0, AppLink.keys(other, "com.example.app").size)
+
+        assertEquals("https://example.com", AppLink.origin("https://Example.com/login?x=1"))
+        assertEquals("https://example.com:8443", AppLink.origin("https://example.com:8443"))
+        for (bad in listOf("http://example.com", "https://a@example.com", "example.com", "https://", "a b")) assertEquals(bad, null, AppLink.origin(bad))
+        assertEquals(true, AppLink.looksLike("https://github.com/login", "com.github.android"))
+        assertEquals(false, AppLink.looksLike("https://www.example.com", "com.github.www"))
+    }
+
     @Test fun `every browser can be seen`() {
         val named = Regex("<package android:name=\"([\\w.]+)\"").findAll(File("src/main/AndroidManifest.xml").readText()).map { it.groupValues[1] }.toSet()
         assertEquals(Browsers.known.keys, named)

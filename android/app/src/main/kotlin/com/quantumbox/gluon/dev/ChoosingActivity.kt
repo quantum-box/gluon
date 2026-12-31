@@ -10,13 +10,16 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -24,6 +27,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -49,7 +53,9 @@ abstract class ChoosingActivity<T> : ComponentActivity() {
     protected abstract fun names(one: T): kotlin.Pair<String, String>
     protected abstract suspend fun give(vault: PhoneVault, one: T): Intent
     /** Said when nothing was found. */
-    protected open val nothing = R.string.fill_nothing
+    protected open val nothing get() = R.string.fill_nothing
+    /** Said above a list that is not made of what fits, and so can be long. It can be searched then. */
+    protected open val hint: Int? get() = null
 
     private val vault by lazy { PhoneVault(this) }
     private var step by mutableStateOf<Step<T>>(Step.Looking)
@@ -101,29 +107,40 @@ abstract class ChoosingActivity<T> : ComponentActivity() {
                 vault.close()
                 setResult(RESULT_OK, given)
                 finish()
-            } catch (e: Failure) { step = Step.Stopped(said(e), true); vault.close() }
+            } catch (e: CancellationException) { throw e } catch (e: Exception) { step = Step.Stopped(said(e), true); vault.close() }
         }
     }
 
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
-    private fun Screen() = Scaffold(topBar = {
-        TopAppBar({ Text(stringResource(R.string.fill)) }, actions = { TextButton(::finish) { Text(stringResource(R.string.cancel)) } })
-    }) { inner ->
-        when (val s = step) {
-            Step.Looking -> CircularProgressIndicator(Modifier.padding(inner).padding(24.dp))
-            is Step.Choices<T> -> LazyColumn(Modifier.padding(inner)) {
-                items(s.all) { one ->
-                    val (title, user) = names(one)
-                    ListItem(
-                        Modifier.clickable { choose(one) }, supportingContent = { Text(user.visible, maxLines = 1) },
-                    ) { Text(title.visible.ifBlank { stringResource(R.string.no_name) }, maxLines = 1) }
+    private fun Screen() {
+        var search by remember { mutableStateOf("") }
+        Scaffold(topBar = {
+            TopAppBar({ Text(stringResource(R.string.fill)) }, actions = { TextButton(::finish) { Text(stringResource(R.string.cancel)) } })
+        }) { inner ->
+            when (val s = step) {
+                Step.Looking -> CircularProgressIndicator(Modifier.padding(inner).padding(24.dp))
+                is Step.Choices<T> -> LazyColumn(Modifier.padding(inner)) {
+                    hint?.let { h ->
+                        item {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text(stringResource(h))
+                                OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(stringResource(R.string.fill_app_search)) }, keyboardOptions = KeyboardOptions(autoCorrectEnabled = false))
+                            }
+                        }
+                    }
+                    items(s.all.filter { names(it).toList().joinToString("\n").has(search) }) { one ->
+                        val (title, user) = names(one)
+                        ListItem(
+                            Modifier.clickable { choose(one) }, supportingContent = { Text(user.visible, maxLines = 1) },
+                        ) { Text(title.visible.ifBlank { stringResource(R.string.no_name) }, maxLines = 1) }
+                    }
+                    item { Quiet(stringResource(R.string.trial), Modifier.padding(16.dp)) }
                 }
-                item { Quiet(stringResource(R.string.trial), Modifier.padding(16.dp)) }
-            }
-            is Step.Stopped -> Column(Modifier.padding(inner).padding(20.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                Text(stringResource(s.why))
-                if (s.canRetry) Button(::look) { Text(stringResource(R.string.again)) }
+                is Step.Stopped -> Column(Modifier.padding(inner).padding(20.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                    Text(stringResource(s.why))
+                    if (s.canRetry) Button(::look) { Text(stringResource(R.string.again)) }
+                }
             }
         }
     }

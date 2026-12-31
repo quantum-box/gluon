@@ -55,29 +55,34 @@ object Fields {
         listOf(InputType.TYPE_TEXT_VARIATION_PASSWORD, InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD, InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)
 }
 
-/** What is asked for on the page of a browser. */
-class Form(val page: String, val fields: Map<Use, AutofillId>) {
+/** What is asked for on the page of a browser, or by another [app]. Then there is no page. */
+class Form(val page: String?, val app: String, val fields: Map<Use, AutofillId>) {
     val wanted get() = if (Use.Code in fields) Wanted.Code else Wanted.Password
 
     companion object {
         fun read(c: Context, s: AssistStructure): Form? {
+            val app = s.activityComponent.packageName
+            if (app == c.packageName) return null
             // Any app can say that it shows some page. Only of these is it known to be true.
-            if (!Browsers.has(c, s.activityComponent.packageName)) return null
+            val isBrowser = Browsers.has(c, app)
+            // Whatever goes by the name of one, but is none.
+            if (!isBrowser && app in Browsers.known) return null
             val (fields, ids) = mutableListOf<Field>() to mutableListOf<AutofillId>()
             var focused: Int? = null
             fun walk(n: ViewNode, above: String?) {
                 val page = n.webDomain?.takeIf { it.isNotEmpty() }?.let { (n.webScheme ?: "http") + "://" + it } ?: above
                 val id = n.autofillId
-                if (id != null && n.autofillType == View.AUTOFILL_TYPE_TEXT && page != null) {
+                // In a browser only what is on a page, and in an app only what is not: there nobody knows whose page it is.
+                if (id != null && n.autofillType == View.AUTOFILL_TYPE_TEXT && (page != null) == isBrowser) {
                     if (n.isFocused) focused = fields.size
-                    fields += Field(n.autofillHints?.toList().orEmpty(), n.htmlInfo?.attributes.orEmpty().associate { it.first.lowercase() to it.second.orEmpty() }, n.inputType, page)
+                    fields += Field(n.autofillHints?.toList().orEmpty(), n.htmlInfo?.attributes.orEmpty().associate { it.first.lowercase() to it.second.orEmpty() }, n.inputType, page ?: app)
                     ids += id
                 }
                 for (i in 0 until n.childCount) walk(n.getChildAt(i), page)
             }
             for (i in 0 until s.windowNodeCount) walk(s.getWindowNodeAt(i).rootViewNode, null)
             val chosen = Fields.choose(fields, focused)
-            return if (chosen.isEmpty()) null else Form(fields[chosen.values.first()].page!!, chosen.mapValues { ids[it.value] })
+            return if (chosen.isEmpty()) null else Form(if (isBrowser) fields[chosen.values.first()].page else null, app, chosen.mapValues { ids[it.value] })
         }
     }
 }

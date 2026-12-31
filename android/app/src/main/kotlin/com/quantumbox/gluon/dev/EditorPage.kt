@@ -81,7 +81,7 @@ fun EditorPage(model: VaultModel, e: Editing, scan: () -> Unit) = Page {
         for (s in e.sites) key(s) {
             Entry(R.string.site, s.url, KeyboardType.Uri) { s.url = it; if (s === e.sites.first()) e.nameAfterSite() }
             if (e.kind == Item.LOGIN) Check(R.string.edit_whole, s.whole) { s.whole = it }
-            TextButton({ e.sites.remove(s) }) { Text(stringResource(R.string.edit_drop_site)) }
+            TextButton({ e.sites.remove(s) }) { Text(stringResource(R.string.edit_drop_site), color = MaterialTheme.colorScheme.error) }
         }
         TextButton({ e.sites += Editing.Address() }) { Text(stringResource(R.string.edit_add_site)) }
     }
@@ -99,7 +99,7 @@ fun EditorPage(model: VaultModel, e: Editing, scan: () -> Unit) = Page {
         for (f in e.extras) key(f) {
             Entry(R.string.edit_field_name, f.name) { f.name = it }
             Secret(stringResource(if (f.saved == null) R.string.edit_contents else R.string.edit_kept), f.value)
-            TextButton({ e.extras.remove(f) }) { Text(stringResource(R.string.edit_drop_field)) }
+            TextButton({ e.extras.remove(f) }) { Text(stringResource(R.string.edit_drop_field), color = MaterialTheme.colorScheme.error) }
         }
     }
 

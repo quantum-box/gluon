@@ -104,7 +104,13 @@
     <string name="fill">Fill in from Gluon</string>
     <string name="fill_prompt">Fill in from Gluon</string>
     <string name="fill_open_app">Open the Gluon app and enter your password once. After that, you can fill in from here for 14 days.</string>
-    <string name="fill_nothing">Gluon has nothing for this page. On your Mac, add the page to the sites of an item, then bring a new backup.</string>
+    <string name="fill_nothing">Gluon has nothing for this page. Add the page to the sites of an item in Gluon.</string>
+    <string name="fill_app">Choose the item for this app. Before Gluon fills it in, the site of the item has to confirm that the app belongs to it.</string>
+    <string name="fill_app_search">Search</string>
+    <string name="fill_app_nothing">Gluon has no login with a site. An app can only be filled in if its site is in the item.</string>
+    <string name="fill_app_unknown">The site of this item doesn’t say that this app belongs to it, so nothing was filled in. If you trust the app, copy the password in Gluon.</string>
+    <string name="fill_app_unused">This item isn’t used for filling in, so nothing was filled in. It may be archived.</string>
+    <string name="fill_app_offline">Couldn’t ask the site of this item whether the app belongs to it, so nothing was filled in. Check your connection.</string>
     <string name="fill_not_owner">It wasn’t confirmed that it’s you, so nothing was filled in.</string>
     <string name="again">Try again</string>
     <string name="passkey_choose">Choose in Gluon</string>
