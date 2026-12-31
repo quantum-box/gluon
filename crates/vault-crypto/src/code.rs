@@ -14,7 +14,7 @@ const RAW: usize = 36;
 const CHARS: usize = 58;
 
 /// The five bits at position `i`.
-fn group(raw: &[u8; RAW], i: usize) -> u8 {
+fn group(raw: &[u8], i: usize) -> u8 {
     let bit = i * 5;
     let high = u16::from(raw[bit / 8]) << 8;
     let low = raw.get(bit / 8 + 1).copied().map_or(0, u16::from);
@@ -22,7 +22,7 @@ fn group(raw: &[u8; RAW], i: usize) -> u8 {
 }
 
 /// Puts five bits back. False if they do not fit, which means non-zero padding.
-fn place(raw: &mut [u8; RAW], i: usize, five: u8) -> bool {
+fn place(raw: &mut [u8], i: usize, five: u8) -> bool {
     let bit = i * 5;
     let v = u16::from(five) << (11 - bit % 8);
     raw[bit / 8] |= (v >> 8) as u8;
@@ -42,58 +42,60 @@ fn value(c: u8) -> Option<u8> {
     ALPHABET.iter().position(|a| *a == c).map(|p| p as u8)
 }
 
-fn decode(chars: &[u8; CHARS]) -> Option<Zeroizing<[u8; RAW]>> {
-    let mut out = Zeroizing::new([0; RAW]);
-    for (i, c) in chars.iter().enumerate() {
-        if !place(&mut out, i, value(*c)?) {
-            return None;
+/// The bytes in groups of five characters, after the prefix.
+pub(crate) fn write<const CHARS: usize>(prefix: &str, raw: &[u8]) -> Zeroizing<String> {
+    let mut out = Zeroizing::new(String::with_capacity(prefix.len() + CHARS + CHARS / 5 + 2));
+    out.push_str(prefix);
+    for i in 0..CHARS {
+        if i % 5 == 0 {
+            out.push('-');
         }
+        out.push(char::from(ALPHABET[usize::from(group(raw, i))]));
     }
-    Some(out)
+    out
+}
+
+pub(crate) fn read<const RAW: usize, const CHARS: usize>(prefix: &str, typed: &str) -> Result<Zeroizing<[u8; RAW]>> {
+    let bad = VaultError::CodeMistyped;
+    if typed.len() > 256 {
+        return Err(bad);
+    }
+    let mut out = Zeroizing::new([0; RAW]);
+    let mut n = 0;
+    for c in typed.bytes().filter(|c| !matches!(c, b'-' | b' ' | b'\r' | b'\n')) {
+        let v = value(c).ok_or(bad)?;
+        let fits = match prefix.as_bytes().get(n) {
+            Some(p) => value(*p) == Some(v),
+            None => n < prefix.len() + CHARS && place(&mut *out, n - prefix.len(), v),
+        };
+        if !fits {
+            return Err(bad);
+        }
+        n += 1;
+    }
+    if n == prefix.len() + CHARS { Ok(out) } else { Err(bad) }
 }
 
 /// Catches typing mistakes. It is not protection against tampering.
-fn check(secret: &[u8; 32]) -> [u8; 4] {
-    let d = Sha256::new().chain_update(label::RECOVERY_CODE).chain_update(secret).finalize();
+pub(crate) fn check(label: &[u8], secret: &[u8]) -> [u8; 4] {
+    let d = Sha256::new().chain_update(label).chain_update(secret).finalize();
     [d[0], d[1], d[2], d[3]]
 }
 
 impl Key<RecoverySecret> {
-    /// The only key that can leave this crate, because a person has to store it.
+    /// For a person to store.
     pub fn to_code(&self) -> Zeroizing<String> {
         let mut raw = Zeroizing::new([0; RAW]);
         raw[..32].copy_from_slice(&*self.0);
-        raw[32..].copy_from_slice(&check(&self.0));
-        let mut out = Zeroizing::new(String::with_capacity(PREFIX.len() + CHARS + CHARS / 5 + 2));
-        out.push_str(PREFIX);
-        for i in 0..CHARS {
-            if i % 5 == 0 {
-                out.push('-');
-            }
-            out.push(char::from(ALPHABET[usize::from(group(&raw, i))]));
-        }
-        out
+        raw[32..].copy_from_slice(&check(label::RECOVERY_CODE, &*self.0));
+        write::<CHARS>(PREFIX, &*raw)
     }
 
     pub fn from_code(typed: &str) -> Result<Self> {
-        let bad = VaultError::CodeMistyped;
-        if typed.len() > 256 {
-            return Err(bad);
-        }
-        let mut chars = Zeroizing::new([0; PREFIX.len() + CHARS]);
-        let mut n = 0;
-        for c in typed.bytes().filter(|c| !matches!(c, b'-' | b' ' | b'\r' | b'\n')) {
-            *chars.get_mut(n).ok_or(bad)? = c;
-            n += 1;
-        }
-        let (prefix, body) = chars.split_first_chunk::<{ PREFIX.len() }>().ok_or(bad)?;
-        if n != chars.len() || !prefix.iter().map(|c| value(*c)).eq(PREFIX.bytes().map(value)) {
-            return Err(bad);
-        }
-        let raw = decode(body.try_into().map_err(|_| bad)?).ok_or(bad)?;
+        let raw = read::<RAW, CHARS>(PREFIX, typed)?;
         let mut key = Self::zero();
         key.0.copy_from_slice(&raw[..32]);
-        if raw[32..] != check(&key.0) { Err(bad) } else { Ok(key) }
+        if raw[32..] != check(label::RECOVERY_CODE, &*key.0) { Err(VaultError::CodeMistyped) } else { Ok(key) }
     }
 }
 

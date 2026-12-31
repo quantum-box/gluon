@@ -9,6 +9,8 @@ const ANSWER_MAX = 4 * 1024 * 1024; // the rest is asked for again
 const GROUP_MAX = 256 * 1024 * 1024;
 const DEVICES_MAX = 32;
 const SENDER_MAX = 300; // requests a minute
+const BOX_MAX = 4096;
+const MISS_MAX = 10; // wrong passwords an hour for one box
 const NEW_MAX = 20; // new groups a day from one address
 
 const answer = (status, count, body = null) =>
@@ -18,14 +20,15 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/healthz") return new Response("ok", { headers: { "cache-control": "no-store" } });
-    const found = /^\/v1\/([0-9a-f]{64})$/.exec(url.pathname);
+    const found = /^\/v1\/(box\/)?([0-9a-f]{64})$/.exec(url.pathname);
     if (!found) return answer(404);
     const from = env.GROUPS.get(env.GROUPS.idFromName(`from ${sender(request, env)}`));
     if (!(await from.allow())) return answer(429);
     const pass = /^Bearer ([0-9a-f]{64})$/.exec(request.headers.get("authorization") ?? "");
     if (!pass) return answer(401);
     const who = hex(await crypto.subtle.digest("SHA-256", Uint8Array.from(pass[1].match(/../g), (b) => parseInt(b, 16))));
-    const group = env.GROUPS.get(env.GROUPS.idFromName(`group ${found[1]}`));
+    if (found[1]) return box(request, url, env.GROUPS.get(env.GROUPS.idFromName(`box ${found[2]}`)), from, who);
+    const group = env.GROUPS.get(env.GROUPS.idFromName(`group ${found[2]}`));
 
     if (request.method === "DELETE") return answer(await group.remove(who));
     const at = /^\?at=(0|[1-9][0-9]{0,8})$/.exec(url.search);
@@ -52,6 +55,25 @@ export default {
     return answer(status, count);
   },
 };
+
+/** One sealed box, named after a key that only its owner has. Who may get it and who may replace it are different passwords. */
+async function box(request, url, kept, from, who) {
+  if (url.search) return answer(400);
+  if (request.method === "GET") {
+    const { status, body } = await kept.getBox(who);
+    return answer(status, undefined, body);
+  }
+  if (request.method === "DELETE") return answer(await kept.removeBox(who));
+  if (request.method !== "PUT") return answer(405);
+  const fetch = /^[0-9a-f]{64}$/.exec(request.headers.get("x-fetch") ?? "");
+  if (!fetch || fetch[0] === who) return answer(400);
+  const body = await read(request, BOX_MAX);
+  if (body === null) return answer(413);
+  if (!body.length) return answer(400);
+  let status = await kept.putBox(who, fetch[0], body, false);
+  if (status === 404) status = (await from.allowNew()) ? await kept.putBox(who, fetch[0], body, true) : 429;
+  return answer(status);
+}
 
 const hex = (buffer) => [...new Uint8Array(buffer)].map((b) => b.toString(16).padStart(2, "0")).join("");
 
@@ -176,6 +198,33 @@ export class Group extends DurableObject {
   async remove(who) {
     if (!this.exists()) return 404;
     if (this.may(who) !== "m") return 403;
+    await this.ctx.storage.deleteAll();
+    return 204;
+  }
+
+  // These are used under the name of a box instead.
+  async getBox(who) {
+    const kept = await this.ctx.storage.get("box");
+    if (!kept) return { status: 404 };
+    const now = Date.now();
+    const misses = kept.misses?.until > now ? kept.misses : { count: 0, until: now + 60 * 60 * 1000 };
+    // Also for the right one, or it would tell them apart.
+    if (misses.count >= MISS_MAX) return { status: 429 };
+    if (kept.fetch === who) return { status: 200, body: kept.body };
+    await this.ctx.storage.put("box", { ...kept, misses: { ...misses, count: misses.count + 1 } });
+    return { status: 404 };
+  }
+  async putBox(who, fetch, body, create) {
+    const kept = await this.ctx.storage.get("box");
+    if (!kept && !create) return 404;
+    if (kept && kept.write !== who) return 403;
+    await this.ctx.storage.put("box", { write: who, fetch, body, misses: kept?.misses });
+    return 200;
+  }
+  async removeBox(who) {
+    const kept = await this.ctx.storage.get("box");
+    if (!kept) return 404;
+    if (kept.write !== who) return 403;
     await this.ctx.storage.deleteAll();
     return 204;
   }

@@ -179,6 +179,12 @@ impl Replica {
         Ok(self.current()?.1.role(&self.me))
     }
 
+    /// Whether the Secret Key let this device in, and not another device.
+    pub fn came_alone(&self, device: &Digest) -> bool {
+        let first = self.states.iter().position(|(_, s)| s.members.contains_key(device));
+        first.and_then(|i| i.checked_sub(1).map(|b| (&self.states[b].1, &self.states[i].1))).is_some_and(|(before, s)| before.role(&s.author) == Some(Role::Spare))
+    }
+
     /// Whether this device was ever in the list. Those that were removed never come back.
     pub fn knew(&self, device: &Digest) -> bool {
         self.known.contains(device)
@@ -187,6 +193,11 @@ impl Replica {
     /// A list that another device of the same owner can start from: the one that this one waits for, or the first.
     pub fn start(&self) -> Result<Digest> {
         self.anchor.or(self.states.first().map(|(d, _)| *d)).ok_or(SyncError::Missing)
+    }
+
+    /// The newest list. Whoever starts from it notices if the server shows an older one.
+    pub fn list(&self) -> Result<Digest> {
+        self.current().map(|(d, _)| *d)
     }
 
     /// Each item with the versions that nothing replaced, also deleted ones. More than one is a conflict,
@@ -273,7 +284,7 @@ impl Replica {
         let before = place.checked_sub(1).map(|i| &self.states[i]);
         // The first list is signed by its only member, which proves nothing: the anchor does.
         let allowed = before.map_or(&s, |(_, b)| b);
-        let author = allowed.members.get(&s.author).filter(|m| m.role == Role::Manage).ok_or(SyncError::Refused)?;
+        let author = allowed.members.get(&s.author).filter(|m| matches!(m.role, Role::Manage | Role::Spare)).ok_or(SyncError::Refused)?;
         if s.previous != before.map(|(d, _)| *d) {
             return Err(SyncError::Refused);
         }
@@ -283,7 +294,8 @@ impl Replica {
             return Err(SyncError::Conflicting);
         }
         // Whoever signs stays in charge, so there is always someone who can go on.
-        if s.role(&s.author) != Some(Role::Manage) || (before.is_none() && (s.members.len() != 1 || !s.seen.is_empty())) {
+        let begins = || s.role(&s.author) == Some(Role::Manage) && s.members.len() == 1 && s.seen.is_empty();
+        if !before.map_or_else(begins, |(_, b)| s.follows(b)) {
             return Err(SyncError::Refused);
         }
         if let Some((_, b)) = before {
@@ -469,18 +481,19 @@ impl Replica {
 
     /// Shows a code for a new device to read.
     pub fn invite(&self, rng: &dyn Entropy) -> Result<Invitation> {
-        self.may_manage()?;
+        self.may_manage(false)?;
         Invitation::new(rng, Guest::Device, self.group, self.current()?.0)
     }
 
     /// The same for another person. A device of the same owner refuses this code, and the other way round.
     pub fn invite_person(&self, rng: &dyn Entropy) -> Result<Invitation> {
-        self.may_manage()?;
+        self.may_manage(false)?;
         Invitation::new(rng, Guest::Person, self.group, self.current()?.0)
     }
 
-    fn may_manage(&self) -> Result<()> {
-        if self.role()? != Some(Role::Manage) {
+    fn may_manage(&self, spare: bool) -> Result<()> {
+        let role = self.role()?;
+        if role != Some(Role::Manage) && !(spare && role == Some(Role::Spare)) {
             return Err(SyncError::NotAllowed);
         }
         if self.conflicting { Err(SyncError::Conflicting) } else { Ok(()) }
@@ -492,7 +505,7 @@ impl Replica {
     /// The list comes first in the result, then one package for each device. All must take their place on the
     /// server together, or none. As with `commit`, nothing counts until it is received.
     pub fn change(&self, rng: &dyn Entropy, members: Vec<(PublicKeys, Role)>, history: History) -> Result<Vec<Vec<u8>>> {
-        self.may_manage()?;
+        self.may_manage(true)?;
         let (previous, s) = self.current()?;
         let count = members.len();
         let number = s.number + 1;
@@ -504,7 +517,7 @@ impl Replica {
         };
         let members: BTreeMap<_, _> = members.into_iter().map(member).collect();
         let back = members.keys().any(|d| self.known.contains(d) && !s.members.contains_key(d));
-        if members.len() != count || back || members.get(&self.me).is_none_or(|m| m.role != Role::Manage) {
+        if members.len() != count || back {
             return Err(SyncError::NotAllowed);
         }
         if count > limits::DEVICES {
@@ -513,6 +526,9 @@ impl Replica {
         let key = Key::generate(rng).map_err(SyncError::Vault)?;
         let check = epoch_check(&key, &self.group, number);
         let next = State { group: self.group, number, previous: Some(*previous), author: self.me, check, seen: self.marks(), members };
+        if !next.follows(s) {
+            return Err(SyncError::NotAllowed);
+        }
         let message = envelope(Kind::State, &next.encode(), Some(&self.device.sign))?;
         let digest = Envelope::read(&message)?.digest;
         let mut out = vec![message];

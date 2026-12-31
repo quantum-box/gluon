@@ -82,6 +82,13 @@ package enum Op: UInt32, CaseIterable, Sendable {
     case review = 78
     case passwordHint = 79
     case passwordFits = 80
+    case spareState = 81
+    case spareNew = 82
+    case spareMake = 83
+    case spareShow = 84
+    case spareEnter = 85
+    case spareRequest = 86
+    case spareAnswered = 87
 }
 
 public enum Failure: Int32, Error, CaseIterable, Sendable {
