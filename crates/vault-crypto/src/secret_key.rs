@@ -77,7 +77,7 @@ impl SecretKey {
 
     /// Slow. The salt comes from this key and the settings are fixed, so the server has no say in either.
     pub fn with_password(&self, password: &[u8]) -> Result<Key<SpareKey>> {
-        let output: Key<PasswordOutput> = hash_password(KdfProfile::Argon2idV1, password, &*self.part(b"gluon-spare-salt-0"))?;
+        let output: Key<PasswordOutput> = hash_password(KdfProfile::Argon2idV1, password, &self.part(b"gluon-spare-salt-0"))?;
         let mut both = Zeroizing::new([0; 64]);
         both[..32].copy_from_slice(&*self.part::<32>(b"gluon-spare-half-0"));
         both[32..].copy_from_slice(&*output.0);
