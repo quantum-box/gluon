@@ -214,7 +214,7 @@ struct CareItems: View {
     let desk: Desk?
     var body: some View {
         Group {
-            Button(L("Import from 1Password…")) { desk?.begin(.importing) }
+            Button(L("Import from Another App…")) { desk?.begin(.importing) }
             Button(L("Make a Backup…")) { desk?.sheet = .backup }
             Button(L("Check a Backup…")) { desk?.sheet = .verify }
             Button(L("Restore from a Backup…")) { desk?.sheet = .restore }

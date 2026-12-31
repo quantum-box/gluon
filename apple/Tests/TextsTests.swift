@@ -56,8 +56,8 @@ final class TextsTests: XCTestCase {
             XCTAssertEqual(
                 try PromptText.reveal(item("T", "me", [Site(url: "https://example.com"), Site(url: "https://other.test")]), 1, 0),
                 "show the password of “T” (user name “me”) at example.com (and 1 more), asked for in Gluon’s window")
-            XCTAssertEqual(PromptText.commitImport(1), "bring in 1 item from 1Password, asked for in Gluon’s window")
-            XCTAssertEqual(PromptText.commitImport(12), "bring in 12 items from 1Password, asked for in Gluon’s window")
+            XCTAssertEqual(PromptText.commitImport(1), "bring in 1 item from an exported file, asked for in Gluon’s window")
+            XCTAssertEqual(PromptText.commitImport(12), "bring in 12 items from an exported file, asked for in Gluon’s window")
         }
     }
 }

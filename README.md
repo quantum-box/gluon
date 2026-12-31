@@ -53,7 +53,7 @@ Getting started takes two pages.
 1. Choose a master password. You type it only once. Its strength is shown as you type.
 2. Save your recovery code to a file. You can also go on with **Later**.
 
-An empty vault then opens. Safari, Chrome, your first item and moving from 1Password are in the **First Steps** list, and you can do them in any order. You can hide the list. A page about permission comes first only when macOS is blocking Gluon’s background helper.
+An empty vault then opens. Safari, Chrome, your first item and moving from another app are in the **First Steps** list, and you can do them in any order. You can hide the list. A page about permission comes first only when macOS is blocking Gluon’s background helper.
 
 Use the same command to update to a new version. (The real signed app has been updated twice on a Mac, and the items were still there.)
 
@@ -95,7 +95,7 @@ TEST_RUNNER_GLUON_PICTURES=/tmp/gluon-pictures apple/build.sh test -only-testing
 - The vault locks by itself on sleep, on screen lock, when you switch users, after 10 minutes without use, or 8 hours after you last confirmed that it is you. You can set the time without use to 1 to 10 minutes in Settings (⌘,). You are asked to confirm that it is you only when you make it longer or turn Touch ID back on.
 - A copied secret is cleared after 60 seconds or when the vault locks. It is not sent to your other devices.
 - If the record kept outside the vault is missing or damaged, or the vault has been put back to an older state, Gluon does not open the vault as it is. You can check what is inside, then move it to a vault in which every key is new.
-- When you import a 1Password export, you choose the items yourself. None are selected at first. Do not import everything while this is a trial version.
+- You can import passwords that another app exported: CSV files of Chrome, Apple’s Passwords (Safari), Bitwarden, 1Password and Firefox, and 1PUX files of 1Password. You choose the items yourself. None are selected at first. The list marks items whose site and user name are already in Gluon. If you import one of those, you have both, and nothing is overwritten. It also tells you which rows of a CSV file cannot be read. The exported file is not encrypted, and Gluon does not delete it, so delete it yourself afterwards. Do not import everything while this is a trial version.
 - Longer jobs (recovery code, key replacement, restoring and so on) use the whole window and go one step at a time. Every step tells you what happens if you stop there.
 - If you forget your password, you can restore from a backup or start again with an empty vault. Neither deletes the original vault file.
 - If one item is damaged, you can still use the others. A damaged item can only be deleted. Before a move, Gluon tells you how many items it cannot read.
@@ -315,7 +315,7 @@ cargo run -p vlt-dev -- --dir ./demo rotate
 | `vault-store` | A store (SQLite) that holds only sealed data. Handles neither keys nor contents |
 | `vault-platform` | The record kept outside the store |
 | `vault-protocol` | Creating, unlocking, reading and writing, recovery and backups. The only part that holds keys |
-| `vault-import` | Reads 1Password export files |
+| `vault-import` | Reads files that other apps export (1PUX and CSV) |
 | `vault-use` | Decides which sites an item may be used on and whether an HTTP request may be sent, signs for passkeys and Git, and counts the uses of rules |
 | `vault-service` | Takes vault operations as numbers and bytes |
 | `vault-ffi` | The seam with Swift. The only place where `unsafe` is allowed |

@@ -82,6 +82,17 @@ pub fn fitting(sites: &[Site], page: &Origin, allow_loopback_http: bool) -> Opti
     all().find(|o| o == page).or_else(|| all().next())
 }
 
+/// Two addresses with the same answer are the same site to the owner, who is only told that an item is
+/// there already. So `http` counts as `https`, which it must never do for filling. What is not the address
+/// of a page stays as it is.
+pub fn same_for_owner(url: &str) -> String {
+    let secure = url.get(..7).filter(|s| s.eq_ignore_ascii_case("http://")).map(|_| format!("https://{}", &url[7..]));
+    match parse_origin(secure.as_deref().unwrap_or(url), false) {
+        Some(o) => format!("{}:{}", without_www(&o.host), o.port),
+        None => url.trim().into(),
+    }
+}
+
 /// Whether the owner may save this. Imports keep what fails here as text that never matches.
 pub fn is_valid(site: &Site, allow_loopback_http: bool) -> bool {
     parse_origin(&site.url, allow_loopback_http)
@@ -373,6 +384,16 @@ mod tests {
             let host = host(&format!("https://{name}"));
             let got = host.as_deref().and_then(registrable_domain);
             assert_eq!(got.unwrap_or("-"), want, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_owner_sees_one_site_where_only_the_way_there_differs() {
+        for same in ["https://www.example.com/login", "http://example.com", "HTTP://EXAMPLE.com:443/?a"] {
+            assert_eq!(same_for_owner(same), same_for_owner("https://example.com/"), "{same}");
+        }
+        for other in ["https://a.example.com", "https://example.com:8443", "example.com", "android://x@example.com/", ""] {
+            assert_ne!(same_for_owner(other), same_for_owner("https://example.com/"), "{other}");
         }
     }
 

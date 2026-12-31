@@ -394,11 +394,15 @@ public struct VaultClient: Sendable {
     }
 
     public func previewImport(_ s: Session, _ file: URL) throws -> ImportPreview {
-        var p = try call(.previewImport, s, [.text("")], 3, .chosen(file))
-        let items = try p.each(parts: 3) { ImportPreview.Named(title: try $0.text(), username: try $0.text(), site: try $0.text()) }
+        var p = try call(.previewImport, s, [.text("")], 4, .chosen(file))
+        let items = try p.each(parts: 4) {
+            let (title, username, site, twin) = (try $0.text(), try $0.text(), try $0.text(), try $0.number())
+            guard let twin = ImportPreview.Twin(rawValue: twin) else { throw BadMessage() }
+            return ImportPreview.Named(title: title, username: username, site: site, twin: twin)
+        }
         let archived = try p.count()
         let left = try p.each { ImportPreview.Left(reason: try $0.number(), count: try $0.count()) }
-        return ImportPreview(items: items, archived: archived, left: left)
+        return ImportPreview(items: items, archived: archived, left: left, rows: try p.counts())
     }
     /// `chosen` are places in the list that was read last.
     public func commitImport(_ s: Session, request: UUID, _ chosen: Set<Int>) throws {

@@ -233,6 +233,12 @@ fn a_1password_export_is_brought_in() {
     assert_clean("import output", &[said.into_bytes(), o.stderr].concat());
     assert_eq!(vlt(&dir, &["show", TITLE], &[PASSWORD]).stdout, format!("{SECRET}\n").as_bytes());
     assert!(file.exists(), "the owner deletes it, not us");
+    let rows = format!("name,url,username,password\nx,https://a.test,{USER},{SECRET}\nbroken\n");
+    std::fs::write(&file, rows).unwrap();
+    let o = vlt(&dir, &["import", file.to_str().unwrap()], &[PASSWORD]);
+    let said = String::from_utf8(o.stdout).unwrap();
+    assert!(said.contains("1件を取り込みました") && said.contains("取り込めなかった行: 3"));
+    assert_clean("import output", &[said.into_bytes(), o.stderr].concat());
     std::fs::write(&file, "broken").unwrap();
     assert!(!vlt(&dir, &["import", file.to_str().unwrap()], &[PASSWORD]).status.success());
 }

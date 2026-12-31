@@ -1,22 +1,27 @@
-//! Reads a 1Password export (1PUX: a zip with JSON inside). Knows nothing of the vault.
+//! Reads what browsers and other password managers export: 1PUX of 1Password (a zip with JSON inside), or
+//! CSV (see `csv`). Knows nothing of the vault.
 //!
 //! The file is plaintext from someone else's program, so this parser should run in a process that
 //! holds no keys. Whatever has no place in an item is counted, never dropped in silence.
 
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::io::{Read, Seek};
+use std::io::{Read, Seek, SeekFrom};
 use vault_crypto::parse_totp;
 use vault_format::{Earlier, Field, ItemKind, ItemPayload, Site};
 use vault_types::limits;
 use zeroize::{Zeroize, Zeroizing};
+
+mod csv;
+
+const NO_NAME: &str = "（名前なし）";
 
 /// Far beyond any real export; stops a tiny file that unpacks to fill the memory.
 const DATA_MAX: u64 = 256 * 1024 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ImportError {
-    /// Not a 1PUX file, or damaged.
+    /// Neither a 1PUX file nor a CSV file with the columns that are needed, or damaged.
     NotAnExport,
     TooLarge,
 }
@@ -48,9 +53,30 @@ pub struct Import {
     pub left: BTreeMap<Left, usize>,
     /// How many of the items were archived. They are included.
     pub archived: usize,
+    /// Which rows of a CSV file were left out, as a spreadsheet counts them: the row of column names is 1.
+    pub rows: Vec<usize>,
 }
 
-pub fn read_1pux(file: impl Read + Seek) -> Result<Import, ImportError> {
+/// Told apart by what is in the file, not by its name.
+pub fn read(mut file: impl Read + Seek) -> Result<Import, ImportError> {
+    let mut start = Vec::with_capacity(4);
+    file.by_ref().take(4).read_to_end(&mut start).map_err(|_| ImportError::NotAnExport)?;
+    let size = file.seek(SeekFrom::End(0)).map_err(|_| ImportError::NotAnExport)?;
+    file.rewind().map_err(|_| ImportError::NotAnExport)?;
+    let import = if start == b"PK\x03\x04" {
+        read_1pux(file)?
+    } else if size > DATA_MAX {
+        return Err(ImportError::TooLarge);
+    } else {
+        let mut data = Zeroizing::new(Vec::with_capacity(size as usize + 1));
+        file.take(DATA_MAX).read_to_end(&mut data).map_err(|_| ImportError::NotAnExport)?;
+        csv::read(&data)?
+    };
+    // More than a vault can hold.
+    if import.items.len() > limits::ITEMS { Err(ImportError::TooLarge) } else { Ok(import) }
+}
+
+fn read_1pux(file: impl Read + Seek) -> Result<Import, ImportError> {
     let mut zip = zip::ZipArchive::new(file).map_err(|_| ImportError::NotAnExport)?;
     let mut entry = zip.by_name("export.data").map_err(|_| ImportError::NotAnExport)?;
     let size = entry.size();
@@ -115,7 +141,7 @@ impl Import {
             "114" => ItemKind::SshKey,
             _ => ItemKind::Note,
         };
-        let title = Some(text(&overview["title"])).filter(|t| !t.is_empty()).unwrap_or("（名前なし）");
+        let title = Some(text(&overview["title"])).filter(|t| !t.is_empty()).unwrap_or(NO_NAME);
         let mut p = ItemPayload::new(kind, title);
         p.notes = text(&details["notesPlain"]).into();
         p.secret = text(&details["password"]).into(); // where plain "Password" items keep it
@@ -147,15 +173,8 @@ impl Import {
         self.leave(Left::File, usize::from(v["file"].is_object()));
         p.shelf.favorite = v["favIndex"].as_i64().unwrap_or(0) > 0;
         p.shelf.archived = text(&v["state"]) == "archived";
-        for tag in list(&overview["tags"]).map(|t| text(t).trim()).filter(|t| !t.is_empty()) {
-            if p.shelf.tags.iter().any(|t| t == tag) {
-                continue;
-            }
-            p.shelf.tags.push(tag.into());
-            if !p.shelf.is_valid() {
-                p.shelf.tags.pop();
-                self.leave(Left::Tag, 1);
-            }
+        for tag in list(&overview["tags"]) {
+            self.tag(&mut p, text(tag));
         }
         let mut earlier: Vec<Earlier> = list(&details["passwordHistory"])
             .map(|e| Earlier { secret: text(&e["value"]).into(), until: e["time"].as_u64().unwrap_or(0) })
@@ -165,11 +184,30 @@ impl Import {
         self.leave(Left::OldPassword, earlier.len().saturating_sub(limits::EARLIER));
         earlier.truncate(limits::EARLIER);
         p.shelf.earlier = earlier;
-        if p.encode().is_err() {
-            return self.leave(Left::ItemTooLarge, 1);
+        self.keep(p);
+    }
+
+    fn tag(&mut self, p: &mut ItemPayload, tag: &str) {
+        let tag = tag.trim();
+        if tag.is_empty() || p.shelf.tags.iter().any(|t| t == tag) {
+            return;
         }
-        self.archived += usize::from(text(&v["state"]) == "archived");
+        p.shelf.tags.push(tag.into());
+        if !p.shelf.is_valid() {
+            p.shelf.tags.pop();
+            self.leave(Left::Tag, 1);
+        }
+    }
+
+    /// Whether it could be kept.
+    fn keep(&mut self, p: ItemPayload) -> bool {
+        if p.encode().is_err() {
+            self.leave(Left::ItemTooLarge, 1);
+            return false;
+        }
+        self.archived += usize::from(p.shelf.archived);
         self.items.push(p);
+        true
     }
 
     /// `value` is an object with one member, named after the kind of field.

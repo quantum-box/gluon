@@ -5,7 +5,7 @@ use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use vault_crypto::{Key, OsEntropy, RecoverySecret, random};
-use vault_import::{Import, ImportError, Left, read_1pux};
+use vault_import::{Import, ImportError, Left};
 use vault_format::{Freshness, ItemKind, ItemPayload};
 use vault_platform::{CheckpointStore, FileCheckpoint};
 use vault_protocol::{Credential, Report, Session, Status, Vault, create, restore, verify_backup};
@@ -22,7 +22,7 @@ const USAGE: &str = "\
   vlt-dev --dir <フォルダ> show <名前>             秘密を表示する
   vlt-dev --dir <フォルダ> edit <名前>             秘密を新しいものに変える
   vlt-dev --dir <フォルダ> remove <名前>           1件消す。前に作ったバックアップには残る
-  vlt-dev --dir <フォルダ> import <ファイル>       1Passwordの書き出し（.1pux）を取り込む
+  vlt-dev --dir <フォルダ> import <ファイル>       ほかのアプリの書き出し（.1pux か .csv）を取り込む
   vlt-dev --dir <フォルダ> recovery                復旧コード（合鍵）を作る。前のコードは使えなくなる
   vlt-dev --dir <フォルダ> rotate                  鍵を全部替える（パスワードや復旧コードが漏れたとき）
   vlt-dev --dir <フォルダ> rotate-cancel           途中で止まった入れ替えを取りやめる
@@ -197,7 +197,7 @@ fn run() -> Result<(), Failure> {
 
     // Read before the vault is opened, so a broken file never meets the keys.
     let import = match args[..] {
-        ["import", file] => Some(read_1pux(std::fs::File::open(file).map_err(|_| Failure::Input)?).map_err(Failure::Import)?),
+        ["import", file] => Some(vault_import::read(std::fs::File::open(file).map_err(|_| Failure::Input)?).map_err(Failure::Import)?),
         _ => None,
     };
     let mut v = Vault::load(&db, FileCheckpoint::new(checkpoint), Box::new(OsEntropy))?;
@@ -225,11 +225,14 @@ fn run() -> Result<(), Failure> {
             println!("{}", if saved.anchored { "保存しました" } else { "保存しましたが、控えの更新が残っています" });
         }
         ["import", _] => {
-            let Import { items, left, archived } = import.ok_or(Failure::Input)?;
+            let Import { items, left, archived, rows } = import.ok_or(Failure::Input)?;
             v.add_all(&s, RequestId(random(&OsEntropy)?), &items)?;
             println!("{}件を取り込みました（うちアーカイブ済み {archived}件）", items.len());
             for (what, n) in left {
                 println!("- {}: {n}件", describe_left(what));
+            }
+            if !rows.is_empty() {
+                println!("- 取り込めなかった行: {}", rows.iter().map(usize::to_string).collect::<Vec<_>>().join(", "));
             }
             println!("書き出したファイルは暗号化されていません。中身を確かめたら、ご自分で消してください");
         }
@@ -329,7 +332,7 @@ fn main() -> ExitCode {
         }
         Err(Failure::Usage) => USAGE,
         Err(Failure::Input) => "入力を読めないか、2回の入力が一致しません",
-        Err(Failure::Import(ImportError::NotAnExport)) => "1Passwordの書き出しファイル（.1pux）として読めません。何も変えていません",
+        Err(Failure::Import(ImportError::NotAnExport)) => "ほかのアプリの書き出しファイル（.1pux か .csv）として読めません。何も変えていません",
         Err(Failure::Import(ImportError::TooLarge)) => "ファイルが大きすぎます。何も変えていません",
         Err(Failure::SeveralMatches) => "同じ名前のものが2件以上あります。何も変えていません",
         Err(Failure::Vault(e)) => match e {

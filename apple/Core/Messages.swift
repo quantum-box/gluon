@@ -155,7 +155,7 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
         case .badRequest, .requestIdReused, .notAllowed: L("There was an error inside the app. Nothing was changed")
         case .weakPassword: L("The password is too weak. Choose one with at least 12 characters that is hard to guess")
         case .badOneTimeCode: L("The setup of the one-time code cannot be read. Paste the setup key exactly as the site shows it")
-        case .notAnExport: L("This cannot be read as a file exported from 1Password (.1pux)")
+        case .notAnExport: L("This cannot be read as a file exported from another app (.1pux or .csv)")
         case .notABackup: L("The file you chose is not a Gluon backup, or it is damaged. Your vault is not affected")
         case .badSite: L("Write the address of the site like “https://example.com”. “Use AutoFill on the whole site” is only possible for a registered domain")
         case .badKey: L("This key cannot make signatures. Only Ed25519 SSH keys without a passphrase work")
@@ -746,17 +746,24 @@ public struct ImportPreview: Equatable, Sendable {
     public let archived: Int
     /// What does not come along as it was.
     public let left: [Left]
+    /// The first rows of a CSV file that were left out, as a spreadsheet counts them.
+    public let rows: [Int]
 
     public struct Named: Equatable, Sendable {
         public let title: String
         public let username: String
         public let site: String
+        public let twin: Twin
     }
+    /// Another item with the same site and the same user name.
+    public enum Twin: UInt64, Sendable { case alone, here, earlier }
     public struct Left: Equatable, Sendable {
         let reason: UInt64
         public let count: Int
         /// Kept as an extra field, only not in its place.
         public var isKept: Bool { reason == 3 || reason == 4 }
+        /// Whole items, each of which was a row of a CSV file.
+        public var isWhole: Bool { reason == 7 || reason == 8 }
         public var name: String {
             switch reason {
             case 1: L("Files and attachments")

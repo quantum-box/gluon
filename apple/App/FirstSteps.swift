@@ -48,7 +48,7 @@ struct FirstStepsPage: View {
                     row(.item, L("Add your first item"), L("You can also press ⌘N")) { desk.add() }
                     row(.safari, L("Use Gluon in Safari"), L("The steps are in Settings, under “Browsers”")) { openSettings(.browsers) }
                     row(.chrome, L("Use Gluon in Chrome"), L("The steps are in Settings, under “Browsers”")) { openSettings(.browsers) }
-                    row(.move, L("Move from 1Password"), L("Choose items from a file that you exported")) { desk.begin(.importing) }
+                    row(.move, L("Move from another app"), L("Choose items from a file that you exported")) { desk.begin(.importing) }
                 }.padding(.top, 14)
                 HStack {
                     Text(list.left(model).isEmpty ? L("Everything is done.") : L("If you do not need one, click its circle to mark it as done.")).help()

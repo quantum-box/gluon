@@ -45,7 +45,7 @@ struct JobView: View {
         case .firstRun: L("First setup")
         case .recovery: L("Make a recovery code")
         case .rotation: L("Replace the keys")
-        case .importing: L("Import from 1Password")
+        case .importing: L("Import from another app")
         case .rescue: L("Move to a new vault")
         case .restore: L("Restore from a backup")
         case .startOver: L("Start again")
@@ -131,17 +131,23 @@ struct JobView: View {
     // MARK: Files and passwords of today
 
     private var export: some View {
-        step(L("Choose the file that you exported"), L("In 1Password, choose “Export” and save the file as .1pux."), stop: L("Nothing will be imported.")) {
+        step(L("Choose the file that you exported"), L("Let the other app write its passwords to a file first. Gluon reads .csv files, and .1pux files of 1Password."), stop: L("Nothing will be imported.")) {
             VStack(alignment: .leading, spacing: 18) {
                 if let b = job.blocked { Problem(b) }
                 Problem(L("This file is not encrypted"), L("Anyone who can open this file can read all of your passwords. Be sure to delete it after the import. The last step shows you how."), color: .warn)
                 problem
+                Facts([
+                    ("Chrome", L("In Google Password Manager, open the settings and download the file under “Export passwords”.")),
+                    ("Safari", L("In Apple’s Passwords app, export all passwords to a file from the File menu.")),
+                    ("Bitwarden", L("Export your vault and choose .csv, not one of the encrypted formats.")),
+                    ("1Password", L("Choose “Export” in the File menu, and then 1PUX. A CSV file leaves out some fields.")),
+                ])
             }
         } buttons: {
             quitButton
             Spacer()
             main(L("Choose File…")) {
-                Task { if let f = await chooser.file([UTType(filenameExtension: "1pux") ?? .data]) { await job.readExport(f) } }
+                Task { if let f = await chooser.file([UTType(filenameExtension: "1pux") ?? .data, .commaSeparatedText]) { await job.readExport(f) } }
             }
             .disabled(chooser.isOpen)
         }
@@ -226,10 +232,12 @@ struct JobView: View {
         let p = job.preview, left = p?.left ?? []
         let kept = left.filter(\.isKept), lost = left.filter { !$0.isKept }
         let none = p?.items.isEmpty != false
-        return step(none ? L("There are no items to import") : L("Choose the items to import"), none ? L("Nothing changes in 1Password.") : L("Only what you choose is imported. Nothing changes in 1Password. If you choose something that you imported before, you will have it twice."), stop: sentences(job.hasTried ? L("They may already be there. If you stop, lock the vault, open it again, and look at your items.") : L("Nothing will be imported."), L("The exported file is still there, so please delete it."))) {
+        let missing = left.filter(\.isWhole).reduce(0) { $0 + $1.count }, told = (p?.rows ?? []).map(String.init).joined(separator: ", ")
+        let rows: String? = told.isEmpty ? nil : missing > p?.rows.count ?? 0 ? L("Rows in the file: \(told) and more") : L("Rows in the file: \(told)")
+        return step(none ? L("There are no items to import") : L("Choose the items to import"), none ? L("Nothing changes in the other app.") : L("Only what you choose is imported. Nothing changes in the other app, or in the items that you already have. If you choose something that is already in Gluon, you will have it twice."), stop: sentences(job.hasTried ? L("They may already be there. If you stop, lock the vault, open it again, and look at your items.") : L("Nothing will be imported."), L("The exported file is still there, so please delete it."))) {
             VStack(alignment: .leading, spacing: 14) {
                 if let p, !none {
-                    Problem(L("Please do not import everything"), L("Gluon has not been checked by an expert yet. Choose only what you could replace if it leaked, and keep it in 1Password too."), color: .warn)
+                    Problem(L("Please do not import everything"), L("Gluon has not been checked by an expert yet. Choose only what you could replace if it leaked, and keep it in the other app too."), color: .warn)
                     ImportList(items: p.items, chosen: Binding { job.chosen } set: { job.pick($0) }, wanted: $wanted).disabled(job.working || job.hasTried)
                 }
                 if job.hasTried { Text(L("It is not known whether the items were imported, so you cannot choose others. Pressing the button again does not import anything twice.")).help() }
@@ -240,7 +248,7 @@ struct JobView: View {
                             VStack(alignment: .leading, spacing: 5) { counts(kept); Text(L("Gluon cannot use this form, so it is kept as text in an extra field")).help() }
                         }
                     }
-                    FieldRow(L("Cannot be imported"), last: true) { if lost.isEmpty { Text(L("None")) } else { VStack(alignment: .leading, spacing: 5) { counts(lost) } } }
+                    FieldRow(L("Cannot be imported"), last: true) { if lost.isEmpty { Text(L("None")) } else { VStack(alignment: .leading, spacing: 5) { counts(lost); if let rows { Text(rows).help() } } } }
                 }
                 problem
             }
@@ -444,10 +452,15 @@ private struct ImportList: View {
     private func row(_ i: Int) -> some View {
         let item = items[i]
         let under = [item.username, item.site].filter { !$0.isBlank }.map(\.visible).joined(separator: gap)
+        let twin: String? = switch item.twin { case .alone: nil; case .here: L("Already in Gluon"); case .earlier: L("Also higher up in the file") }
         return Toggle(isOn: Binding { chosen.contains(i) } set: { if $0 { chosen.insert(i) } else { chosen.remove(i) } }) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(verbatim: item.title.isBlank ? L("No Name") : item.title.visible).lineLimit(1)
-                if !under.isEmpty { Text(verbatim: under).styled(.small).foregroundStyle(Color.soft).lineLimit(1).truncationMode(.middle) }
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: item.title.isBlank ? L("No Name") : item.title.visible).lineLimit(1)
+                    if !under.isEmpty { Text(verbatim: under).styled(.small).foregroundStyle(Color.soft).lineLimit(1).truncationMode(.middle) }
+                }
+                Spacer(minLength: 0)
+                if let twin { Text(twin).styled(.small).foregroundStyle(Color.soft).fixedSize() }
             }
             .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
         }

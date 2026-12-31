@@ -114,7 +114,7 @@ enum PromptText {
     /// For the record of what was used.
     static func field(_ i: Item, _ part: UInt64, _ index: UInt64) throws -> String { L("\(try readable(i, part, index)) of \(item(i.title))") }
     static func item(_ title: String) -> String { L("“\(clean(title))”") }
-    static func commitImport(_ n: Int) -> String { L("bring in \(n) items from 1Password, asked for in Gluon’s window") }
+    static func commitImport(_ n: Int) -> String { L("bring in \(n) items from an exported file, asked for in Gluon’s window") }
 
     /// The page first: whatever else the text says, the owner must see where this goes. A saved address
     /// that is not the page's own is shown beside it.

@@ -10,14 +10,14 @@ mod signing;
 mod sync;
 mod wire;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use vault_crypto::{DeviceSecret, Key, OsEntropy, PasswordHint, RecoverySecret, parse_totp, random, totp_code};
 use vault_format::cbor::{Reader, Writer};
 use vault_format::{Allows, Field, Freshness, ItemKind, ItemPayload, Passkey, Site};
-use vault_import::{Import, ImportError, read_1pux};
+use vault_import::{Import, ImportError};
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use vault_platform::KeychainRegistry;
 use vault_platform::{CheckpointStore, Registry, place_folder};
@@ -28,7 +28,7 @@ use vault_store::{Store, create_folder, hold};
 use vault_types::*;
 use vault_use::passkey::{self, Registration, is_excluded};
 use vault_use::rule::Uses;
-use vault_use::site::{Origin, fitting, from_safari_domain, is_rp_id, is_valid, parse_origin};
+use vault_use::site::{Origin, fitting, from_safari_domain, is_rp_id, is_valid, parse_origin, same_for_owner};
 use wire::*;
 use zeroize::Zeroizing;
 
@@ -170,7 +170,9 @@ pub enum Op {
     /// `[file, route, secret, new password, set aside]` → `[items, freshness]`, leaving it locked.
     /// Replaces a vault that was refused, or with `set aside` any that is locked. It stays on disk.
     Restore = 20,
-    /// `[session, file]` → `[[[title, username, website]...], archived, [[reason, count]...]]`, for the owner to choose from
+    /// `[session, file]` → `[[[title, username, website, twin]...], archived, [[reason, count]...], [row...]]`,
+    /// for the owner to choose from. Twin 1 has the site and the user name of an item in the vault, 2 those of
+    /// one before it in the file. The rows are the first of a CSV file that were left out, counted from 1.
     PreviewImport = 21,
     /// `[session, request, [number...]]` → `[confirmed]`. The numbers are places in that list, in rising order.
     CommitImport = 22,
@@ -626,7 +628,7 @@ fn preview_import(slot: &Mutex<Slot>, mut r: Request<'_>) -> Outcome<Reply> {
         std::io::ErrorKind::NotFound => Code::NotFound,
         _ => Code::Storage,
     })?;
-    let import = read_1pux(file).map_err(|e| match e {
+    let import = vault_import::read(file).map_err(|e| match e {
         ImportError::NotAnExport => Code::NotAnExport,
         ImportError::TooLarge => Code::ResourceLimit,
     })?;
@@ -638,25 +640,54 @@ fn names(p: &ItemPayload, max: usize) -> [&str; 3] {
     [p.title.as_str(), &p.username, p.urls.first().map_or("", |u| &u.url)].map(|s| &s[..s.floor_char_boundary(max)])
 }
 
+/// Every site of the item, together with its user name.
+fn accounts(p: &ItemPayload) -> impl Iterator<Item = (String, String)> {
+    p.urls.iter().map(|u| (same_for_owner(&u.url), p.username.clone()))
+}
+
+/// More would help nobody to find them.
+const ROWS_TOLD: usize = 20;
+
 /// Only for the session that asked: after a lock, nothing that was read may stay.
 fn keep_import(slot: &Mutex<Slot>, claimed: u64, import: Import) -> Outcome<Reply> {
-    let Import { items, left, archived } = import;
+    let Import { items, left, archived, rows } = import;
     let shown = |max: usize| items.iter().map(|p| names(p, max).map(str::len).iter().sum::<usize>() + 16).sum::<usize>();
     // An answer that is too large reaches nobody. What is imported stays whole.
     let max = if shown(limits::SHORT_FIELD) <= MESSAGE_MAX - 1024 { limits::SHORT_FIELD } else { 160 };
-    let room = shown(max) + 256;
+    let room = shown(max) + 512;
     let mut slot = guard(slot);
-    slot.current(claimed)?;
+    let session = slot.current(claimed)?;
+    let vault = slot.vault.as_ref().ok_or(Code::SessionExpired)?;
+    let mut here = HashSet::new();
+    for id in vault.items(session)? {
+        match vault.read(session, id) {
+            Ok((_, p)) => here.extend(accounts(&p)),
+            Err(VaultError::IntegrityFailure | VaultError::ResourceLimit) => {} // as in a list
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let mut before = HashSet::new();
+    let mut twins = Vec::with_capacity(items.len());
+    for p in &items {
+        let own: Vec<_> = accounts(p).collect();
+        let has = |all: &HashSet<_>| own.iter().any(|a| all.contains(a));
+        twins.push(if has(&here) { 1 } else { u64::from(has(&before)) * 2 });
+        before.extend(own);
+    }
     let items = slot.import.insert(items);
-    reply(3, room, |w| {
+    reply(4, room, |w| {
         w.array(items.len());
-        for p in items.iter() {
+        for (p, twin) in items.iter().zip(twins) {
             let [title, username, site] = names(p, max);
-            w.array(3).text(title).text(username).text(site);
+            w.array(4).text(title).text(username).text(site).u64(twin);
         }
         w.u64(archived as u64).array(left.len());
         for (what, n) in &left {
             w.array(2).u64(left_number(*what)).u64(*n as u64);
+        }
+        w.array(rows.len().min(ROWS_TOLD));
+        for row in rows.iter().take(ROWS_TOLD) {
+            w.u64(*row as u64);
         }
     })
 }
