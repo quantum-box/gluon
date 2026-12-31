@@ -54,17 +54,36 @@ class PhoneSyncTest {
         @Volatile var down = false
 
         @Synchronized override fun ask(q: SyncQuestion): kotlin.Pair<Int, ByteArray> {
+            return group(q.group, q.at.toInt(), q.pass, q.send?.access, q.send?.body)
+        }
+        private class Box(val write: String, val fetch: String, val body: ByteArray)
+        private val boxes = mutableMapOf<String, Box>()
+        @Synchronized override fun ask(q: KeyQuestion): kotlin.Pair<Int, ByteArray> {
+            if (!q.path.startsWith("/v1/box/")) {
+                val (name, at) = q.path.removePrefix("/v1/").split("?at=")
+                return group(name, at.toInt(), q.pass, q.header?.second, q.body.takeIf { q.method == "POST" })
+            }
             if (down) throw IOException()
-            val g = groups.getOrPut(q.group) { Group() }
-            val pass = MessageDigest.getInstance("SHA-256").digest(q.pass.chunked(2).map { it.toInt(16).toByte() }.toByteArray()).joinToString("") { "%02x".format(it) }
+            val b = boxes[q.path]
+            return when (q.method) {
+                "GET" -> if (b?.fetch == digest(q.pass)) 200 to b.body else 404 to ByteArray(0)
+                "PUT" -> { boxes[q.path] = Box(digest(q.pass), q.header!!.second, q.body); 200 to ByteArray(0) }
+                else -> { boxes.remove(q.path); 200 to ByteArray(0) }
+            }
+        }
+        private fun digest(pass: String) = MessageDigest.getInstance("SHA-256").digest(pass.chunked(2).map { it.toInt(16).toByte() }.toByteArray()).joinToString("") { "%02x".format(it) }
+        private fun group(name: String, at: Int, with: String, access: String?, send: ByteArray?): kotlin.Pair<Int, ByteArray> {
+            if (down) throw IOException()
+            val g = groups.getOrPut(name) { Group() }
+            val pass = digest(with)
             if (g.access.isNotEmpty() && pass !in g.access) return 403 to ByteArray(0)
-            val send = q.send ?: return 200 to ByteArrayOutputStream().also { all ->
-                for (m in g.messages.drop(q.at.toInt())) { all.write(ByteBuffer.allocate(4).putInt(m.size).array()); all.write(m) }
+            if (send == null) return 200 to ByteArrayOutputStream().also { all ->
+                for (m in g.messages.drop(at)) { all.write(ByteBuffer.allocate(4).putInt(m.size).array()); all.write(m) }
             }.toByteArray()
-            if (q.at.toInt() != g.messages.size) return 409 to ByteArray(0)
-            val rest = ByteBuffer.wrap(send.body)
+            if (at != g.messages.size) return 409 to ByteArray(0)
+            val rest = ByteBuffer.wrap(send)
             while (rest.hasRemaining()) g.messages += ByteArray(rest.getInt()).also { rest.get(it) }
-            send.access?.let { list -> g.access = list.split(",").map { it.drop(2) }.toSet() }
+            access?.let { list -> g.access = list.split(",").map { it.drop(2) }.toSet() }
             return 200 to ByteArray(0)
         }
     }
@@ -114,6 +133,44 @@ class PhoneSyncTest {
             eventually("a letter") { box.take(request) != null }
             val a = Parts(mac.ask(if (person) 69 else 57, box.take(request)!!), 2)
             a.text().also { box.put(a.bytes(), reply) }
+        }
+    }
+
+    /** The Mac is lost. There are only the paper and the password. */
+    @Test fun theSecretKeyAloneStartsThisPhone() = runBlocking {
+        val (mac, phone) = Device("mac") to Device("phone")
+        mac.open()
+        mac.ask(52)
+        mac.add("GitHub")
+        eventually("the item is sent", mac) { withContext(thread) { mac.sync.last != null } }
+        val code = Parts(mac.ask(82), 1).text()
+        mac.ask(83, code, password)
+        // What the agent of the Mac does after each exchange.
+        eventually("the box", mac) {
+            Parts(mac.ask(86), 2).each(5) { KeyQuestion(it) }.firstOrNull()?.let { q -> server.ask(q).let { (status, body) -> mac.ask(87, status, body) } }
+            Parts(mac.ask(81), 1).number() == 2L
+        }
+        withContext(thread) { mac.sync.stop() }
+
+        phone.vault.look()
+        phone.vault.startEmpty(password)
+        phone.vault.unlock(password)
+        phone.session = phone.vault.current()
+        suspend fun start(password: String) = withContext(thread) {
+            assertTrue(phone.sync.prepare(code, password))
+            phone.sync.begin(phone.vault, phone.session)
+        }
+        start("another good password")
+        eventually("no") { withContext(thread) { phone.sync.problem != null } }
+        assertEquals(R.string.key_wrong, phone.sync.problem)
+        assertEquals("nobody has to scan again for that", code, phone.sync.key)
+        start(password)
+        eventually("the item", phone) { phone.titles() == listOf("GitHub") }
+        withContext(thread) {
+            assertNull(phone.sync.problem)
+            assertNull(phone.sync.key)
+            assertEquals(listOf(true), phone.sync.state!!.devices.filter { it.byKey }.map { it.isThis })
+            assertFalse(phone.sync.prepare("something else", password))
         }
     }
 

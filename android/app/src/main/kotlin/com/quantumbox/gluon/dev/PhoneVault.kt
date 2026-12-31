@@ -25,6 +25,7 @@ class Failure(val code: Int) : Exception("$code") {
         const val BAD_SITE = 6
         const val BAD_KEY = 7
         const val UNLOCK_FAILED = 10
+        const val CODE_MISTYPED = 12
         const val UNSUPPORTED_FORMAT = 13
         const val INTEGRITY = 14
         const val REVISION_CONFLICT = 15

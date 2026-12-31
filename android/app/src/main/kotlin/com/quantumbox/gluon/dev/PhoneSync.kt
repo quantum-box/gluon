@@ -36,9 +36,19 @@ class SyncQuestion(reply: Any) {
     }
 }
 
-fun interface SyncServing {
+/** One request while this phone comes in with the Secret Key. */
+class KeyQuestion(p: Parts) {
+    val method = p.text()
+    val path = p.text()
+    val pass = p.text()
+    val header = p.each(2) { it.text() to it.text() }.firstOrNull()
+    val body = p.bytes()
+}
+
+interface SyncServing {
     /** The status and the body. */
     fun ask(q: SyncQuestion): kotlin.Pair<Int, ByteArray>
+    fun ask(q: KeyQuestion): kotlin.Pair<Int, ByteArray>
 }
 
 /** What is to be said to the owner, in the owner's words. */
@@ -58,7 +68,8 @@ interface Answering {
 /** How this vault stands with the other devices of its owner. */
 data class SyncState(val situation: Situation, val devices: List<Device>, val conflicting: Boolean) {
     enum class Situation { Off, On, Waiting, Outdated }
-    data class Device(val id: Bytes, val isThis: Boolean) {
+    /** [byKey]: it came in with the Secret Key, so no other device was asked. */
+    data class Device(val id: Bytes, val isThis: Boolean, val byKey: Boolean = false) {
         /** Short enough to compare by eye. Tells devices apart, and proves nothing. */
         val number get() = id.b.take(4).joinToString("") { "%02X".format(it) }
     }
@@ -139,15 +150,22 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
     /** Scanned before there was a vault, or while the camera's app was in front and the vault had to be opened again. */
     private var scanned by mutableStateOf<kotlin.Pair<String, Long>?>(null)
     val holds get() = scanned != null
+    /** The Secret Key, scanned or typed. With the password it needs no other device. */
+    var key by mutableStateOf<String?>(null); private set
+    /** To go on with as soon as there is an empty vault. */
+    private var password: String? = null
+    private var entering = false
     /** What the Mac told of its password with that code. */
     val hint get() = scanned?.let { hint(it.first) }
 
     fun begin(vault: PhoneVault, session: Long) {
         stop()
+        val typed = password
+        password = null
         val o = Open(vault, session)
         open = o
         exchanging = scope.launch { exchange(o) }
-        scanned?.let { (code, until) -> if (System.currentTimeMillis() < until) if (isPerson(code)) meet(code) else join(code) }
+        if (typed != null) enter(o, typed) else scanned?.let { (code, until) -> if (System.currentTimeMillis() < until) if (isPerson(code)) meet(code) else join(code) }
         scanned = null
     }
     /** At a lock. */
@@ -189,6 +207,7 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
 
     /** Returns when to look again. */
     private suspend fun once(o: Open): Long {
+        if (entering) return SOON
         if (see(o).situation !in listOf(SyncState.Situation.On, SyncState.Situation.Waiting)) return EVERY
         know(o)
         var came = false
@@ -235,13 +254,64 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
     private suspend fun see(o: Open): SyncState {
         val p = Parts(o.ask(SYNC_STATE), 3)
         val situation = SyncState.Situation.entries.getOrNull(p.number().toInt()) ?: throw BadMessage()
-        val devices = p.each(3) { d -> SyncState.Device(Bytes(d.bytes()), d.run { number(); flag() }) }
+        val devices = p.each(4) { d -> SyncState.Device(Bytes(d.bytes()), d.run { number(); flag() }, d.flag()) }
         return SyncState(situation, devices, p.flag()).also { if (open === o) state = it }
     }
 
     private suspend fun know(o: Open) {
         val new = if (state?.situation == SyncState.Situation.On) Sharing.read(o.ask(SHARE_STATE)) else null
         if (open === o && new != people) people = new
+    }
+
+    // Without another device
+
+    /** The vault that opens next is an empty one with this password, and is to come in with the key. */
+    fun prepare(code: String, password: String): Boolean {
+        cancel()
+        if (!isKey(code)) { problem = R.string.key_wrong; return false }
+        scanned = null
+        key = code.trim()
+        this.password = password
+        return true
+    }
+    /** It did not come so far. */
+    fun forgetPassword() { password = null }
+    private fun enter(o: Open, password: String) {
+        val code = key ?: return
+        working = true
+        entering = true
+        problem = null
+        meeting = scope.launch {
+            try {
+                try { o.ask(SPARE_ENTER, code, password, 2) } catch (e: Failure) { throw if (e.code == Failure.CODE_MISTYPED) Trouble(R.string.key_wrong) else e }
+                comeIn(o)
+                key = null
+                entering = false
+                see(o)
+                hurry()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                problem = said(e)
+            }
+            entering = false
+            working = false
+        }
+    }
+    private suspend fun comeIn(o: Open) {
+        repeat(REQUESTS) {
+            val q = Parts(o.ask(SPARE_REQUEST), 2).each(5) { KeyQuestion(it) }.firstOrNull() ?: throw BadMessage()
+            val (status, body) = try { withContext(Dispatchers.IO) { server.ask(q) } } catch (_: IOException) { throw Trouble(R.string.sync_unreachable) }
+            when (Parts(o.ask(SPARE_ANSWERED, status, body), 1).number()) {
+                0L -> return@repeat
+                1L -> return
+                2L -> throw Trouble(if (status == 429) R.string.key_tries else R.string.sync_unreachable)
+                3L -> throw Trouble(R.string.key_wrong)
+                4L -> throw Trouble(R.string.key_old)
+                5L -> throw Trouble(R.string.sync_full)
+                else -> throw BadMessage()
+            }
+        }
+        throw Trouble(R.string.sync_unreachable)
     }
 
     // Joining the Mac
@@ -251,6 +321,7 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
     /** Whatever was read by the camera or pasted, from another person. */
     fun meet(code: String) = look(code, true)
     private fun look(code: String, person: Boolean) {
+        if (!person && isKey(code)) { cancel(); scanned = null; key = code.trim(); return }
         val (wrong, silent) = if (person) R.string.share_wrong_code to R.string.share_no_answer else R.string.sync_wrong_code to R.string.sync_no_answer
         val o = open ?: run {
             problem = if (read(code, person) == null) wrong else null
@@ -328,6 +399,7 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
     }
     fun cancel() {
         meeting?.cancel()
+        entering = false
         answering?.withdraw()
         digits = null
         personDigits = null
@@ -336,7 +408,7 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
     }
 
     /** The owner went back. */
-    fun giveUp() { cancel(); scanned = null }
+    fun giveUp() { cancel(); scanned = null; key = null; password = null }
 
     fun fail(@StringRes why: Int) { problem = why }
     /** The page that showed it is gone. */
@@ -374,6 +446,9 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
         const val SYNC_JOINED = 60
         const val SYNC_CONFIRM = 61
         const val SYNC_LEAVE = 66
+        const val SPARE_ENTER = 85
+        const val SPARE_REQUEST = 86
+        const val SPARE_ANSWERED = 87
         const val SHARE_STATE = 67
         const val SHARE_ANSWER = 70
         const val SHARE_ANSWERED = 71
@@ -394,6 +469,7 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
             return try { Base64.getDecoder().decode(h.removePrefix(SAME)) } catch (_: IllegalArgumentException) { null }
         }
 
+        fun isKey(code: String) = code.trim().startsWith("GSK0", ignoreCase = true)
         private fun isPerson(code: String) = read(code, true) != null
 
         /** The one that the Mac shows for adding a device, or the one for another person. */
@@ -408,22 +484,26 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
 
 /** Our small server, sync/worker.js. It keeps what is sealed. The vault checks all that it says. */
 class SyncServer(private val at: URI) : SyncServing {
-    override fun ask(q: SyncQuestion): kotlin.Pair<Int, ByteArray> {
-        val c = at.resolve("/v1/${q.group}?at=${java.lang.Long.toUnsignedString(q.at)}").toURL().openConnection() as HttpURLConnection
+    override fun ask(q: SyncQuestion) = ask(
+        if (q.send == null) "GET" else "POST", "/v1/${q.group}?at=${java.lang.Long.toUnsignedString(q.at)}", q.pass, q.send?.access?.let { "X-Access" to it }, q.send?.body)
+    override fun ask(q: KeyQuestion) = ask(q.method, q.path, q.pass, q.header, q.body.takeIf { it.isNotEmpty() })
+
+    private fun ask(method: String, path: String, pass: String, header: kotlin.Pair<String, String>?, send: ByteArray?): kotlin.Pair<Int, ByteArray> {
+        val c = at.resolve(path).toURL().openConnection() as HttpURLConnection
         try {
             c.connectTimeout = 30_000
             c.readTimeout = 30_000
             c.instanceFollowRedirects = false // what lets this phone in is for one server only
             c.useCaches = false
-            c.setRequestProperty("Authorization", "Bearer ${q.pass}")
+            c.setRequestProperty("Authorization", "Bearer $pass")
             c.setRequestProperty("User-Agent", "Gluon")
-            if (q.send != null) {
-                c.requestMethod = "POST"
+            c.requestMethod = method
+            header?.let { (name, value) -> c.setRequestProperty(name, value) }
+            if (send != null) {
                 c.doOutput = true
                 c.setRequestProperty("Content-Type", "application/octet-stream")
-                if (q.send.access != null) c.setRequestProperty("X-Access", q.send.access)
-                c.setFixedLengthStreamingMode(q.send.body.size)
-                c.outputStream.use { it.write(q.send.body) }
+                c.setFixedLengthStreamingMode(send.size)
+                c.outputStream.use { it.write(send) }
             }
             val status = c.responseCode
             val body = (if (status >= 400) c.errorStream else c.inputStream)?.use { it.readUpTo(MAX) } ?: ByteArray(0)

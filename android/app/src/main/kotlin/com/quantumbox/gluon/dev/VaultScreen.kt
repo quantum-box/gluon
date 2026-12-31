@@ -129,7 +129,8 @@ fun VaultScreen(model: VaultModel, scanSync: (Boolean) -> Unit, scanCode: () -> 
     // Not over the lock: the camera is another app, so the vault may have to be opened again after it.
     val sync = model.sync?.takeIf { model.connecting && model.backup == null && model.step in listOf(VaultModel.Step.Open, VaultModel.Step.Empty) }
     var backups by remember { mutableStateOf(false) }
-    val leave = { model.connecting = false; sync?.giveUp(); Unit }
+    var byKey by remember { mutableStateOf(false) }
+    val leave = { model.connecting = false; byKey = false; sync?.giveUp(); Unit }
     BackHandler(model.shown != null) { model.shown = null }
     // While the vault is locked it is out of sight, and what was typed waits.
     val e = model.editing?.takeIf { model.step == VaultModel.Step.Open && sync == null && model.backup == null }
@@ -172,13 +173,14 @@ fun VaultScreen(model: VaultModel, scanSync: (Boolean) -> Unit, scanCode: () -> 
             val b = model.backup
             when {
                 b != null -> Bring(model, b)
-                sync != null -> SyncPage(model, sync, scanSync)
+                sync != null -> SyncPage(model, sync, byKey, scanSync)
                 model.step == VaultModel.Step.Looking -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 model.step == VaultModel.Step.Empty -> Page {
                     Title(stringResource(R.string.empty_title))
                     if (model.sync != null) {
                         Text(stringResource(R.string.sync_why))
                         Big(stringResource(R.string.sync_scan), true) { model.connecting = true }
+                        OutlinedButton({ byKey = true; model.connecting = true }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(stringResource(R.string.key_start)) }
                         if (!backups) TextButton({ backups = true }) { Text(stringResource(R.string.sync_or)) }
                     }
                     if (model.sync == null || backups) {

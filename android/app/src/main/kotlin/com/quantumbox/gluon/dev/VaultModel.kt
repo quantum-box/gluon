@@ -244,6 +244,13 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
         val hint = sync?.hint
         replace(password, check = { if (hint != null && !vault.fits(password, hint)) throw Trouble(R.string.sync_other_password) }) { vault.startEmpty(password) }
     }
+    /** Items here would be gone before it is known whether the password is right. */
+    val mayUseKey get() = step == Step.Empty || step == Step.Open && items.isEmpty()
+    /** The same, for a phone that comes in with the Secret Key. */
+    fun startByKey(code: String, password: String) {
+        if (!mayUseKey || working || sync?.prepare(code, password) != true) return
+        replace(password, check = {}) { try { vault.startEmpty(password) } catch (e: Exception) { sync.forgetPassword(); throw e } }
+    }
     /** Nothing is touched unless [check] lets it. */
     private fun replace(new: String, check: suspend () -> Unit = {}, fill: suspend () -> Unit) = work { mine ->
         check()
