@@ -17,6 +17,7 @@ import android.view.autofill.AutofillId
 import android.view.autofill.AutofillManager
 import android.view.autofill.AutofillValue
 import android.widget.RemoteViews
+import java.text.Collator
 
 /** Says under a login field that there is Gluon. It opens nothing and does not say whether anything fits. */
 class FillService : AutofillService() {
@@ -27,7 +28,7 @@ class FillService : AutofillService() {
         callback.onSuccess(FillResponse.Builder().addDataset(dataset(form.fields.values.associateWith { null }).setAuthentication(open.intentSender).build()).build())
     }
 
-    /** Items are changed only on the Mac. */
+    /** Not asked for, as no field is named that could be saved. */
     override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) = callback.onSuccess()
 }
 
@@ -37,9 +38,15 @@ private fun Context.dataset(values: Map<AutofillId, String?>): Dataset.Builder {
     return Dataset.Builder(row).apply { for ((id, v) in values) setValue(id, v?.let(AutofillValue::forText)) }
 }
 
-/** Asks the owner, shows what fits the page, and gives back the one that was chosen. */
+/**
+ * Asks the owner, shows what fits the page, and gives back the one that was chosen. For an app it shows every login with a site.
+ * Once one is chosen, its site has to say that the app belongs to it.
+ */
 class FillActivity : ChoosingActivity<Login>() {
     private lateinit var form: Form
+    private var sites = emptyMap<Bytes, List<String>>()
+    override val nothing get() = if (form.page == null) R.string.fill_app_nothing else R.string.fill_nothing
+    override val hint get() = if (form.page == null) R.string.fill_app else null
 
     override fun read(): Boolean {
         val page = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(AutofillManager.EXTRA_ASSIST_STRUCTURE, AssistStructure::class.java)
@@ -47,10 +54,18 @@ class FillActivity : ChoosingActivity<Login>() {
         form = page?.let { Form.read(this, it) } ?: return false
         return true
     }
-    override suspend fun find(vault: PhoneVault) = vault.logins(form.wanted, form.page)
+    override suspend fun find(vault: PhoneVault): List<Login> {
+        form.page?.let { return vault.logins(form.wanted, it) }
+        val all = vault.items().filter { i -> i.kind == Item.LOGIN && (if (form.wanted == Wanted.Code) i.hasCode else i.hasSecret) && i.sites.any { AppLink.origin(it) != null } }
+        sites = all.associate { i -> i.id to i.sites.mapNotNull(AppLink::origin).distinct() }
+        return all.sortedWith(compareBy<Item> { i -> i.sites.none { AppLink.looksLike(it, form.app) } }.thenBy(Collator.getInstance()) { it.title }).map { Login(it.id, it.revision, it.title, it.user) }
+    }
     override fun names(one: Login) = one.title to one.user
     override suspend fun give(vault: PhoneVault, one: Login): Intent {
-        val (user, secret) = vault.fill(form.wanted, form.page, one)
+        val page = form.page ?: sites[one.id].orEmpty().find { AppLink.has(this, it, form.app) } ?: throw Trouble(R.string.fill_app_unknown)
+        // The vault has the last word, as for a page: an archived item is not used, for example.
+        val fits = if (form.page != null) one else vault.logins(form.wanted, page).find { it.id == one.id } ?: throw Trouble(R.string.fill_app_unused)
+        val (user, secret) = vault.fill(form.wanted, page, fits)
         val values = form.fields.entries.associate { (use, id) -> id to if (use == Use.User) user else secret }
         return Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, dataset(values).build())
     }

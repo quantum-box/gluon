@@ -5,8 +5,12 @@
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
 
-    <!-- The browsers in Form.kt, to see whether they are the real ones. -->
+    <!-- The browsers in Form.kt, to see whether they are the real ones. And what can be started, to see who signed an app that asks for a login. -->
     <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <package android:name="com.android.chrome" />
         <package android:name="com.chrome.beta" />
         <package android:name="org.mozilla.firefox" />

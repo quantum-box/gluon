@@ -203,13 +203,13 @@ TOKEN="op://Gluon/ITEM_NAME/credential" vlt run -- npm publish
 
 ### Your items on your phone
 
-**This is still being built and has only run in a simulator and an emulator.** Build and install the app as in step 3 of the next section. Steps for trying it are in [docs/tryout-phone.md](docs/tryout-phone.md) (in Japanese).
+**This is still being built. On a real iPhone, only connecting to the Mac has been tried so far, and on a real Android phone nothing yet.** Build and install the app as in step 3 of the next section. Steps for trying it are in [docs/tryout-phone.md](docs/tryout-phone.md) (in Japanese).
 
 - On the Mac, choose **Make a Backup…**, send the file to the phone (AirDrop, or a USB cable for Android), and open it with Gluon.
-- The phone holds a copy for reading, with its own password. Changes on the Mac arrive when you bring a new backup. Real syncing is being built.
+- What comes from a backup is a copy for reading, with its own password. Changes on the Mac arrive when you bring a new backup. With syncing, which is a trial, changes arrive by themselves, and you can add, change and delete items on the phone too.
 - After you open it with the password, a face or a finger opens it for 14 days. It locks as soon as you leave the app.
 - iPhone: to fill in passwords, one-time codes and passkeys in Safari and other apps, turn on Gluon Dev in Settings → General → AutoFill & Passwords.
-- Android: to fill in passwords and one-time codes in Chrome and other well-known browsers, use **Turn on AutoFill** in the menu of the app. Chrome also needs **Autofill using another service** in its own settings. Other apps and passkeys do not work yet.
+- Android: to fill in passwords and one-time codes in Chrome and other well-known browsers, use **Turn on AutoFill** in the menu of the app. Chrome also needs **Autofill using another service** in its own settings. Other apps are filled in only if the site of the item names that app as its own. Signing in with passkeys works in the same browsers from Android 14 on.
 
 ### Approving from your phone (Android or iPhone)
 
@@ -324,7 +324,7 @@ cargo run -p vlt-dev -- --dir ./demo rotate
 | `vlt-dev` | A development command that opens the vault file directly |
 | `apple/` | The Mac app's window and background helper, the extension for Safari and other apps, the program for Chrome, and the `vlt` command. Only the background helper contains the vault |
 | `chrome/` | The Chrome extension, and in `chrome/safari/` what differs in Safari |
-| `android/` | The Android app: the same as on the iPhone, but without passkeys |
+| `android/` | The Android app: the same as on the iPhone |
 | `apple/Phone`, `PhoneVault`, `PhoneFill` | The iPhone app: a copy of the vault, AutoFill, and the answers to requests |
 | `relay/` | The relay server between the Mac and the phone. It keeps sealed messages for a few minutes |
 | `sync/` | The server for syncing. It keeps sealed changes in order. Quantum Box runs one for trials with dummies only (`tachyon.yml`) |

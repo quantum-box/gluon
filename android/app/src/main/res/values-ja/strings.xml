@@ -103,7 +103,13 @@
     <string name="fill">Gluonから入力</string>
     <string name="fill_prompt">Gluonから入力する</string>
     <string name="fill_open_app">Gluonのアプリを開き、パスワードを1回入れてください。その後14日間は、ここから入力できます</string>
-    <string name="fill_nothing">このページで使える項目がありません。Macで項目のサイトにこのページを足し、新しいバックアップを取り込んでください</string>
+    <string name="fill_nothing">このページで使える項目がありません。Gluonで、項目のサイトにこのページを足してください</string>
+    <string name="fill_app">このアプリに使う項目を選んでください。項目のサイトがこのアプリを自分のものだと示しているときだけ、入力します。</string>
+    <string name="fill_app_search">探す</string>
+    <string name="fill_app_nothing">サイトの入ったログインが、Gluonにありません。アプリに入力するには、項目にそのサイトが要ります</string>
+    <string name="fill_app_unknown">この項目のサイトは、このアプリを自分のものだと示していないので、何も入力していません。信頼できるアプリなら、Gluonでパスワードをコピーしてください</string>
+    <string name="fill_app_unused">この項目は自動入力に使われないので、何も入力していません。アーカイブに入っているかもしれません</string>
+    <string name="fill_app_offline">この項目のサイトに、アプリが本物かを確かめられなかったので、何も入力していません。通信を確かめてください</string>
     <string name="fill_not_owner">本人を確かめられなかったので、何も入力していません</string>
     <string name="again">もう一度</string>
     <string name="passkey_choose">Gluonで選ぶ</string>

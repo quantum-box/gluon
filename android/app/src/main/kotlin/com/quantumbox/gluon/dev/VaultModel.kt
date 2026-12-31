@@ -368,7 +368,7 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
             }
             connecting = true
         }
-        if (example in listOf("items", "edit", "new")) sync = PhoneSync(viewModelScope, { throw IOException() }, Relay(java.net.URI("https://relay.invalid"))).also { it.show(SyncState(SyncState.Situation.On, emptyList(), false), null) }
+        if (example in listOf("items", "item", "edit", "new")) sync = PhoneSync(viewModelScope, { throw IOException() }, Relay(java.net.URI("https://relay.invalid"))).also { it.show(SyncState(SyncState.Situation.On, emptyList(), false), null) }
         if (example == "shared" || example == "person") {
             val (yuki, ken) = Sharing.Person(Bytes(byteArrayOf(1)), "Yuki", true) to Sharing.Person(Bytes(byteArrayOf(2)), "Ken", false)
             sync = PhoneSync(viewModelScope, { throw IOException() }, Relay(java.net.URI("https://relay.invalid"))).also {
@@ -420,6 +420,9 @@ fun List<Item>.found(search: String): List<Item> {
 }
 private fun plain(s: String): String = Normalizer.normalize(s, Normalizer.Form.NFKD).filter { Character.getType(it) != Character.NON_SPACING_MARK.toInt() || it in '\u3099'..'\u309a' }
     .lowercase().map { if (it in '\u3041'..'\u3096') it + 0x60 else it }.joinToString("")
+
+/** Every word of [search]. */
+fun String.has(search: String): Boolean = plain(this).let { all -> plain(search).split(' ').all { it in all } }
 
 /** Without characters that show nothing or turn the text around. */
 val String.visible: String get() = filter { Character.getType(it).toByte() !in listOf(Character.CONTROL, Character.FORMAT, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR, Character.PRIVATE_USE) }
