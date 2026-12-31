@@ -225,7 +225,7 @@
 "Name of the field" = "欄の名前";
 "New item" = "新しい項目";
 "New value" = "新しい値";
-"Not changed" = "変えません";
+"Not changed" = "今のまま";
 "Not saved. This item was changed somewhere else first. What you typed is still here, but it’s lost when you choose “Cancel”. Write down what you need, then open the item again." = "保存していません。先にほかの場所で、この項目が変わりました。入力した内容はここに残っていますが、「やめる」を押すと消えます。必要な分を書き留めてから、項目を開き直してください。";
 "Notes" = "メモ";
 "Paste the private key" = "秘密鍵を貼り付ける";
@@ -244,3 +244,4 @@
 "Use symbols" = "記号を入れる";
 "Write the address of the site like “https://example.com”." = "サイトのアドレスは「https://example.com」の形で書いてください";
 "You don’t need to remember it. Change the password at the site to this one too." = "覚えなくて大丈夫です。サイトの方も、このパスワードにしてください。";
+"Password" = "パスワード";

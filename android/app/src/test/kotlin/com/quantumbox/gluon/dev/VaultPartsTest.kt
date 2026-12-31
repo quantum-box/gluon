@@ -1,5 +1,6 @@
 package com.quantumbox.gluon.dev
 
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import java.io.File
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -31,9 +32,37 @@ class VaultPartsTest {
         val code = File("src/main/kotlin/com/quantumbox/gluon/dev/PhoneVault.kt").readText()
         val (failures, ops) = mine(code.substringAfter("class Failure").substringBefore("class Bytes")) to mine(code.substringAfter("private val line"))
         val sync = mine(File("src/main/kotlin/com/quantumbox/gluon/dev/PhoneSync.kt").readText()).filterKeys { it.startsWith("Sync") || it.startsWith("Share") }
-        assertEquals(17 to 15, ops.size to sync.size)
+        assertEquals(20 to 15, ops.size to sync.size)
         for ((n, v) in ops + sync) assertEquals(n, numbers("Op")[n], v)
         for ((n, v) in failures) assertEquals(n, numbers("Code")[if (n == "Integrity") "IntegrityFailure" else if (n == "Rollback") "RollbackRejected" else n], v)
+    }
+
+    @Test fun `only what was touched is sent`() {
+        val none = emptyList<Any>()
+        val saved = Item(Bytes(byteArrayOf(1)), Item.LOGIN, "GitHub", "hanako", listOf("https://github.com"), true, true, true, listOf("PIN", "Hint"), listOf("a", "b"), whole = listOf(true), hidden = listOf(true, false))
+        val e = Editing(saved)
+        assertEquals(List(8) { none }, e.change())
+        assertEquals(false, e.changed)
+        e.title = "Work"
+        e.extras[1].value.setTextAndPlaceCursorAtEnd("new")
+        e.removesCode = true
+        e.removedPasskeys += 1
+        assertEquals(listOf(listOf("Work"), none, none, listOf(""), none, none, listOf(listOf(listOf("PIN", true, listOf(0), none), listOf("Hint", false, none, listOf("new")))), listOf(1)), e.change())
+        e.show("a note")
+        assertEquals("only read", none, e.change()[5])
+
+        val new = Editing()
+        assertEquals(false, new.changed || new.isComplete)
+        new.sites[0].url = "shop.example.com/login"
+        new.nameAfterSite()
+        assertEquals("shop.example.com", new.title)
+        new.title = "Shop"
+        new.sites[0].url = "other.example.com"
+        new.nameAfterSite()
+        assertEquals("the owner's own name stays", "Shop", new.title)
+        new.completeSites()
+        assertEquals(listOf(listOf("Shop"), none, none, none, listOf(listOf(listOf("https://other.example.com", false))), none, none, none), new.change())
+        for (n in 12..40) assertEquals(n, Editing.password(n, n % 2 == 0).length)
     }
 
     private val page = "https://example.com"

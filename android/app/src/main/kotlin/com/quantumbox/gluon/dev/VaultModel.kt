@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
 import androidx.annotation.StringRes
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +49,10 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
     var problem by mutableStateOf<Int?>(null); private set
     /** The page that is open, so that locking also leaves it. */
     var shown by mutableStateOf<Item?>(null)
+    /** An item that the owner is adding or changing. It waits while the vault is locked, see [IDLE]. */
+    var editing by mutableStateOf<Editing?>(null); private set
+    /** Counts what was saved, to say so each time. */
+    var saves by mutableIntStateOf(0); private set
     /** A backup that the owner chose, copied here because the place it came from may go away. */
     var backup by mutableStateOf<File?>(null); private set
     /** Counts copies, to say so each time. */
@@ -142,6 +147,7 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
         val all = vault.items()
         val session = vault.current()
         if (mine != turn) return vault.close() // it was locked in between
+        editing?.let { if (System.currentTimeMillis() - (it.left ?: 0) > IDLE) editing = null else it.left = null }
         items = sorted(all)
         step = Step.Open
         declined = false
@@ -166,6 +172,13 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
     private fun lock() {
         turn++
         sync?.stop()
+        editing?.let { e ->
+            if (e.left == null) {
+                val now = System.currentTimeMillis()
+                e.left = now
+                viewModelScope.launch { delay(IDLE); if (editing === e && e.left == now) editing = null }
+            }
+        }
         items = emptyList()
         shown = null
         if (step == Step.Open || step == Step.Locked) step = Step.Looking
@@ -174,6 +187,7 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
     /** The button, and nobody was there for a while. */
     fun lockHere() {
         lock()
+        editing = null
         connecting = false
         declined = true
         viewModelScope.launch { look() }
@@ -223,6 +237,7 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
         check()
         if (mine != turn) return@work
         sync?.stop()
+        editing = null
         if (step == Step.Open) { items = emptyList(); shown = null; step = Step.Locked }
         vault.look()
         fill()
@@ -235,6 +250,7 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
     /** Only this copy. The vault on the Mac stays. */
     fun remove() {
         lock()
+        editing = null
         viewModelScope.launch {
             try {
                 Latch.remove(app)
@@ -243,6 +259,56 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
                 look()
             } catch (e: Failure) { step = Step.Stuck; problem = said(e) }
         }
+    }
+
+    // Changing items
+
+    /** Only once it is in step with the owner's other devices. Else the next backup from the Mac would undo it. */
+    val canEdit get() = step == Step.Open && sync?.state?.situation == SyncState.Situation.On
+
+    fun add() { if (canEdit && editing == null) { problem = null; editing = Editing() } }
+    fun edit(item: Item) { if (canEdit && editing == null && !item.damaged) { problem = null; editing = Editing(item) } }
+    /** Gives up what was typed. */
+    fun dropEditing() { if (editing?.saving != true) editing = null }
+
+    fun save() {
+        val e = editing ?: return
+        if (!canEdit || e.saving || e.conflict || !e.isComplete) return
+        touched()
+        e.completeSites()
+        val (mine, change) = turn to e.change()
+        e.saving = true
+        e.problem = null
+        viewModelScope.launch {
+            try {
+                if (e.item == null) vault.add(e.kind, change, e.request) else if (e.changed) vault.edit(e.item, change)
+                // Also if it was locked meanwhile: the vault finishes what it has begun.
+                if (editing === e) editing = null
+                changed(mine)
+            } catch (f: Failure) {
+                // After a lock it is all still there for the next try.
+                if (f.code == Failure.REVISION_CONFLICT) e.conflict = true else if (mine == turn) e.problem = said(f)
+            } finally { e.saving = false }
+        }
+    }
+    fun delete(item: Item) {
+        if (!canEdit) return
+        touched()
+        problem = null
+        val mine = turn
+        viewModelScope.launch { if (value { vault.delete(item) } != null) changed(mine) }
+    }
+    /** The other devices should have it before the owner leaves the app. */
+    private suspend fun changed(mine: Int) {
+        if (mine != turn) return
+        value { reload() }
+        sync?.hurry()
+        saves++
+    }
+    /** The QR code that a site shows for its one-time codes. The camera is another app, so the vault may be locked now. */
+    fun scanned(code: String) {
+        val e = editing ?: return
+        if (code.startsWith("otpauth://", ignoreCase = true)) { e.code.setTextAndPlaceCursorAtEnd(code); e.problem = null } else e.problem = R.string.edit_no_code
     }
 
     suspend fun reveal(item: Item, part: Part): String? = value { vault.reveal(item.id, part) }
@@ -289,7 +355,7 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
         step = when (example) {
             "empty" -> Step.Empty
             "locked" -> Step.Locked
-            "items", "item", "sync", "digits", "shared", "person" -> Step.Open
+            "items", "item", "sync", "digits", "shared", "person", "edit", "new" -> Step.Open
             else -> return false
         }
         if (example == "item") shown = items[2]
@@ -302,6 +368,7 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
             }
             connecting = true
         }
+        if (example in listOf("items", "edit", "new")) sync = PhoneSync(viewModelScope, { throw IOException() }, Relay(java.net.URI("https://relay.invalid"))).also { it.show(SyncState(SyncState.Situation.On, emptyList(), false), null) }
         if (example == "shared" || example == "person") {
             val (yuki, ken) = Sharing.Person(Bytes(byteArrayOf(1)), "Yuki", true) to Sharing.Person(Bytes(byteArrayOf(2)), "Ken", false)
             sync = PhoneSync(viewModelScope, { throw IOException() }, Relay(java.net.URI("https://relay.invalid"))).also {
@@ -310,6 +377,8 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
             }
             if (example == "shared") shown = items[2] else connecting = true
         }
+        if (example == "edit") editing = Editing(items[2])
+        if (example == "new") editing = Editing().apply { title = "Example Shop"; user = "hanako@example.com" }
         hasLatch = true
         return true
     }
@@ -324,6 +393,11 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
 @StringRes fun said(e: Exception): Int = if (e is Trouble) e.text else when ((e as? Failure)?.code) {
     Failure.SYNC_REFUSED -> R.string.sync_refused
     Failure.SYNC_CONFLICTING -> R.string.sync_conflicting
+    Failure.BAD_SITE -> R.string.edit_bad_site
+    Failure.BAD_ONE_TIME_CODE -> R.string.edit_bad_code
+    Failure.BAD_KEY -> R.string.edit_bad_key
+    Failure.REVISION_CONFLICT -> R.string.edit_changed_first
+    Failure.INDETERMINATE -> R.string.edit_uncertain
     Failure.UNLOCK_FAILED -> R.string.vault_wrong_password
     Failure.NOT_A_BACKUP -> R.string.vault_not_a_backup
     Failure.UNSUPPORTED_FORMAT -> R.string.vault_newer

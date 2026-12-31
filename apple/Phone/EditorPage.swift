@@ -67,9 +67,9 @@ struct EditorPage: View {
             if item == nil {
                 Picker("Kind", selection: $editing.draft.kind) { ForEach([Kind.login, .token, .note], id: \.self) { Text(verbatim: $0.name).tag($0) } }
             }
-            TextField("Name", text: $editing.draft.title)
+            LabeledContent("Name") { TextField("Name", text: $editing.draft.title) }
             if draft.kind == .login || draft.kind == .sshKey || !draft.username.isEmpty || item?.username.isEmpty == false {
-                TextField("User name", text: $editing.draft.username).exact(.emailAddress)
+                LabeledContent("User name") { TextField("User name", text: $editing.draft.username).exact(.emailAddress) }
             }
         } footer: { if draft.lacksUsername { Text("The user name is empty. Only the password will be filled in.") } }
     }
@@ -82,7 +82,7 @@ struct EditorPage: View {
                 } else if draft.kind == .sshKey {
                     TextField("Paste the private key", text: $editing.draft.secret, axis: .vertical).exact(.asciiCapable).font(.footnote.monospaced()).lineLimit(3...8)
                 } else {
-                    SecretField(title: "New value", text: $editing.draft.secret, inForm: true)
+                    SecretField(title: item != nil ? "New value" : draft.kind == .login ? "Password" : "Contents", text: $editing.draft.secret, inForm: true)
                     if draft.kind == .login { maker }
                 }
             }

@@ -2,6 +2,7 @@ package com.quantumbox.gluon.dev
 
 import android.content.Context
 import java.io.File
+import java.security.SecureRandom
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -19,14 +20,18 @@ class Failure(val code: Int) : Exception("$code") {
     companion object {
         const val BAD_REQUEST = 1
         const val WEAK_PASSWORD = 2
+        const val BAD_ONE_TIME_CODE = 3
         const val NOT_A_BACKUP = 5
         const val BAD_SITE = 6
+        const val BAD_KEY = 7
         const val UNLOCK_FAILED = 10
         const val UNSUPPORTED_FORMAT = 13
         const val INTEGRITY = 14
+        const val REVISION_CONFLICT = 15
         const val ROLLBACK = 16
         const val ANCHOR_MISSING = 17
         const val NOT_COMMITTED = 21
+        const val INDETERMINATE = 22
         const val RESOURCE_LIMIT = 23
         const val SESSION_EXPIRED = 24
         const val NOT_FOUND = 26
@@ -48,6 +53,8 @@ data class Item(
     val hasCode: Boolean, val fields: List<String> = emptyList(), val passkeys: List<String> = emptyList(),
     /** Another one after each change, also where nothing else here tells of it. */
     val revision: Bytes = Bytes(ByteArray(0)),
+    /** For each site, whether all of it is meant, and for each field, whether it is hidden. */
+    val whole: List<Boolean> = sites.map { false }, val hidden: List<Boolean> = fields.map { true }, val hasRules: Boolean = false,
 ) {
     val damaged get() = kind == DAMAGED
     companion object {
@@ -157,11 +164,21 @@ class PhoneVault(private val folder: File) {
             val i = Parts(one!!, 13)
             val id = Bytes(i.bytes())
             val revision = Bytes(i.bytes())
+            val (kind, title, user) = Triple(i.number().toInt(), i.text(), i.text())
+            val sites = i.each(2) { it.text() to it.flag() }
+            val (secret, notes, code) = Triple(i.flag(), i.flag(), i.flag())
+            val fields = i.each(2) { it.text() to it.flag() }
+            val passkeys = i.each(2) { it.text() + "\n" + it.text() }.map { it.replace("\n", "  ").trim() }
             Item(
-                id, i.number().toInt(), i.text(), i.text(), i.each(2) { it.text() }, i.flag(), i.flag(), i.flag(), i.each(2) { it.text() },
-                i.each(2) { it.text() + "\n" + it.text() }.map { it.replace("\n", "  ").trim() }, revision)
+                id, kind, title, user, sites.map { it.first }, secret, notes, code, fields.map { it.first }, passkeys, revision,
+                sites.map { it.second }, fields.map { it.second }, i.count() > 0)
         }
     }
+    /** [change] is from [Editing]. With the same [request] again, it is added only once. */
+    suspend fun add(kind: Int, change: List<Any>, request: ByteArray): Unit = alone { ask(ADD, session, request, kind, change) }
+    /** Refused if the item is no longer the one that was looked at. */
+    suspend fun edit(item: Item, change: List<Any>): Unit = alone { ask(EDIT, session, number(), item.id.b, item.revision.b, change) }
+    suspend fun delete(item: Item): Unit = alone { ask(DELETE, session, number(), item.id.b, item.revision.b) }
     suspend fun reveal(item: Bytes, part: Part): String = alone { Parts(ask(REVEAL, session, item.b, part.kind, part.index), 1).text() }
     /** The code, and for how many seconds. */
     suspend fun code(item: Bytes, now: Long = System.currentTimeMillis()): Code = alone {
@@ -207,6 +224,9 @@ class PhoneVault(private val folder: File) {
         const val LIST = 7
         const val REVEAL = 8
         const val ONE_TIME_CODE = 9
+        const val ADD = 10
+        const val EDIT = 11
+        const val DELETE = 12
         const val RESTORE = 20
         const val LIST_RESCUABLE = 25
         const val MATCH = 33
@@ -216,6 +236,9 @@ class PhoneVault(private val folder: File) {
         const val UNLOCK_KEEPING = 49
         const val UNLOCK_KEPT = 50
         const val PASSWORD_FITS = 80
+
+        /** Another one for each thing that is asked for. */
+        fun number() = ByteArray(16).also { SecureRandom().nextBytes(it) }
 
         fun call(handle: Long, op: Int, values: List<Any> = emptyList()): Any {
             val request = Cbor.write(values)
