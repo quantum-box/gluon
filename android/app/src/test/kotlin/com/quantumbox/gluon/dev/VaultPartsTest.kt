@@ -32,7 +32,7 @@ class VaultPartsTest {
         val code = File("src/main/kotlin/com/quantumbox/gluon/dev/PhoneVault.kt").readText()
         val (failures, ops) = mine(code.substringAfter("class Failure").substringBefore("class Bytes")) to mine(code.substringAfter("private val line"))
         val sync = mine(File("src/main/kotlin/com/quantumbox/gluon/dev/PhoneSync.kt").readText()).filterKeys { it.startsWith("Sync") || it.startsWith("Share") }
-        assertEquals(20 to 15, ops.size to sync.size)
+        assertEquals(23 to 15, ops.size to sync.size)
         for ((n, v) in ops + sync) assertEquals(n, numbers("Op")[n], v)
         for ((n, v) in failures) assertEquals(n, numbers("Code")[if (n == "Integrity") "IntegrityFailure" else if (n == "Rollback") "RollbackRejected" else n], v)
     }
@@ -116,6 +116,24 @@ class VaultPartsTest {
         val named = Regex("<package android:name=\"([\\w.]+)\"").findAll(File("src/main/AndroidManifest.xml").readText()).map { it.groupValues[1] }.toSet()
         assertEquals(Browsers.known.keys, named)
         for (c in Browsers.known.values.flatten()) assertEquals(true, Regex("[0-9a-f]{64}").matches(c))
+    }
+
+    @Test fun `the list shows what was asked for`() {
+        fun item(title: String, kind: Int = Item.LOGIN, site: String = "https://example.com", shelf: Shelf = Shelf()) = Item(Bytes(title.toByteArray()), kind, title, "", listOf(site), true, false, false, shelf = shelf)
+        val all = listOf(
+            item("GitHub", shelf = Shelf(favorite = true, tags = listOf("Work"))), item("Old", site = "http://example.com", shelf = Shelf(favorite = true, archived = true, tags = listOf("Past"))),
+            item("Shop", site = "http://shop.example.com"), item("Router", site = "http://localhost:8080"), item("Token", Item.TOKEN), item("Bank"))
+        val reviews = mapOf(all[5].id to Review(true, 0))
+        fun names(f: Filter) = all.filter { f.lists(it, reviews[it.id]) }.map { it.title }
+        assertEquals(listOf("GitHub", "Shop", "Router", "Token", "Bank"), names(Filter.All))
+        assertEquals(listOf("GitHub"), names(Filter.Favorites))
+        assertEquals(listOf("GitHub"), names(Filter.Tag("Work")))
+        assertEquals(listOf("Token"), names(Filter.Kind(Item.TOKEN)))
+        assertEquals(listOf("Shop", "Bank"), names(Filter.Attention))
+        assertEquals(listOf("Old"), names(Filter.Archive))
+        assertEquals("not those of the archive", listOf("Work"), all.tags)
+        assertEquals(listOf("GitHub"), all.found("work").map { it.title })
+        for ((tag, fits) in listOf("Work" to true, "仕事" to true, " " to false, "a\nb" to false, "\uD83D\uDE00".repeat(60) to true, "a".repeat(61) to false)) assertEquals(tag, fits, isTag(tag))
     }
 
     @Test fun `items are found whatever the case, width or kana`() {

@@ -35,6 +35,7 @@ class PhoneCase: XCTestCase {
         var site = ""
         var code = ""
         var notes = ""
+        var shelf = Shelf()
     }
     static let usual = [
         Entry(title: "GitHub", user: "hanako@example.com", secret: "dummy-GitHub-1", site: "https://github.com", code: "JBSWY3DPEHPK3PXP", notes: "a made-up note"),
@@ -58,7 +59,8 @@ class PhoneCase: XCTestCase {
             if !e.code.isEmpty { new.oneTimeCode = e.code }
             if !e.notes.isEmpty { new.notes = e.notes }
             if !e.site.isEmpty { new.sites = [Site(url: e.site)] }
-            _ = try vault.add(s, request: UUID(), e.kind, new)
+            let id = try vault.add(s, request: UUID(), e.kind, new)
+            if e.shelf != Shelf(), let there = try vault.items(s).first(where: { $0.id == id }) { try vault.arrange(s, there, e.shelf) }
         }
         if let site {
             _ = try Raw.call(handle, .passkeyCreate, [

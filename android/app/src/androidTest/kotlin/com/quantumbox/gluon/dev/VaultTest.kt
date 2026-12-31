@@ -94,6 +94,21 @@ class VaultTest {
         refused(Failure.BAD_SITE) { vault.logins(Wanted.Password, "http://github.com") }
         refused(Failure.BAD_SITE) { vault.fill(Wanted.Password, "http://github.com", fits[0]) }
 
+        // Two with the same password, until one of them is out of the way.
+        val same = backup("GitHub") { mac, s ->
+            val none = emptyList<Any>()
+            call(mac, 10, s, PhoneVault.number(), Item.LOGIN, listOf(listOf("Work"), none, listOf("dummy-GitHub"), none, listOf(listOf(listOf("https://github.com", false))), none, none, none))
+        }
+        vault.bring(same, onMac, onPhone)
+        vault.unlock(onPhone)
+        val work = vault.items().first { it.title == "Work" }
+        assertEquals(1, vault.review()[work.id]?.others)
+        vault.arrange(work, Shelf(archived = true, tags = listOf("Past")))
+        refused(Failure.REVISION_CONFLICT) { vault.arrange(work, Shelf()) }
+        assertEquals(Shelf(archived = true, tags = listOf("Past")), vault.items().first { it.title == "Work" }.shelf)
+        assertEquals(listOf("GitHub"), vault.logins(Wanted.Password, "https://github.com/login").map { it.title })
+        assertNull(vault.review()[work.id])
+
         // A newer backup replaces everything.
         vault.bring(backup("Only one"), onMac, onPhone)
         vault.unlock(onPhone)

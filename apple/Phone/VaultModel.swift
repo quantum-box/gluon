@@ -16,6 +16,10 @@ import UniformTypeIdentifiers
 
     private(set) var step = Step.looking
     private(set) var items: [Item] = []
+    /// Which of them the list shows.
+    var filter = Filter.all
+    /// The passwords that could be better. Worked out by the vault after each opening and change.
+    private(set) var reviews: [Data: Review] = [:]
     private(set) var hasLatch = false
     private(set) var working = false
     private(set) var problem: String?
@@ -127,16 +131,24 @@ import UniformTypeIdentifiers
         guard mine == turn else { return await vault.close() }
         if let left = editing?.left, Date().timeIntervalSince(left) > Self.idle { editing = nil }
         editing?.left = nil
-        items = Self.sorted(all)
+        take(all)
         (step, used, declined) = (.open, Date(), false)
         sync?.begin(vault, session)
     }
     private static func sorted(_ all: [Item]) -> [Item] { all.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending } }
+    private func take(_ all: [Item]) {
+        items = Self.sorted(all)
+        if case .tag(let t) = filter, !all.tags.contains(t) { filter = .all }
+        let mine = turn
+        Task {
+            if let vault, let new = try? await vault.review(), mine == turn { reviews = new }
+        }
+    }
     /// Another device has changed something.
     private func reload() async {
         guard let vault, step == .open else { return }
         let mine = turn
-        if let all = try? await vault.items(), mine == turn, step == .open { items = Self.sorted(all) }
+        if let all = try? await vault.items(), mine == turn, step == .open { take(all) }
     }
 
     /// At once on the screen. The file is let go of right after, before iOS puts the app to sleep.
@@ -144,7 +156,7 @@ import UniformTypeIdentifiers
         guard let vault else { return }
         turn += 1
         sync?.stop()
-        (items, note) = ([], nil)
+        (items, reviews, note) = ([], [:], nil)
         if editing?.left == nil { editing?.left = Date() }
         if step == .open || step == .locked { step = .looking }
         let app = UIApplication.shared
@@ -276,6 +288,16 @@ import UniformTypeIdentifiers
         await changed()
         tell(String(localized: "Deleted"))
     }
+    /// Changes only how the owner keeps it, so a tap is enough.
+    func arrange(_ item: Item, said: String? = nil, _ change: (inout Shelf) -> Void) async {
+        touched()
+        var new = item.shelf
+        change(&new)
+        let shelf = new
+        guard canEdit, shelf != item.shelf, await value({ try await $0.arrange(item, shelf) }) != nil else { return }
+        await changed()
+        if let said { tell(said) }
+    }
     /// The other devices should have it before the owner leaves the app.
     private func changed() async {
         await reload()
@@ -284,6 +306,9 @@ import UniformTypeIdentifiers
     }
 
     // MARK: One item
+
+    func advice(_ item: Item) -> [String] { item.advice(reviews[item.id]) }
+    func isListed(_ item: Item) -> Bool { filter.lists(item) { !advice($0).isEmpty } }
 
     func reveal(_ item: Item, _ part: SecretPart) async -> String? {
         touched()

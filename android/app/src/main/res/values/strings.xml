@@ -70,7 +70,7 @@
     <string name="bring_days">You need it here once every 14 days. In between, a finger or face opens the vault.</string>
     <string name="bring">Bring to this phone</string>
     <string name="bring_copy">Items on this phone are for reading. Changes on your Mac arrive when you bring a new backup.</string>
-    <string name="search">Name, user name or site</string>
+    <string name="search">Name, user name, site or tag</string>
     <string name="none">No items</string>
     <string name="damaged">Item that can’t be read</string>
     <string name="damaged_text">This item can’t be read. Look at it on your Mac.</string>
@@ -250,4 +250,28 @@
     <string name="edit_bad_key">This key can’t be used. Only Ed25519 SSH keys without a passphrase work.</string>
     <string name="edit_changed_first">This item was changed somewhere else first. Look at it, then try again.</string>
     <string name="edit_uncertain">It’s not certain that this was saved. Look at the item before you try again.</string>
+    <string name="filter_shown">Shown: %1$s</string>
+    <string name="filter_all">All items</string>
+    <string name="filter_favorites">Favorites</string>
+    <string name="filter_attention">Needs attention</string>
+    <string name="filter_archive">Archive</string>
+    <string name="filter_tag">Tag: %1$s</string>
+    <string name="items_other">Other items</string>
+    <string name="tags_of">Tags: %1$s</string>
+    <string name="tags">Tags</string>
+    <string name="tags_choose">Choose tags</string>
+    <string name="tags_new">New tag</string>
+    <string name="tags_long">A tag can have up to %1$d characters.</string>
+    <string name="tags_many">An item can have up to %1$d tags.</string>
+    <string name="favorite_add">Add to favorites</string>
+    <string name="favorite_remove">Remove from favorites</string>
+    <string name="archive_in">Move to the archive</string>
+    <string name="archive_out">Take out of the archive</string>
+    <string name="archive_text">In the archive. It isn’t filled in anywhere.</string>
+    <string name="advice_weak">This password is easy to guess. Make a new one at the site, and save it here.</string>
+    <string name="advice_same">The same password is also in other items (%1$d). If one site leaks it, the others are open too.</string>
+    <string name="advice_open">The saved site is not encrypted (http). If the site has an https address, save that one.</string>
+    <string name="earlier_show">Show earlier passwords (%1$d)</string>
+    <string name="earlier_hide">Close earlier passwords (%1$d)</string>
+    <string name="earlier_until">Until %1$s</string>
 </resources>

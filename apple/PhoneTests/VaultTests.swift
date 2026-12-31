@@ -28,6 +28,49 @@ final class VaultTests: PhoneCase {
         await refused(.sessionExpired) { _ = try await vault.items() }
     }
 
+    @MainActor func testItemsAreKeptAsOnTheMac() async throws {
+        var (work, old) = (Shelf(), Shelf())
+        (work.favorite, work.tags, old.archived) = (true, ["Work"], true)
+        var entries = Self.usual
+        entries[0].shelf = work
+        entries += [
+            Entry(title: "Old GitHub", secret: "dummy-old-5", site: "https://github.com", shelf: old),
+            Entry(title: "Shop", secret: "dummy-Bank-2", site: "http://shop.example.com"),
+        ]
+        let model = VaultModel(home)
+        await model.appear()
+        model.choose(try backup(entries))
+        await model.bring(try XCTUnwrap(model.backup), password: Self.onMac, new: Self.onMac)
+        func names(_ f: Filter) -> [String] {
+            model.filter = f
+            return model.items.filter(model.isListed).map(\.name)
+        }
+        XCTAssertEqual(names(.all), ["Deploy Token", "Example Bank", "GitHub", "Shop", "Wi-Fi"])
+        XCTAssertEqual(names(.favorites), ["GitHub"])
+        XCTAssertEqual(names(.tag("Work")), ["GitHub"])
+        XCTAssertEqual(names(.kind(.token)), ["Deploy Token"])
+        XCTAssertEqual(names(.archive), ["Old GitHub"])
+        try await wait("the advice") { !model.reviews.isEmpty }
+        XCTAssertTrue(Set(names(.attention)).isSuperset(of: ["Example Bank", "Shop"]), "the same password twice")
+        XCTAssertFalse(names(.attention).contains("Old GitHub"))
+        XCTAssertEqual(model.reviews[try XCTUnwrap(model.items.first { $0.name == "Shop" }).id]?.others, 1)
+
+        // Without sync it is a copy to read.
+        let github = try XCTUnwrap(model.items.first { $0.name == "GitHub" })
+        await model.arrange(github) { $0.favorite = false }
+        XCTAssertEqual(names(.favorites), ["GitHub"])
+        model.lock()
+        await model.closing?.value
+
+        // Filled in nowhere.
+        let vault = PhoneVault(home)
+        _ = try await vault.look()
+        _ = try await vault.unlock(password: Self.onMac)
+        let fits = try await vault.logins(.password, .address("https://github.com/login"))
+        XCTAssertEqual(fits.map(\.title), ["GitHub"])
+        await vault.close()
+    }
+
     func testWhatIsKeptOpensItInAnotherProgram() async throws {
         let first = PhoneVault(home)
         _ = try await first.look()

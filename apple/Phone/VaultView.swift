@@ -7,16 +7,23 @@ struct VaultView: View {
     @State private var choosing = false
     @State private var removing = false
     @State private var connecting = false
+    /// The item that is open.
+    @State private var path: [Data] = []
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             content
-                .navigationTitle("Items")
+                .navigationTitle(model.step == .open && model.filter != .all ? Text(verbatim: model.filter.name) : Text("Items"))
                 .toolbar {
-                    if model.canEdit { Button("New item", systemImage: "plus", action: model.add) }
-                    if [.open, .locked].contains(model.step) { menu }
+                    if model.step == .open { ToolbarItem(placement: .topBarLeading) { FilterMenu(model: model) } }
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        if model.canEdit { Button("New item", systemImage: "plus", action: model.add) }
+                        if [.open, .locked].contains(model.step) { menu }
+                    }
                 }
         }
+        // Locked, or deleted here or on another device.
+        .onChange(of: model.items.map(\.id)) { _, ids in path.removeAll { !ids.contains($0) } }
         .fileImporter(isPresented: $choosing, allowedContentTypes: [VaultModel.backupType]) { if case .success(let file) = $0 { model.choose(file) } }
         .sheet(item: $model.backup, onDismiss: model.dropBackup) { BringView(model: model, backup: $0) }
         // Only the page itself ends it. While the vault is locked it is out of sight, and what was typed waits.

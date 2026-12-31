@@ -43,6 +43,10 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
 
     var step by mutableStateOf(Step.Looking); private set
     var items by mutableStateOf(emptyList<Item>()); private set
+    /** Which of them the list shows. */
+    var filter by mutableStateOf<Filter>(Filter.All)
+    /** The passwords that could be better. Worked out by the vault after each opening and change. */
+    var reviews by mutableStateOf(emptyMap<Bytes, Review>()); private set
     var hasLatch by mutableStateOf(false); private set
     var working by mutableStateOf(false); private set
     /** A text to show, or null. */
@@ -148,19 +152,26 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
         val session = vault.current()
         if (mine != turn) return vault.close() // it was locked in between
         editing?.let { if (System.currentTimeMillis() - (it.left ?: 0) > IDLE) editing = null else it.left = null }
-        items = sorted(all)
+        take(all)
         step = Step.Open
         declined = false
         touched()
         sync?.begin(vault, session)
     }
     private fun sorted(all: List<Item>) = all.sortedWith(compareBy(Collator.getInstance()) { it.title })
+    private fun take(all: List<Item>) {
+        items = sorted(all)
+        (filter as? Filter.Tag)?.let { if (it.tag !in all.tags) filter = Filter.All }
+        val mine = turn
+        // Only advice. If it cannot be had now, it comes the next time.
+        viewModelScope.launch { try { vault.review().let { if (mine == turn) reviews = it } } catch (_: Failure) {} }
+    }
     /** Another device has changed something. */
     private suspend fun reload() {
         val mine = turn
         val all = vault.items()
         if (mine != turn || step != Step.Open) return
-        items = sorted(all)
+        take(all)
         shown = shown?.let { old -> all.find { it.id == old.id } }
     }
 
@@ -180,6 +191,7 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
             }
         }
         items = emptyList()
+        reviews = emptyMap()
         shown = null
         if (step == Step.Open || step == Step.Locked) step = Step.Looking
         viewModelScope.launch { vault.close() }
@@ -298,6 +310,14 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
         val mine = turn
         viewModelScope.launch { if (value { vault.delete(item) } != null) changed(mine) }
     }
+    /** Changes only how the owner keeps it, so a tap is enough. */
+    fun arrange(item: Item, shelf: Shelf) {
+        if (!canEdit || shelf == item.shelf) return
+        touched()
+        problem = null
+        val mine = turn
+        viewModelScope.launch { if (value { vault.arrange(item, shelf) } != null) changed(mine) }
+    }
     /** The other devices should have it before the owner leaves the app. */
     private suspend fun changed(mine: Int) {
         if (mine != turn) return
@@ -350,8 +370,9 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
         items = listOf(
             Item(Bytes(byteArrayOf(1)), Item.TOKEN, "Deploy Token", "", emptyList(), true, false, false),
             Item(Bytes(byteArrayOf(2)), Item.LOGIN, "Example Bank", "hanako", listOf("https://bank.example.com/login"), true, false, false),
-            Item(Bytes(byteArrayOf(3)), Item.LOGIN, "GitHub", "hanako@example.com", listOf("https://github.com"), true, true, true, passkeys = listOf("github.com  hanako")),
+            Item(Bytes(byteArrayOf(3)), Item.LOGIN, "GitHub", "hanako@example.com", listOf("https://github.com"), true, true, true, passkeys = listOf("github.com  hanako"), shelf = Shelf(true, false, listOf("Work", "Shared"), listOf(1790000000))),
             Item(Bytes(byteArrayOf(4)), Item.NOTE, "Wi-Fi", "", emptyList(), true, false, false))
+        reviews = mapOf(items[2].id to Review(true, 1))
         step = when (example) {
             "empty" -> Step.Empty
             "locked" -> Step.Locked
@@ -411,11 +432,11 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
     else -> R.string.vault_failed
 }
 
-/** By name, user name and site, whatever the case, width or kana. What starts with it comes first. */
+/** By name, user name, site and tag, whatever the case, width or kana. What starts with it comes first. */
 fun List<Item>.found(search: String): List<Item> {
     val words = plain(search).split(' ').filter { it.isNotEmpty() }
     if (words.isEmpty()) return this
-    return filter { i -> plain((listOf(i.title, i.user) + i.sites).joinToString("\n")).let { all -> words.all { it in all } } }
+    return filter { i -> plain((listOf(i.title, i.user) + i.sites + i.shelf.tags).joinToString("\n")).let { all -> words.all { it in all } } }
         .sortedBy { !plain(it.title).startsWith(words[0]) }
 }
 private fun plain(s: String): String = Normalizer.normalize(s, Normalizer.Form.NFKD).filter { Character.getType(it) != Character.NON_SPACING_MARK.toInt() || it in '\u3099'..'\u309a' }

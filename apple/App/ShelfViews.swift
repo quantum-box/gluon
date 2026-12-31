@@ -62,10 +62,7 @@ struct AdviceLines: View {
     }
     private var advice: [String] {
         guard !item.shelf.archived else { return [] }
-        let r = model.reviews[item.id] ?? Review()
-        return (r.isWeak ? [L("This password is easy to guess. Make a new one at the site, and save it here.")] : [])
-            + (r.others > 0 ? [L("The same password is in \(r.others) other items. If one site leaks it, the others are open too.")] : [])
-            + (item.openSite == nil ? [] : [L("The saved site is not encrypted (http). If the site has an https address, save that one.")])
+        return item.advice(model.reviews[item.id])
             + item.rules.filter { $0.isEnding() }.map(ending)
     }
     private func ending(_ r: Rule) -> String {
@@ -112,41 +109,34 @@ struct EarlierSection: View {
 struct TagSheet: View {
     let model: AppModel
     let item: Item
-    @State private var chosen: [String]
-    @State private var all: [String]
-    @State private var new = ""
+    @State private var draft: TagDraft
     @State private var asking: Asking
     @State private var saving = false
     @Environment(\.dismiss) private var dismiss
 
     init(model: AppModel, item: Item) {
         (self.model, self.item) = (model, item)
-        _chosen = State(initialValue: item.shelf.tags)
-        _all = State(initialValue: model.tags + item.shelf.tags.filter { !model.tags.contains($0) })
+        _draft = State(initialValue: TagDraft(item, among: model.tags))
         _asking = State(initialValue: model.newAsking())
     }
 
-    private var typed: String { new.trimmingCharacters(in: .whitespacesAndNewlines) }
-    /// What the vault takes: no line break or the like, and not too long.
-    private var usable: Bool { !typed.isBlank && typed.visible == typed && typed.unicodeScalars.count <= Shelf.longestTag }
-    private var result: [String] { usable && !chosen.contains(typed) ? chosen + [typed] : chosen }
-    private var ready: Bool { (typed.isEmpty || usable) && result.count <= Shelf.mostTags && !saving }
+    private var ready: Bool { draft.isReady && !saving }
 
     var body: some View {
         SheetPage(title: L("Tags of “\(item.shortName)”"), width: 420) {
-            if !all.isEmpty {
+            if !draft.all.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    ForEach(all, id: \.self) { t in
-                        Toggle(isOn: Binding { chosen.contains(t) } set: { on in chosen = chosen.filter { $0 != t } + (on ? [t] : []) }) { Text(verbatim: t.visible) }.toggleStyle(.checkbox)
+                    ForEach(draft.all, id: \.self) { t in
+                        Toggle(isOn: Binding { draft.chosen.contains(t) } set: { draft.choose(t, $0) }) { Text(verbatim: t.visible) }.toggleStyle(.checkbox)
                     }
                 }
             }
             HStack(spacing: 8) {
-                Plain(L("New Tag"), $new, prompt: L("New Tag"))
-                SideButton(L("Add")) { add() }.fixedSize().disabled(!usable)
+                Plain(L("New Tag"), $draft.new, prompt: L("New Tag"))
+                SideButton(L("Add")) { draft.add() }.fixedSize().disabled(!draft.isUsable)
             }
-            if !typed.isEmpty, !usable { Text(L("A tag can have up to \(Shelf.longestTag) characters")).help() }
-            if result.count > Shelf.mostTags { Text(L("An item can have up to \(Shelf.mostTags) tags")).help() }
+            if draft.isTyping, !draft.isUsable { Text(L("A tag can have up to \(Shelf.longestTag) characters")).help() }
+            if draft.result.count > Shelf.mostTags { Text(L("An item can have up to \(Shelf.mostTags) tags")).help() }
         } buttons: {
             SideButton(L("Cancel"), key: "esc") { dismiss() }.keyboardShortcut(.cancelAction).disabled(saving)
             MainButton(L("Save"), key: "↩", busy: saving) { save() }.keyboardShortcut(.defaultAction).disabled(!ready)
@@ -155,15 +145,10 @@ struct TagSheet: View {
         }
     }
 
-    private func add() {
-        guard usable else { return }
-        if !all.contains(typed) { all.append(typed) }
-        (chosen, new) = (result, "")
-    }
     private func save() {
         guard ready else { return }
         var shelf = item.shelf
-        shelf.tags = result
+        shelf.tags = draft.result
         guard shelf != item.shelf else { return dismiss() }
         saving = true
         Task {

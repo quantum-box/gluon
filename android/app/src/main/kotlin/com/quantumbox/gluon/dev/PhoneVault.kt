@@ -55,6 +55,7 @@ data class Item(
     val revision: Bytes = Bytes(ByteArray(0)),
     /** For each site, whether all of it is meant, and for each field, whether it is hidden. */
     val whole: List<Boolean> = sites.map { false }, val hidden: List<Boolean> = fields.map { true }, val hasRules: Boolean = false,
+    val shelf: Shelf = Shelf(),
 ) {
     val damaged get() = kind == DAMAGED
     companion object {
@@ -76,6 +77,8 @@ data class Part(val kind: Int, val index: Int = 0) {
         val secret = Part(1)
         val notes = Part(2)
         fun field(i: Int) = Part(3, i)
+        /** A password from before. */
+        fun earlier(i: Int) = Part(6, i)
     }
 }
 enum class Wanted(val number: Int) { Password(1), Code(2) }
@@ -160,6 +163,10 @@ class PhoneVault(private val folder: File) {
     }
 
     suspend fun items(): List<Item> = alone {
+        val shelves = (ask(SHELVES, session) as List<*>).associate { one ->
+            val i = Parts(one!!, 5)
+            Bytes(i.bytes()) to Shelf(i.flag(), i.flag(), Parts(i.next()).rest { it.text() }, Parts(i.next()).rest { it.number() })
+        }
         (ask(LIST, session) as List<*>).map { one ->
             val i = Parts(one!!, 13)
             val id = Bytes(i.bytes())
@@ -171,13 +178,20 @@ class PhoneVault(private val folder: File) {
             val passkeys = i.each(2) { it.text() + "\n" + it.text() }.map { it.replace("\n", "  ").trim() }
             Item(
                 id, kind, title, user, sites.map { it.first }, secret, notes, code, fields.map { it.first }, passkeys, revision,
-                sites.map { it.second }, fields.map { it.second }, i.count() > 0)
+                sites.map { it.second }, fields.map { it.second }, i.count() > 0, shelves[id] ?: Shelf())
         }
     }
     /** [change] is from [Editing]. With the same [request] again, it is added only once. */
     suspend fun add(kind: Int, change: List<Any>, request: ByteArray): Unit = alone { ask(ADD, session, request, kind, change) }
     /** Refused if the item is no longer the one that was looked at. */
     suspend fun edit(item: Item, change: List<Any>): Unit = alone { ask(EDIT, session, number(), item.id.b, item.revision.b, change) }
+    /** The rules and the earlier passwords stay. */
+    suspend fun arrange(item: Item, s: Shelf): Unit = alone { ask(ARRANGE, session, number(), item.id.b, item.revision.b, s.favorite, s.archived, s.tags, true) }
+    /** Only of those that need something. */
+    suspend fun review(): Map<Bytes, Review> = alone {
+        val all = (ask(REVIEW, session) as List<*>).map { one -> Parts(one!!, 3).let { Triple(Bytes(it.bytes()), it.flag(), it.number()) } }
+        all.associate { (id, weak, group) -> id to Review(weak, if (group == 0L) 0 else all.count { it.third == group } - 1) }
+    }
     suspend fun delete(item: Item): Unit = alone { ask(DELETE, session, number(), item.id.b, item.revision.b) }
     suspend fun reveal(item: Bytes, part: Part): String = alone { Parts(ask(REVEAL, session, item.b, part.kind, part.index), 1).text() }
     /** The code, and for how many seconds. */
@@ -235,6 +249,9 @@ class PhoneVault(private val folder: File) {
         const val PASSKEY_SIGN = 37
         const val UNLOCK_KEEPING = 49
         const val UNLOCK_KEPT = 50
+        const val SHELVES = 76
+        const val ARRANGE = 77
+        const val REVIEW = 78
         const val PASSWORD_FITS = 80
 
         /** Another one for each thing that is asked for. */

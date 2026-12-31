@@ -6,20 +6,52 @@ struct ItemList: View {
     @State private var search = ""
 
     var body: some View {
-        let found = Index(model.items).found(search)
+        let found = Index(model.items.filter(model.isListed)).found(search)
+        let first = model.filter == .all && search.isEmpty ? found.filter(\.shelf.favorite) : []
         List {
-            Section {
-                ForEach(found) { item in
-                    NavigationLink { ItemPage(model: model, item: item) } label: { ItemRow(item: item) }
-                }
-            } footer: { if search.isEmpty { TrialNote().padding(.top, 8) } }
+            if first.isEmpty { Section { rows(found) } footer: { note } } else {
+                Section { rows(first) } header: { Text(verbatim: Filter.favorites.name) }
+                Section { rows(found.filter { !$0.shelf.favorite }) } header: { Text("Other items") } footer: { note }
+            }
         }
+        // By its number, so that a page stays open when its row moves or leaves the list.
+        .navigationDestination(for: Data.self) { id in if let item = model.items.first(where: { $0.id == id }) { ItemPage(model: model, item: item) } }
         .overlay {
-            if model.items.isEmpty { ContentUnavailableView("No items", systemImage: "key", description: model.sync == nil ? Text("The backup had no items in it.") : Text("Items from your Mac appear here once you connect it and it’s unlocked.")) } else if found.isEmpty { ContentUnavailableView.search(text: search) }
+            if model.items.isEmpty { ContentUnavailableView("No items", systemImage: "key", description: model.sync == nil ? Text("The backup had no items in it.") : Text("Items from your Mac appear here once you connect it and it’s unlocked.")) } else if found.isEmpty {
+                if search.isEmpty { ContentUnavailableView("Nothing here", systemImage: "tray") } else { ContentUnavailableView.search(text: search) }
+            }
         }
-        .searchable(text: $search, prompt: "Name, user name or site").textInputAutocapitalization(.never).autocorrectionDisabled()
+        .searchable(text: $search, prompt: "Name, user name, site or tag").textInputAutocapitalization(.never).autocorrectionDisabled()
         .onChange(of: search) { model.touched() }
+        .onChange(of: model.filter) { model.touched() }
     }
+
+    private func rows(_ items: [Item]) -> some View { ForEach(items) { item in NavigationLink(value: item.id) { ItemRow(item: item) } } }
+    @ViewBuilder private var note: some View { if search.isEmpty { TrialNote().padding(.top, 8) } }
+}
+
+/// Which items the list shows.
+struct FilterMenu: View {
+    @Bindable var model: VaultModel
+
+    var body: some View {
+        let live = model.items.filter { !$0.shelf.archived }
+        let tags = model.items.tags
+        Menu {
+            Picker("Show items", selection: $model.filter) {
+                row(.all, "tray.full")
+                row(.favorites, "star")
+                if model.filter == .attention || live.contains(where: { !model.advice($0).isEmpty }) { row(.attention, "exclamationmark.shield") }
+                Section { ForEach(Kind.allCases.filter { k in live.contains { $0.kind == k && !$0.damaged } }, id: \.self) { row(.kind($0), $0.picture) } }
+                if !tags.isEmpty { Section { ForEach(tags, id: \.self) { row(.tag($0), "tag") } } }
+                Section { row(.archive, "archivebox") }
+            }
+        } label: {
+            Label("Show items", systemImage: model.filter == .all ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+        }
+        .accessibilityValue(Text(verbatim: model.filter.name))
+    }
+    private func row(_ f: Filter, _ symbol: String) -> some View { Label { Text(verbatim: f.name) } icon: { Image(systemName: symbol) }.tag(f) }
 }
 
 private struct ItemRow: View {
@@ -32,6 +64,10 @@ private struct ItemRow: View {
                 let more = item.username.isEmpty ? item.sites.first?.parts.host ?? "" : item.username.visible
                 if !more.isEmpty { Text(verbatim: more).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
             }
+            if item.shelf.favorite {
+                Spacer(minLength: 8)
+                Image(systemName: "star.fill").imageScale(.small).foregroundStyle(Color.mark).accessibilityLabel("Favorite")
+            }
         }
         .padding(.vertical, 2)
     }
@@ -39,8 +75,12 @@ private struct ItemRow: View {
 
 extension Item {
     var picture: String {
-        if damaged { return "exclamationmark.triangle" }
-        return switch kind {
+        damaged ? "exclamationmark.triangle" : kind.picture
+    }
+}
+private extension Kind {
+    var picture: String {
+        switch self {
         case .login: "person.crop.circle"
         case .note: "note.text"
         case .token: "curlybraces"
@@ -54,7 +94,7 @@ struct ItemPage: View {
     private let given: Item
     @State private var shown: [SecretPart: String] = [:]
     @State private var deleting = false
-    @Environment(\.dismiss) private var dismiss
+    @State private var tagging = false
     /// The Mac may have changed it meanwhile.
     private var item: Item { model.items.first { $0.id == given.id } ?? given }
 
@@ -68,7 +108,12 @@ struct ItemPage: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: item.name).font(.title3.bold())
                         if !item.damaged { Text(verbatim: item.kind.name).font(.subheadline).foregroundStyle(.secondary) }
+                        if !item.shelf.tags.isEmpty { Label { Text(verbatim: item.shelf.tags.map(\.visible).joined(separator: ", ")) } icon: { Image(systemName: "tag") }.font(.subheadline).foregroundStyle(.secondary) }
                     }
+                }
+                if item.shelf.archived { Label("In the archive. It isn’t filled in anywhere.", systemImage: "archivebox").font(.subheadline) }
+                ForEach(model.advice(item), id: \.self) { text in
+                    Label { Text(verbatim: text) } icon: { Image(systemName: "exclamationmark.shield").foregroundStyle(.orange) }.font(.subheadline)
                 }
             }
             if item.damaged {
@@ -93,7 +138,26 @@ struct ItemPage: View {
                 }
                 if !item.fields.isEmpty { Section("More") { ForEach(item.fields.indices, id: \.self) { secret(.field($0)) } } }
                 if item.hasNotes { Section { secret(.notes) } }
+                if !item.shelf.earlier.isEmpty {
+                    Section {
+                        DisclosureGroup("Earlier passwords") {
+                            ForEach(Array(item.shelf.earlier.enumerated()), id: \.offset) { i, until in
+                                secret(.earlier(i), Text("Until \(until.formatted(date: .abbreviated, time: .omitted))"))
+                            }
+                        }
+                    }
+                }
                 if let sync = model.sync, let s = sync.sharing { SharingSection(model: model, sync: sync, item: item, sharing: s) }
+            }
+            if model.canEdit, !item.damaged {
+                Section {
+                    Button("Tags", systemImage: "tag") { tagging = true }
+                    if item.shelf.archived {
+                        Button("Take out of the archive", systemImage: "tray.and.arrow.up") { Task { await model.arrange(item, said: String(localized: "It’s back among your items")) { $0.archived = false } } }
+                    } else {
+                        Button("Move to the archive", systemImage: "archivebox") { Task { await model.arrange(item, said: String(localized: "Moved to the archive. It’s no longer filled in anywhere.")) { $0.archived = true } } }
+                    }
+                }
             }
             if model.canEdit {
                 Section {
@@ -105,9 +169,14 @@ struct ItemPage: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { if model.canEdit, !item.damaged { Button("Edit") { model.edit(item) } } }
-        // Deleted, here or on another device.
-        .onChange(of: model.items.contains { $0.id == given.id }) { _, there in if !there, model.step == .open { dismiss() } }
+        .toolbar {
+            if model.canEdit, !item.damaged {
+                Button(item.shelf.favorite ? "Remove from favorites" : "Add to favorites", systemImage: item.shelf.favorite ? "star.fill" : "star") { Task { await model.arrange(item) { $0.favorite.toggle() } } }
+                Button("Edit") { model.edit(item) }
+            }
+        }
+        // While the vault is locked it is out of sight.
+        .sheet(isPresented: Binding(get: { tagging && model.step == .open }, set: { tagging = $0 })) { TagPage(model: model, item: item).tint(Color.mark) }
         .onAppear { model.touched() }
         .onDisappear { shown = [:] }
         .onChange(of: item.revision) { shown = [:] }
@@ -116,8 +185,8 @@ struct ItemPage: View {
     private func plain(_ name: Text, _ value: String, copying: String) -> some View {
         row(name) { Text(verbatim: value).textSelection(.enabled) } actions: { copyButton { model.put(copying) } }
     }
-    private func secret(_ part: SecretPart) -> some View {
-        row(Text(verbatim: item.name(of: part))) {
+    private func secret(_ part: SecretPart, _ name: Text? = nil) -> some View {
+        row(name ?? Text(verbatim: item.name(of: part))) {
             if let s = shown[part] { Text(verbatim: s).font(part == .notes ? .body : .body.monospaced()).textSelection(.enabled) } else { Dots() }
         } actions: {
             Button(shown[part] == nil ? "Show" : "Hide", systemImage: shown[part] == nil ? "eye" : "eye.slash") {
@@ -131,6 +200,49 @@ struct ItemPage: View {
             }
             copyButton { Task { await model.copy(item, part) } }
         }
+    }
+}
+
+/// Chooses among the tags in use, or makes a new one.
+struct TagPage: View {
+    let model: VaultModel
+    let item: Item
+    @State private var draft: TagDraft
+    @Environment(\.dismiss) private var dismiss
+
+    init(model: VaultModel, item: Item) {
+        (self.model, self.item) = (model, item)
+        _draft = State(initialValue: TagDraft(item, among: model.items.tags))
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if !draft.all.isEmpty {
+                    Section { ForEach(draft.all, id: \.self) { t in Toggle(isOn: Binding { draft.chosen.contains(t) } set: { draft.choose(t, $0) }) { Text(verbatim: t.visible) } } }
+                }
+                Section {
+                    HStack {
+                        TextField("New tag", text: $draft.new).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.done).onSubmit { draft.add() }
+                        Button("Add") { draft.add() }.buttonStyle(.borderless).disabled(!draft.isUsable)
+                    }
+                } footer: {
+                    if draft.isTyping, !draft.isUsable { Text("A tag can have up to \(String(Shelf.longestTag)) characters.") } else if draft.result.count > Shelf.mostTags { Text("An item can have up to \(String(Shelf.mostTags)) tags.") }
+                }
+            }
+            .navigationTitle("Tags").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        let tags = draft.result
+                        dismiss()
+                        Task { await model.arrange(item) { $0.tags = tags } }
+                    }.disabled(!draft.isReady)
+                }
+            }
+        }
+        .onChange(of: draft) { model.touched() }
     }
 }
 

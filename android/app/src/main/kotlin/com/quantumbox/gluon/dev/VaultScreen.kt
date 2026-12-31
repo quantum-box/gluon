@@ -82,6 +82,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.io.File
+import java.text.DateFormat
+import java.util.Date
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -279,7 +281,9 @@ private fun Bring(model: VaultModel, b: File) = Page {
 @Composable
 fun Item.name(): String = stringResource(R.string.damaged).takeIf { damaged } ?: title.visible.ifBlank { stringResource(R.string.no_name) }
 @Composable
-private fun Item.kindName() = stringResource(
+private fun Item.kindName() = kindName(kind)
+@Composable
+fun kindName(kind: Int) = stringResource(
     when (kind) {
         Item.LOGIN -> R.string.kind_login
         Item.TOKEN -> R.string.kind_token
@@ -288,14 +292,21 @@ private fun Item.kindName() = stringResource(
     })
 
 @Composable
+private fun Heading(text: String) = Text(text, Modifier.padding(horizontal = 16.dp, vertical = 8.dp).semantics { heading() }, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
+
+@Composable
 private fun Items(model: VaultModel) = Column {
     var search by remember { mutableStateOf("") }
-    val found = remember(model.items, search) { model.items.found(search) }
+    val found = remember(model.items, model.filter, model.reviews, search) { model.items.filter { model.filter.lists(it, model.reviews[it.id]) }.found(search) }
+    val first = if (model.filter == Filter.All && search.isBlank()) found.filter { it.shelf.favorite } else emptyList()
     OutlinedTextField(
         search, { search = it; model.touched() }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), singleLine = true,
         placeholder = { Text(stringResource(R.string.search)) }, keyboardOptions = KeyboardOptions(autoCorrectEnabled = false))
+    if (model.items.isNotEmpty()) FilterMenu(model)
     LazyColumn {
-        items(found) { i ->
+        if (first.isNotEmpty()) item { Heading(stringResource(R.string.filter_favorites)) }
+        items(first + (found - first.toSet())) { i ->
+            if (first.isNotEmpty() && i == found.find { !it.shelf.favorite }) Heading(stringResource(R.string.items_other))
             ListItem(
                 Modifier.clickable { model.touched(); model.shown = i },
                 supportingContent = { Text(i.user.visible.ifBlank { i.sites.firstOrNull()?.removePrefix("https://") ?: i.kindName() }, maxLines = 1, overflow = TextOverflow.Ellipsis) }) { Text(i.name(), maxLines = 1, overflow = TextOverflow.Ellipsis) }
@@ -307,9 +318,11 @@ private fun Items(model: VaultModel) = Column {
 @Composable
 private fun ItemPage(model: VaultModel, item: Item) {
     val web = LocalUriHandler.current
+    val until = remember { DateFormat.getDateInstance(DateFormat.MEDIUM) }
     if (item.damaged) return Page { Text(stringResource(R.string.damaged_text)); Problem(model.problem); Deleting(model, item) }
     Column(Modifier.verticalScroll(rememberScrollState())) {
         Problem(model.problem)
+        ShelfLines(item, model.reviews[item.id])
         if (item.user.isNotEmpty()) Line(stringResource(R.string.user), { Text(item.user.visible) }) { TextButton({ model.put(item.user) }) { Text(stringResource(R.string.copy)) } }
         if (item.hasSecret) SecretLine(model, item, Part.secret, if (item.kind == Item.LOGIN) stringResource(R.string.password) else item.kindName())
         if (item.hasCode) CodeLine(model, item)
@@ -320,8 +333,13 @@ private fun ItemPage(model: VaultModel, item: Item) {
         for (k in item.passkeys) Line(stringResource(R.string.passkey), { Text(k.visible) }) {}
         item.fields.forEachIndexed { i, name -> SecretLine(model, item, Part.field(i), name.visible.ifBlank { stringResource(R.string.extra) }) }
         if (item.hasNotes) SecretLine(model, item, Part.notes, stringResource(R.string.notes))
+        if (item.shelf.earlier.isNotEmpty()) {
+            var open by remember(item.id) { mutableStateOf(false) }
+            TextButton({ open = !open }, Modifier.padding(horizontal = 4.dp)) { Text(stringResource(if (open) R.string.earlier_hide else R.string.earlier_show, item.shelf.earlier.size)) }
+            if (open) item.shelf.earlier.forEachIndexed { i, at -> SecretLine(model, item, Part.earlier(i), stringResource(R.string.earlier_until, until.format(Date(at * 1000)))) }
+        }
         model.sync?.let { s -> s.people?.let { SharingPart(model, s, it, item) } }
-        Box(Modifier.padding(16.dp)) { Deleting(model, item) }
+        Column(Modifier.padding(horizontal = 4.dp, vertical = 16.dp)) { ShelfButtons(model, item); Deleting(model, item) }
     }
 }
 
