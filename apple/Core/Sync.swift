@@ -178,9 +178,11 @@ package enum SyncCode {
     /// The vault tells the two kinds of codes apart as well. This is for the owner to see which it is.
     package enum Kind: String { case device = "gluon-sync:1:", person = "gluon-share:1:" }
     package static func text(_ code: Data, _ kind: Kind = .device) -> String { kind.rawValue + code.base64EncodedString() }
-    /// Forgives what copying adds around it.
+    /// What a phone reads at once: also the code that lets it answer the Mac's questions.
+    package static func both(_ code: String, _ phone: String?) -> String { phone.map { code + " " + $0 } ?? code }
+    /// Forgives what copying adds around it, and leaves the phone's part alone.
     package static func read(_ text: String, _ kind: Kind = .device) -> Data? {
-        let (t, start) = (text.trimmingCharacters(in: .whitespacesAndNewlines), kind.rawValue)
+        let (t, start) = (text.split(whereSeparator: \.isWhitespace).first ?? "", kind.rawValue)
         guard t.hasPrefix(start), t.utf8.count < 512 else { return nil }
         return Data(base64Encoded: String(t.dropFirst(start.count)))
     }

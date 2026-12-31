@@ -717,6 +717,7 @@ struct AlwaysThere: Registration { // stands in for macOS
         ] { try await alone("75-settings-devices-\(name)", 560, 620, .light, SettingsPage(height: 620) { SyncSettings(model: m, showing: sync) }) }
         try await alone("76-invite", 460, 560, .light, InviteSheet(model: m, code: SyncCode.text(Data(repeating: 7, count: 65))))
         try await alone("76-digits", 460, 320, .light, InviteSheet(model: m, digits: "123456"))
+        try await alone("76-answers", 460, 400, .light, InviteSheet(model: m, digits: "123456", phone: true))
         try await alone("77-join", 460, 320, .light, JoinSheet(model: m))
         let known = Sharing(
             people: [("Hanako", true), ("Taro", false)].enumerated().map { Sharing.Person(id: Data(repeating: UInt8($0), count: 32), name: $1.0, isIn: $1.1) },

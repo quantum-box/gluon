@@ -442,7 +442,8 @@ pub(crate) fn plan(vault: &Vault<Store, Checkpoints>, s: &Session, asked: &Regis
         if matches!(plan, Plan::Excluded(..)) {
         } else if p.passkeys.iter().any(|k| is_excluded(asked, k)) {
             plan = Plan::Excluded(id, revision, p);
-        } else if let Some(at) = p.passkeys.iter().position(same) {
+        } else if let Some(at) = p.passkeys.iter().position(same).filter(|_| !p.shelf.archived) {
+            // One in the archive signs nothing, so the site must not be told of it as the new one.
             plan = Plan::Again(id, revision, p, at);
         }
     })?;

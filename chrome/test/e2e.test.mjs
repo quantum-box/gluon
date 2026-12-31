@@ -958,6 +958,22 @@ test('the name from the page before is saved with the password', async () => {
   assert.deepEqual(saves(), [['me@example.com', 'typed', base]]);
 });
 
+test('a password that the page shows as plain text is saved too, and never as the name', async () => {
+  for (const [when, before, after] of [['before', "pass.type = 'text'; pass.autocomplete = 'current-password'", ''], ['after', '', "pass.type = 'text'"]]) {
+    await visit('/goes-on');
+    await type('user', 'me');
+    await page.run(before);
+    await type('pass', `shown ${when}`);
+    await page.run(after);
+    await go();
+    await at('/welcome');
+    await offered();
+    await clickHint();
+    await notice('saved');
+    assert.deepEqual(saves().at(-1), ['me', `shown ${when}`, base]);
+  }
+});
+
 test('of a changed password the new one counts', async () => {
   await visit('/change');
   await type('old', 'before');

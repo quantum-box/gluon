@@ -5,7 +5,7 @@ import Observation
 import UIKit
 import UserNotifications
 
-@MainActor @Observable final class PhoneModel {
+@MainActor @Observable final class PhoneModel: Answering {
     enum Told: Equatable { case nothing, good(String), bad(String) }
 
     private(set) var isPaired = false
@@ -16,9 +16,11 @@ import UserNotifications
     @ObservationIgnored private var approver: Approver?
     @ObservationIgnored private var answered: Set<Data> = []
     @ObservationIgnored private var bond: Bond?
+    /// The Mac has heard of it. Counts once the owner has compared the digits.
+    @ObservationIgnored private var offered: (bond: Bond, approver: Approver)?
 
     init() {
-        if let b = Bond.load(), let key = try? EnclaveKey(stored: b.key) { (bond, approver, isPaired) = (b, Approver(b.pair, key, RelayMailbox(b.pair.relay)), true) }
+        if let b = Bond.load(), let key = try? EnclaveKey(stored: b.key) { (bond, approver, isPaired) = (b, Approver(b.pair, key, RelayMailbox(b.pair.relay)), b.waits != true) }
     }
 
     /// Asked before the scanner is on the screen: it does not start by itself once the owner has said yes.
@@ -47,6 +49,33 @@ import UserNotifications
             await askToNotify()
         } catch { told = .bad(Self.why(error)) }
     }
+
+    func offer(_ code: String) async {
+        offered = nil
+        // Without Face ID or Touch ID there is no key, and the vault still comes.
+        guard !isPaired, !working, let pair = Pair(beside: code), let key = try? EnclaveKey() else { return }
+        let new = Approver(pair, key, RelayMailbox(pair.relay))
+        offered = (Bond(pair: pair, key: key.stored, waits: true), new)
+        do { try await new.hello(from: UIDevice.current.name) } catch { offered = nil }
+    }
+    func takeUp() async {
+        guard let (new, by) = offered, !isPaired else { return }
+        offered = nil
+        do { try new.save() } catch { return }
+        (bond, approver, told) = (new, by, .good(String(localized: "Sent to your Mac. Now approve this phone on your Mac’s screen.")))
+    }
+    /// The owner may have said no at the Mac, where this phone cannot see it. So it is connected only once the Mac says so.
+    private func hear() async {
+        guard let approver, var mine = bond else { return }
+        var yes = (try? await approver.question()) != nil
+        if !yes { yes = (try? await approver.welcomed()) == true }
+        guard yes, !isPaired, bond?.pair == mine.pair else { return }
+        mine.waits = nil
+        try? mine.save()
+        (bond, isPaired, told) = (mine, true, .nothing)
+        Task { await askToNotify() } // a question does not wait for that answer
+    }
+    func withdraw() { offered = nil }
 
     /// Also each time the app is opened: Apple may have given the phone another name, and the server forgets.
     func askToNotify() async {
@@ -78,7 +107,8 @@ import UserNotifications
         }
     }
     func look() async {
-        guard let approver, !working else { return }
+        if !isPaired, !working { await hear() }
+        guard let approver, isPaired, !working else { return }
         do {
             let new = try await approver.question()
             guard !working else { return }

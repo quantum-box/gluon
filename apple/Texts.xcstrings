@@ -12954,6 +12954,46 @@
           }
         }
       }
+    },
+    "Not Now": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今はしない"
+          }
+        }
+      }
+    },
+    "Let It Answer": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "答えられるようにする"
+          }
+        }
+      }
+    },
+    "Your phone was added. Your items appear there shortly.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スマホを追加しました。まもなく、項目がスマホに出ます。"
+          }
+        }
+      }
+    },
+    "Should it also answer this Mac’s questions?": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacからの確認にも、スマホで答えられるようにしますか？"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

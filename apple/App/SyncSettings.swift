@@ -156,11 +156,16 @@ struct InviteSheet: View {
     @State private var code: String?
     @State private var digits: String?
     @State private var copied = false
+    /// Lets a phone answer the Mac's questions too. Only in the picture: a Mac has no use for it.
+    @State private var pair: String?
+    /// The device is in, and is a phone that could answer.
+    @State private var phone: Bool
     @State private var asking: Asking
     @Environment(\.dismiss) private var dismiss
 
     /// Pictures give the code or the digits.
-    init(model: AppModel, kind: SyncCode.Kind = .device, code: String? = nil, digits: String? = nil) {
+    init(model: AppModel, kind: SyncCode.Kind = .device, code: String? = nil, digits: String? = nil, phone: Bool = false) {
+        _phone = State(initialValue: phone)
         (self.model, self.kind) = (model, kind)
         _code = State(initialValue: code)
         _digits = State(initialValue: digits)
@@ -169,9 +174,9 @@ struct InviteSheet: View {
 
     var body: some View {
         SheetPage(title: kind == .device ? L("Add a device") : L("Show a code to someone"), width: 460) {
-            if let digits { Digits(digits: digits, kind: kind, name: $name) } else {
+            if phone { answers } else if let digits { Digits(digits: digits, kind: kind, name: $name) } else {
                 Text(kind == .device ? L("On the new device, open Gluon, and choose to join in its settings. A phone scans this QR code. On a Mac, paste the code.") : L("The other person opens Gluon’s settings, chooses “Enter a Code…” under “Devices”, and pastes this code. Send it to them, or show it if you are together.")).fixedSize(horizontal: false, vertical: true)
-                if let code, let picture = PairSheet.picture(code) {
+                if let code, let picture = PairSheet.picture(SyncCode.both(code, pair)) {
                     Image(nsImage: picture).interpolation(.none).resizable().frame(width: 220, height: 220).padding(12).background(.white, in: .rect(cornerRadius: 8))
                         .frame(maxWidth: .infinity).accessibilityLabel(L("QR code to scan with the other device"))
                     Button(copied ? L("Copied") : L("Copy the Code")) {
@@ -182,13 +187,23 @@ struct InviteSheet: View {
                 Text(kind == .device ? L("It stops working after 5 minutes. Do not show this code to anyone else.") : L("It stops working after 5 minutes. Stay in this window until both of you see six digits.")).help()
             }
         } buttons: {
-            SideButton(L("Cancel"), key: "esc") { dismiss() }.keyboardShortcut(.cancelAction)
-            if digits != nil {
+            SideButton(phone ? L("Not Now") : L("Cancel"), key: "esc") { dismiss() }.keyboardShortcut(.cancelAction)
+            if phone {
+                MainButton(L("Let It Answer"), key: "↩", busy: asking.waiting) {
+                    Task {
+                        await asking(refused: L("Not registered")) {
+                            try await model.finishPairing()
+                            dismiss()
+                            return nil
+                        }
+                    }
+                }.keyboardShortcut(.defaultAction).disabled(asking.waiting)
+            } else if digits != nil {
                 MainButton(L("They Are the Same"), key: "↩", busy: asking.waiting) {
                     Task {
                         await asking(refused: L("Not added")) {
                             if kind == .device { try await model.admit() } else { try await model.keepPerson(name: name.trimmingCharacters(in: .whitespacesAndNewlines)) }
-                            dismiss()
+                            if pair != nil, await model.phoneIsThere() { phone = true } else { dismiss() }
                             return nil
                         }
                     }
@@ -198,12 +213,31 @@ struct InviteSheet: View {
         .task {
             guard code == nil, digits == nil else { return }
             await asking.quietly {
-                code = try await kind == .device ? model.invite() : model.invitePerson()
+                let new = try await kind == .device ? model.invite() : model.invitePerson()
+                if kind == .device {
+                    await model.refreshPhone()
+                    // Without it, the phone still joins.
+                    if let p = model.phone, p.possible, p.name == nil { pair = try? await model.startPairing() }
+                }
+                code = new
                 digits = try await kind == .device ? model.meet() : model.meetPerson()
             }
         }
-        .onDisappear { Task { await model.part() } }
+        .onDisappear {
+            let unfinished = pair != nil && model.phone?.name == nil
+            Task {
+                await model.part()
+                if unfinished { try? await model.removePhone() }
+            }
+        }
         .onChange(of: model.phase) { if model.phase != .open { dismiss() } }
+    }
+
+    @ViewBuilder private var answers: some View {
+        Text(L("Your phone was added. Your items appear there shortly.")).fixedSize(horizontal: false, vertical: true)
+        Text(L("Should it also answer this Mac’s questions?")).styled(.heading, .semibold)
+        Text(L("When the terminal or an AI asks for a secret with vlt read, the question appears on your phone as well as on your Mac. You answer with your face or finger, and the first answer counts.")).help()
+        Text(L("Even while your Mac is locked, allowing a request on your phone hands over just that one secret, and then the vault closes at once. To other programs it looks as if it stayed locked.")).help()
     }
 }
 
