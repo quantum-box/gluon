@@ -163,6 +163,8 @@ export class Group extends DurableObject {
   read(who, at) {
     if (!this.exists()) return { status: 404 };
     if (!this.may(who)) return { status: 403 };
+    // A device that has more than is here saw messages that were lost. Without this it would hear "nothing new" for ever.
+    if (at > this.count()) return { status: 404 };
     const messages = [];
     let size = 0;
     for (const { body } of this.sql.exec("SELECT body FROM message WHERE at >= ? ORDER BY at", at)) {

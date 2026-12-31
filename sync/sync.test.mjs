@@ -29,7 +29,8 @@ test("messages keep the order in which they were taken", async () => {
   assert.deepEqual(await add(g, phone, 2, ["one"]), [200, "3"]);
   assert.deepEqual(await get(g, mac), ["list", "keys", "one"]);
   assert.deepEqual(await get(g, mac, 2), ["one"]);
-  assert.deepEqual(await get(g, mac, 9), []);
+  assert.deepEqual(await get(g, mac, 3), []);
+  assert.equal(await get(g, mac, 4), 404); // whoever has more than that saw something that is lost
 });
 
 test("only someone who has seen everything can add, and a repeated request adds nothing", async () => {
