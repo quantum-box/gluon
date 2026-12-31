@@ -308,11 +308,11 @@ import XCTest
         let transport = rig.transport(as: .safari), made = Mutex(0)
         let s = SafariSaver { made.withLock { $0 += 1 }; return FillClient(transport) }
         func ask(_ more: [String: String]) async throws -> [String: String] {
-            try await background { s.answer(["origin": "https://example.test", "talk": "2", "call": "1"].merging(more) { $1 }) }
+            try await background { s.answer(["origin": "https://example.test", "talk": "3", "call": "1"].merging(more) { $1 }) }
         }
         let refused = ["error": "refused"]
         for wrong in [
-            ["op": "fill", "kind": "password"], ["op": "fill", "kind": "otp"], ["op": "available"], ["op": "cancel"], ["op": "list", "kind": "password"],
+            ["op": "fill", "kind": "password"], ["op": "fill", "kind": "otp"], ["op": "search", "kind": "password"], ["op": "available"], ["op": "cancel"], ["op": "list", "kind": "password"],
             ["op": "save", "user": "me"], ["op": "save", "user": "me", "password": String(repeating: "x", count: 5000)],
         ] {
             let got = try await ask(wrong)
@@ -322,7 +322,7 @@ import XCTest
         XCTAssertEqual(s.answer([:]), refused)
         var got = try await ask(["op": "available", "kind": "password", "talk": "1"])
         XCTAssertEqual(got["state"], "reload")
-        got = try await ask(["op": "available", "kind": "password", "talk": "3"])
+        got = try await ask(["op": "available", "kind": "password", "talk": "4"])
         XCTAssertEqual(got["state"], "update")
         XCTAssertEqual(made.withLock { $0 }, 0, "the agent has heard nothing")
         got = try await ask(["op": "available", "kind": "password"])
@@ -336,7 +336,7 @@ import XCTest
         let m = try await ready()
         let transport = rig.transport(as: .safari), s = SafariSaver { FillClient(transport) }
         rig.touch.owner = .silent
-        let question = Task { try await background { s.answer(["op": "save", "origin": "https://example.test", "user": "you", "password": "typed", "talk": "2", "call": "7"]) } }
+        let question = Task { try await background { s.answer(["op": "save", "origin": "https://example.test", "user": "you", "password": "typed", "talk": "3", "call": "7"]) } }
         await eventually { self.rig.touch.texts.count == 1 }
         XCTAssertEqual(s.answer(["op": "cancel", "call": "8"]), [:], "another question")
         XCTAssertEqual(rig.touch.cancelled, 0)
