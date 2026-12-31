@@ -28,6 +28,11 @@ func said(_ error: any Error) -> String {
     case Failure.resourceLimit: String(localized: "This is too large for Gluon.")
     case Failure.sessionExpired: String(localized: "Gluon was locked. Open it again.")
     case Failure.busy: String(localized: "Gluon is busy. Try again in a moment.")
+    case Failure.badSite: String(localized: "Write the address of the site like “https://example.com”.")
+    case Failure.badOneTimeCode: String(localized: "The setup key of the one-time code can’t be read. Copy it exactly as the site shows it, or scan its QR code.")
+    case Failure.badKey: String(localized: "This key can’t be used. Only Ed25519 SSH keys without a passphrase work.")
+    case Failure.revisionConflict: String(localized: "This item was changed somewhere else first. Look at it, then try again.")
+    case Failure.indeterminate: String(localized: "It’s not certain that this was saved. Look at the item before you try again.")
     case Failure.notFound: String(localized: "It’s no longer there.")
     case Failure.storage, Failure.notCommitted: String(localized: "Couldn’t read or write on this iPhone. Check that there’s free space.")
     case Failure.integrityFailure, Failure.rollbackRejected, Failure.anchorMissing, Failure.trialFormat:

@@ -22,6 +22,8 @@ import UniformTypeIdentifiers
     /// Said for a moment at the bottom of the screen.
     private(set) var note: String?
     var backup: Backup?
+    /// An item that the owner is adding or changing.
+    private(set) var editing: Editing?
 
     @ObservationIgnored private let home: Home?
     @ObservationIgnored private let vault: PhoneVault?
@@ -123,6 +125,8 @@ import UniformTypeIdentifiers
         let (all, session) = (try await vault.items(), await vault.current)
         // It was locked in between.
         guard mine == turn else { return await vault.close() }
+        if let left = editing?.left, Date().timeIntervalSince(left) > Self.idle { editing = nil }
+        editing?.left = nil
         items = Self.sorted(all)
         (step, used, declined) = (.open, Date(), false)
         sync?.begin(vault, session)
@@ -141,6 +145,7 @@ import UniformTypeIdentifiers
         turn += 1
         sync?.stop()
         (items, note) = ([], nil)
+        if editing?.left == nil { editing?.left = Date() }
         if step == .open || step == .locked { step = .looking }
         let app = UIApplication.shared
         let time = app.beginBackgroundTask()
@@ -153,13 +158,14 @@ import UniformTypeIdentifiers
     /// The button, and nobody was there for a while.
     func lockHere() async {
         lock()
-        declined = true
+        (declined, editing) = (true, nil)
         await look()
     }
     func watch() async {
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(5))
             if step == .open, Date().timeIntervalSince(used) > Self.idle { await lockHere() }
+            if let left = editing?.left, Date().timeIntervalSince(left) > Self.idle { editing = nil }
             sync?.tend()
         }
     }
@@ -209,6 +215,7 @@ import UniformTypeIdentifiers
             guard mine == turn else { return }
             sync?.stop()
             if step == .open { (items, step) = ([], .locked) }
+            editing = nil
             await closing?.value
             _ = try await vault.look()
             try await fill(vault)
@@ -225,9 +232,55 @@ import UniformTypeIdentifiers
     func remove() async {
         guard let home else { return }
         lock()
+        editing = nil
         await closing?.value
         do { try home.removeAll() } catch { return step = .stuck(said(Failure.storage)) }
         await look()
+    }
+
+    // MARK: Changing items
+
+    /// Only once it is in step with the owner's other devices. Else the next backup from the Mac would undo it.
+    var canEdit: Bool { step == .open && sync?.state?.situation == .on }
+
+    func add() { if canEdit, editing == nil { editing = Editing() } }
+    func edit(_ item: Item) { if canEdit, editing == nil, !item.damaged { editing = Editing(item) } }
+    /// Gives up what was typed.
+    func dropEditing() { if editing?.saving != true { editing = nil } }
+
+    func save() async {
+        guard let vault, let e = editing, canEdit, !e.saving, !e.conflict, e.draft.isComplete else { return }
+        touched()
+        e.completeSites()
+        let (mine, patch) = (turn, e.draft.patch)
+        (e.saving, e.problem) = (true, nil)
+        defer { e.saving = false }
+        do {
+            if let item = e.item {
+                if patch != Patch() { try await vault.edit(item, patch) }
+            } else { _ = try await vault.add(e.draft.kind, patch, request: e.request) }
+            // Also if it was locked meanwhile: the vault finishes what it has begun.
+            if editing === e { editing = nil }
+            if mine == turn {
+                await changed()
+                tell(String(localized: "Saved"))
+            }
+        } catch Failure.revisionConflict { e.conflict = true } catch {
+            // After a lock it is all still there for the next try.
+            if mine == turn { e.problem = said(error) }
+        }
+    }
+    func delete(_ item: Item) async {
+        touched()
+        guard canEdit, await value({ try await $0.delete(item) }) != nil else { return }
+        await changed()
+        tell(String(localized: "Deleted"))
+    }
+    /// The other devices should have it before the owner leaves the app.
+    private func changed() async {
+        await reload()
+        sync?.hurry()
+        sync?.tend()
     }
 
     // MARK: One item

@@ -178,6 +178,81 @@ import XCTest
         return phone
     }
 
+    func testChangesOnThePhoneReachTheMac() async throws {
+        let mac = try await mac()
+        let sync = PhoneSync(Syncer(server, post, every: .milliseconds(5)))
+        let phone = try await phone(of: mac, sync)
+        XCTAssertTrue(phone.canEdit)
+        func macs(_ name: String) async throws -> Item? { try await mac.vault.items().first { $0.name == name } }
+        func reaches(_ what: String, _ yes: (Mac) async throws -> Bool) async throws {
+            for _ in 0..<200 {
+                if try await yes(mac) { return }
+                sync.tend()
+                await mac.exchange()
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            XCTFail("still not: \(what)")
+            throw CancellationError()
+        }
+
+        phone.add()
+        let new = try XCTUnwrap(phone.editing)
+        new.draft.addresses[0].site.url = "shop.example.com"
+        new.nameAfterSite()
+        XCTAssertEqual(new.draft.title, "shop.example.com")
+        (new.draft.username, new.draft.secret) = ("hanako", "dummy-shop")
+        await phone.save()
+        XCTAssertNil(new.problem)
+        XCTAssertNil(phone.editing)
+        XCTAssertEqual(phone.items.count, 5)
+        try await reaches("the new item") { _ in try await macs("shop.example.com") != nil }
+        let there = try await macs("shop.example.com")
+        XCTAssertEqual(there?.sites, [Site(url: "https://shop.example.com")])
+        let secret = try await mac.vault.reveal(XCTUnwrap(there).id, .secret)
+        XCTAssertEqual(secret, "dummy-shop")
+
+        // Only what was touched is another one.
+        let github = try XCTUnwrap(phone.items.first { $0.name == "GitHub" })
+        phone.edit(github)
+        try XCTUnwrap(phone.editing).draft.title = "GitHub at work"
+        // The owner looks something up in another app.
+        phone.lock()
+        await phone.closing?.value
+        XCTAssertFalse(phone.canEdit)
+        await phone.appear()
+        try await wait("the state") { phone.canEdit }
+        XCTAssertEqual(phone.editing?.draft.title, "GitHub at work")
+        await phone.save()
+        XCTAssertNil(phone.editing)
+        try await reaches("the new name") { _ in try await macs("GitHub at work") != nil }
+        let renamed = try await macs("GitHub at work")
+        let kept = try await mac.vault.reveal(XCTUnwrap(renamed).id, .secret)
+        XCTAssertEqual(kept, "dummy-GitHub-1")
+
+        // The editor was opened on what is no longer there.
+        phone.edit(github)
+        let late = try XCTUnwrap(phone.editing)
+        late.draft.title = "Too late"
+        await phone.save()
+        XCTAssertTrue(late.conflict)
+        XCTAssertTrue(phone.editing === late, "nothing typed is lost")
+        XCTAssertNil(phone.items.first { $0.name == "Too late" })
+        phone.dropEditing()
+
+        await phone.delete(try XCTUnwrap(phone.items.first { $0.name == "Wi-Fi" }))
+        XCTAssertEqual(phone.items.count, 4)
+        try await reaches("the deletion") { _ in try await macs("Wi-Fi") == nil }
+
+        // Without sync the next backup would undo it.
+        await sync.leave()
+        XCTAssertFalse(phone.canEdit)
+        phone.add()
+        XCTAssertNil(phone.editing)
+        await phone.lockHere()
+        await phone.closing?.value
+        await mac.vault.close()
+    }
+
     func testOneItemGoesToSomeoneElseAndComesBack() async throws {
         let (mac, other) = (try await mac(), try await mac())
         let sync = PhoneSync(Syncer(server, post, every: .milliseconds(5)))
