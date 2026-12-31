@@ -3,7 +3,7 @@ import GluonCore
 import SwiftUI
 
 /// Makes a Secret Key, and keeps it in a file.
-struct MakeKeySheet: View {
+struct MakeSecretKeySheet: View {
     let model: AppModel
     @State private var password = ""
     @State private var problem: Trouble?

@@ -730,7 +730,7 @@ struct AlwaysThere: Registration { // stands in for macOS
             let all = devices + [SyncState.Device(id: Data(repeating: 0x51, count: 32), manages: false, isThis: false, byKey: true)]
             try await alone("75-settings-key-\(name)", 560, 760, .light, SettingsPage(height: 760) { SyncSettings(model: m, showing: SyncState(possible: true, situation: .on, devices: all, last: .now, key: state)) })
         }
-        try await alone("76-key-make", 480, 420, .light, MakeKeySheet(model: m))
+        try await alone("76-key-make", 480, 420, .light, MakeSecretKeySheet(model: m))
         try await alone("76-key-show", 460, 480, .light, KeySheet(model: m, code: key))
         try await alone("76-key-enter", 480, 400, .light, EnterKeySheet(model: m))
         if let page = KeyPage.make(key).flatMap(NSImage.init(data:)) { try await alone("76-key-page", 595, 842, .light, Image(nsImage: page)) }

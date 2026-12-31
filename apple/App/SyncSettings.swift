@@ -54,7 +54,7 @@ struct SyncSettings: View {
         .onChange(of: model.phase) { Task { await model.refreshSync() } }
         .sheet(isPresented: $adding) { InviteSheet(model: model).guarded() }
         .sheet(isPresented: $joining) { JoinSheet(model: model).guarded() }
-        .sheet(isPresented: $making) { MakeKeySheet(model: model).guarded() }
+        .sheet(isPresented: $making) { MakeSecretKeySheet(model: model).guarded() }
         .sheet(isPresented: $entering) { EnterKeySheet(model: model).guarded() }
         .sheet(item: $key) { KeySheet(model: model, code: $0.id).guarded() }
         .sheet(item: $choosing) { ChoiceSheet(model: model, item: $0.id).guarded() }
