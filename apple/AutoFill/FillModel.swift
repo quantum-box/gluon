@@ -236,6 +236,8 @@ extension Wanted {
         switch self {
         case .password: L("password")
         case .code: L("one-time code")
+        case .card: L("card") // never asked for here
+        case .address: L("address")
         }
     }
 }

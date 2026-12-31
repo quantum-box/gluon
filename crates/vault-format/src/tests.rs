@@ -187,6 +187,27 @@ fn the_end_of_a_rule_needs_a_number_of_its_own() {
     assert!(ItemPayload::decode(3, &shelved().encode().unwrap()).is_err());
 }
 
+/// An older program would not know what they are, and must not take them for something else.
+#[test]
+fn cards_and_addresses_need_a_number_of_their_own() {
+    for (kind, number) in [(ItemKind::Card, 5), (ItemKind::Address, 6)] {
+        for mut p in [full_item(), shelved(), ending()] {
+            p.kind = kind;
+            let b = p.encode().unwrap();
+            assert_eq!((p.schema(), b[2]), (4, number));
+            let back = ItemPayload::decode(4, &b).unwrap();
+            assert!(back.kind == kind && *back.encode().unwrap() == *b);
+            for schema in 1..4 {
+                assert!(ItemPayload::decode(schema, &b).is_err());
+            }
+        }
+    }
+    let mut p = full_item();
+    p.fields.push(Field { name: part::EXPIRY.into(), value: String::new(), hidden: false });
+    assert!(p.field("f") == Some("v") && p.field(part::EXPIRY).is_none());
+    assert!(ItemPayload::decode(4, &full_item().encode().unwrap()).is_err(), "that is schema 1");
+}
+
 #[test]
 fn an_item_is_written_with_the_lowest_number_that_holds_it() {
     let (plain, new) = (full_item(), shelved());

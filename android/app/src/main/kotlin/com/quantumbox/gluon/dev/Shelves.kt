@@ -93,7 +93,7 @@ fun Filter.name(): String = when (this) {
 fun FilterMenu(model: VaultModel) {
     var open by remember { mutableStateOf(false) }
     val live = model.items.filter { !it.shelf.archived }
-    val kinds = listOf(Item.LOGIN, Item.NOTE, Item.TOKEN, Item.SSH_KEY).filter { k -> live.any { it.kind == k } }.map { Filter.Kind(it) }
+    val kinds = listOf(Item.LOGIN, Item.CARD, Item.ADDRESS, Item.NOTE, Item.TOKEN, Item.SSH_KEY).filter { k -> live.any { it.kind == k } }.map { Filter.Kind(it) }
     val first = listOf(Filter.All, Filter.Favorites) + if (model.filter == Filter.Attention || live.any { it.needsAttention(model.reviews[it.id]) }) listOf(Filter.Attention) else emptyList()
     Column(Modifier.padding(horizontal = 8.dp)) {
         TextButton({ open = true }) { Text(stringResource(R.string.filter_shown, model.filter.name()), maxLines = 1, overflow = TextOverflow.Ellipsis) }

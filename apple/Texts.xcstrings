@@ -707,6 +707,16 @@
         }
       }
     },
+    "%@ to “%@”": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@を「%@」に"
+          }
+        }
+      }
+    },
     "%@, %@": {
       "localizations": {
         "ja": {
@@ -897,6 +907,16 @@
         }
       }
     },
+    "a card": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "カード"
+          }
+        }
+      }
+    },
     "A Gluon in another place is registered": {
       "localizations": {
         "ja": {
@@ -987,12 +1007,72 @@
         }
       }
     },
+    "address": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "住所"
+          }
+        }
+      }
+    },
+    "Address": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "住所"
+          }
+        }
+      }
+    },
     "Allows the same for %@ days from now": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "同じ内容を、今から%@日間許します"
+          }
+        }
+      }
+    },
+    "an address": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "住所"
+          }
+        }
+      }
+    },
+    "Building and Room": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "建物と部屋"
+          }
+        }
+      }
+    },
+    "card": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "カード"
+          }
+        }
+      }
+    },
+    "Card Number": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "カード番号"
           }
         }
       }
@@ -1017,12 +1097,82 @@
         }
       }
     },
+    "City": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "市区町村"
+          }
+        }
+      }
+    },
+    "Company": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会社名"
+          }
+        }
+      }
+    },
+    "Copy %@ (⇧⌘U)": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@をコピー（⇧⌘U）"
+          }
+        }
+      }
+    },
+    "Country": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "国"
+          }
+        }
+      }
+    },
+    "Credit Card": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "カード"
+          }
+        }
+      }
+    },
+    "Email": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メール"
+          }
+        }
+      }
+    },
     "Ended. It does not work until you renew it": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "切れています。延長するまで使えません"
+          }
+        }
+      }
+    },
+    "Expiry Date": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有効期限"
           }
         }
       }
@@ -1043,6 +1193,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "Safariの機能拡張"
+          }
+        }
+      }
+    },
+    "Family Name": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "姓"
+          }
+        }
+      }
+    },
+    "Full Name": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "氏名"
+          }
+        }
+      }
+    },
+    "Given Name": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名"
           }
         }
       }
@@ -1147,6 +1327,26 @@
         }
       }
     },
+    "Name in Kana": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "フリガナ"
+          }
+        }
+      }
+    },
+    "Name on Card": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "カードの名義"
+          }
+        }
+      }
+    },
     "No end, because it was allowed before rules had one": {
       "localizations": {
         "ja": {
@@ -1173,6 +1373,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "Safariの設定を開く"
+          }
+        }
+      }
+    },
+    "Phone Number": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "電話番号"
+          }
+        }
+      }
+    },
+    "Postal Code": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "郵便番号"
+          }
+        }
+      }
+    },
+    "Prefecture or State": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "都道府県"
           }
         }
       }
@@ -1265,12 +1495,32 @@
         }
       }
     },
+    "Security Code": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "セキュリティコード"
+          }
+        }
+      }
+    },
     "Starts a command with secrets in its environment, in place of the op://… references. You are asked for each one. The command can see the secrets.": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "環境変数の op://… を秘密に置き換えて、コマンドを動かします。1つずつ確認します。秘密は、そのコマンドに見えます。"
+          }
+        }
+      }
+    },
+    "Street Address": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "町名と番地"
           }
         }
       }
@@ -1285,12 +1535,62 @@
         }
       }
     },
+    "the card number": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "カード番号"
+          }
+        }
+      }
+    },
     "The file “%@” cannot be read. Nothing was started": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "ファイル「%@」を読めません。何も動かしていません"
+          }
+        }
+      }
+    },
+    "the full name": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "氏名"
+          }
+        }
+      }
+    },
+    "the name on the card": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "カードの名義"
+          }
+        }
+      }
+    },
+    "the name, address, phone number and email address": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "氏名、住所、電話番号、メールアドレス"
+          }
+        }
+      }
+    },
+    "the number, expiry date, security code and name": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "カードの番号、有効期限、セキュリティコード、名前"
           }
         }
       }
@@ -2857,16 +3157,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "ユーザー名をコピー"
-          }
-        }
-      }
-    },
-    "Copy User Name (⇧⌘U)": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ユーザー名をコピー（⇧⌘U）"
           }
         }
       }
@@ -6303,6 +6593,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "オン"
+          }
+        }
+      }
+    },
+    "unlock the vault to fill in the page %@ in %@ with %@ (you will be asked once more)": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%2$@から、%1$@のページに%3$@を入力するため、保管庫のロックを解除（この後、もう一度確認します）"
           }
         }
       }

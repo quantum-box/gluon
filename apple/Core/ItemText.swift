@@ -23,7 +23,7 @@ public extension Item {
         switch part {
         case .secret: kind.secretName
         case .notes: L("Notes")
-        case .field(let i): fields.indices.contains(i) && !fields[i].name.isBlank ? fields[i].name.visible : L("Extra Field")
+        case .field(let i): fields.indices.contains(i) && !fields[i].name.isBlank ? kind.part(named: fields[i].name)?.label ?? fields[i].name.visible : L("Extra Field")
         case .earlier: L("Earlier Password")
         }
     }
@@ -74,11 +74,55 @@ public extension Kind {
     var secretName: String {
         switch self {
         case .login: L("Password")
-        case .note: L("Secret Value")
+        case .note, .address: L("Secret Value")
         case .token: L("Token")
         case .sshKey: L("Private Key")
+        case .card: L("Card Number")
         }
     }
+    /// What the vault calls the user name of every item.
+    var usernameName: String {
+        switch self {
+        case .card: L("Name on Card")
+        case .address: L("Full Name")
+        case .login, .note, .token, .sshKey: L("User Name")
+        }
+    }
+    /// Whether it is there for its secret. The others can have one, but mostly have none.
+    var isForSecret: Bool { self != .note && self != .address }
+    var hasNameOfItsOwn: Bool { [.login, .sshKey, .card, .address].contains(self) }
+
+    /// A field with a meaning. The vault knows it by its name, which is that of HTML's autocomplete.
+    struct Part: Equatable, Sendable {
+        public let name: String
+        public let label: String
+        /// Not to be seen while it is typed.
+        public var hidden = false
+        /// Whether the editor has a place for it before there is one.
+        public var offered = true
+    }
+    /// In the order of the editor.
+    var parts: [Part] {
+        switch self {
+        case .login, .note, .token, .sshKey: []
+        case .card: [Part(name: "cc-exp", label: L("Expiry Date")), Part(name: "cc-csc", label: L("Security Code"), hidden: true)]
+        case .address: [
+            Part(name: "name-kana", label: L("Name in Kana")),
+            Part(name: "family-name", label: L("Family Name"), offered: false),
+            Part(name: "given-name", label: L("Given Name"), offered: false),
+            Part(name: "organization", label: L("Company")),
+            Part(name: "postal-code", label: L("Postal Code")),
+            Part(name: "address-level1", label: L("Prefecture or State")),
+            Part(name: "address-level2", label: L("City")),
+            Part(name: "address-line1", label: L("Street Address")),
+            Part(name: "address-line2", label: L("Building and Room")),
+            Part(name: "country", label: L("Country")),
+            Part(name: "tel", label: L("Phone Number")),
+            Part(name: "email", label: L("Email")),
+        ]
+        }
+    }
+    func part(named name: String) -> Part? { parts.first { $0.name == name } }
 }
 
 public extension String {

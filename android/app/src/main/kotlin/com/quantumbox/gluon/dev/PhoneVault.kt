@@ -64,6 +64,8 @@ data class Item(
         const val NOTE = 2
         const val TOKEN = 3
         const val SSH_KEY = 4
+        const val CARD = 5
+        const val ADDRESS = 6
     }
 }
 

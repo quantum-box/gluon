@@ -65,7 +65,7 @@ final class Desk {
 
     func copyUsername() {
         guard let name = item?.username, !name.isEmpty else { return }
-        put(name, as: L("User Name"))
+        put(name, as: item?.kind.usernameName ?? L("User Name"))
     }
     func copyPublicKey() { if let key = item?.publicKey { put(key, as: L("Public Key")) } }
     /// For what is no secret. The page tells it.
@@ -81,7 +81,7 @@ final class Desk {
         return switch item.kind {
         case .sshKey: item.publicKey != nil && item.rules.isEmpty
         case .login, .token: item.hasSecret && item.rules.count < Rule.most
-        case .note: false
+        case .note, .card, .address: false
         }
     }
     func toggleFavorite() { if canSave, let item { Task { await model.arrangeAsked(item) { $0.favorite.toggle() } } } }

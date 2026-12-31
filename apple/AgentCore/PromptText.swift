@@ -110,7 +110,7 @@ enum PromptText {
         let names = c.programs.dropFirst().map(clean).map { L("“\($0.count > 20 ? $0.prefix(19) + "…" : $0)”") }
         return names.isEmpty ? L("an unknown program") : names.joined(separator: L(", which was started by "))
     }
-    private static func readable(_ i: Item, _ part: UInt64, _ index: UInt64) throws -> String { part == 5 ? L("the user name") : try value(i, part, index) }
+    private static func readable(_ i: Item, _ part: UInt64, _ index: UInt64) throws -> String { part == 5 ? username(i) : try value(i, part, index) }
     /// For the record of what was used.
     static func field(_ i: Item, _ part: UInt64, _ index: UInt64) throws -> String { L("\(try readable(i, part, index)) of \(item(i.title))") }
     static func item(_ title: String) -> String { L("“\(clean(title))”") }
@@ -123,6 +123,8 @@ enum PromptText {
         if page.suggested {
             return L("fill in the current page with \(what) of \(named(c.title, c.username)), saved for \(shown(c.saved)) and chosen from the suggestions of macOS in \(browser(program)) (macOS checked which page it is; Gluon does not know it)")
         }
+        // Nothing ties these to a page, so this is the only place where the owner can see that it is the right one.
+        if f.wanted.isOfNoSite { return L("fill in the page \(place(page)) in \(browser(program)) with \(what) of \(named(c.title, ""))") }
         if c.saved == page.origin { return L("fill in the page \(place(page)) in \(browser(program)) with \(what) of \(named(c.title, c.username))") }
         return L("fill in the page \(place(page)) in \(browser(program)) with \(what) of \(named(c.title, c.username)), which was saved for \(shown(c.saved))")
     }
@@ -132,15 +134,17 @@ enum PromptText {
         if page.suggested {
             return L("unlock the vault to fill in \(wanted(f)) for \(shown(page.origin)), chosen from the suggestions of macOS in \(browser(program)) (you will be asked once more)")
         }
+        if f.wanted.isOfNoSite { return L("unlock the vault to fill in the page \(place(page)) in \(browser(program)) with \(some(f)) (you will be asked once more)") }
         return page.addressKnown
             ? L("unlock the vault to fill in the page \(place(page)) in \(browser(program)) with \(wanted(f)) (if exactly one item fits, it is filled in right away)")
             : L("unlock the vault to fill in the page \(place(page)) in \(browser(program)) with \(wanted(f))")
     }
     static func choose(_ f: Filling, _ page: Page, from program: Program) -> String {
-        L("Choose \(wanted(f)) to fill in on the page \(place(page)) in \(browser(program))")
+        L("Choose \(some(f)) to fill in on the page \(place(page)) in \(browser(program))")
     }
     static func choice(_ c: Candidate, _ page: Page) -> String {
-        c.saved == page.origin ? named(c.title, c.username) : L("\(named(c.title, c.username)), for \(shown(c.saved))")
+        if c.saved.isEmpty { return named(c.title, "") }
+        return c.saved == page.origin ? named(c.title, c.username) : L("\(named(c.title, c.username)), for \(shown(c.saved))")
     }
 
     static func unlock(toSaveFor page: Page, in p: Program) -> String {
@@ -178,7 +182,22 @@ enum PromptText {
         }
     }
 
-    private static func wanted(_ f: Filling) -> String { f.wanted == .password ? L("the user name and password") : L("the one-time code") }
+    private static func wanted(_ f: Filling) -> String {
+        switch f.wanted {
+        case .password: L("the user name and password")
+        case .code: L("the one-time code")
+        case .card: L("the number, expiry date, security code and name")
+        case .address: L("the name, address, phone number and email address")
+        }
+    }
+    /// Before it is known which one.
+    private static func some(_ f: Filling) -> String {
+        switch f.wanted {
+        case .password, .code: wanted(f)
+        case .card: L("a card")
+        case .address: L("an address")
+        }
+    }
     private static func place(_ p: Page) -> String { p.addressKnown ? shown(p.origin) : L("\(shown(p.origin)) (whether it is https, and its port, are not known)") }
     private static func browser(_ p: Program) -> String {
         switch p {
@@ -196,7 +215,7 @@ enum PromptText {
             return clean(t)
         }
         if try given(0) { what.append(L("name to “\(try text(0))”")) }
-        if try given(1) { what.append(L("user name to “\(try text(1))”")) }
+        if try given(1) { what.append([.card, .address].contains(i.kind) ? L("\(username(i)) to “\(try text(1))”") : L("user name to “\(try text(1))”")) }
         if try given(2) { what.append(secret(i)) }
         if try given(3) { what.append(L("one-time code setup")) }
         if try given(5) { what.append(L("the notes")) }
@@ -237,19 +256,34 @@ enum PromptText {
         case 2: L("the notes")
         case 3:
             if let at = Int(exactly: index), i.fields.indices.contains(at) {
-                L("extra field number \(at + 1), “\(clean(i.fields[at].name))”") // two may have the same name
+                L("extra field number \(at + 1), “\(clean(i.kind.part(named: i.fields[at].name)?.label ?? i.fields[at].name))”") // two may have the same name
             } else { throw Failure.notFound }
         case 4: L("the one-time code")
         case 6: L("an earlier password")
         default: throw BadMessage()
         }
     }
-    private static func secret(_ i: Item) -> String { i.kind == .login ? L("the password") : i.kind == .sshKey ? L("the SSH key") : L("the secret value") }
+    private static func secret(_ i: Item) -> String {
+        switch i.kind {
+        case .login: L("the password")
+        case .sshKey: L("the SSH key")
+        case .card: L("the card number")
+        case .note, .token, .address: L("the secret value")
+        }
+    }
+    private static func username(_ i: Item) -> String {
+        switch i.kind {
+        case .card: L("the name on the card")
+        case .address: L("the full name")
+        case .login, .note, .token, .sshKey: L("the user name")
+        }
+    }
 
     private static func name(_ i: Item) -> String {
         if i.damaged { return L("an item that cannot be read") }
         let places = i.sites.compactMap(host)
-        return places.isEmpty ? named(i.title, i.username) : L("\(named(i.title, i.username)) at \(short(places, 1))")
+        let name = named(i.title, [.card, .address].contains(i.kind) ? "" : i.username)
+        return places.isEmpty ? name : L("\(name) at \(short(places, 1))")
     }
     private static func named(_ title: String, _ username: String) -> String {
         username.isEmpty ? L("“\(clean(title))”") : L("“\(clean(title))” (user name “\(clean(username))”)")

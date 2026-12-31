@@ -220,6 +220,8 @@ public enum Kind: UInt64, CaseIterable, Identifiable, Sendable {
     case note = 2
     case token = 3
     case sshKey = 4
+    case card = 5
+    case address = 6
 
     public var id: Self { self }
     public var name: String {
@@ -228,6 +230,8 @@ public enum Kind: UInt64, CaseIterable, Identifiable, Sendable {
         case .note: L("Notes")
         case .token: L("API Token")
         case .sshKey: L("SSH Key")
+        case .card: L("Credit Card")
+        case .address: L("Address")
         }
     }
 }
@@ -319,8 +323,8 @@ package enum FillOp: UInt32, CaseIterable, Sendable {
     /// `[wanted, named, page]` → `[ready, [[item, title, username]...]]`. Asks the owner nothing. The list
     /// is only for the extension; the browser's is always empty.
     case find = 2001
-    /// `[wanted, named, page, item?]` → `[username, password]` or `[code, seconds left]`, after the owner
-    /// said yes. Opens a locked vault by Touch ID first. The browser may not name an item: the agent lets
+    /// `[wanted, named, page, item?]` → `[username, password]`, `[code, seconds left]`, or `[[name, value]...]`
+    /// for a card or an address, after the owner said yes. Opens a locked vault by Touch ID first. The browser may not name an item: the agent lets
     /// the owner choose. The extension gets `chooseOne` if it named none and several fit.
     case fill = 2002
 
@@ -360,6 +364,11 @@ package enum Wanted: UInt64, Sendable {
     /// User name and password.
     case password = 1
     case code = 2
+    // These belong to no site and fit every page, so the owner is always shown where they go.
+    case card = 3
+    case address = 4
+
+    package var isOfNoSite: Bool { self == .card || self == .address }
 }
 
 /// What a page can hope for.

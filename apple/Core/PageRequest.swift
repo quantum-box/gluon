@@ -6,7 +6,7 @@ package struct PageRequest: Equatable, Sendable {
     /// Of what we and the extension say to each other, as in its policy.js. Either of us can be the newer one: the
     /// extension comes and is loaded at other times than the app. Raised whenever the other side could take a
     /// message for something else than it means, or would miss something.
-    package static let talk = 2
+    package static let talk = 3
     package static let messageMax = 4096
 
     package enum Op: String, Sendable { case available, fill, save }
@@ -48,6 +48,8 @@ package struct PageRequest: Equatable, Sendable {
         switch m["kind"] {
         case "password": wanted = .password
         case "otp": wanted = .code
+        case "card": wanted = .card
+        case "address": wanted = .address
         default: return nil
         }
         (self.op, self.origin) = (op, origin)
@@ -69,6 +71,7 @@ package struct PageRequest: Equatable, Sendable {
                 let r = try client.password(page)
                 return ["user": r.username, "password": r.password]
             case (.fill, .code): return ["code": try client.code(page).code]
+            case (.fill, .card), (.fill, .address): return try client.parts(wanted, page)
             case (.save, _):
                 guard let t = typed else { throw Failure.badRequest }
                 try client.save(page, username: t.user, password: t.password)

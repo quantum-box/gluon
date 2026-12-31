@@ -27,7 +27,8 @@ pub fn part(p: &ItemPayload, name: &str) -> Option<Part> {
         ItemKind::Login => "password",
         ItemKind::ApiToken => "credential",
         ItemKind::SshKey => "private key",
-        ItemKind::Note => "",
+        ItemKind::Card => "number",
+        ItemKind::Note | ItemKind::Address => "",
     };
     let fixed = [
         (secret, !p.secret.is_empty(), Part::Secret),
@@ -72,7 +73,7 @@ mod tests {
         ] {
             assert_eq!(part(&p, name), want, "{name}");
         }
-        for (kind, name) in [(ItemKind::ApiToken, "credential"), (ItemKind::SshKey, "private key")] {
+        for (kind, name) in [(ItemKind::ApiToken, "credential"), (ItemKind::SshKey, "private key"), (ItemKind::Card, "number")] {
             p.kind = kind;
             assert_eq!((part(&p, name), part(&p, "password")), (Some(Part::Secret), None));
         }

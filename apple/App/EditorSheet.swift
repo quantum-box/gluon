@@ -54,17 +54,21 @@ struct EditorSheet: View {
             if let item, let stops = item.stopsByEditing { Problem(L("Saving stops \(item.rules.count) automatic rules"), stops, color: .warn) }
             VStack(alignment: .leading, spacing: 14) {
                 if item == nil {
-                    EditRow(L("Kind")) { Segments(name: L("Kind"), all: Kind.allCases.map { ($0, $0.name) }, value: $draft.kind) }
+                    EditRow(L("Kind")) { Choices(name: L("Kind"), all: Kind.allCases.map { ($0, $0.name) }, value: $draft.kind) }
                 }
                 switch draft.kind {
                 case .login: sites; name; username; secret
                 case .note: name; username; notes; secret; sites
                 case .token: name; username; secret; sites
                 case .sshKey: name; username; secret; sites
+                case .card: name; secret; username
+                case .address: name; username
                 }
                 code
                 passkeys
                 fields
+                if [.card, .address].contains(draft.kind) { sites }
+                if draft.kind == .address { secret }
                 if draft.kind != .note { notes }
                 more
             }
@@ -117,10 +121,10 @@ struct EditorSheet: View {
     private var name: some View { EditRow(L("Name")) { Plain(L("Name"), $draft.title).focused($focus, equals: .name) } }
 
     @ViewBuilder private var username: some View {
-        if draft.kind == .login || draft.kind == .sshKey || !draft.username.isEmpty || item?.username.isEmpty == false {
-            EditRow(L("User Name")) {
+        if draft.kind.hasNameOfItsOwn || !draft.username.isEmpty || item?.username.isEmpty == false {
+            EditRow(draft.kind.usernameName) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Plain(L("User Name"), $draft.username)
+                    Plain(draft.kind.usernameName, $draft.username)
                     if draft.lacksUsername { Text(L("The user name is empty. Only the password will be filled in.")).styled(.callout).foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true) }
                 }
             }
@@ -146,7 +150,7 @@ struct EditorSheet: View {
 
     @ViewBuilder private var secret: some View {
         let title = draft.kind.secretName
-        if draft.kind != .note || !draft.secret.isEmpty || item?.hasSecret == true {
+        if draft.kind.isForSecret || !draft.secret.isEmpty || item?.hasSecret == true {
             EditRow(title) {
                 if item?.hasSecret == true, !opened.contains(.secret) || draft.removesSecret {
                     Kept(title: title, removed: draft.removesSecret) { open(.secret, draft.kind == .sshKey ? .key : .secret) } remove: { (draft.removesSecret, draft.secret) = (true, "") } back: { draft.removesSecret = false }
@@ -187,15 +191,24 @@ struct EditorSheet: View {
 
     @ViewBuilder private var fields: some View {
         ForEach($draft.fields) { $f in
-            EditRow(L("Extra Field")) {
+            if let part = f.part { EditRow(part.label) { known(part, $f) } } else { EditRow(L("Extra Field")) {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
                         Plain(L("Name of the field"), $f.name, prompt: L("Name of the field")).focused($focus, equals: .field(f.id))
-                        IconButton("minus.circle", L("Delete \(f.name.isEmpty ? L("Extra Field") : f.name)")) { draft.fields.removeAll { $0.id == f.id } }
+                        IconButton("minus.circle", L("Delete \(f.name.isEmpty ? L("Extra Field") : f.name)")) { draft.remove(f.id) }
                     }
                     SecretField(prompt: f.saved == nil ? L("Contents") : L("Not changed"), text: $f.value, name: L("Contents of \(f.name.isEmpty ? L("Extra Field") : f.name)"))
                 }
+            } }
+        }
+    }
+    private func known(_ part: Kind.Part, _ f: Binding<Draft.Field>) -> some View {
+        let kept = f.wrappedValue.saved != nil
+        return HStack(spacing: 6) {
+            if part.hidden { SecretField(prompt: kept ? L("Not changed") : "", text: f.value, name: part.label) } else {
+                Plain(part.label, f.value, prompt: kept ? L("Not changed") : part.name == "cc-exp" ? "MM/YY" : "")
             }
+            if kept { IconButton("minus.circle", L("Delete \(part.label)")) { draft.remove(f.wrappedValue.id) } }
         }
     }
 

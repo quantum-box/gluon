@@ -292,6 +292,63 @@ fn found(bed: &Bed, s: u64, wanted: u64, named: u64, page: &str) -> Outcome<Vec<
 }
 
 #[test]
+fn a_card_and_an_address_fit_every_page_and_say_so() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let mut base = HashMap::new();
+    for (id, kind, title, secret, fields) in [
+        (1u8, 5u64, "card", "4111 1111 1111 1111", &[("cc-exp", "12/30"), ("cc-csc", "123")][..]),
+        (2, 5, "empty card", "", &[("cc-exp", "12/30")]),
+        (3, 6, "home", "", &[("postal-code", "100-0001"), ("tel", "03-1234-5678")]),
+        (4, 1, "login", "CANARY-login", &[]),
+    ] {
+        let b = bed.call(Op::Add, |w| {
+            w.array(4).u64(s).bytes(&[id; 16]).u64(kind).array(8);
+            for t in [title, "me", secret, ""] {
+                w.array(1).text(t);
+            }
+            w.array(0).array(0).array(1).array(fields.len());
+            for (name, value) in fields {
+                w.array(4).text(name).u64(1).array(0).array(1).text(value);
+            }
+            w.array(0);
+        });
+        let b = b.unwrap();
+        let mut r = Request::new(&b).unwrap();
+        r.tuple(3).unwrap();
+        r.id().unwrap();
+        base.insert(id, r.id().unwrap());
+    }
+    let own = |t: &str| vec![(t.to_owned(), String::new())];
+    for page in ["https://example.com", "https://shop.test/pay", "http://localhost:3000"] {
+        assert_eq!(found(&bed, s, 3, 1, page).unwrap(), own("card"), "a card without a number is of no use");
+        assert_eq!(found(&bed, s, 4, 1, page).unwrap(), own("home"));
+    }
+    for page in ["http://example.com", "null", "https://me@example.com"] {
+        assert_eq!(found(&bed, s, 3, 1, page).err(), Some(Code::BadSite), "{page}");
+    }
+    let fill = |wanted: u64, item: u8| -> Outcome<HashMap<String, String>> {
+        let b = bed.call(Op::Fill, |w| _ = w.array(7).u64(s).u64(wanted).u64(1).text("https://example.com").bytes(&[item; 16]).bytes(&base[&item]).u64(59))?;
+        let mut r = Request::new(&b)?;
+        (0..r.array(100)?)
+            .map(|_| {
+                r.tuple(2)?;
+                Ok((r.text(100)?.to_owned(), r.text(300)?.to_owned()))
+            })
+            .collect()
+    };
+    let card = fill(3, 1).unwrap();
+    for (name, value) in [("cc-number", "4111111111111111"), ("cc-name", "me"), ("cc-exp-month", "12"), ("cc-exp-year", "2030"), ("cc-csc", "123")] {
+        assert_eq!(card.get(name).map(String::as_str), Some(value), "{name}");
+    }
+    let home = fill(4, 3).unwrap();
+    assert_eq!((home["name"].as_str(), home["postal-code"].as_str()), ("me", "100-0001"));
+    for (wanted, item) in [(3, 2), (3, 3), (3, 4), (4, 1), (4, 4), (1, 1), (1, 3)] {
+        assert_eq!(fill(wanted, item).err(), Some(Code::NotFound), "{wanted} {item}");
+    }
+}
+
+#[test]
 fn an_item_is_filled_only_into_its_own_pages() {
     let bed = Bed::new();
     let s = bed.unlock();
@@ -358,7 +415,7 @@ fn an_item_is_filled_only_into_its_own_pages() {
     }
     assert_eq!(fill(1, 1, "https://example.com", [9; 16], base[&1]).err(), Some(Code::NotFound));
     assert_eq!(fill(1, 1, "https://example.com", [1; 16], base[&2]).err(), Some(Code::RevisionConflict));
-    for (wanted, named) in [(0, 1), (3, 1), (1, 0), (1, 3)] {
+    for (wanted, named) in [(0, 1), (5, 1), (1, 0), (1, 3)] {
         assert_eq!(fill(wanted, named, "https://example.com", [1; 16], base[&1]).err(), Some(Code::BadRequest));
     }
     bed.call(Op::Lock, |w| _ = w.array(0)).unwrap();

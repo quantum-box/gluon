@@ -190,6 +190,55 @@ fn a_vault_and_a_backup_with_schema_3_open_and_are_written_the_same_way() {
     assert!(v.items(&s).unwrap().into_iter().all(|id| v.read(&s, id).unwrap().1.rules.is_empty()));
 }
 
+/// The vault of schema 3, with a card and an address.
+#[test]
+fn a_vault_and_a_backup_with_schema_4_open_and_are_written_the_same_way() {
+    let c = Copied::of("v4");
+    let mut v = load(&c);
+    let s = v.unlock(BY_PASSWORD).unwrap();
+    let all: Vec<_> = v.items(&s).unwrap().into_iter().map(|id| v.read(&s, id).unwrap().1).collect();
+    assert_eq!(all.len(), 8);
+    assert!(all.iter().any(|p| p.rules == ending()) && all.iter().any(|p| p.shelf == shelf()));
+    for (want, digest) in [
+        (card(), "d5069b6bf9972dbea14f897024f2134e8908510873a24a6f6601fad1b1a4b156"),
+        (address(), "dd3306837b32359fd2a8e4905652c32deb00191249d5e40527c25c78e22e562e"),
+    ] {
+        let p = all.iter().find(|p| p.title == want.title).unwrap();
+        let bytes = p.encode().unwrap();
+        assert!(p.schema() == 4 && *bytes == *want.encode().unwrap());
+        assert_eq!(Digest(intent_digest(&bytes)).0.iter().map(|b| format!("{b:02x}")).collect::<String>(), digest);
+    }
+    drop(v);
+    assert!(c.is_untouched("v4"));
+    let known = c.note().load().unwrap();
+    let r = verify_backup(&c.at("backup"), BY_PASSWORD, known.as_ref()).unwrap();
+    assert_eq!((r.items, r.freshness), (8, Freshness::MatchesKnown));
+    let new = Copied(tempfile::tempdir().unwrap());
+    restore(&c.at("backup"), BY_PASSWORD, None, &new.at("vault"), &mut new.note(), b"another", &OsEntropy).unwrap();
+    let mut v = load(&new);
+    let s = v.unlock(Credential::Password(b"another")).unwrap();
+    assert_eq!(v.items(&s).unwrap().into_iter().filter(|id| v.read(&s, *id).unwrap().1.schema() == 4).count(), 2);
+}
+
+/// This made `vectors/v4`, once. Refuses to replace anything.
+#[test]
+#[ignore = "only for making the files the first time"]
+fn make_4() {
+    let to = stored("v4");
+    fs::create_dir(&to).unwrap();
+    let c = Copied::of("v3");
+    let mut v = Vault::load(&c.at("vault"), c.note(), rng_from(8)).unwrap();
+    let s = v.unlock(BY_PASSWORD).unwrap();
+    for (n, p) in [(3, card()), (4, address())] {
+        v.put(&s, RequestId([n; 16]), ItemId([n; 16]), None, &p).unwrap();
+    }
+    v.backup(&s, &to.join("backup"), BY_PASSWORD).unwrap();
+    drop(v);
+    for name in ["vault", "checkpoint"] {
+        fs::copy(c.at(name), to.join(name)).unwrap();
+    }
+}
+
 /// This made `vectors/v3`, once. Refuses to replace anything.
 #[test]
 #[ignore = "only for making the files the first time"]

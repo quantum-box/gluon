@@ -83,6 +83,50 @@ fn the_main_secret_of_each_kind_is_found() {
 }
 
 #[test]
+fn cards_and_addresses_come_with_their_parts_in_place() {
+    let f = |id: &str, title: &str, value: Value| json!({"title": title, "id": id, "value": value});
+    let item = |category: &str, fields: Value| json!({"categoryUuid": category, "overview": {"title": category}, "details": {"sections": [{"title": "", "fields": fields}]}});
+    let identity = |given: &str, family: &str| item("004", json!([f("firstname", "first name", json!({"string": given})), f("lastname", "last name", json!({"string": family}))]));
+    let i = export(json!([
+        item("002", json!([
+            f("cardholder", "cardholder name", json!({"string": "TARO YAMADA"})),
+            f("type", "type", json!({"creditCardType": "visa"})),
+            f("ccnum", "number", json!({"creditCardNumber": "4242424242424242"})),
+            f("cvv", "verification number", json!({"concealed": "123"})),
+            f("expiry", "expiry date", json!({"monthYear": 203_012})),
+            f("pin", "PIN", json!({"concealed": "0000"})),
+        ])),
+        item("004", json!([
+            f("firstname", "first name", json!({"string": "太郎"})),
+            f("lastname", "last name", json!({"string": "山田"})),
+            f("company", "company", json!({"string": "Example"})),
+            f("address", "address", json!({"address": {"street": "1-2-3\nExample 101", "city": "Chiyoda", "state": "Tokyo", "zip": "100-0001", "country": "jp"}})),
+            f("defphone", "default phone", json!({"phone": "090-1234-5678"})),
+            f("homephone", "home", json!({"phone": "03-1234-5678"})),
+            f("username", "username", json!({"string": "taro"})),
+            f("email", "email", json!({"email": {"email_address": "taro@example.test", "provider": null}})),
+        ])),
+        identity("Mary Ann", "Smith"),
+        identity("Maria", "Garcia Lopez"),
+        identity("", "Smith"),
+    ]));
+    let fields = |n: usize| i.items[n].fields.iter().map(|f| (&*f.name, &*f.value, f.hidden)).collect::<Vec<_>>();
+    let card = &i.items[0];
+    assert_eq!((card.kind, &*card.username, &*card.secret), (ItemKind::Card, "TARO YAMADA", "4242424242424242"));
+    assert_eq!(fields(0), [("type", "visa", false), ("cc-csc", "123", true), ("cc-exp", "2030-12", false), ("PIN", "0000", true)]);
+    assert_eq!((i.items[1].kind, &*i.items[1].username), (ItemKind::Address, "山田 太郎"));
+    assert_eq!(fields(1), [
+        ("organization", "Example", false), ("postal-code", "100-0001", false), ("address-level1", "Tokyo", false), ("address-level2", "Chiyoda", false),
+        ("address-line1", "1-2-3", false), ("address-line2", "Example 101", false), ("country", "jp", false), ("tel", "090-1234-5678", false),
+        ("home", "03-1234-5678", false), ("username", "taro", false), ("email", "taro@example.test", false),
+    ]);
+    assert_eq!((&*i.items[2].username, fields(2)), ("Mary Ann Smith", vec![]));
+    assert_eq!((&*i.items[3].username, fields(3)), ("Maria Garcia Lopez", vec![("given-name", "Maria", false), ("family-name", "Garcia Lopez", false)]));
+    assert_eq!((&*i.items[4].username, fields(4)), ("Smith", vec![("family-name", "Smith", false)]));
+    assert!(i.left.is_empty());
+}
+
+#[test]
 fn one_bad_item_does_not_stop_the_rest() {
     let i = export(json!([
         7, {"overview": {}}, {"overview": {"title": "x".repeat(5000)}, "details": {}}, {"overview": {"title": 3}, "details": {}}

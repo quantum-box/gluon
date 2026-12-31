@@ -26,9 +26,10 @@ use vault_protocol::{
 };
 use vault_store::{Store, create_folder, hold};
 use vault_types::*;
+use vault_use::form;
 use vault_use::passkey::{self, Registration, is_excluded};
 use vault_use::rule::Uses;
-use vault_use::site::{Origin, fitting, from_safari_domain, is_rp_id, is_valid, parse_origin, same_for_owner};
+use vault_use::site::{Origin, from_safari_domain, is_rp_id, is_valid, parse_origin, same_for_owner};
 use wire::*;
 use zeroize::Zeroizing;
 
@@ -200,10 +201,12 @@ pub enum Op {
     /// handle.
     PageOrigin = 32,
     /// `[session, wanted, named, page]` → `[[item, revision, title, username, saved origin]...]`: the logins
-    /// that may be used there. Wanted 1 is user name and password, 2 the one-time code.
+    /// that may be used there. Wanted 1 is user name and password, 2 the one-time code, 3 a card, 4 an address. The
+    /// last two fit every page that may be filled in at all, and have no saved origin.
     Match = 33,
     /// `[session, wanted, named, page, item, base, unix time]` → `[username, password]` or `[code, seconds
-    /// left]`. Compares the item with the page itself, whatever was listed before.
+    /// left]`, or `[[name, value]...]` for a card or an address, as `vault_use::form` names them. Compares the item
+    /// with the page itself, whatever was listed before.
     Fill = 34,
     /// `[site, [user name, user handle, excluded, algorithms]?]` → `[]`, or why no passkey could be used or
     /// made there. The site is an rp id in its one normal form, the excluded are credential ids, and the
@@ -1030,7 +1033,7 @@ impl Slot {
                     return Err(Code::RevisionConflict);
                 }
                 // Here and not only in the list, so that no caller can bring an item to another page.
-                if !wanted.is_in(&p) || fitting(&p.urls, &page, true).is_none() {
+                if wanted.fits(&p, &page).is_none() {
                     return Err(Code::NotFound);
                 }
                 match wanted {
@@ -1038,6 +1041,14 @@ impl Slot {
                     Wanted::Code => {
                         let (code, left) = p.totp.as_ref().and_then(|t| totp_code(t, now)).ok_or(Code::NotFound)?;
                         reply(2, 32, |w| _ = w.text(&code).u64(left))
+                    }
+                    Wanted::Card | Wanted::Address => {
+                        let parts = form::parts(&p);
+                        reply(parts.len(), parts.iter().map(|(n, v)| n.len() + v.len() + 16).sum(), |w| {
+                            for (name, value) in &parts {
+                                w.array(2).text(name).text(value);
+                            }
+                        })
                     }
                 }
             }

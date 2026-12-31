@@ -751,6 +751,8 @@ extension Listening {
         let f = try Filling(m, op, from: client.program), page = try f.origin()
         if op == .fill { return try await fill(f, page, client) }
         guard let open else { return notOpen }
+        // Every page may ask for a card, and none has to know whether there is one.
+        if f.wanted.isOfNoSite { return Self.reply(.number(Ready.yes.rawValue), .list([])) }
         let found = try await candidates(f, open.session)
         // The extensions in Chrome and Safari run beside every page, so they learn only that there is something. The
         // other one shows the names in macOS's own window, which the owner opened and no page can read.

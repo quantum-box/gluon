@@ -340,6 +340,8 @@ extension Item {
         case .note: "note.text"
         case .token: "chevron.left.forwardslash.chevron.right"
         case .sshKey: "terminal"
+        case .card: "creditcard"
+        case .address: "house"
         }
     }
 }

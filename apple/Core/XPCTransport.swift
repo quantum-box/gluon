@@ -189,6 +189,18 @@ package struct FillClient: Sendable {
         var p = try fill(.code, page, item)
         return (try p.text(), try p.count())
     }
+    /// Everything in a card or an address that a page may ask for, by the names of HTML's autocomplete.
+    package func parts(_ wanted: Wanted, _ page: Page) throws -> [String: String] {
+        guard wanted.isOfNoSite else { throw Failure.badRequest }
+        var bytes = [UInt8]()
+        Value.list([.number(wanted.rawValue)] + page.values + [.maybe(nil)]).write(to: &bytes)
+        var (p, all) = (try Parts(try transport.send(FillOp.fill.rawValue, bytes, nil).value), [String: String]())
+        while !p.isEmpty {
+            var one = try Parts(try p.next(), 2)
+            all[try one.text()] = try one.text()
+        }
+        return all
+    }
     /// What the owner typed there, for the owner to agree to.
     package func save(_ page: Page, username: String, password: String) throws {
         _ = try ask(.save, page.values + [.text(username), .text(password)], 0)

@@ -288,6 +288,8 @@ fun kindName(kind: Int) = stringResource(
         Item.LOGIN -> R.string.kind_login
         Item.TOKEN -> R.string.kind_token
         Item.SSH_KEY -> R.string.kind_ssh
+        Item.CARD -> R.string.kind_card
+        Item.ADDRESS -> R.string.kind_address
         else -> R.string.kind_note
     })
 
@@ -323,15 +325,15 @@ private fun ItemPage(model: VaultModel, item: Item) {
     Column(Modifier.verticalScroll(rememberScrollState())) {
         Problem(model.problem)
         ShelfLines(item, model.reviews[item.id])
-        if (item.user.isNotEmpty()) Line(stringResource(R.string.user), { Text(item.user.visible) }) { TextButton({ model.put(item.user) }) { Text(stringResource(R.string.copy)) } }
-        if (item.hasSecret) SecretLine(model, item, Part.secret, if (item.kind == Item.LOGIN) stringResource(R.string.password) else item.kindName())
+        if (item.user.isNotEmpty()) Line(stringResource(KnownPart.user(item.kind)), { Text(item.user.visible) }) { TextButton({ model.put(item.user) }) { Text(stringResource(R.string.copy)) } }
+        if (item.hasSecret) SecretLine(model, item, Part.secret, if (item.kind == Item.LOGIN || item.kind == Item.CARD) stringResource(KnownPart.secret(item.kind)) else item.kindName())
         if (item.hasCode) CodeLine(model, item)
         for (s in item.sites) {
             val safe = Regex("https?://[A-Za-z0-9.-]+(:[0-9]+)?([/?#][!-\\[\\]-~]*)?").matches(s)
             Line(stringResource(R.string.site), { Text(s.visible) }) { if (safe) TextButton({ web.openUri(s) }) { Text(stringResource(R.string.open)) } }
         }
         for (k in item.passkeys) Line(stringResource(R.string.passkey), { Text(k.visible) }) {}
-        item.fields.forEachIndexed { i, name -> SecretLine(model, item, Part.field(i), name.visible.ifBlank { stringResource(R.string.extra) }) }
+        item.fields.forEachIndexed { i, name -> SecretLine(model, item, Part.field(i), KnownPart.of(item.kind, name)?.let { stringResource(it.label) } ?: name.visible.ifBlank { stringResource(R.string.extra) }) }
         if (item.hasNotes) SecretLine(model, item, Part.notes, stringResource(R.string.notes))
         if (item.shelf.earlier.isNotEmpty()) {
             var open by remember(item.id) { mutableStateOf(false) }

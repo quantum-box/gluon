@@ -70,6 +70,25 @@ pub fn ending() -> Vec<Rule> {
     vec![rule(1, "ends", Allows::Http(http.clone()), Some(1_800_000_000)), rule(2, "from before", Allows::Http(http), None)]
 }
 
+/// What schema 4 added.
+pub fn card() -> ItemPayload {
+    let field = |name: &str, value: &str, hidden| Field { name: name.into(), value: value.into(), hidden };
+    let mut p = ItemPayload::new(ItemKind::Card, "card");
+    (p.username, p.secret) = ("HANAKO EXAMPLE".into(), "4242424242424242".into());
+    p.fields = vec![field(part::EXPIRY, "12/30", false), field(part::SECURITY_CODE, "123", true)];
+    p
+}
+pub fn address() -> ItemPayload {
+    let names = [
+        part::KANA, part::GIVEN_NAME, part::FAMILY_NAME, part::ORGANIZATION, part::POSTAL_CODE, part::REGION, part::CITY, part::LINE_1, part::LINE_2,
+        part::COUNTRY, part::TELEPHONE, part::EMAIL,
+    ];
+    let mut p = ItemPayload::new(ItemKind::Address, "address");
+    p.username = "例 花子".into();
+    p.fields = names.iter().map(|n| Field { name: (*n).into(), value: format!("dummy {n}"), hidden: false }).collect();
+    p
+}
+
 /// Everything that version 1 can store.
 pub fn contents() -> Vec<ItemPayload> {
     let mut login = ItemPayload::new(ItemKind::Login, "Example ログイン");

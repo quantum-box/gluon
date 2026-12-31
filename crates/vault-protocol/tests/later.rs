@@ -1,5 +1,5 @@
 //! A rehearsal of the next change to the format, with this program as its next version might be: items get
-//! one more field. It reads what versions 1 to 3 wrote, and moves a vault on without a moment in which it is lost.
+//! one more field. It reads what versions 1 to 4 wrote, and moves a vault on without a moment in which it is lost.
 //!
 //! cargo test -p vault-protocol --features rehearsal --test later
 
@@ -230,6 +230,23 @@ fn rules_with_an_end_are_read_the_same_way() {
     v.put(&s, RequestId([3; 16]), item, Some(base), &p).unwrap();
     let p = v.read(&s, item).unwrap().1;
     assert!(p.rules == ending() && p.later == new_kind().later);
+}
+
+#[test]
+fn cards_and_addresses_are_read_the_same_way() {
+    let c = Copied::of("v4");
+    let mut v = load(&c);
+    let s = v.unlock(BY_PASSWORD).unwrap();
+    for item in v.items(&s).unwrap().into_iter().filter(|i| v.read(&s, *i).unwrap().1.schema() == 4).collect::<Vec<_>>() {
+        let (base, mut p) = v.read(&s, item).unwrap();
+        p.later = new_kind().later.clone();
+        v.put(&s, RequestId(item.0), item, Some(base), &p).unwrap();
+        let mut p = v.read(&s, item).unwrap().1;
+        assert!(p.later == new_kind().later);
+        p.later.clear();
+        let want = if p.kind == ItemKind::Card { card() } else { address() };
+        assert!(*p.encode().unwrap() == *want.encode().unwrap());
+    }
 }
 
 /// This made `vectors/later`, once for each number, which today's program must refuse. Refuses to replace anything.
