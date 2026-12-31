@@ -108,7 +108,10 @@ struct ItemPage: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: item.name).font(.title3.bold())
                         if !item.damaged { Text(verbatim: item.kind.name).font(.subheadline).foregroundStyle(.secondary) }
-                        if !item.shelf.tags.isEmpty { Label { Text(verbatim: item.shelf.tags.map(\.visible).joined(separator: ", ")) } icon: { Image(systemName: "tag") }.font(.subheadline).foregroundStyle(.secondary) }
+                        if !item.shelf.tags.isEmpty { HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Image(systemName: "tag").accessibilityLabel("Tags")
+                            Text(verbatim: item.shelf.tags.map(\.visible).joined(separator: ", "))
+                        }.font(.subheadline).foregroundStyle(.secondary).padding(.top, 4) }
                     }
                 }
                 if item.shelf.archived { Label("In the archive. It isn’t filled in anywhere.", systemImage: "archivebox").font(.subheadline) }

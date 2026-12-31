@@ -25,7 +25,7 @@ import XCTest
         try await shot("1-empty", RootView(vault: vault, phone: phone))
         var entries = Self.usual
         (entries[0].shelf.favorite, entries[0].shelf.tags) = (true, ["Work", "Shared"])
-        entries.append(Entry(title: "Example Shop", user: "hanako", secret: "dummy-Bank-2", site: "http://shop.example.com"))
+        entries.append(Entry(title: "Example Shop", user: "hanako", secret: "dummy-Bank-2", site: "https://shop.example.com"))
         vault.choose(try backup(entries))
         let b = try XCTUnwrap(vault.backup)
         try await shot("2-bring", BringView(model: vault, backup: b).tint(Color.mark))

@@ -35,7 +35,7 @@ final class VaultTests: PhoneCase {
         entries[0].shelf = work
         entries += [
             Entry(title: "Old GitHub", secret: "dummy-old-5", site: "https://github.com", shelf: old),
-            Entry(title: "Shop", secret: "dummy-Bank-2", site: "http://shop.example.com"),
+            Entry(title: "Shop", secret: "dummy-Bank-2", site: "https://shop.example.com"),
         ]
         let model = VaultModel(home)
         await model.appear()
