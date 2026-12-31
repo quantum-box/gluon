@@ -1014,6 +1014,8 @@ import XCTest
         XCTAssertEqual(keys.key, .own)
         keys.pressed()
         await eventually { shown == 1 }
+        rig.agent.openSearch()
+        await eventually { shown == 2 }
         window.running = false
         keys.pressed()
         XCTAssertEqual(window.calls, ["quick"], "one that is not running is started for it")
