@@ -91,6 +91,7 @@ struct ItemPage: View {
                 }
                 if !item.fields.isEmpty { Section("More") { ForEach(item.fields.indices, id: \.self) { secret(.field($0)) } } }
                 if item.hasNotes { Section { secret(.notes) } }
+                if let sync = model.sync, let s = sync.sharing { SharingSection(model: model, sync: sync, item: item, sharing: s) }
             }
         }
         .navigationBarTitleDisplayMode(.inline)

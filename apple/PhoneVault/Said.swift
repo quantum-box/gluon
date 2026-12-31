@@ -1,6 +1,17 @@
 import Foundation
 import GluonCore
 
+/// The same where another person is at the other end, and not the owner's Mac.
+func saidOfPeople(_ error: any Error) -> String {
+    switch error {
+    case Failure.badSyncCode: String(localized: "This isn’t a code for sharing, or it no longer works. Ask the other person for a new one.")
+    case Failure.notConfirmed: String(localized: "The other person didn’t answer in time. Start again with a new code.")
+    case Latch.Shut.over: String(localized: "This needs Face ID or Touch ID. Lock Gluon, open it with your password, and try again.")
+    case Latch.Shut.failed: String(localized: "Couldn’t confirm it’s you. Nothing was changed.")
+    default: said(error)
+    }
+}
+
 /// What went wrong, for the owner of a phone. The words of the Mac speak of things that are not here.
 func said(_ error: any Error) -> String {
     switch error {
