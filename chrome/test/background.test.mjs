@@ -35,7 +35,7 @@ test('one question goes to the host and one answer comes back', () => {
   const page = connect();
   page.onMessage.fire({ ...fill, origin: 'https://bank.example' });
   assert.equal(hosts[0].name, 'com.quantum_box.gluon_dev');
-  assert.deepEqual(hosts[0].sent, [{ ...fill, origin: 'https://example.com', talk: '5' }]);
+  assert.deepEqual(hosts[0].sent, [{ ...fill, origin: 'https://example.com', talk: '7' }]);
   page.onMessage.fire(fill);
   hosts[0].onMessage.fire(secret);
   hosts[0].onMessage.fire({ ...secret, password: 'second' });
@@ -142,7 +142,7 @@ test('what was typed is offered to the page in the tab every second, without say
 test('it is saved for the site where it was typed, whatever page the tab shows then', () => {
   ask(typed);
   const page = ask({ ...save, password: 'another', origin: 'https://bank.example' }, { origin: 'https://next.example' });
-  assert.deepEqual(hosts[0].sent, [{ op: 'save', origin: 'https://example.com', user: 'me', password: 'typed', talk: '5' }]);
+  assert.deepEqual(hosts[0].sent, [{ op: 'save', origin: 'https://example.com', user: 'me', password: 'typed', talk: '7' }]);
   mock.timers.tick(1000);
   assert.equal(offers.length, 0, 'not while the owner is asked');
   assert.deepEqual(ask(save).sent, [{ error: 'refused' }], 'nor twice');
@@ -208,7 +208,7 @@ test('the button in the toolbar has the page ask, once and at once', async () =>
   page = (_, { op }) => { asking = ask({ op, kind: 'password' }); return true; };
   await pressed(actions, { id: tab });
   assert.deepEqual(offers, [[tab, { op: 'search' }, { frameId: 0 }]]);
-  assert.deepEqual(hosts.map((h) => h.sent), [[{ ...searches, origin: 'https://example.com', talk: '5' }]]);
+  assert.deepEqual(hosts.map((h) => h.sent), [[{ ...searches, origin: 'https://example.com', talk: '7' }]]);
   assert.deepEqual(ask(searches).sent, [{ error: 'refused' }], 'one press, one search');
   hosts[0].onMessage.fire({ ...secret, title: 't' });
   assert.deepEqual(asking.sent, [secret]);
@@ -229,7 +229,7 @@ test('where the page takes nothing, the search opens without a page', async () =
     page = answer;
     hosts = [];
     await pressed(actions, { id: tab });
-    assert.deepEqual(hosts.map((h) => h.sent), [[{ op: 'search', origin: '', kind: 'none', talk: '5' }]]);
+    assert.deepEqual(hosts.map((h) => h.sent), [[{ op: 'search', origin: '', kind: 'none', talk: '7' }]]);
     hosts[0].onMessage.fire({ nothing: 'yes' });
   }
   hosts = [];
@@ -254,6 +254,7 @@ test('on a site that the owner made quiet nothing comes up by itself', async () 
   assert.equal(stored.level, 'TRUSTED_CONTEXTS');
   const there = { origin: 'https://quiet.example' };
   assert.deepEqual([ask(available, there).sent, hosts.length], [[{ state: 'none' }], 0]);
+  assert.deepEqual([ask({ ...available, around: there.origin }, service).sent, hosts.length], [[{ state: 'none' }], 0], 'nor in a frame there');
   ask(typed, there);
   mock.timers.tick(3000);
   assert.equal(offers.length, 0);
@@ -284,7 +285,91 @@ test('a password that we made goes to Gluon at once, in case it is never saved',
   const other = { ...typed, password: 'made here', made: true };
   ask(other);
   ask(other); // as with every button of the page
-  assert.deepEqual(hosts.map((h) => h.sent), [[{ op: 'made', origin: 'https://example.com', user: 'me', password: 'made here', talk: '5' }]]);
+  assert.deepEqual(hosts.map((h) => h.sent), [[{ op: 'made', origin: 'https://example.com', user: 'me', password: 'made here', talk: '7' }]]);
   ask(save);
   assert.equal(hosts.at(-1).sent[0].op, 'save', 'and it is offered all the same');
+});
+
+// A frame of a payment service at pay.example, in the page of example.com.
+const around = 'https://example.com';
+const service = { frameId: 3, origin: 'https://pay.example' };
+const lend = { op: 'lend', kind: 'card', text: 'fillCard', button: true, box: [1, 2, 30, 20] };
+const card = { 'cc-number': '4111111111111111', 'cc-csc': '123' };
+const cardIn = (change = {}) => ask({ op: 'fill', kind: 'card', around }, { ...service, ...change });
+const told = (op) => offers.filter(([, m]) => m.op === op);
+
+test('a frame of another site is filled only after a press in the page around it, which is named to the owner', () => {
+  assert.deepEqual([cardIn().sent, hosts.length], [[{ error: 'refused' }], 0], 'never by itself');
+  const frame = ask(lend, service);
+  const [[to, { id, ...message }, options]] = told('lend');
+  assert.deepEqual([to, message, options], [tab, { op: 'lend', text: 'fillCard', button: true, box: [1, 2, 30, 20] }, { frameId: 0 }]);
+  for (const change of [{ frameId: 2 }, { tab: { id: -tab } }, { origin: 'http://example.com' }]) assert.deepEqual(ask({ op: 'lent', id }, change).sent, [{ error: 'refused' }]);
+  assert.deepEqual(ask({ op: 'lent', id: 'x' }).sent, [{ error: 'refused' }]);
+  assert.deepEqual([cardIn().sent, frame.sent], [[{ error: 'refused' }], []]);
+
+  assert.deepEqual(ask({ op: 'lent', id }, { origin: 'https://shop.example' }).sent, [{}]);
+  assert.deepEqual(frame.sent, [{ op: 'pressed' }]);
+  const asking = cardIn();
+  assert.deepEqual(hosts[0].sent, [{ op: 'fill', origin: 'https://pay.example', kind: 'card', outer: 'https://shop.example', talk: '7' }], 'the page is the one that the browser names');
+  assert.deepEqual(cardIn().sent, [{ error: 'refused' }], 'one press, one question');
+  hosts[0].onMessage.fire({ ...card, title: 't' });
+  assert.deepEqual(asking.sent, [card]);
+});
+
+test('a press counts for the frame, the site and the kind that it was for, and not for long', () => {
+  for (const [change, message] of [[{ frameId: 4 }, {}], [{ origin: 'https://other.example' }, {}], [{ frameId: 0 }, {}], [{}, { kind: 'password' }], [{}, { op: 'search' }], [{}, { op: 'later' }]]) {
+    offers = [];
+    ask(lend, service);
+    ask({ op: 'lent', id: told('lend')[0][1].id });
+    if (message.op === 'later') mock.timers.tick(1000);
+    const got = ask({ op: 'fill', kind: 'card', around, ...message.op === 'later' ? {} : message }, { ...service, ...change });
+    assert.deepEqual([got.sent, hosts.length], [[{ error: 'refused' }], 0]);
+  }
+});
+
+test('the page around is told where the field goes, and when it has gone', () => {
+  const frame = ask(lend, service);
+  const { id } = told('lend')[0][1];
+  frame.onMessage.fire({ op: 'move', box: [5, 6, 30, 20] });
+  frame.onMessage.fire({ op: 'move', box: [5, 6, 30, 'x'] });
+  frame.onMessage.fire({ op: 'press' });
+  frame.onDisconnect.fire();
+  assert.deepEqual(offers.slice(1).map(([, m]) => m), [{ op: 'move', box: [5, 6, 30, 20], id }, { op: 'press', id }, { op: 'unlend', id }]);
+  assert.deepEqual(ask({ op: 'lent', id }).sent, [{ error: 'refused' }]);
+  offers = [];
+  ask(lend);
+  ask({ ...lend, box: null }, service);
+  ask(lend, { ...service, origin: 'null' });
+  assert.deepEqual(offers, [], 'nor does the page itself, or anything odd, get one');
+});
+
+test('the other frames of the same service get the rest of the card, once each and at once', () => {
+  const pay = () => {
+    offers = [];
+    ask(lend, service);
+    ask({ op: 'lent', id: told('lend')[0][1].id });
+    cardIn();
+  };
+  const rest = (change, more) => ask({ op: 'rest', around, ...more }, { ...service, frameId: 5, ...change }).sent[0];
+  const refused = { error: 'refused' };
+  pay();
+  assert.deepEqual(rest(), refused, 'not before the owner has agreed');
+  hosts.at(-1).onMessage.fire({ error: 'refused' });
+  assert.deepEqual([rest(), told('rest')], [refused, []], 'nor if not');
+  pay();
+  hosts.at(-1).onMessage.fire(card);
+  assert.deepEqual(told('rest'), [[tab, { op: 'rest' }]]);
+  for (const change of [{ frameId: 3 }, { frameId: 0 }, { origin: 'https://other.example' }, { tab: { id: -tab } }]) assert.deepEqual(rest(change), refused);
+  assert.deepEqual(rest({}, { around: 'https://other.example' }), refused);
+  assert.deepEqual([rest(), rest(), rest({ frameId: 6 })], [card, refused, card]);
+  mock.timers.tick(2000);
+  assert.deepEqual(rest({ frameId: 7 }), refused);
+});
+
+test('no login is shared among frames', () => {
+  ask({ ...lend, kind: 'password' }, service);
+  ask({ op: 'lent', id: told('lend')[0][1].id });
+  ask({ op: 'fill', kind: 'password', around }, service);
+  hosts[0].onMessage.fire(secret);
+  assert.deepEqual(told('rest'), []);
 });

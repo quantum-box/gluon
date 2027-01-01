@@ -257,7 +257,7 @@ struct BrowserSettings: View {
                 if let p = suggestions.problem { Text(p).styled(.callout).foregroundStyle(Color.bad).fixedSize(horizontal: false, vertical: true) }
             }
             VStack(alignment: .leading, spacing: 8) {
-                Text(L("To save the passwords that you type in Safari, and to make strong ones, also turn on the extension \(nameInSettings) in Safari’s settings. Safari asks on which sites it may work. It cannot fill in anything: macOS does that, with the setting above.")).fixedSize(horizontal: false, vertical: true)
+                Text(L("To fill in cards and addresses in Safari, to save the passwords that you type, and to make strong ones, also turn on the extension \(nameInSettings) in Safari’s settings. Safari asks on which sites it may work. Passwords and codes it does not fill in: macOS does that, with the setting above.")).fixedSize(horizontal: false, vertical: true)
                 Button(L("Open Safari’s Settings")) { SFSafariApplication.showPreferencesForExtension(withIdentifier: Program.safari.id) { e in
                     let failed = e != nil
                     Task { @MainActor in savingProblem = failed ? L("It could not be opened. Please go to Safari → Settings → Extensions") : nil }

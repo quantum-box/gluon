@@ -6,7 +6,7 @@ package struct PageRequest: Equatable, Sendable {
     /// Of what we and the extension say to each other, as in its policy.js. Either of us can be the newer one: the
     /// extension comes and is loaded at other times than the app. Raised whenever the other side could take a
     /// message for something else than it means, or would miss something.
-    package static let talk = 5
+    package static let talk = 7
     package static let messageMax = 4096
 
     package enum Op: String, Sendable { case available, fill, save, search, made }
@@ -18,6 +18,8 @@ package struct PageRequest: Equatable, Sendable {
     let typed: Typed?
     /// Only passed on: the vault alone reads it.
     let origin: String
+    /// The site of the page that holds the frame to fill in, if it is another one. For the owner to see.
+    let outer: String?
 
     package enum Asked: Equatable, Sendable {
         case request(PageRequest)
@@ -41,10 +43,11 @@ package struct PageRequest: Equatable, Sendable {
         guard let op = m["op"].flatMap(Op.init), let origin = m["origin"] else { return nil }
         if op == .save || op == .made {
             guard m.count == 5, let user = m["user"], let password = m["password"] else { return nil }
-            (self.op, self.origin, wanted, typed) = (op, origin, .password, Typed(user: user, password: password))
+            (self.op, self.origin, outer, wanted, typed) = (op, origin, nil, .password, Typed(user: user, password: password))
             return
         }
-        guard m.count == 4 else { return nil }
+        outer = op == .fill ? m["outer"] : nil
+        guard m.count == (outer == nil ? 4 : 5) else { return nil }
         typed = nil
         switch m["kind"] {
         case "password": wanted = .password
@@ -57,9 +60,17 @@ package struct PageRequest: Equatable, Sendable {
         (self.op, self.origin) = (op, origin)
     }
 
+    package var isForSafari: Bool {
+        switch op {
+        case .available, .save, .made: true
+        case .fill: wanted?.isOfNoSite == true
+        case .search: false
+        }
+    }
+
     /// Blocks until the agent has answered, which may need the owner.
     package func answer(_ client: FillClient) -> [String: String] {
-        let page = FillClient.Page.address(origin)
+        let page = outer.map { FillClient.Page.embedded(origin, in: $0) } ?? .address(origin)
         do {
             switch (op, wanted) {
             case (.available, let wanted?):

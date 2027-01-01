@@ -18,7 +18,8 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
     }
 }
 
-/// Passes on what the extension in Safari may ask: whether Gluon is there, and to save something. Never to fill in.
+/// Passes on what the extension in Safari may ask: whether Gluon is there, to save something, and to fill in a card or an
+/// address. Never a login or a code: macOS does that.
 final class SafariSaver: Sendable {
     static let shared = SafariSaver { FillClient(as: .safari) }
     private let connect: @Sendable () -> FillClient
@@ -39,7 +40,7 @@ final class SafariSaver: Sendable {
         switch PageRequest.read(m) {
         case .byAnOlderOne: return PageRequest.reload
         case .byANewerOne: return PageRequest.update
-        case .request(let r) where [.available, .save, .made].contains(r.op):
+        case .request(let r) where r.isForSafari:
             let client = connect()
             guard waiting.withLock({ all in
                 guard all[call] == nil else { return false }

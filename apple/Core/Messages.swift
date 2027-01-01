@@ -368,7 +368,7 @@ package enum AgentOp: UInt32, CaseIterable, Sendable {
 /// Asked by the programs that fill in pages, which can ask nothing else but `hello`. `wanted` is a `Wanted`.
 /// `named` says what `page` is: 1 an address, 2 a host alone, as Safari sometimes gives it, 3 the address of
 /// a suggestion of ours that macOS showed and the owner chose. That one always names its item too, and the
-/// page itself is not known: macOS found that it fits.
+/// page itself is not known: macOS found that it fits. 4 is a frame in a page of another site: `page` is `[address, that site]`.
 package enum FillOp: UInt32, CaseIterable, Sendable {
     /// `[wanted, named, page]` → `[ready, [[item, title, username]...]]`. Asks the owner nothing. The list
     /// is only for the extension; the browser's is always empty.
