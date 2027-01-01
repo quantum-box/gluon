@@ -1311,7 +1311,7 @@ fn the_app_uses_the_same_numbers() {
             })
             .collect()
     };
-    for (s, r, n) in [("enum Op:", "pub enum Op {", 87), ("enum Failure:", "pub enum Code {", 35)] {
+    for (s, r, n) in [("enum Op:", "pub enum Op {", 91), ("enum Failure:", "pub enum Code {", 35)] {
         let (s, r) = (numbers(swift, s, "case "), numbers(rust, r, ""));
         assert_eq!(s, r);
         assert_eq!(r.len(), n);
