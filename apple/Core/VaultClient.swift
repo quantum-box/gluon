@@ -199,12 +199,12 @@ public struct VaultClient: Sendable {
         _ = try call(.addFile, s, [.bytes(request.data), .bytes(item.id), .bytes(item.revision), .text(name), .text(path)], 3, path.isEmpty ? .chosen(file) : nil)
     }
     /// Nothing may be there yet. What is written is not encrypted.
-    public func saveFile(_ s: Session, _ item: Item, _ file: ItemFile, to place: URL) throws {
-        let partial = place.appendingPathExtension("\(UUID().uuidString.prefix(8)).partial")
+    public func saveFile(_ s: Session, _ item: Item, _ file: ItemFile, to target: URL) throws {
+        let partial = target.appendingPathExtension("\(UUID().uuidString.prefix(8)).partial")
         let new = try FileHandle.new(at: partial)
         do {
             _ = try call(.saveFile, s, [.bytes(item.id), .bytes(file.id), .text("")], 0, new)
-            try self.place(partial, at: place)
+            try place(partial, at: target)
         } catch {
             unlink(partial.path(percentEncoded: false))
             throw error
