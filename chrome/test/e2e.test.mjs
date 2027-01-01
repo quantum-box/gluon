@@ -773,7 +773,9 @@ test('what the owner typed into one of the frames stays', async () => {
   await visit('/shop');
   await allFrames(4);
   await pressIn('csc');
+  await until(async () => (await inEach('document.hasFocus() && document.activeElement === f'))['/part-csc'], 'focus in the frame');
   await page.textIn('/part-csc', '999');
+  await until(async () => (await inEach('f?.value'))['/part-csc'] === '999', 'what was typed');
   await pressIn('num');
   await clickHint();
   await until(async () => (await inEach('f?.value'))['/part-exp'], 'the expiry date');
