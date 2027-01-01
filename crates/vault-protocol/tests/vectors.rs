@@ -243,7 +243,8 @@ fn a_vault_and_a_backup_with_schema_5_open_and_are_written_the_same_way() {
     assert!(c.is_untouched("v5"));
     let known = c.note().load().unwrap();
     let r = verify_backup(&c.at("backup"), BY_PASSWORD, known.as_ref()).unwrap();
-    assert_eq!((r.items, r.freshness), (11, Freshness::MatchesKnown));
+    // Without the piece of a file, and a password that was made: no owner would know them as items.
+    assert_eq!((r.items, r.freshness), (9, Freshness::MatchesKnown));
     let new = Copied(tempfile::tempdir().unwrap());
     restore(&c.at("backup"), BY_PASSWORD, None, &new.at("vault"), &mut new.note(), b"another", &OsEntropy).unwrap();
     let mut v = load(&new);
