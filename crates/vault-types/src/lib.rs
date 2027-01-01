@@ -23,6 +23,11 @@ pub mod limits {
     pub const TAG_NAME: usize = 60;
     /// Passwords from before, for each item.
     pub const EARLIER: usize = 20;
+    /// Other parts from before, for each item.
+    pub const REPLACED: usize = 20;
+    /// Bytes of a file in one item, and how many of those one file may take.
+    pub const FILE_PIECE: usize = 512 << 10;
+    pub const FILE_PIECES: usize = 64;
     /// In characters. The owner is shown the whole name before a rule counts, and longer ones are cut there.
     pub const RULE_NAME: usize = 60;
     pub const RULE_PER_HOUR: u64 = 1000;

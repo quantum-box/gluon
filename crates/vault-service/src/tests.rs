@@ -1235,7 +1235,11 @@ fn damaged_requests_are_refused_and_change_nothing() {
             Op::PasskeyPlan => { head(w, 7); w.u64(0).text("a.test"); wish(w, "me", b"handle", &[&[1; 16]]); }
             Op::PasskeyCreate => { head(w, 8); w.u64(0).text("a.test"); wish(w, "me", b"handle", &[]); w.array(0); }
             Op::State | Op::List | Op::CancelRotation | Op::Shelves | Op::Review | Op::PasswordHint => head(w, 1),
-            Op::Arrange => { head(w, 8); w.bytes(&[10; 16]).bytes(&item).bytes(&base).u64(1).u64(0).array(1).text("tag").u64(1); }
+            Op::Arrange => { head(w, 10); w.bytes(&[10; 16]).bytes(&item).bytes(&base).u64(1).u64(0).array(1).text("tag").u64(1).u64(0).text("Work"); }
+            Op::Duplicate => { head(w, 5); w.bytes(&[11; 16]).bytes(&item).bytes(&base).text("t 2"); }
+            Op::EmptyTrash => { head(w, 2); w.u64(5); }
+            Op::KeepMade => { head(w, 3); w.text("https://a.test").text("dummy"); }
+            Op::ListMade => head(w, 1),
             Op::SpareState | Op::SpareNew | Op::SpareShow | Op::SpareRequest => head(w, 1),
             Op::SpareMake => { head(w, 3); w.text("GSK0").text(PASSWORD); }
             Op::SpareEnter => { head(w, 4); w.text("GSK0").text(PASSWORD).u64(3); }
@@ -1358,26 +1362,58 @@ fn any_damaged_file_still_leaves_the_ways_out() {
 
 type Shelved = ([u8; 16], bool, bool, Vec<String>, usize);
 
+/// The rest of what `Shelves` tells of an item.
+#[derive(Debug, PartialEq)]
+struct More {
+    trashed: bool,
+    place: String,
+    created: u64,
+    changed: u64,
+    /// Part, name, hidden.
+    was: Vec<(u64, String, bool)>,
+}
+
 impl Bed {
+    /// Without those that only have their times.
     fn shelves(&self, s: u64) -> Vec<Shelved> {
+        let all = self.shelves_with(s).into_iter().map(|(x, _)| x);
+        all.filter(|(_, favorite, archived, tags, times)| *favorite || *archived || !tags.is_empty() || *times > 0).collect()
+    }
+    fn more(&self, s: u64, item: [u8; 16]) -> More {
+        self.shelves_with(s).into_iter().find(|(x, _)| x.0 == item).unwrap().1
+    }
+    fn shelves_with(&self, s: u64) -> Vec<(Shelved, More)> {
         let b = self.call(Op::Shelves, |w| _ = w.array(1).u64(s)).unwrap();
         let mut r = Request::new(&b).ok().unwrap();
         (0..r.array(100).unwrap())
             .map(|_| {
-                r.tuple(5).unwrap();
+                r.tuple(10).unwrap();
                 let (id, favorite, archived) = (r.id().unwrap(), r.flag().unwrap(), r.flag().unwrap());
                 let tags = (0..r.array(100).unwrap()).map(|_| r.text(999).unwrap().into()).collect();
                 let times = r.array(100).unwrap();
                 (0..times).for_each(|_| assert!(r.u64().unwrap() > 1_700_000_000));
-                (id, favorite, archived, tags, times)
+                let trashed = r.some(|r| r.u64()).unwrap().is_some();
+                let (place, created, changed) = (r.text(999).unwrap().into(), r.u64().unwrap(), r.u64().unwrap());
+                let was = (0..r.array(100).unwrap()).map(|_| {
+                    r.tuple(4).unwrap();
+                    let w = (r.u64().unwrap(), r.text(999).unwrap().into(), r.flag().unwrap());
+                    assert!(r.u64().unwrap() > 1_700_000_000);
+                    w
+                });
+                let was = was.collect();
+                ((id, favorite, archived, tags, times), More { trashed, place, created, changed, was })
             })
             .collect()
     }
-    fn arrange(&self, s: u64, (item, base): ([u8; 16], [u8; 16]), favorite: bool, archived: bool, tags: &[&str], keep: bool) -> Outcome<[u8; 16]> {
+    fn arrange(&self, s: u64, at: ([u8; 16], [u8; 16]), favorite: bool, archived: bool, tags: &[&str], keep: bool) -> Outcome<[u8; 16]> {
+        self.arrange_more(s, at, (favorite, archived), tags, keep, false, "")
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn arrange_more(&self, s: u64, (item, base): ([u8; 16], [u8; 16]), (favorite, archived): (bool, bool), tags: &[&str], keep: bool, trashed: bool, place: &str) -> Outcome<[u8; 16]> {
         let b = self.call(Op::Arrange, |w| {
-            w.array(8).u64(s).bytes(&random::<16>(&OsEntropy).unwrap()).bytes(&item).bytes(&base).u64(favorite.into()).u64(archived.into()).array(tags.len());
+            w.array(10).u64(s).bytes(&random::<16>(&OsEntropy).unwrap()).bytes(&item).bytes(&base).u64(favorite.into()).u64(archived.into()).array(tags.len());
             tags.iter().for_each(|t| _ = w.text(t));
-            w.u64(keep.into());
+            w.u64(keep.into()).u64(trashed.into()).text(place);
         })?;
         let mut r = Request::new(&b)?;
         r.tuple(3)?;
@@ -1423,6 +1459,115 @@ fn a_replaced_password_can_still_be_read_until_the_owner_lets_it_go() {
     assert!(bed.shelves(s)[0].4 > 0);
     bed.arrange(s, (item, base), false, false, &[], false).unwrap();
     assert!(bed.shelves(s).is_empty());
+}
+
+#[test]
+fn other_parts_can_still_be_read_after_a_change() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let (item, mut base) = bed.add(s, [1; 16], [Some("a"), Some("me"), Some("x"), None, Some("note")]).unwrap();
+    let edit = |base: [u8; 16], list: &[NewField<'_>]| {
+        let b = bed.call(Op::Edit, |w| {
+            w.array(5).u64(s).bytes(&random::<16>(&OsEntropy).unwrap()).bytes(&item).bytes(&base);
+            fields(w, list);
+        });
+        let b = b.unwrap();
+        let mut r = Request::new(&b).ok().unwrap();
+        r.tuple(3).unwrap();
+        r.id().unwrap();
+        r.id().unwrap()
+    };
+    base = edit(base, &[("PIN", None, Some("1111")), ("shop", None, Some("north"))]);
+    assert_eq!(bed.more(s, item).was, []);
+    base = edit(base, &[("shop", Some(1), None), ("code", Some(0), None)]);
+    assert_eq!(bed.more(s, item).was, [], "only names and places");
+    base = edit(base, &[("code", None, Some("2222"))]);
+    let was = |part, name: &str, hidden| (part, name.to_string(), hidden);
+    assert_eq!(bed.more(s, item).was, [was(3, "shop", true), was(3, "code", true)]);
+    base = bed.patch(s, (item, base), [None, Some("you"), None, None, Some("")]).unwrap();
+    assert_eq!(bed.more(s, item).was, [was(1, "", false), was(2, "", false), was(3, "shop", true), was(3, "code", true)]);
+    assert_eq!([0, 1, 2, 3].map(|i| bed.reveal(s, item, 7, i).unwrap()), ["me", "note", "north", "1111"]);
+    assert_eq!(bed.reveal(s, item, 7, 4), Err(Code::NotFound));
+    bed.arrange(s, (item, base), false, false, &[], false).unwrap();
+    assert_eq!(bed.more(s, item).was, []);
+}
+
+#[test]
+fn what_is_in_the_trash_is_used_by_nobody_and_comes_back_or_ends() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let at = bed.add(s, [1; 16], [Some("a"), None, Some("x"), None, None]).unwrap();
+    let locate = || bed.call(Op::Locate, |w| _ = w.array(2).u64(s).text("op://Gluon/a/password")).map(|_| ());
+    let empty = |before: u64| {
+        let b = bed.call(Op::EmptyTrash, |w| _ = w.array(2).u64(s).u64(before)).unwrap();
+        let mut r = Request::new(&b).ok().unwrap();
+        r.tuple(1).unwrap();
+        r.u64().unwrap()
+    };
+    let base = bed.arrange_more(s, at, (true, false), &["t"], true, true, "Work").unwrap();
+    let m = bed.more(s, at.0);
+    assert!(m.trashed && m.place == "Work" && m.created == m.changed && m.created > 1_700_000_000);
+    assert_eq!((locate(), empty(unix_time() - 60)), (Err(Code::NotFound), 0));
+    assert_eq!(bed.reveal(s, at.0, 1, 0).unwrap(), "x");
+    let base = bed.arrange_more(s, (at.0, base), (true, false), &["t"], true, false, "Work").unwrap();
+    assert_eq!((locate(), empty(u64::MAX)), (Ok(()), 0));
+    assert_eq!(bed.arrange_more(s, (at.0, base), (true, false), &[], true, false, " "), Err(Code::BadRequest));
+    bed.arrange_more(s, (at.0, base), (true, false), &["t"], true, true, "Work").unwrap();
+    assert_eq!(empty(u64::MAX), 1);
+    assert_eq!(bed.reveal(s, at.0, 1, 0), Err(Code::NotFound));
+}
+
+#[test]
+fn a_second_item_has_what_was_typed_and_nothing_that_was_allowed() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let (item, base) = bed.add(s, [1; 16], [Some("a"), Some("me"), Some("old"), None, Some("note")]).unwrap();
+    let base = bed.patch(s, (item, base), [None, None, Some("new"), None, None]).unwrap();
+    let base = bed.arrange_more(s, (item, base), (true, true), &["t"], true, false, "Work").unwrap();
+    let again = || {
+        let b = bed.call(Op::Duplicate, |w| _ = w.array(5).u64(s).bytes(&[2; 16]).bytes(&item).bytes(&base).text("a 2"))?;
+        let mut r = Request::new(&b)?;
+        r.tuple(3)?;
+        Ok((r.id()?, r.id()?))
+    };
+    let (second, revision) = again().unwrap();
+    assert_eq!(again(), Ok::<_, Code>((second, revision)), "one request, one item");
+    assert!(second != item && bed.reveal(s, second, 1, 0).unwrap() == "new" && bed.reveal(s, second, 2, 0).unwrap() == "note");
+    assert_eq!(bed.reveal(s, second, 6, 0), Err(Code::NotFound));
+    assert!(bed.shelves(s).contains(&(second, false, false, vec!["t".into()], 0)) && bed.more(s, second).place == "Work");
+}
+
+#[test]
+fn a_password_that_was_made_can_be_found_but_is_no_item() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let keep = |site: &str, secret: &str| bed.call(Op::KeepMade, |w| _ = w.array(3).u64(s).text(site).text(secret)).map(|_| ());
+    let list = || {
+        let b = bed.call(Op::ListMade, |w| _ = w.array(1).u64(s)).unwrap();
+        let mut r = Request::new(&b).ok().unwrap();
+        (0..r.array(999).unwrap())
+            .map(|_| {
+                r.tuple(4).unwrap();
+                let (id, base, site) = (r.id().unwrap(), r.id().unwrap(), r.text(999).unwrap().to_string());
+                assert!(r.u64().unwrap() > 1_700_000_000);
+                (id, base, site)
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(keep("https://a.test", ""), Err(Code::BadRequest));
+    keep("https://a.test", "one").unwrap();
+    keep("https://a.test", "one").unwrap();
+    let [(id, base, site)] = &list()[..] else { panic!() };
+    assert_eq!((&**site, &*bed.reveal(s, *id, 1, 0).unwrap()), ("https://a.test", "one"));
+    let shown = bed.call(Op::List, |w| _ = w.array(1).u64(s)).unwrap();
+    assert_eq!(Request::new(&shown).ok().unwrap().array(9).ok(), Some(0));
+    assert!(bed.shelves_with(s).is_empty());
+    assert_eq!(bed.arrange(s, (*id, *base), true, false, &[], true), Err(Code::NotFound));
+    assert_eq!(bed.patch(s, (*id, *base), [Some("x"), None, None, None, None]), Err(Code::NotFound));
+    for n in 0..60 {
+        keep("", &format!("n{n}")).unwrap();
+    }
+    assert_eq!(list().len(), MADE);
 }
 
 #[test]

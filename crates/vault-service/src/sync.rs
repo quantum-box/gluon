@@ -92,7 +92,14 @@ fn differences(a: &ItemPayload, b: &ItemPayload) -> Outcome<u64> {
         |p| p.fields.clear(),
         |p| p.passkeys.clear(),
     ];
-    let shelf = if a.shelf == b.shelf { 0 } else { 1024 };
+    // When it was changed differs wherever anything does, and so does what was there before.
+    let kept = |p: &ItemPayload| {
+        let mut s = p.shelf.clone();
+        (s.created, s.changed) = (0, 0);
+        s.replaced.clear();
+        s
+    };
+    let shelf = if kept(a) == kept(b) { 0 } else { 1024 };
     let only = |p: &ItemPayload, part: usize| {
         let mut p = ItemPayload::decode(p.schema(), &p.encode()?)?;
         (p.kind, p.rules, p.shelf) = (ItemKind::Note, vec![], Default::default());
@@ -631,6 +638,9 @@ fn share(op: Op, count: usize, mut r: Request<'_>, sync: &mut Syncing, folder: &
                 2 | 6 => Some((Role::Write, role > 4)),
                 _ => return Err(Code::BadRequest),
             };
+            if role.is_some() && vault.read(session, item)?.1.shelf.trashed.is_some() {
+                return Err(Code::NotFound);
+            }
             match role {
                 Some((role, programs)) => _ = sharing.share(own, vault, session, &OsEntropy, item, contact, role, programs)?,
                 None => {

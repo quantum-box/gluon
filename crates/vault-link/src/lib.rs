@@ -58,6 +58,11 @@ fn incoming(content: &[u8]) -> Result<ItemPayload, VaultError> {
     Ok(p)
 }
 
+/// As `incoming`, from another person. What is hidden from the owner is never theirs to send.
+fn incoming_shared(content: &[u8]) -> Result<ItemPayload, VaultError> {
+    incoming(content).and_then(|p| if p.kind.is_hidden() { Err(VaultError::IntegrityFailure) } else { Ok(p) })
+}
+
 /// Which group a link belongs to, and so what of the vault goes there. A file of one never opens as another's:
 /// otherwise whoever can swap two folders could have the whole vault sent to someone it is shared with.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -97,7 +102,11 @@ impl<S: Storage, C: CheckpointStore> Local for View<'_, S, C> {
         Ok(match self.scope {
             Scope::Own => all,
             Scope::Contact => vec![],
-            Scope::Item { here, there, .. } => if all.contains(&here) { vec![there] } else { vec![] },
+            // What its owner put in the trash is gone for everybody else, and comes back with it.
+            Scope::Item { here, there, ours } => {
+                let there_still = all.contains(&here) && !(ours && self.vault.read(self.session, here).is_ok_and(|(_, p)| p.shelf.trashed.is_some()));
+                if there_still { vec![there] } else { vec![] }
+            }
         })
     }
     fn read(&self, item: ItemId) -> Result<Zeroizing<Vec<u8>>, VaultError> {

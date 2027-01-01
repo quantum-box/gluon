@@ -89,6 +89,10 @@ package enum Op: UInt32, CaseIterable, Sendable {
     case spareEnter = 85
     case spareRequest = 86
     case spareAnswered = 87
+    case duplicate = 88
+    case emptyTrash = 89
+    case keepMade = 90
+    case listMade = 91
 }
 
 public enum Failure: Int32, Error, CaseIterable, Sendable {

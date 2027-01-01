@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use vault_crypto::{DeviceSecret, Key, OsEntropy, PasswordHint, RecoverySecret, parse_totp, random, totp_code};
 use vault_format::cbor::{Reader, Writer};
-use vault_format::{Allows, Field, Freshness, ItemKind, ItemPayload, Passkey, Site};
+use vault_format::{Allows, Field, Freshness, ItemKind, ItemPayload, Passkey, Shelf, Site};
 use vault_import::{Import, ImportError};
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use vault_platform::KeychainRegistry;
@@ -143,7 +143,8 @@ pub enum Op {
     State = 6,
     /// `[session]` → summaries without any secret value.
     List = 7,
-    /// `[session, item, part, index]` → `[text]`. Parts: 1 secret, 2 notes, 3 extra field, 6 a secret from before.
+    /// `[session, item, part, index]` → `[text]`. Parts: 1 secret, 2 notes, 3 extra field, 6 a secret from before, 7
+    /// something else from before.
     Reveal = 8,
     /// `[session, item, unix time]` → `[code, seconds left]`
     OneTimeCode = 9,
@@ -343,12 +344,15 @@ pub enum Op {
     ShareFollow = 74,
     /// `[session, person]` → `[]`. Not while something is shared with them.
     ShareForget = 75,
-    /// `[session]` → `[[item, favorite, archived, [tag...], [Unix seconds...]]...]`: how the owner keeps the items,
-    /// only of those that have anything of it, and until when each secret from before was in use, the latest first.
+    /// `[session]` → `[[item, favorite, archived, [tag...], [Unix seconds...], [trashed]?, space, created, changed,
+    /// [[part, name, hidden, until]...]]...]`: how the owner keeps the items, only of those that have anything of it.
+    /// The seconds tell until when each secret from before was in use, the latest first, and the last list what else
+    /// was there before: 1 the user name, 2 notes, 3 the field of this name. Times are Unix seconds, and 0 is unknown.
     Shelves = 76,
-    /// `[session, request, item, base, favorite, archived, [tag...], keep earlier]` → `[item, revision, confirmed]`.
+    /// `[session, request, item, base, favorite, archived, [tag...], keep earlier, trashed, space]` → `[item, revision, confirmed]`.
     /// Unlike `Edit` it leaves the rules, because nothing that they rest on changes. Not repeatable either.
-    /// Without `keep earlier` the secrets from before are deleted. `BadRequest` if a tag could not be stored.
+    /// Without `keep earlier` all that was there before is deleted. `BadRequest` if a tag or the space could not be
+    /// stored. What is in the trash stays there until `Delete` or `EmptyTrash`.
     Arrange = 77,
     /// `[session]` → `[[item, weak, group]...]`: the logins whose password is easy to guess, or used by several.
     /// Those with the same one have the same group, and 0 is for one of its own. Not those in the archive.
@@ -379,10 +383,20 @@ pub enum Op {
     /// `[session, status, body]` → `[outcome]`, as for `SyncAnswered`. While joining, 1: this device is in, 3: no
     /// such Secret Key, or another password, 4: the Secret Key is no longer in use.
     SpareAnswered = 87,
+    /// `[session, request, item, base, title]` → `[item, revision, confirmed]`: a second item like this one, without its
+    /// passkeys, its rules and what was there before. Repeating it with the same request saves only once.
+    Duplicate = 88,
+    /// `[session, before]` → `[how many]`: deletes what was put in the trash before this Unix time, for good.
+    EmptyTrash = 89,
+    /// `[session, site, password]` → `[]`: a password that was made, in case it is never saved. The latest 50 stay, and
+    /// none for longer than 30 days.
+    KeepMade = 90,
+    /// `[session]` → `[[item, revision, site, Unix seconds]...]`, the latest first. `Reveal` shows one, and `Delete` ends it.
+    ListMade = 91,
 }
 
 impl Op {
-    pub const ALL: [Op; 87] = [
+    pub const ALL: [Op; 91] = [
         Op::Open, Op::Close, Op::Create, Op::Unlock, Op::Lock, Op::State, Op::List, Op::Reveal, Op::OneTimeCode, Op::Add, Op::Edit,
         Op::Delete, Op::PrepareRecovery, Op::ConfirmRecovery, Op::PrepareRotation, Op::Rotate, Op::CancelRotation, Op::Backup,
         Op::VerifyBackup, Op::Restore, Op::PreviewImport, Op::CommitImport, Op::CheckPassword, Op::SuggestPassword,
@@ -396,6 +410,7 @@ impl Op {
         Op::ShareAnswered, Op::ShareKeep, Op::ShareItem, Op::ShareFollow, Op::ShareForget,
         Op::Shelves, Op::Arrange, Op::Review, Op::PasswordHint, Op::PasswordFits,
         Op::SpareState, Op::SpareNew, Op::SpareMake, Op::SpareShow, Op::SpareEnter, Op::SpareRequest, Op::SpareAnswered,
+        Op::Duplicate, Op::EmptyTrash, Op::KeepMade, Op::ListMade,
     ];
 
     fn from_number(n: u32) -> Option<Self> {
@@ -464,6 +479,10 @@ pub struct Service {
 fn unix_time() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
+
+/// What `KeepMade` holds on to.
+const MADE: usize = 50;
+const MADE_SECONDS: u64 = 30 * 24 * 60 * 60;
 
 /// A panic elsewhere must not make locking impossible.
 fn guard<T: ?Sized>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -675,7 +694,13 @@ const ROWS_TOLD: usize = 20;
 
 /// Only for the session that asked: after a lock, nothing that was read may stay.
 fn keep_import(slot: &Mutex<Slot>, claimed: u64, import: Import) -> Outcome<Reply> {
-    let Import { items, left, archived, rows } = import;
+    let Import { mut items, left, archived, rows } = import;
+    // Now and not when they are saved, so that a repeated request still says the same.
+    let now = unix_time();
+    for s in items.iter_mut().map(|p| &mut p.shelf) {
+        s.created = if s.created == 0 { now } else { s.created };
+        s.changed = s.changed.max(s.created);
+    }
     let shown = |max: usize| items.iter().map(|p| names(p, max).map(str::len).iter().sum::<usize>() + 16).sum::<usize>();
     // An answer that is too large reaches nobody. What is imported stays whole.
     let max = if shown(limits::SHORT_FIELD) <= MESSAGE_MAX - 1024 { limits::SHORT_FIELD } else { 160 };
@@ -982,14 +1007,14 @@ impl Slot {
             _ => {}
         }
         // Everything else belongs to one unlock.
-        let count = r.array(8)?;
+        let count = r.array(10)?;
         let claimed = r.u64()?;
         let expects = |n: usize| if count == n { Ok(()) } else { Err(Code::BadRequest) };
         let (now, _) = self.session.as_ref().ok_or(Code::SessionExpired)?;
         if *now != claimed {
             return Err(Code::SessionExpired);
         }
-        if (Op::SyncState as u32..=Op::ShareForget as u32).contains(&(op as u32)) || op as u32 >= Op::SpareState as u32 {
+        if (Op::SyncState as u32..=Op::ShareForget as u32).contains(&(op as u32)) || (Op::SpareState as u32..=Op::SpareAnswered as u32).contains(&(op as u32)) {
             return self.sync(op, count, r);
         }
         // All ways of programs to an item. A rule may be from before its owner took the permission back.
@@ -1026,6 +1051,7 @@ impl Slot {
                     2 => &p.notes,
                     3 => &p.fields.get(index).ok_or(Code::NotFound)?.value,
                     6 => &p.shelf.earlier.get(index).ok_or(Code::NotFound)?.secret,
+                    7 => &p.shelf.replaced.get(index).ok_or(Code::NotFound)?.value,
                     _ => return Err(Code::BadRequest),
                 };
                 reply(1, text.len(), |w| _ = w.text(text))
@@ -1138,6 +1164,8 @@ impl Slot {
                         let mut p = ItemPayload::new(ItemKind::Login, &passkey_title(vault, session, &asked)?);
                         p.username = asked.user_name.into();
                         p.passkeys = vec![made.passkey];
+                        p.shelf.created = unix_time();
+                        p.shelf.changed = p.shelf.created;
                         // On disk first. A site that knows a passkey we have lost would lock the owner out.
                         vault.put(session, RequestId(random(&OsEntropy)?), ItemId(random(&OsEntropy)?), None, &p)?;
                         guard(&self.fresh).made(&credential, now);
@@ -1156,7 +1184,77 @@ impl Slot {
                 r.end()?;
                 // From the request, so a retry names the same item and is recognised as one.
                 let item = ItemId(request.0);
+                stamp(vault, session, item, &mut p)?;
                 saved(item, vault.put(session, request, item, None, &p)?)
+            }
+            Op::Duplicate => {
+                expects(5)?;
+                let (request, from, base) = (RequestId(r.id()?), ItemId(r.id()?), RevisionId(r.id()?));
+                let (current, mut p) = vault.read(session, from)?;
+                if current != base {
+                    return Err(Code::RevisionConflict);
+                }
+                if p.kind.is_hidden() {
+                    return Err(Code::NotFound);
+                }
+                p.title = r.text(limits::SHORT_FIELD)?.into();
+                r.end()?;
+                p.passkeys.clear();
+                p.rules.clear();
+                let (tags, place) = (std::mem::take(&mut p.shelf.tags), std::mem::take(&mut p.shelf.place));
+                p.shelf = Shelf::default();
+                (p.shelf.tags, p.shelf.place) = (tags, place);
+                let item = ItemId(request.0);
+                stamp(vault, session, item, &mut p)?;
+                saved(item, vault.put(session, request, item, None, &p)?)
+            }
+            Op::EmptyTrash => {
+                expects(2)?;
+                let before = r.u64()?;
+                r.end()?;
+                let mut gone = Vec::new();
+                each_stored(vault, session, |id, revision, p| {
+                    if p.shelf.trashed.is_some_and(|t| t < before) {
+                        gone.push((id, revision));
+                    }
+                })?;
+                for (id, revision) in &gone {
+                    vault.delete(session, RequestId(random(&OsEntropy)?), *id, *revision)?;
+                }
+                reply(1, 16, |w| _ = w.u64(gone.len() as u64))
+            }
+            Op::KeepMade => {
+                expects(3)?;
+                let mut p = ItemPayload::new(ItemKind::Made, r.text(limits::SHORT_FIELD)?);
+                p.secret = r.text(limits::ITEM_PLAIN)?.into();
+                r.end()?;
+                if p.secret.is_empty() {
+                    return Err(Code::BadRequest);
+                }
+                let now = unix_time();
+                p.shelf.created = now;
+                let old = made(vault, session)?;
+                // The same one again, as while the owner tries a page twice.
+                let again = old.iter().filter(|m| *m.3.secret == *p.secret && m.3.title == p.title);
+                let over = old.iter().enumerate().filter(|(i, m)| *i + 1 >= MADE || now.saturating_sub(m.2) > MADE_SECONDS).map(|(_, m)| m);
+                let gone: HashMap<_, _> = again.chain(over).map(|m| (m.0, m.1)).collect();
+                vault.put(session, RequestId(random(&OsEntropy)?), ItemId(random(&OsEntropy)?), None, &p)?;
+                for (id, revision) in gone {
+                    vault.delete(session, RequestId(random(&OsEntropy)?), id, revision)?;
+                }
+                reply(0, 8, |_| ())
+            }
+            Op::ListMade => {
+                expects(1)?;
+                r.end()?;
+                let now = unix_time();
+                let mut all = made(vault, session)?;
+                all.retain(|m| now.saturating_sub(m.2) <= MADE_SECONDS);
+                reply(all.len(), all.len() * 256, |w| {
+                    for (id, revision, at, p) in &all {
+                        w.array(4).bytes(&id.0).bytes(&revision.0).text(&p.title).u64(*at);
+                    }
+                })
             }
             Op::Edit => {
                 expects(5)?;
@@ -1165,14 +1263,17 @@ impl Slot {
                 if current != base {
                     return Err(Code::RevisionConflict);
                 }
-                let before = Zeroizing::new(p.secret.clone());
+                if p.kind.is_hidden() {
+                    return Err(Code::NotFound);
+                }
+                let (before, now) = (Before::of(&p), unix_time());
                 change(&mut r, &mut p)?;
                 r.end()?;
-                if p.secret != *before {
-                    p.shelf.remember(&before, unix_time());
-                    // Never the reason why the new one cannot be saved.
-                    while p.encode().is_err() && p.shelf.earlier.pop().is_some() {}
-                }
+                before.keep(&mut p, now);
+                p.shelf.changed = now;
+                // Never the reason why the new ones cannot be saved.
+                p.make_room();
+                while p.encode().is_err() && p.shelf.earlier.pop().is_some() {}
                 // The owner allowed them for the item as it was.
                 p.rules.clear();
                 saved(item, vault.put(session, request, item, Some(base), &p)?)
@@ -1199,7 +1300,7 @@ impl Slot {
                 review(vault, session)
             }
             Op::Arrange => {
-                expects(8)?;
+                expects(10)?;
                 let (request, item, base) = (RequestId(r.id()?), ItemId(r.id()?), RevisionId(r.id()?));
                 let (current, mut p) = vault.read(session, item)?;
                 if current != base {
@@ -1209,8 +1310,15 @@ impl Slot {
                 p.shelf.tags = (0..r.array(limits::TAGS)?).map(|_| Ok(r.text(limits::SHORT_FIELD)?.into())).collect::<Outcome<_>>()?;
                 if !r.flag()? {
                     p.shelf.earlier.clear();
+                    p.shelf.replaced.clear();
                 }
+                // The time of the first move counts, or whoever changes a tag there would keep it from ever ending.
+                p.shelf.trashed = if r.flag()? { p.shelf.trashed.or_else(|| Some(unix_time())) } else { None };
+                p.shelf.place = r.text(limits::SHORT_FIELD)?.into();
                 r.end()?;
+                if p.kind.is_hidden() {
+                    return Err(Code::NotFound);
+                }
                 if !p.shelf.is_valid() {
                     return Err(Code::BadRequest);
                 }
@@ -1254,6 +1362,8 @@ impl Slot {
                 r.end()?;
                 p.secret = std::mem::take(&mut *vault_use::ssh::new_key(&OsEntropy)?);
                 let item = ItemId(random(&OsEntropy)?);
+                p.shelf.created = unix_time();
+                p.shelf.changed = p.shelf.created;
                 saved(item, vault.put(session, request, item, None, &p)?)
             }
             Op::HttpPrepare => {

@@ -178,6 +178,7 @@ impl Import {
         self.leave(Left::File, usize::from(v["file"].is_object()));
         p.shelf.favorite = v["favIndex"].as_i64().unwrap_or(0) > 0;
         p.shelf.archived = text(&v["state"]) == "archived";
+        (p.shelf.created, p.shelf.changed) = (v["createdAt"].as_u64().unwrap_or(0), v["updatedAt"].as_u64().unwrap_or(0));
         for tag in list(&overview["tags"]) {
             self.tag(&mut p, text(tag));
         }
