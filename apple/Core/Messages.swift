@@ -95,6 +95,10 @@ package enum Op: UInt32, CaseIterable, Sendable {
     case listMade = 91
     case leakPrefixes = 92
     case leakCount = 93
+    case files = 94
+    case addFile = 95
+    case saveFile = 96
+    case removeFile = 97
 }
 
 public enum Failure: Int32, Error, CaseIterable, Sendable {
@@ -166,6 +170,7 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
     case oldSecretKey = 128
     case tooManyTries = 129
     case leaksUnreachable = 130
+    case fileTooLarge = 131
 
     public var message: String {
         switch self {
@@ -231,6 +236,7 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
         case .oldSecretKey: L("This Secret Key is no longer in use. Look for the newest one, or add this device from another one")
         case .tooManyTries: L("There were too many tries. Wait an hour, and then try again")
         case .leaksUnreachable: L("The list of leaked passwords cannot be reached. Gluon will try again")
+        case .fileTooLarge: L("This is too large. A file can have up to 10 MB, and all files of the vault together up to 50 MB. Nothing was changed")
         case .unsigned: L("This Gluon is not signed, so it cannot open the vault")
         }
     }
@@ -496,6 +502,26 @@ public struct Shelf: Equatable, Sendable {
     /// Filled in nowhere, and not among the others.
     public var isAway: Bool { archived || trashed != nil }
     public var hasEarlier: Bool { !earlier.isEmpty || !replaced.isEmpty }
+}
+
+/// One that belongs to an item.
+public struct ItemFile: Identifiable, Equatable, Sendable {
+    public let id: Data
+    public let name: String
+    /// In bytes.
+    public let size: Int
+    /// Not while another device is still sending it.
+    public let whole: Bool
+
+    /// What may have a place in a folder: whoever shares a vault with this one chose the name.
+    public var safeName: String {
+        let plain = String(name.visible.map { "/:".contains($0) ? "-" : $0 })
+        return plain.allSatisfy { $0 == "." } || plain.hasPrefix(".") ? "file" + plain : plain
+    }
+    public var sizeText: String { ByteCountFormatStyle(style: .file, allowedUnits: .all, spellsOutZero: false, includesActualByteCount: false, locale: Texts.now.locale).format(Int64(size)) }
+
+    /// As in the vault.
+    public static let most = 10 << 20
 }
 
 /// A password that was made, whether or not it was ever saved.
@@ -873,7 +899,7 @@ public struct ImportPreview: Equatable, Sendable {
         public var isWhole: Bool { reason == 7 || reason == 8 }
         public var name: String {
             switch reason {
-            case 1: L("Files and attachments")
+            case 1: L("Files that are too large, or too many, or missing in the export")
             case 2: L("Old passwords beyond the latest 20")
             case 3: L("One-time code setups that could not be read")
             case 4: L("Second and further one-time codes")

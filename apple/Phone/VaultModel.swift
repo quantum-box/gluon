@@ -16,6 +16,8 @@ import UniformTypeIdentifiers
 
     private(set) var step = Step.looking
     private(set) var items: [Item] = []
+    /// Goes up with each look at the vault.
+    private(set) var taken = 0
     /// Which of them the list shows.
     var filter = Filter.all
     /// How the list is sorted. Kept for the next time.
@@ -157,6 +159,7 @@ import UniformTypeIdentifiers
     }
     private func take(_ all: [Item]) {
         items = order.sorted(all)
+        taken += 1
         if case .tag(let t) = filter, !all.tags.contains(t) { filter = .all }
         let mine = turn
         Task {
@@ -191,6 +194,7 @@ import UniformTypeIdentifiers
         turn += 1
         sync?.stop()
         (items, reviews, note) = ([], [:], nil)
+        Self.dropOpened()
         if editing?.left == nil { editing?.left = Date() }
         if step == .open || step == .locked { step = .looking }
         let app = UIApplication.shared
@@ -351,6 +355,49 @@ import UniformTypeIdentifiers
         await changed()
         tell(String(localized: "The trash is empty"))
     }
+    func files(_ item: Item) async -> [ItemFile] { await value { try await $0.files(item) } ?? [] }
+    /// What the owner picked in Files. It stays there as well.
+    func attach(_ file: URL, name: String? = nil, to item: Item) async {
+        touched()
+        let rights = file.startAccessingSecurityScopedResource()
+        defer { if rights { file.stopAccessingSecurityScopedResource() } }
+        let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        let request = UUID()
+        guard canEdit, await value({
+            guard size <= ItemFile.most else { throw Failure.fileTooLarge }
+            do { try await $0.add(file, name: name ?? file.lastPathComponent, to: item, request: request) } catch Failure.resourceLimit { throw Failure.fileTooLarge }
+        }) != nil else { return }
+        await changed()
+        tell(String(localized: "The file is in the vault now"))
+    }
+    /// A photo arrives as its contents, so it passes through a file of ours.
+    func attach(photo: Data, ending: String, to item: Item) async {
+        guard let folder = try? Self.newFolder() else { return }
+        defer { Self.dropOpened() }
+        let name = String(localized: "Photo \(Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false).timeSeparator(.omitted)))") + "." + ending, file = folder.appending(path: "photo")
+        guard (try? photo.write(to: file)) != nil else { return }
+        await attach(file, name: name, to: item)
+    }
+    func remove(_ file: ItemFile, of item: Item) async {
+        touched()
+        guard canEdit, await value({ try await $0.remove(file, of: item) }) != nil else { return }
+        await changed()
+        tell(String(localized: "The file is deleted"))
+    }
+    /// To be looked at, or handed on from there. Not encrypted while it is open.
+    func open(_ file: ItemFile, of item: Item) async -> URL? {
+        touched()
+        guard let folder = try? Self.newFolder() else { return nil }
+        let place = folder.appending(path: file.safeName)
+        return await value { try await $0.save(file, of: item, to: place) } == nil ? nil : place
+    }
+    private static let openFiles = URL.temporaryDirectory.appending(path: "open-files", directoryHint: .isDirectory)
+    private static func newFolder() throws -> URL {
+        dropOpened()
+        try FileManager.default.createDirectory(at: openFiles, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete])
+        return openFiles
+    }
+    static func dropOpened() { try? FileManager.default.removeItem(at: openFiles) }
     func duplicate(_ item: Item) async {
         touched()
         let title = String(localized: "Copy of \(item.title)")

@@ -299,3 +299,13 @@
 "Look for leaked passwords?" = "漏えいしたパスワードを調べますか？";
 "Turn on" = "オンにする";
 "Once a day, Gluon asks the service Have I Been Pwned on the internet whether your passwords are in known leaks. Only the first five digits of a password’s fingerprint leave this iPhone, and about a thousand leaked passwords share them. No password, site or user name is sent." = "1日に1回、インターネットのHave I Been Pwnedに、パスワードが漏えいの一覧にあるかを尋ねます。このiPhoneから出るのは、パスワードの指紋の先頭5桁だけで、漏えいした約1000個のパスワードに共通です。パスワード、サイト、ユーザー名は送りません。";
+"The file is in the vault now" = "ファイルを保管庫に入れました";
+"Photo %@" = "写真 %@";
+"The file is deleted" = "ファイルを削除しました";
+"Still on its way from another device" = "ほかの端末から届いている途中です";
+"Add a file" = "ファイルを追加";
+"From Files" = "「ファイル」から";
+"From Photos" = "「写真」から";
+"Files" = "ファイル";
+"Delete this file?" = "このファイルを削除しますか？";
+"“%@” is deleted on your other devices too. This can’t be undone." = "「%@」は、ほかの端末からも消えます。元に戻せません。";

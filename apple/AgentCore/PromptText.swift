@@ -61,6 +61,8 @@ enum PromptText {
         let lost = [(i.passkeys.count, L("\(i.passkeys.count) passkeys")), (i.rules.count, L("\(i.rules.count) automatic rules"))].filter { $0.0 > 0 }.map { $0.1 }
         return lost.isEmpty ? L("delete \(name(i)), asked for in Gluon’s window") : L("delete \(name(i)) together with \(lost.joined(separator: L(" and "))), asked for in Gluon’s window")
     }
+    static func saveFile(_ i: Item) -> String { L("save a file of \(name(i)) outside the vault, where it is not encrypted, asked for in Gluon’s window") }
+    static func removeFile(_ i: Item) -> String { L("delete a file of \(name(i)) for good, asked for in Gluon’s window") }
     static var emptyTrash: String { L("delete everything in the trash for good, asked for in Gluon’s window") }
     static func forgetEarlier(_ i: Item) -> String { L("delete what was there before in \(name(i)), asked for in Gluon’s window") }
     /// All of the rule, because nobody is asked again until it ends. The days as text: only the times decide

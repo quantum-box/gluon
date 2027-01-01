@@ -186,6 +186,33 @@ public struct VaultClient: Sendable {
         }
         return all
     }
+    public func files(_ s: Session, of item: Data) throws -> [ItemFile] {
+        var p = try call(.files, s, [.bytes(item)], nil), all = [ItemFile]()
+        while !p.isEmpty {
+            var f = try Parts(try p.next(), 4)
+            all.append(ItemFile(id: try f.bytes(), name: try f.text(), size: try f.count(), whole: try f.flag()))
+        }
+        return all
+    }
+    /// With the same number again, it is added only once.
+    public func addFile(_ s: Session, _ item: Item, _ file: URL, name: String, request: UUID, at path: String = "") throws {
+        _ = try call(.addFile, s, [.bytes(request.data), .bytes(item.id), .bytes(item.revision), .text(name), .text(path)], 3, path.isEmpty ? .chosen(file) : nil)
+    }
+    /// Nothing may be there yet. What is written is not encrypted.
+    public func saveFile(_ s: Session, _ item: Item, _ file: ItemFile, to place: URL) throws {
+        let partial = place.appendingPathExtension("\(UUID().uuidString.prefix(8)).partial")
+        let new = try FileHandle.new(at: partial)
+        do {
+            _ = try call(.saveFile, s, [.bytes(item.id), .bytes(file.id), .text("")], 0, new)
+            try self.place(partial, at: place)
+        } catch {
+            unlink(partial.path(percentEncoded: false))
+            throw error
+        }
+    }
+    /// For a program that holds the vault itself.
+    public func saveFile(_ s: Session, _ item: Item, _ file: ItemFile, at path: String) throws { _ = try call(.saveFile, s, [.bytes(item.id), .bytes(file.id), .text(path)]) }
+    public func removeFile(_ s: Session, _ item: Item, _ file: ItemFile) throws { _ = try call(.removeFile, s, [.bytes(item.id), .bytes(item.revision), .bytes(file.id)], 1) }
     /// Only of those that need something.
     public func review(_ s: Session) throws -> [Data: Review] {
         var p = try call(.review, s, [], nil), all = [(id: Data, weak: Bool, group: UInt64, code: Bool)]()

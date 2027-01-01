@@ -340,4 +340,14 @@
     <string name="leaks_title">漏えいしたパスワードを調べますか？</string>
     <string name="leaks_yes">オンにする</string>
     <string name="leaks_text">1日に1回、インターネットのHave I Been Pwnedに、パスワードが漏えいの一覧にあるかを尋ねます。このスマホから出るのは、パスワードの指紋の先頭5桁だけで、漏えいした約1000個のパスワードに共通です。パスワード、サイト、ユーザー名は送りません。</string>
+    <string name="file">ファイル</string>
+    <string name="file_add">ファイルを追加</string>
+    <string name="file_save">保存</string>
+    <string name="file_coming">ほかの端末から届いている途中です</string>
+    <string name="file_added">ファイルを保管庫に入れました</string>
+    <string name="file_deleted">ファイルを削除しました</string>
+    <string name="file_delete_title">「%1$s」を削除しますか？</string>
+    <string name="file_delete_text">ほかの端末からも消えます。元に戻せません。</string>
+    <string name="file_too_large">大きすぎます。1つのファイルは10 MBまで、保管庫全体では50 MBまでです</string>
+    <string name="file_not_saved">そこには保存できませんでした</string>
 </resources>

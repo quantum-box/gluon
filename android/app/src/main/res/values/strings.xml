@@ -341,4 +341,14 @@
     <string name="leaks_title">Look for leaked passwords?</string>
     <string name="leaks_yes">Turn on</string>
     <string name="leaks_text">Once a day, Gluon asks the service Have I Been Pwned on the internet whether your passwords are in known leaks. Only the first five digits of a password’s fingerprint leave this phone, and about a thousand leaked passwords share them. No password, site or user name is sent.</string>
+    <string name="file">File</string>
+    <string name="file_add">Add a file</string>
+    <string name="file_save">Save</string>
+    <string name="file_coming">Still on its way from another device</string>
+    <string name="file_added">The file is in the vault now</string>
+    <string name="file_deleted">The file is deleted</string>
+    <string name="file_delete_title">Delete “%1$s”?</string>
+    <string name="file_delete_text">It’s deleted on your other devices too. This can’t be undone.</string>
+    <string name="file_too_large">This is too large. A file can have up to 10 MB, and all files of the vault together up to 50 MB.</string>
+    <string name="file_not_saved">Couldn’t save the file there.</string>
 </resources>

@@ -52,6 +52,7 @@ struct ItemPage: View {
                     } action: { told = $0 }
                 AdviceLines(model: model, item: item)
                 VStack(spacing: 0) { rows }.disabled(waiting)
+                FilesSection(model: model, desk: desk, item: item).disabled(waiting)
                 if item.shelf.hasEarlier { EarlierSection(model: model, desk: desk, item: item).disabled(waiting) }
                 if model.sync?.situation == .on, item.shelf.trashed == nil { ShareSection(model: model, desk: desk, item: item).disabled(waiting) }
                 // The vault refuses it for what came from someone else, unless they allow it.

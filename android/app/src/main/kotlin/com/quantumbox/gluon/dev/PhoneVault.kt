@@ -34,6 +34,8 @@ class Failure(val code: Int) : Exception("$code") {
         const val NOT_COMMITTED = 21
         const val INDETERMINATE = 22
         const val RESOURCE_LIMIT = 23
+        /** Of this app, as Failure.fileTooLarge of the Mac. */
+        const val FILE_TOO_LARGE = 131
         const val SESSION_EXPIRED = 24
         const val NOT_FOUND = 26
         const val BUSY = 28
@@ -198,6 +200,12 @@ class PhoneVault(private val folder: File) {
     suspend fun duplicate(item: Item, title: String): Unit = alone { ask(DUPLICATE, session, number(), item.id.b, item.revision.b, title) }
     /** For good, what was put there before that time. */
     suspend fun emptyTrash(before: Long = Long.MAX_VALUE): Int = alone { Parts(ask(EMPTY_TRASH, session, before), 1).number().toInt() }
+    suspend fun files(item: Item): List<ItemFile> = alone { (ask(FILES, session, item.id.b) as List<*>).map { one -> Parts(one!!, 4).let { ItemFile(Bytes(it.bytes()), it.text(), it.number(), it.flag()) } } }
+    /** With the same [request] again, it is added only once. */
+    suspend fun addFile(item: Item, from: File, name: String, request: ByteArray = number()): Unit = alone { ask(ADD_FILE, session, request, item.id.b, item.revision.b, name, from.path) }
+    /** Nothing may be at [to] yet. What is written is not encrypted. */
+    suspend fun saveFile(item: Item, file: ItemFile, to: File): Unit = alone { ask(SAVE_FILE, session, item.id.b, file.id.b, to.path) }
+    suspend fun removeFile(item: Item, file: ItemFile): Unit = alone { ask(REMOVE_FILE, session, item.id.b, item.revision.b, file.id.b) }
     /** In case it is never saved. */
     suspend fun keepMade(password: String, site: String): Unit = alone { ask(KEEP_MADE, session, site, password) }
     /** The latest first. */
@@ -276,6 +284,10 @@ class PhoneVault(private val folder: File) {
         const val LIST_MADE = 91
         const val LEAK_PREFIXES = 92
         const val LEAK_COUNT = 93
+        const val FILES = 94
+        const val ADD_FILE = 95
+        const val SAVE_FILE = 96
+        const val REMOVE_FILE = 97
 
         /** Another one for each thing that is asked for. */
         fun number() = ByteArray(16).also { SecureRandom().nextBytes(it) }

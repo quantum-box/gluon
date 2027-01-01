@@ -236,7 +236,7 @@ extension Listening {
     }
 
     /// What others may want to have. Rules stay on this Mac.
-    private static let changes: Set<UInt32> = Set([Op.add, .edit, .arrange, .duplicate, .emptyTrash, .keepMade, .delete, .makeSshKey, .commitImport, .syncFound, .syncRemove, .syncChoose, .syncSettle, .shareItem, .shareFollow, .shareForget].map(\.rawValue) + [FillOp.createPasskey, .save, .made].map(\.rawValue))
+    private static let changes: Set<UInt32> = Set([Op.add, .edit, .arrange, .addFile, .removeFile, .duplicate, .emptyTrash, .keepMade, .delete, .makeSshKey, .commitImport, .syncFound, .syncRemove, .syncChoose, .syncSettle, .shareItem, .shareFollow, .shareForget].map(\.rawValue) + [FillOp.createPasskey, .save, .made].map(\.rawValue))
 
     private func run(_ number: UInt32, _ m: Message, _ file: FileHandle?, _ client: any Listening) async throws -> Data {
         if number == AgentOp.hello.rawValue {
@@ -420,7 +420,7 @@ extension Listening {
             examined = true
             return found
         // Taking a rule away asks nothing: stopping must be easy.
-        case .state, .list, .shelves, .review, .add, .duplicate, .keepMade, .listMade, .makeSshKey, .removeRule, .prepareRecovery, .prepareRotation:
+        case .state, .list, .shelves, .review, .files, .add, .duplicate, .keepMade, .listMade, .makeSshKey, .removeRule, .prepareRecovery, .prepareRotation:
             return try await opened(m) { try $0.call(op, m) }
         case .confirmRecovery, .rotate:
             return try await changeKeys(op, m, client)
@@ -429,6 +429,17 @@ extension Listening {
             return try await opened(m) { [exchange] direct in
                 try exchange.with(new: file) { try direct.call(op, try m.with([1: $0])) }
             }
+        case .addFile:
+            try m.expect(6)
+            return try await opened(m) { direct in try Exchange.inPlace(file) { try direct.call(op, try m.with([5: $0])) } }
+        case .saveFile:
+            try m.expect(4)
+            return try await shown(op.rawValue, m, client, PromptText.saveFile) { [exchange] direct in
+                try exchange.with(new: file) { try direct.call(op, try m.with([3: $0])) }
+            }
+        case .removeFile:
+            try m.expect(4)
+            return try await approved(op.rawValue, m, item: 1, base: 2, client, PromptText.removeFile) { try $0.call(op, m) }
         case .previewImport:
             try m.expect(2)
             importing = (importing.number + 1, 0)

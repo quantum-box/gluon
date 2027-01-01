@@ -1,4 +1,6 @@
 import GluonCore
+import PhotosUI
+import QuickLook
 import SwiftUI
 
 struct ItemList: View {
@@ -104,6 +106,7 @@ struct ItemPage: View {
     @State private var shown: [SecretPart: String] = [:]
     @State private var deleting = false
     @State private var tagging = false
+    @State private var files: [ItemFile] = []
     /// Shown in letters that can be read from afar.
     @State private var large: Large?
     /// The Mac may have changed it meanwhile.
@@ -153,6 +156,7 @@ struct ItemPage: View {
                 }
                 if !item.fields.isEmpty { Section("More") { ForEach(item.fields.indices, id: \.self) { secret(.field($0)) } } }
                 if item.hasNotes { Section { secret(.notes) } }
+                FilesSection(model: model, item: item, files: files)
                 if item.shelf.hasEarlier {
                     Section {
                         DisclosureGroup("What was there before") {
@@ -207,6 +211,8 @@ struct ItemPage: View {
         .sheet(isPresented: Binding(get: { tagging && model.step == .open }, set: { tagging = $0 })) { TagPage(model: model, item: item).tint(Color.mark) }
         .sheet(item: Binding(get: { model.step == .open ? large : nil }, set: { large = $0 })) { LargePage(large: $0).tint(Color.mark) }
         .onAppear { model.touched() }
+        // Also when another device brought one.
+        .task(id: model.taken) { if !item.damaged { files = await model.files(item) } }
         .onDisappear { shown = [:] }
         .onChange(of: item.revision) { shown = [:] }
     }
@@ -233,6 +239,61 @@ struct ItemPage: View {
                 }
             }
             copyButton { Task { await model.copy(item, part) } }
+        }
+    }
+}
+
+/// The files that belong to the item.
+struct FilesSection: View {
+    let model: VaultModel
+    let item: Item
+    let files: [ItemFile]
+    @State private var choosing = false
+    @State private var choosingPhoto = false
+    @State private var photo: PhotosPickerItem?
+    @State private var opened: URL?
+    @State private var deleting: ItemFile?
+
+    var body: some View {
+        // Nothing of it while there is nothing to show or to do: a section that is empty takes room.
+        if !files.isEmpty || model.canEdit && item.shelf.trashed == nil {
+            Section {
+                ForEach(files) { f in
+                    Button { Task { opened = await model.open(f, of: item) } } label: {
+                        Label {
+                            VStack(alignment: .leading) {
+                                Text(verbatim: f.name.visible)
+                                (f.whole ? Text(verbatim: f.sizeText) : Text("Still on its way from another device")).font(.caption).foregroundStyle(.secondary)
+                            }
+                        } icon: { Image(systemName: "doc") }
+                    }
+                    .disabled(!f.whole)
+                    .swipeActions(allowsFullSwipe: false) { if model.canEdit { Button("Delete", systemImage: "trash", role: .destructive) { deleting = f } } }
+                }
+                if model.canEdit, item.shelf.trashed == nil {
+                    Menu("Add a file", systemImage: "paperclip") {
+                        Button("From Files", systemImage: "folder") { choosing = true }
+                        Button("From Photos", systemImage: "photo") { choosingPhoto = true }
+                    }
+                }
+            } header: { if !files.isEmpty { Text("Files") } }
+            .fileImporter(isPresented: $choosing, allowedContentTypes: [.item]) { if case .success(let file) = $0 { Task { await model.attach(file, to: item) } } }
+            .photosPicker(isPresented: $choosingPhoto, selection: $photo, matching: .images)
+            .onChange(of: photo) { add(photo) }
+            .quickLookPreview(Binding { model.step == .open ? opened : nil } set: { opened = $0 })
+            .onChange(of: opened) { if opened == nil { VaultModel.dropOpened() } }
+            .confirmationDialog("Delete this file?", isPresented: Binding { deleting != nil } set: { if !$0 { deleting = nil } }, titleVisibility: .visible, presenting: deleting) { f in
+                Button("Delete", role: .destructive) { Task { await model.remove(f, of: item) } }
+            } message: { f in Text("“\(f.name.visible)” is deleted on your other devices too. This can’t be undone.") }
+        }
+    }
+
+    private func add(_ p: PhotosPickerItem?) {
+        guard let p else { return }
+        photo = nil
+        Task {
+            guard let data = try? await p.loadTransferable(type: Data.self) else { return model.tell(String(localized: "Couldn’t read that file.")) }
+            await model.attach(photo: data, ending: p.supportedContentTypes.first?.preferredFilenameExtension ?? "jpg", to: item)
         }
     }
 }

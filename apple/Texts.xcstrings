@@ -1027,6 +1027,16 @@
         }
       }
     },
+    "Add a File…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイルを追加…"
+          }
+        }
+      }
+    },
     "Added %@": {
       "localizations": {
         "ja": {
@@ -1103,6 +1113,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "取り消しました。何も削除していません"
+          }
+        }
+      }
+    },
+    "Canceled. Nothing was saved": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キャンセルしました。何も保存していません"
           }
         }
       }
@@ -1247,6 +1267,16 @@
         }
       }
     },
+    "delete a file of %@ for good, asked for in Gluon’s window": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@のファイルを完全に削除（Gluonの画面からの依頼）"
+          }
+        }
+      }
+    },
     "Delete All of This…": {
       "localizations": {
         "ja": {
@@ -1303,6 +1333,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Gluonの画面から、%@の前の中身を削除"
+          }
+        }
+      }
+    },
+    "Delete “%@”": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」を削除"
           }
         }
       }
@@ -1403,6 +1443,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "姓"
+          }
+        }
+      }
+    },
+    "Files that are too large, or too many, or missing in the export": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "大きすぎるか、多すぎるか、書き出しに入っていないファイル"
           }
         }
       }
@@ -1715,6 +1765,16 @@
         }
       }
     },
+    "Outside the vault the file is not encrypted.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保管庫の外では、ファイルは暗号化されません。"
+          }
+        }
+      }
+    },
     "Passwords That Were Made": {
       "localizations": {
         "ja": {
@@ -1815,6 +1875,16 @@
         }
       }
     },
+    "save a file of %@ outside the vault, where it is not encrypted, asked for in Gluon’s window": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@のファイルを、暗号化されない形で保管庫の外に保存（Gluonの画面からの依頼）"
+          }
+        }
+      }
+    },
     "save the password typed on the page %@ in %@ as a new item, with the user name “%@”": {
       "localizations": {
         "ja": {
@@ -1859,6 +1929,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Gluonの画面から、%2$@のルール「%1$@」を保存し、%3$@を、%4$@日間、確認なしで1時間に%5$@回まで許可"
+          }
+        }
+      }
+    },
+    "Save “%@” Outside the Vault…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」を保管庫の外に保存…"
+          }
+        }
+      }
+    },
+    "Saved. That copy is not encrypted": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存しました。保存したファイルは暗号化されていません"
           }
         }
       }
@@ -1913,6 +2003,16 @@
         }
       }
     },
+    "Still on its way from another device": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほかの端末から届いている途中です"
+          }
+        }
+      }
+    },
     "Street Address": {
       "localizations": {
         "ja": {
@@ -1949,6 +2049,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "カード番号"
+          }
+        }
+      }
+    },
+    "The file is deleted": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイルを削除しました"
           }
         }
       }
@@ -4145,16 +4255,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "ファイル"
-          }
-        }
-      }
-    },
-    "Files and attachments": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ファイル・添付"
           }
         }
       }
@@ -6919,6 +7019,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "端末を追加するコードではないか、もう使えないコードです。もう一方の端末で新しいコードを出し、全体をコピーしてください"
+          }
+        }
+      }
+    },
+    "This is too large. A file can have up to 10 MB, and all files of the vault together up to 50 MB. Nothing was changed": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "大きすぎます。1つのファイルは10 MBまで、保管庫全体では50 MBまでです。何も変わっていません"
           }
         }
       }
@@ -13727,6 +13837,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "「%@」をごみ箱に入れました。%@日後に完全に削除されます。"
+          }
+        }
+      }
+    },
+    "“%@” is in the vault now. The original is still where it was, not encrypted": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」を保管庫に入れました。元のファイルは、暗号化されないまま元の場所に残っています"
           }
         }
       }

@@ -1284,8 +1284,8 @@ fn damaged_requests_are_refused_and_change_nothing() {
             Op::CommitImport => { head(w, 3); w.bytes(&[5; 16]).array(1).u64(0); }
             Op::Files => { head(w, 2); w.bytes(&item); }
             Op::AddFile => { head(w, 6); w.bytes(&[10; 16]).bytes(&item).bytes(&base).text("f").text(file); }
-            Op::SaveFile => { head(w, 3); w.bytes(&[10; 16]).text("/nowhere"); }
-            Op::RemoveFile => { head(w, 2); w.bytes(&[10; 16]); }
+            Op::SaveFile => { head(w, 4); w.bytes(&item).bytes(&[10; 16]).text("/nowhere"); }
+            Op::RemoveFile => { head(w, 4); w.bytes(&item).bytes(&base).bytes(&[10; 16]); }
         });
         for n in 0..request.len() {
             assert!(bed.service.call(bed.handle, op as u32, &request[..n]).is_err(), "{op:?} cut to {n}");
@@ -1316,7 +1316,7 @@ fn the_app_uses_the_same_numbers() {
             })
             .collect()
     };
-    for (s, r, n) in [("enum Op:", "pub enum Op {", 93), ("enum Failure:", "pub enum Code {", 35)] {
+    for (s, r, n) in [("enum Op:", "pub enum Op {", 97), ("enum Failure:", "pub enum Code {", 35)] {
         let (s, r) = (numbers(swift, s, "case "), numbers(rust, r, ""));
         assert_eq!(s, r);
         assert_eq!(r.len(), n);
@@ -1692,7 +1692,7 @@ fn a_file_stays_with_its_item_until_that_goes_for_good() {
         let mut r = Request::new(&b).ok().unwrap();
         (0..r.array(99).unwrap()).map(|_| { r.tuple(4).unwrap(); (r.id().unwrap()[0], r.text(99).unwrap().to_owned(), r.u64().unwrap(), r.flag().unwrap()) }).collect::<Vec<_>>()
     };
-    let save = |file: u8| bed.call(Op::SaveFile, |w| _ = w.array(3).u64(s).bytes(&[file; 16]).text(to.to_str().unwrap())).map(|_| ());
+    let save = |file: u8| bed.call(Op::SaveFile, |w| _ = w.array(4).u64(s).bytes(&parent.0).bytes(&[file; 16]).text(to.to_str().unwrap())).map(|_| ());
 
     assert_eq!(add(1, (parent.0, [9; 16]), "b.pdf"), Err(Code::RevisionConflict));
     let now = add(1, parent, "b.pdf").unwrap();
@@ -1711,7 +1711,7 @@ fn a_file_stays_with_its_item_until_that_goes_for_good() {
 
     std::fs::File::create(&from).unwrap().set_len(limits::FILE as u64 + 1).unwrap();
     assert_eq!(add(3, now, "c"), Err(Code::ResourceLimit));
-    bed.call(Op::RemoveFile, |w| _ = w.array(2).u64(s).bytes(&[2; 16])).unwrap();
+    bed.call(Op::RemoveFile, |w| _ = w.array(4).u64(s).bytes(&parent.0).bytes(&now.1).bytes(&[2; 16])).unwrap();
     assert_eq!(files(parent.0).len(), 1);
 
     // A wrong revision deletes nothing, and the right one everything.

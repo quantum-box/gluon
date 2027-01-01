@@ -37,6 +37,12 @@ fn pieces(vault: &Vault<Store, Checkpoints>, s: &Session, wanted: impl Fn(&Filed
     Ok(all)
 }
 
+/// One file, if it belongs to the item.
+fn theirs(vault: &Vault<Store, Checkpoints>, s: &Session, item: ItemId, file: [u8; 16]) -> Outcome<Pieces> {
+    let binder = vault.read(s, item)?.1.shelf.binder.ok_or(Code::NotFound)?;
+    pieces(vault, s, |p| p.file == file && p.binder == Some(binder))
+}
+
 /// The files of an item, by their names.
 pub(crate) fn of(vault: &Vault<Store, Checkpoints>, s: &Session, item: ItemId) -> Outcome<Vec<Kept>> {
     let Some(binder) = vault.read(s, item)?.1.shelf.binder else { return Ok(vec![]) };
@@ -110,8 +116,8 @@ pub(crate) fn add(vault: &mut Vault<Store, Checkpoints>, s: &Session, file: [u8;
 }
 
 /// Writes a whole file to `path`, where nothing may be yet.
-pub(crate) fn save(vault: &Vault<Store, Checkpoints>, s: &Session, file: [u8; 16], path: &Path) -> Outcome<()> {
-    let mut all = pieces(vault, s, |p| p.file == file)?;
+pub(crate) fn save(vault: &Vault<Store, Checkpoints>, s: &Session, item: ItemId, file: [u8; 16], path: &Path) -> Outcome<()> {
+    let mut all = theirs(vault, s, item, file)?;
     all.dedup_by_key(|(_, _, p)| p.index);
     let total = all.first().ok_or(Code::NotFound)?.2.total;
     if all.len() as u64 != total || !all.iter().zip(0..).all(|((_, _, p), n)| (p.index, p.total) == (n, total)) {
@@ -128,8 +134,8 @@ pub(crate) fn save(vault: &Vault<Store, Checkpoints>, s: &Session, file: [u8; 16
     Ok(())
 }
 
-pub(crate) fn remove(vault: &mut Vault<Store, Checkpoints>, s: &Session, file: [u8; 16]) -> Outcome<bool> {
-    let all = pieces(vault, s, |p| p.file == file)?;
+pub(crate) fn remove(vault: &mut Vault<Store, Checkpoints>, s: &Session, item: ItemId, file: [u8; 16]) -> Outcome<bool> {
+    let all = theirs(vault, s, item, file)?;
     Ok(vault.bring(s, &all.iter().map(|(id, revision, _)| (*id, Some(*revision), None)).collect::<Vec<_>>())?)
 }
 

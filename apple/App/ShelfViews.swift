@@ -81,6 +81,47 @@ struct AdviceLines: View {
     }
 }
 
+/// The files that belong to the item.
+struct FilesSection: View {
+    let model: AppModel
+    let desk: Desk
+    let item: Item
+    @State private var files = [ItemFile]()
+    @State private var chooser = Chooser()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(files) { f in
+                FieldRow(L("File")) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Stored(f.name.visible)
+                        Text(verbatim: f.whole ? f.sizeText : L("Still on its way from another device")).help()
+                    }
+                } action: {
+                    IconButton("square.and.arrow.down", L("Save “\(f.name.visible.short(40))” Outside the Vault…")) { save(f) }.disabled(!f.whole)
+                    IconButton("trash", L("Delete “\(f.name.visible.short(40))”")) { Task { await model.removeFileAsked(item, f) } }.disabled(!desk.canSave)
+                }
+            }
+            if item.shelf.trashed == nil { TextButton(L("Add a File…")) { add() }.disabled(!desk.canSave || chooser.isOpen).padding(.vertical, 10) }
+        }
+        // Also when another device brought one.
+        .task(id: [item.id, Data(String(model.refreshed).utf8)]) { files = (try? await model.files(item)) ?? [] }
+        .onDisappear { chooser.close() }
+    }
+
+    private func add() {
+        Task { if let file = await chooser.file() { await model.addFileAsked(item, file) } }
+    }
+    private func save(_ f: ItemFile) {
+        Task {
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = f.safeName
+            panel.message = L("Outside the vault the file is not encrypted.")
+            if let place = await chooser.ask(panel) { await model.saveFileAsked(item, f, to: place) }
+        }
+    }
+}
+
 /// What was there before: a password for a site that did not take the new one, or something changed by mistake.
 struct EarlierSection: View {
     let model: AppModel

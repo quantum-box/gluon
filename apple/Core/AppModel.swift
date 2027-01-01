@@ -176,7 +176,8 @@ public final class AppModel {
     public internal(set) var settling = false
     /// Counts looks at the items, and tells which one is shown: two may be on their way at once.
     @ObservationIgnored private var refreshes = 0
-    @ObservationIgnored private var refreshed = 0
+    /// Goes up with each look at the vault.
+    public private(set) var refreshed = 0
     /// Counts how often everything on the screen was hidden. What was asked for before that is not shown.
     private var covers = 0
     /// How long the last page of a job is there before its button works.
@@ -540,6 +541,20 @@ public final class AppModel {
         _ = try await run { try $0.emptyTrash($1) }
         try await refresh()
         if !shown.contains(where: { $0.id == selection }) { selection = nil }
+    }
+    public func files(_ item: Item) async throws -> [ItemFile] { try await run(quietly: true) { try $0.files($1, of: item.id) } }
+    func addFile(_ item: Item, _ file: URL) async throws {
+        saving += 1
+        defer { saving -= 1 }
+        try await run { try $0.addFile($1, item, file, name: file.lastPathComponent, request: UUID()) }
+        try await refresh()
+    }
+    func saveFile(_ item: Item, _ file: ItemFile, to place: URL) async throws { try await run { try $0.saveFile($1, item, file, to: place) } }
+    func removeFile(_ item: Item, _ file: ItemFile) async throws {
+        saving += 1
+        defer { saving -= 1 }
+        try await run { try $0.removeFile($1, item, file) }
+        try await refresh()
     }
     func duplicate(_ item: Item, title: String) async throws {
         saving += 1

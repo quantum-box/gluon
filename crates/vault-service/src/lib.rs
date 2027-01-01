@@ -406,9 +406,9 @@ pub enum Op {
     /// `[session, file, item, base, name, path]` → `[item, revision, confirmed]`: puts the file at `path` to the item, which may
     /// change by it. `file` is new, and names it: the same again changes nothing. `ResourceLimit`: it is, or all together are, too large.
     AddFile = 95,
-    /// `[session, file, path]` → `[]`: writes it to `path`, where nothing may be yet. It is no longer encrypted there.
+    /// `[session, item, file, path]` → `[]`: writes it to `path`, where nothing may be yet. It is no longer encrypted there.
     SaveFile = 96,
-    /// `[session, file]` → `[confirmed]`: for good. It does not go to the trash.
+    /// `[session, item, base, file]` → `[confirmed]`: for good. It does not go to the trash.
     RemoveFile = 97,
 }
 
@@ -1328,17 +1328,20 @@ impl Slot {
                 saved(item, Saved { revision, anchored })
             }
             Op::SaveFile => {
-                expects(3)?;
-                let (file, to) = (r.id()?, path(&mut r)?);
+                expects(4)?;
+                let (item, file, to) = (ItemId(r.id()?), r.id()?, path(&mut r)?);
                 r.end()?;
-                files::save(vault, session, file, &to)?;
+                files::save(vault, session, item, file, &to)?;
                 reply(0, 8, |_| {})
             }
             Op::RemoveFile => {
-                expects(2)?;
-                let file = r.id()?;
+                expects(4)?;
+                let (item, base, file) = (ItemId(r.id()?), RevisionId(r.id()?), r.id()?);
                 r.end()?;
-                confirmed(files::remove(vault, session, file)?)
+                if vault.revision(session, item)? != base {
+                    return Err(Code::RevisionConflict);
+                }
+                confirmed(files::remove(vault, session, item, file)?)
             }
             Op::Edit => {
                 expects(5)?;

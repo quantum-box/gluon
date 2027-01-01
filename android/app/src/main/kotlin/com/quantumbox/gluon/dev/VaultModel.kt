@@ -175,9 +175,11 @@ class VaultModel(private val app: Application, private val vault: PhoneVault, as
         declined = false
         touched()
         sync?.begin(vault, session)
+        finishAttaching()
     }
     private fun take(all: List<Item>) {
         items = order.sorted(all)
+        looks++
         (filter as? Filter.Tag)?.let { if (it.tag !in all.tags) filter = Filter.All }
         val mine = turn
         // Only advice. If it cannot be had now, it comes the next time.
@@ -355,6 +357,82 @@ class VaultModel(private val app: Application, private val vault: PhoneVault, as
         val away = item.shelf.trashed == null
         change(if (away) R.string.trash_done else R.string.trash_back) { vault.arrange(item, item.shelf.copy(trashed = if (away) System.currentTimeMillis() / 1000 else null)) }
     }
+    /** Goes up with each look at the vault. */
+    var looks by mutableStateOf(0); private set
+    suspend fun files(item: Item): List<ItemFile> = if (example || item.damaged) emptyList() else value { vault.files(item) }.orEmpty()
+    fun removeFile(item: Item, file: ItemFile) = change(R.string.file_deleted) { vault.removeFile(item, file) }
+
+    /** For which item a file is being chosen, and our copy of it once it is there. */
+    data class Attaching(val item: Bytes, val chosen: Boolean = false, val name: String = "", val copy: File? = null)
+    var attaching by mutableStateOf<Attaching?>(null); private set
+    /** The name for a file that waits to be put where the owner wants it. */
+    var takenOut by mutableStateOf<String?>(null); private set
+
+    fun startAttaching(item: Item) { if (canEdit) { touched(); problem = null; dropFiles(); attaching = Attaching(item.id) } }
+    /** The vault is locked by now, so the file waits for it. */
+    fun attach(from: Uri?) {
+        val now = attaching?.copy(chosen = true)
+        attaching = null
+        if (now == null || from == null) return
+        viewModelScope.launch {
+            try {
+                val copy = withContext(Dispatchers.IO) {
+                    newFile().also { to ->
+                        (app.contentResolver.openInputStream(from) ?: throw IOException()).use { i ->
+                            to.outputStream().use { o ->
+                                val piece = ByteArray(1 shl 16)
+                                var size = 0
+                                while (true) {
+                                    val n = i.read(piece)
+                                    if (n < 0) break
+                                    size += n
+                                    if (size > ItemFile.MOST) throw Trouble(R.string.file_too_large)
+                                    o.write(piece, 0, n)
+                                }
+                            }
+                        }
+                    }
+                }
+                attaching = now.copy(name = withContext(Dispatchers.IO) { nameOf(app, from) }?.ifBlank { null }?.take(200) ?: "file", copy = copy)
+                finishAttaching()
+            } catch (e: Trouble) { dropFiles(); problem = e.text } catch (_: IOException) { dropFiles(); problem = R.string.vault_no_file } catch (_: SecurityException) { dropFiles(); problem = R.string.vault_no_file }
+        }
+    }
+    private fun finishAttaching() {
+        val a = attaching ?: return
+        val copy = a.copy ?: return
+        if (step != Step.Open) return
+        attaching = null
+        val item = items.find { it.id == a.item }
+        if (item == null || !canEdit) { dropFiles(); return }
+        shown = item
+        change(R.string.file_added) {
+            try { vault.addFile(item, copy, a.name) } catch (e: Failure) { if (e.code == Failure.RESOURCE_LIMIT) throw Failure(Failure.FILE_TOO_LARGE) else throw e } finally { dropFiles() }
+        }
+    }
+    /** Not encrypted from here on. First among our own files, because the vault locks while the owner chooses the place. */
+    fun takeOut(item: Item, file: ItemFile) {
+        touched()
+        problem = null
+        viewModelScope.launch {
+            val to = withContext(Dispatchers.IO) { dropFiles(); newFile() }
+            if (value { vault.saveFile(item, file, to) } != null) takenOut = file.safeName else dropFiles()
+        }
+    }
+    fun putOut(to: Uri?) {
+        takenOut = null
+        viewModelScope.launch {
+            try {
+                if (to != null) withContext(Dispatchers.IO) { (app.contentResolver.openOutputStream(to) ?: throw IOException()).use { o -> files().single().inputStream().use { it.copyTo(o) } } }
+            } catch (_: IOException) { problem = R.string.file_not_saved } catch (_: SecurityException) { problem = R.string.file_not_saved } catch (_: NoSuchElementException) { problem = R.string.file_not_saved } finally { dropFiles() }
+        }
+    }
+    private fun newFile() = File(app.noBackupFilesDir, "${UUID.randomUUID()}.open")
+    private fun files() = app.noBackupFilesDir.listFiles { f -> f.extension == "open" }.orEmpty()
+    private fun dropFiles() { files().forEach { it.delete() } }
+    /** What the last run may have left, if Android ended it while the owner chose a place. */
+    init { dropFiles() }
+
     fun emptyTrash() = change(R.string.trash_emptied) { vault.emptyTrash() }
     fun duplicate(item: Item) {
         val title = app.getString(R.string.duplicate_name, item.title)
@@ -486,6 +564,7 @@ class VaultModel(private val app: Application, private val vault: PhoneVault, as
     Failure.UNSUPPORTED_FORMAT -> R.string.vault_newer
     Failure.WEAK_PASSWORD -> R.string.vault_weak
     Failure.RESOURCE_LIMIT -> R.string.vault_too_large
+    Failure.FILE_TOO_LARGE -> R.string.file_too_large
     Failure.SESSION_EXPIRED -> R.string.vault_was_locked
     Failure.BUSY -> R.string.vault_busy
     Failure.NOT_FOUND -> R.string.vault_not_found

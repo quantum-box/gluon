@@ -121,6 +121,7 @@ fun VaultScreen(model: VaultModel, scanSync: (Boolean) -> Unit, scanCode: () -> 
     var menu by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
     val choose = rememberLauncherForActivityResult(OpenDocument()) { model.choose(it) }
+    FileChoosers(model)
     val pick = { model.startChoosing(); choose.launch(arrayOf("*/*")) }
     val copied = stringResource(R.string.copied)
     LaunchedEffect(model.copies) { if (model.copies > 0) said.showSnackbar(copied) }
@@ -349,6 +350,7 @@ private fun ItemPage(model: VaultModel, item: Item) {
         for (k in item.passkeys) Line(stringResource(R.string.passkey), { Text(k.visible) }) {}
         item.fields.forEachIndexed { i, name -> SecretLine(model, item, Part.field(i), KnownPart.of(item.kind, name)?.let { stringResource(it.label) } ?: name.visible.ifBlank { stringResource(R.string.extra) }) }
         if (item.hasNotes) SecretLine(model, item, Part.notes, stringResource(R.string.notes))
+        FileLines(model, item)
         val before = item.shelf.earlier.size + item.shelf.replaced.size
         if (before > 0) {
             var open by remember(item.id) { mutableStateOf(false) }
@@ -389,7 +391,7 @@ private fun Deleting(model: VaultModel, item: Item) {
 }
 
 @Composable
-private fun Line(name: String, value: @Composable () -> Unit, actions: @Composable () -> Unit) {
+internal fun Line(name: String, value: @Composable () -> Unit, actions: @Composable () -> Unit) {
     ListItem(overlineContent = { Text(name) }, trailingContent = { Row { actions() } }, content = value)
     HorizontalDivider()
 }

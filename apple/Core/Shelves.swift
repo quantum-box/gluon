@@ -37,6 +37,26 @@ extension AppModel {
             return L("The trash is empty")
         }
     }
+    public func addFileAsked(_ item: Item, _ file: URL) async {
+        let size = (try? FileManager.default.attributesOfItem(atPath: file.path(percentEncoded: false))[.size] as? Int) ?? 0
+        await asking(refused: L("Canceled. Nothing was changed")) { [self] in
+            guard size <= ItemFile.most else { throw Failure.fileTooLarge }
+            do { try await addFile(item, file) } catch Failure.resourceLimit { throw Failure.fileTooLarge }
+            return L("“\(file.lastPathComponent.visible.short(40))” is in the vault now. The original is still where it was, not encrypted")
+        }
+    }
+    public func saveFileAsked(_ item: Item, _ file: ItemFile, to place: URL) async {
+        await asking(refused: L("Canceled. Nothing was saved")) { [self] in
+            try await saveFile(item, file, to: place)
+            return L("Saved. That copy is not encrypted")
+        }
+    }
+    public func removeFileAsked(_ item: Item, _ file: ItemFile) async {
+        await asking(refused: L("Canceled. Nothing was deleted")) { [self] in
+            try await removeFile(item, file)
+            return L("The file is deleted")
+        }
+    }
     /// Opens the new one.
     public func duplicateAsked(_ item: Item) async {
         let title = L("\(item.title) copy")
