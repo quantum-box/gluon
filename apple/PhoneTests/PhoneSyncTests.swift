@@ -381,8 +381,8 @@ import XCTest
         let onMac = try await mac.vault.passkeys(.init(site: "example.org", hash: hash, allowed: [credential]))
         XCTAssertEqual(onMac.map(\.user), ["hanako"])
         // The site knows it already, and wants no second one here.
-        _ = try await save(.create(.init(site: "example.org", userName: "hanako", userHandle: Data([9]), excluded: [credential], algorithms: [-7])))
-        guard case .excluded = filled else { return XCTFail("\(String(describing: filled))") }
+        let refused = try await save(.create(.init(site: "example.org", userName: "hanako", userHandle: Data([9]), excluded: [credential], algorithms: [-7])))
+        guard case .excluded = filled else { return XCTFail("\(refused.step)") }
         await mac.vault.close()
     }
 

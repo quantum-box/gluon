@@ -256,8 +256,8 @@ class PhoneVault(private val folder: File) {
     }
 
     /**
-     * On disk before the site hears of it. Always an item of its own, or the same once more if the site lost the answer a moment
-     * ago. States that the owner was verified, as [sign]. Null if there is one already that the site excludes.
+     * On disk before the site hears of it. Always an item of its own: unlike on the Mac, nothing here remembers the one from a
+     * moment ago whose answer the site has lost. States that the owner was verified, as [sign]. Null if there is one already that the site excludes.
      */
     suspend fun make(n: NewPasskey): MadePasskey? = alone {
         // Any clock that only goes forward will do.

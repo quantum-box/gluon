@@ -217,14 +217,18 @@ actor PhoneVault {
     }
     /// Whether it could be made at all. Needs no open vault, so nobody is asked in vain.
     static func check(_ n: NewPasskey) throws { _ = try Raw.call(0, .passkeyCheck, [.text(n.site), .list([.list(n.values)])]) }
-    /// On disk before the site hears of it. Always an item of its own, or the same once more if the site lost the answer
-    /// a moment ago. States that the owner was verified, as `sign`.
+    /// On disk before the site hears of it. Always an item of its own: unlike on the Mac, nothing here
+    /// remembers the one from a moment ago whose answer the site has lost. States that the owner was verified, as `sign`.
     func make(_ n: NewPasskey) throws -> Registered {
         // Any clock that only goes forward will do.
         let asked = [.number(session), .number(UInt64(ProcessInfo.processInfo.systemUptime)), .text(n.site)] + n.values
         var plan = try ask(.passkeyPlan, asked, 2)
         let kind = try plan.number()
-        let there = try plan.each(parts: 4) { Value.list([.bytes(try $0.bytes()), .bytes(try $0.bytes())]) }
+        let there = try plan.each(parts: 4) {
+            let which = Value.list([.bytes(try $0.bytes()), .bytes(try $0.bytes())])
+            _ = (try $0.text(), try $0.text()) // its name and the account
+            return which
+        }
         if kind == 2 { return .excluded }
         var p = try ask(.passkeyCreate, asked + [.list(there)], 2)
         return .passkey(credential: try p.bytes(), attestation: try p.bytes())
