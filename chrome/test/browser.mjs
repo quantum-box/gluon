@@ -102,6 +102,19 @@ export function launch(profile, extension, extraArgs) {
         await call('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
       }
     };
+    // Into a frame of another site, as the owner does it, so that the page around knows where the focus is. A press
+    // before the frame is drawn is lost, so the mouse moves over it until the frame hears of that.
+    const clickIn = async (id, dx = 20, dy = 10) => {
+      const [x, y, path] = await run(`(({ x, y }) => [x + ${dx}, y + ${dy}, new URL(${id}.src).pathname])(${id}.getBoundingClientRect())`);
+      const inIt = async (expression) => (await beside(`location.pathname === ${JSON.stringify(path)} && (${expression})`)).some(Boolean);
+      await inIt("globalThis.moved = false, addEventListener('mousemove', () => { moved = true; }, { capture: true, once: true }), true");
+      let moves = 0;
+      await until(async () => {
+        await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + (moves++ % 2), y });
+        return inIt('moved');
+      }, 'a frame that takes the mouse');
+      await click(x, y);
+    };
     // As a real key press, with its modifier.
     const key = async (name, modifiers = 0) => {
       for (const type of ['rawKeyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, key: name, code: name, modifiers });
@@ -127,15 +140,6 @@ export function launch(profile, extension, extraArgs) {
       if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
       return result.value;
     }));
-    // Into the frame with this id, as the owner does it, so that the page around knows where the focus is. On a busy Mac the
-    // first click after the page has loaded now and then does not reach a frame of another site. The owner would click again.
-    const clickInto = async (frame, dx, dy) => {
-      const [x, y, path] = await run(`(({ x, y }, f) => [x, y, new URL(f.src).pathname])(${frame}.getBoundingClientRect(), ${frame})`);
-      await until(async () => {
-        await click(x + dx, y + dy);
-        return until(async () => (await beside('document.hasFocus() && location.pathname')).includes(path), 'a moment', 2000).catch(() => false);
-      }, `the focus in ${path}`);
-    };
     // In the frame of another site whose address ends so. The focus there has to be real.
     const sessionOf = async (end) => {
       for (const { session, contextId } of scripts.values()) {
@@ -152,7 +156,7 @@ export function launch(profile, extension, extraArgs) {
     const logs = () => events.filter((e) => e.sessionId === sessionId && /consoleAPICalled|exceptionThrown/.test(e.method));
     await go(url);
     const close = () => { listeners.delete(listener); return send('Target.closeTarget', { targetId }); };
-    return { run, go, click, clickInto, key, keyIn, textIn, hint, beside, logs, call, close };
+    return { run, go, click, clickIn, key, keyIn, textIn, hint, beside, logs, call, close };
   };
   // Runs in the background part of the extension. Being watched, it is not ended for having nothing to do.
   const worker = async (url) => {
