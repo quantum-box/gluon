@@ -261,6 +261,34 @@ mod tests {
         old.verify(&m, &ed25519_dalek::Signature::from_slice(&s[3309..]).unwrap()).unwrap();
     }
 
+    /// The official vectors, made by the authors of RFC 10073 with their own program.
+    #[test]
+    fn the_vectors_of_rfc_10073_hold() {
+        let all = include_str!("../../../vectors/rfc10073.txt");
+        let get = |name: &str| -> Vec<u8> {
+            let lines = all.lines().skip_while(|l| *l != name).skip(1).take_while(|l| !l.is_empty());
+            let hex: String = lines.collect();
+            assert!(!hex.is_empty(), "{name}");
+            (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect()
+        };
+        let (m, ctx, key) = (get("m"), get("ctx"), SigningKey::from_bytes(&get("sk")).unwrap());
+        assert!(key.public().as_bytes() == get("pk"), "the same key comes of the same seeds");
+        let public = VerifyingKey::from_bytes(&get("pk")).unwrap();
+        let all = [(&b""[..], get("s")), (&ctx, get("sWithContext"))];
+        for (context, s) in &all {
+            assert_eq!(public.verify(context, &m, s), Ok(()));
+            for at in [0, MLDSA_SIGNATURE - 1, MLDSA_SIGNATURE, SIGNATURE - 1] {
+                assert!(public.verify(context, &m, &broken(s.clone(), at)).is_err(), "byte {at}");
+            }
+            assert!(public.verify(context, &m[1..], s).is_err());
+            // ML-DSA draws something new for each signature. Ed25519 does not, so this half must be the same.
+            let ours = key.sign(context, &m).unwrap();
+            assert!(ours[MLDSA_SIGNATURE..] == s[MLDSA_SIGNATURE..]);
+            assert_eq!(public.verify(context, &m, &ours), Ok(()));
+        }
+        assert!(public.verify(b"", &m, &all[1].1).is_err() && public.verify(&ctx, &m, &all[0].1).is_err());
+    }
+
     #[test]
     fn keys_come_back_from_their_bytes() {
         let sign = SigningKey::generate(&OsEntropy).unwrap();
