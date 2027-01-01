@@ -29,7 +29,7 @@ pub enum ImportError {
 /// Why something did not make it. Holds no titles or values, so it may be shown and logged.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Left {
-    /// A stored document or an attached file.
+    /// A stored document or an attached file that is too large, one too many, or missing in the export.
     File,
     /// An earlier password, beyond the latest ones.
     OldPassword,
@@ -55,6 +55,15 @@ pub struct Import {
     pub archived: usize,
     /// Which rows of a CSV file were left out, as a spreadsheet counts them: the row of column names is 1.
     pub rows: Vec<usize>,
+    pub files: Vec<Attached>,
+}
+
+/// A file that belongs to an item.
+pub struct Attached {
+    /// Its place in `Import::items`.
+    pub item: usize,
+    pub name: String,
+    pub data: Zeroizing<Vec<u8>>,
 }
 
 /// Told apart by what is in the file, not by its name.
@@ -89,21 +98,68 @@ fn read_1pux(file: impl Read + Seek) -> Result<Import, ImportError> {
     if data.len() as u64 > DATA_MAX {
         return Err(ImportError::TooLarge);
     }
-    read_data(&data)
+    drop(entry);
+    let (mut out, wanted) = read_data(&data)?;
+    let mut room = limits::FILES;
+    for Wanted { item, name, document } in wanted {
+        match stored(&mut zip, &document, room) {
+            Some(data) => {
+                room -= data.len() as u64;
+                out.files.push(Attached { item, name, data });
+            }
+            None => out.leave(Left::File, 1),
+        }
+    }
+    Ok(out)
 }
 
-fn read_data(json: &[u8]) -> Result<Import, ImportError> {
+/// A file that an item names.
+struct Wanted {
+    item: usize,
+    name: String,
+    document: String,
+}
+
+impl Wanted {
+    /// The name is cut where Gluon has no room for more.
+    fn read(v: &Value) -> Option<(String, String)> {
+        let (name, document) = (text(&v["fileName"]).trim(), text(&v["documentId"]));
+        let name = if name.is_empty() { "file" } else { &name[..name.floor_char_boundary(limits::SHORT_FIELD)] };
+        (!document.is_empty()).then(|| (name.into(), document.into()))
+    }
+}
+
+/// 1Password calls it `files/DOCUMENT__NAME`.
+fn stored(zip: &mut zip::ZipArchive<impl Read + Seek>, document: &str, room: u64) -> Option<Zeroizing<Vec<u8>>> {
+    let start = format!("files/{document}__");
+    let place = zip.file_names().position(|n| n.is_ok_and(|n| n.starts_with(&start)))?;
+    let (entry, max) = (zip.by_index(place).ok()?, room.min(limits::FILE as u64));
+    if entry.size() > max {
+        return None;
+    }
+    let mut data = Zeroizing::new(Vec::with_capacity(entry.size() as usize + 1));
+    entry.take(max + 1).read_to_end(&mut data).ok()?;
+    (data.len() as u64 <= max).then_some(data)
+}
+
+fn read_data(json: &[u8]) -> Result<(Import, Vec<Wanted>), ImportError> {
     let mut root: Value = serde_json::from_slice(json).map_err(|_| ImportError::NotAnExport)?;
-    let mut out = Import::default();
+    let (mut out, mut wanted) = (Import::default(), Vec::new());
     let found = root["accounts"].as_array().ok_or(ImportError::NotAnExport).map(|accounts| {
         for vault in accounts.iter().flat_map(|a| list(&a["vaults"])) {
             for item in list(&vault["items"]) {
-                out.item(item);
+                let (place, mut files) = (out.items.len(), Vec::new());
+                out.item(item, &mut files);
+                if out.items.len() > place {
+                    wanted.extend(files.into_iter().map(|(name, document)| Wanted { item: place, name, document }));
+                } else {
+                    out.leave(Left::File, files.len());
+                }
             }
         }
     });
     wipe(&mut root);
-    found.map(|()| out)
+    found.map(|()| (out, wanted))
 }
 
 fn list(v: &Value) -> impl Iterator<Item = &Value> {
@@ -130,7 +186,8 @@ impl Import {
         }
     }
 
-    fn item(&mut self, v: &Value) {
+    /// `files` gets the name and the document of each that the item has.
+    fn item(&mut self, v: &Value, files: &mut Vec<(String, String)>) {
         let (overview, details) = (&v["overview"], &v["details"]);
         if !overview.is_object() || !details.is_object() {
             return self.leave(Left::UnreadableItem, 1);
@@ -172,10 +229,15 @@ impl Import {
         if p.kind == ItemKind::Address {
             name(&mut p);
         }
-        if details["documentAttributes"].is_object() {
-            self.leave(Left::File, 1);
+        let fields = list(&details["sections"]).flat_map(|s| list(&s["fields"])).map(|f| &f["value"]["file"]);
+        for f in [&details["documentAttributes"], &v["file"]].into_iter().chain(fields).filter(|f| f.is_object()) {
+            match Wanted::read(f) {
+                // The same one can be named in two places.
+                Some(f) if files.iter().any(|(_, document)| *document == f.1) => {}
+                Some(f) => files.push(f),
+                None => self.leave(Left::File, 1),
+            }
         }
-        self.leave(Left::File, usize::from(v["file"].is_object()));
         p.shelf.favorite = v["favIndex"].as_i64().unwrap_or(0) > 0;
         p.shelf.archived = text(&v["state"]) == "archived";
         (p.shelf.created, p.shelf.changed) = (v["createdAt"].as_u64().unwrap_or(0), v["updatedAt"].as_u64().unwrap_or(0));
@@ -261,7 +323,7 @@ impl Import {
                 }
                 None => value["privateKey"].as_str().map(|s| s.to_string().into()),
             },
-            "file" => return self.leave(Left::File, 1),
+            "file" if value.is_object() => return, // `item` looks after it
             _ => None, // includes links between items, whose targets get new names here
         };
         let Some(mut plain) = plain else { return self.leave(Left::UnknownField, 1) };

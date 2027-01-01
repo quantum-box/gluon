@@ -19,7 +19,9 @@ use device::DeviceBox;
 use rules::Standing;
 use sealing::*;
 use std::borrow::Borrow;
+use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
 use vault_crypto::*;
 use vault_format::*;
 use vault_platform::{Checkpoint, CheckpointStore};
@@ -44,6 +46,30 @@ struct Open {
     interrupted: bool,
     /// This unlock found the announced replacement in place.
     replaced: bool,
+    /// The pieces of files that were read since this unlock, so that looking through all items does not decrypt
+    /// every file each time.
+    filed: Mutex<BTreeMap<ItemId, (RevisionId, Arc<Filed>)>>,
+}
+
+/// What an item says that holds a piece of a file, without the piece itself.
+#[derive(Debug)]
+pub struct Filed {
+    /// The items that the file belongs to have the same.
+    pub binder: Option<[u8; 16]>,
+    pub file: [u8; 16],
+    pub index: u64,
+    pub total: u64,
+    /// Of this piece, in bytes.
+    pub size: u64,
+    /// Of the whole file.
+    pub name: Zeroizing<String>,
+}
+
+#[allow(clippy::large_enum_variant)] // lives only while one item is looked at
+pub enum Stored {
+    Item(ItemPayload),
+    /// `Vault::read` gives the piece.
+    Piece(Arc<Filed>),
 }
 
 /// What the owner should be told after unlocking.
@@ -190,6 +216,7 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
             },
             interrupted: standing == Standing::Interrupted,
             replaced: standing == Standing::Replacement,
+            filed: Mutex::default(),
         };
         if open.pending {
             open.pending = !Self::advance(&self.store, &mut self.checkpoint, &open);
@@ -360,6 +387,29 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
         let Snapshot { keys, context, manifest, .. } = &self.check(s)?.snapshot;
         let e = manifest.items.get(&item).ok_or(VaultError::NotFound)?;
         Ok((e.revision, read_item(&self.store, &keys.items, context.identity, item, e)?))
+    }
+
+    /// As `read`, for looking through many items: a piece of a file is decrypted only the first time.
+    pub fn look(&self, s: &Session, item: ItemId) -> Result<(RevisionId, Stored)> {
+        let open = self.check(s)?;
+        let now = open.snapshot.manifest.items.get(&item).ok_or(VaultError::NotFound)?.revision;
+        // What a panic left behind is only ever a complete entry.
+        let known = || open.filed.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, filed)) = known().get(&item).filter(|(revision, _)| *revision == now) {
+            return Ok((now, Stored::Piece(filed.clone())));
+        }
+        let (revision, p) = self.read(s, item)?;
+        let Some(piece) = p.piece.as_ref().filter(|_| p.kind == ItemKind::File) else { return Ok((revision, Stored::Item(p))) };
+        let filed = Arc::new(Filed {
+            binder: p.shelf.binder,
+            file: piece.file,
+            index: piece.index,
+            total: piece.total,
+            size: piece.data.len() as u64,
+            name: Zeroizing::new(p.title.clone()),
+        });
+        known().insert(item, (revision, filed.clone()));
+        Ok((revision, Stored::Piece(filed)))
     }
 
     /// Gives a lagging checkpoint another chance before anything new is written.

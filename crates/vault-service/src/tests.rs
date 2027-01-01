@@ -851,7 +851,7 @@ fn long_names_are_cut_only_in_a_list_that_would_be_too_large() {
     assert_eq!(show(1), [(); 3].map(|_| long.clone()));
     assert_eq!(show(limits::ITEMS), [(); 3].map(|_| "鍵".repeat(53)));
     let whole = |p: &ItemPayload| p.title == *long && p.username == *long && p.urls[0].url == *long;
-    assert!(guard(&slot).import.as_ref().unwrap().iter().all(whole));
+    assert!(guard(&slot).import.as_ref().unwrap().iter().all(|(p, _)| whole(p)));
 }
 
 /// The owner is told that a code is missing, until there is one.
@@ -1282,6 +1282,10 @@ fn damaged_requests_are_refused_and_change_nothing() {
             Op::Locate => { head(w, 2); w.text("op://Gluon/t/password"); }
             Op::KeepBackup => { head(w, 6); w.text("/nowhere").text("20270101-000000").u64(1).u64(0).array(0); }
             Op::CommitImport => { head(w, 3); w.bytes(&[5; 16]).array(1).u64(0); }
+            Op::Files => { head(w, 2); w.bytes(&item); }
+            Op::AddFile => { head(w, 6); w.bytes(&[10; 16]).bytes(&item).bytes(&base).text("f").text(file); }
+            Op::SaveFile => { head(w, 3); w.bytes(&[10; 16]).text("/nowhere"); }
+            Op::RemoveFile => { head(w, 2); w.bytes(&[10; 16]); }
         });
         for n in 0..request.len() {
             assert!(bed.service.call(bed.handle, op as u32, &request[..n]).is_err(), "{op:?} cut to {n}");
@@ -1665,6 +1669,81 @@ fn a_leaked_password_is_found_without_telling_which_one_is_meant() {
     assert_eq!(count(leaked.1, "0018A45C4D1DEF81644B54AB7F969B88D65:7"), Ok(0));
     assert_eq!(count(leaked.1, "sorry"), Err(Code::BadRequest));
     assert_eq!(count([9; 16], "0018A45C4D1DEF81644B54AB7F969B88D65:7"), Err(Code::RevisionConflict));
+}
+
+#[test]
+fn a_file_stays_with_its_item_until_that_goes_for_good() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let dir = tempfile::tempdir().unwrap();
+    let (from, to) = (dir.path().join("from"), dir.path().join("to"));
+    // Every byte of a place tells which piece it is in.
+    let data: Vec<u8> = (0..limits::FILE_PIECE * 2 + 5).map(|i| (i / limits::FILE_PIECE * 100 + i % 97) as u8).collect();
+    std::fs::write(&from, &data).unwrap();
+    let parent = bed.add(s, [1; 16], [Some("t"), Some("me"), Some("secret"), None, None]).unwrap();
+    let add = |file: u8, at: ([u8; 16], [u8; 16]), name: &str| {
+        let b = bed.call(Op::AddFile, |w| _ = w.array(6).u64(s).bytes(&[file; 16]).bytes(&at.0).bytes(&at.1).text(name).text(from.to_str().unwrap()))?;
+        let mut r = Request::new(&b).ok().unwrap();
+        r.tuple(3).unwrap();
+        Ok((r.id().unwrap(), r.id().unwrap()))
+    };
+    let files = |item: [u8; 16]| {
+        let b = bed.call(Op::Files, |w| _ = w.array(2).u64(s).bytes(&item)).unwrap();
+        let mut r = Request::new(&b).ok().unwrap();
+        (0..r.array(99).unwrap()).map(|_| { r.tuple(4).unwrap(); (r.id().unwrap()[0], r.text(99).unwrap().to_owned(), r.u64().unwrap(), r.flag().unwrap()) }).collect::<Vec<_>>()
+    };
+    let save = |file: u8| bed.call(Op::SaveFile, |w| _ = w.array(3).u64(s).bytes(&[file; 16]).text(to.to_str().unwrap())).map(|_| ());
+
+    assert_eq!(add(1, (parent.0, [9; 16]), "b.pdf"), Err(Code::RevisionConflict));
+    let now = add(1, parent, "b.pdf").unwrap();
+    assert!(now.0 == parent.0 && now.1 != parent.1, "the item says that it has files");
+    assert_eq!(add(1, parent, "b.pdf"), Ok(now), "the same again");
+    std::fs::write(&from, b"").unwrap();
+    assert_eq!(add(2, now, "a.txt"), Ok(now), "a second one leaves the item as it was");
+    let size = data.len() as u64;
+    assert_eq!(files(parent.0), [(2, "a.txt".into(), 0, true), (1, "b.pdf".into(), size, true)]);
+    save(1).unwrap();
+    assert!(std::fs::read(&to).unwrap() == data);
+    assert_eq!(save(1), Err(Code::Storage), "never over another file");
+    assert_eq!(save(7), Err(Code::NotFound));
+    let listed = bed.call(Op::List, |w| _ = w.array(1).u64(s)).unwrap();
+    assert_eq!(Request::new(&listed).ok().unwrap().array(99).unwrap(), 1, "nothing of it in the list");
+
+    std::fs::File::create(&from).unwrap().set_len(limits::FILE as u64 + 1).unwrap();
+    assert_eq!(add(3, now, "c"), Err(Code::ResourceLimit));
+    bed.call(Op::RemoveFile, |w| _ = w.array(2).u64(s).bytes(&[2; 16])).unwrap();
+    assert_eq!(files(parent.0).len(), 1);
+
+    // A wrong revision deletes nothing, and the right one everything.
+    let delete = |base: [u8; 16]| bed.call(Op::Delete, |w| _ = w.array(4).u64(s).bytes(&[4; 16]).bytes(&parent.0).bytes(&base)).map(|_| ());
+    assert_eq!(delete(parent.1), Err(Code::RevisionConflict));
+    assert_eq!(files(parent.0).len(), 1);
+    delete(now.1).unwrap();
+    std::fs::remove_file(&to).unwrap();
+    assert_eq!(save(1), Err(Code::NotFound));
+}
+
+#[test]
+fn the_files_of_an_export_come_along() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let slot = guard(&bed.service.slots).get(&bed.handle).cloned().unwrap();
+    let items = ["a", "b"].map(|t| ItemPayload::new(ItemKind::Note, t));
+    let files = vec![vault_import::Attached { item: 1, name: "x.txt".into(), data: Zeroizing::new(b"dummy".to_vec()) }];
+    keep_import(&slot, s, Import { items: items.into(), files, ..Import::default() }).unwrap();
+    let commit = || bed.call(Op::CommitImport, |w| _ = w.array(3).u64(s).bytes(&[1; 16]).array(1).u64(1)).map(|_| ());
+    commit().unwrap();
+    let b = bed.call(Op::List, |w| _ = w.array(1).u64(s)).unwrap();
+    let mut r = Request::new(&b).ok().unwrap();
+    assert_eq!(r.array(9).unwrap(), 1);
+    r.tuple(13).unwrap();
+    let item = r.id().unwrap();
+    let b = bed.call(Op::Files, |w| _ = w.array(2).u64(s).bytes(&item)).unwrap();
+    let mut r = Request::new(&b).ok().unwrap();
+    assert_eq!(r.array(9).unwrap(), 1);
+    r.tuple(4).unwrap();
+    r.id().unwrap();
+    assert_eq!((r.text(9).unwrap(), r.u64().unwrap()), ("x.txt", 5));
 }
 
 /// `vectors` holds a vault from before the format was fixed, and one that a later version wrote.

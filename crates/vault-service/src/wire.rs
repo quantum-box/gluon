@@ -238,13 +238,12 @@ pub(crate) fn kind(n: u64) -> Outcome<ItemKind> {
 pub(crate) fn list(vault: &Vault<Store, Checkpoints>, s: &Session) -> Outcome<Reply> {
     let mut all = Vec::new();
     for id in vault.items(s)? {
-        match vault.read(s, id) {
+        match vault.look(s, id) {
             Err(VaultError::IntegrityFailure | VaultError::ResourceLimit) => all.push((id, vault.revision(s, id)?, None)),
-            Ok((_, p)) if p.kind.is_hidden() => {}
-            other => {
-                let (revision, p) = other?;
-                all.push((id, revision, Some(p)));
-            }
+            other => match other? {
+                (revision, Stored::Item(p)) if !p.kind.is_hidden() => all.push((id, revision, Some(p))),
+                _ => {}
+            },
         }
     }
     let mut w = Writer::with_capacity(16 + all.len() * 512);
@@ -400,13 +399,15 @@ impl Before {
     }
 }
 
+/// Everything but the pieces of files.
 fn each_of_all(vault: &Vault<Store, Checkpoints>, s: &Session, mut show: impl FnMut(ItemId, RevisionId, ItemPayload)) -> Outcome<()> {
     for id in vault.items(s)? {
-        match vault.read(s, id) {
+        match vault.look(s, id) {
             Err(VaultError::IntegrityFailure | VaultError::ResourceLimit) => {}
             other => {
-                let (revision, p) = other?;
-                show(id, revision, p);
+                if let (revision, Stored::Item(p)) = other? {
+                    show(id, revision, p);
+                }
             }
         }
     }

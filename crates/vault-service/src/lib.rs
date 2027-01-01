@@ -3,6 +3,7 @@
 //! Messages are arrays with a fixed length, in the same strict encoding as the vault itself.
 //! An optional value is an array of none or one. No reply names a key, and no error carries text.
 
+mod files;
 mod health;
 mod http;
 mod kept;
@@ -11,7 +12,7 @@ mod signing;
 mod sync;
 mod wire;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -23,7 +24,7 @@ use vault_import::{Import, ImportError};
 use vault_platform::KeychainRegistry;
 use vault_platform::{CheckpointStore, Registry, place_folder};
 use vault_protocol::{
-    Credential, Found, NewRecovery, NewRotation, Report, Saved, Session, Status, Vault, create, examine, rescue, restore, verify_backup,
+    Credential, Found, NewRecovery, NewRotation, Report, Saved, Session, Status, Stored, Vault, create, examine, rescue, restore, verify_backup,
 };
 use vault_store::{Store, create_folder, hold};
 use vault_types::*;
@@ -400,10 +401,19 @@ pub enum Op {
     LeakPrefixes = 92,
     /// `[session, item, base, answer]` → `[times]`: how often the password was seen in leaks, by that answer.
     LeakCount = 93,
+    /// `[session, item]` → `[[file, name, bytes, whole]...]`. One that is not whole is still on its way from another device.
+    Files = 94,
+    /// `[session, file, item, base, name, path]` → `[item, revision, confirmed]`: puts the file at `path` to the item, which may
+    /// change by it. `file` is new, and names it: the same again changes nothing. `ResourceLimit`: it is, or all together are, too large.
+    AddFile = 95,
+    /// `[session, file, path]` → `[]`: writes it to `path`, where nothing may be yet. It is no longer encrypted there.
+    SaveFile = 96,
+    /// `[session, file]` → `[confirmed]`: for good. It does not go to the trash.
+    RemoveFile = 97,
 }
 
 impl Op {
-    pub const ALL: [Op; 93] = [
+    pub const ALL: [Op; 97] = [
         Op::Open, Op::Close, Op::Create, Op::Unlock, Op::Lock, Op::State, Op::List, Op::Reveal, Op::OneTimeCode, Op::Add, Op::Edit,
         Op::Delete, Op::PrepareRecovery, Op::ConfirmRecovery, Op::PrepareRotation, Op::Rotate, Op::CancelRotation, Op::Backup,
         Op::VerifyBackup, Op::Restore, Op::PreviewImport, Op::CommitImport, Op::CheckPassword, Op::SuggestPassword,
@@ -418,6 +428,7 @@ impl Op {
         Op::Shelves, Op::Arrange, Op::Review, Op::PasswordHint, Op::PasswordFits,
         Op::SpareState, Op::SpareNew, Op::SpareMake, Op::SpareShow, Op::SpareEnter, Op::SpareRequest, Op::SpareAnswered,
         Op::Duplicate, Op::EmptyTrash, Op::KeepMade, Op::ListMade, Op::LeakPrefixes, Op::LeakCount,
+        Op::Files, Op::AddFile, Op::SaveFile, Op::RemoveFile,
     ];
 
     fn from_number(n: u32) -> Option<Self> {
@@ -435,7 +446,8 @@ struct Slot {
     session: Option<(u64, Session)>,
     recovery: Option<NewRecovery>,
     rotation: Option<NewRotation>,
-    import: Option<Vec<ItemPayload>>,
+    /// Each with the pieces of its files.
+    import: Option<Vec<(ItemPayload, Vec<ItemPayload>)>>,
     /// What the owner was shown before a rescue, and where.
     found: Option<(Option<PlaceId>, Found)>,
     /// Has the keys of this device, so it goes with the session.
@@ -701,12 +713,18 @@ const ROWS_TOLD: usize = 20;
 
 /// Only for the session that asked: after a lock, nothing that was read may stay.
 fn keep_import(slot: &Mutex<Slot>, claimed: u64, import: Import) -> Outcome<Reply> {
-    let Import { mut items, left, archived, rows } = import;
+    let Import { mut items, left, archived, rows, files } = import;
     // Now and not when they are saved, so that a repeated request still says the same.
     let now = unix_time();
     for s in items.iter_mut().map(|p| &mut p.shelf) {
         s.created = if s.created == 0 { now } else { s.created };
         s.changed = s.changed.max(s.created);
+    }
+    // As the times: new names now, and the same ones again when the request is repeated.
+    let mut theirs: Vec<Vec<ItemPayload>> = items.iter().map(|_| vec![]).collect();
+    for f in files {
+        let binder = *items[f.item].shelf.binder.get_or_insert(random(&OsEntropy)?);
+        theirs[f.item].extend(files::cut(binder, random(&OsEntropy)?, &f.name, &f.data)?);
     }
     let shown = |max: usize| items.iter().map(|p| names(p, max).map(str::len).iter().sum::<usize>() + 16).sum::<usize>();
     // An answer that is too large reaches nobody. What is imported stays whole.
@@ -717,9 +735,9 @@ fn keep_import(slot: &Mutex<Slot>, claimed: u64, import: Import) -> Outcome<Repl
     let vault = slot.vault.as_ref().ok_or(Code::SessionExpired)?;
     let mut here = HashSet::new();
     for id in vault.items(session)? {
-        match vault.read(session, id) {
-            Ok((_, p)) => here.extend(accounts(&p)),
-            Err(VaultError::IntegrityFailure | VaultError::ResourceLimit) => {} // as in a list
+        match vault.look(session, id) {
+            Ok((_, Stored::Item(p))) => here.extend(accounts(&p)),
+            Ok(_) | Err(VaultError::IntegrityFailure | VaultError::ResourceLimit) => {} // as in a list
             Err(e) => return Err(e.into()),
         }
     }
@@ -731,10 +749,10 @@ fn keep_import(slot: &Mutex<Slot>, claimed: u64, import: Import) -> Outcome<Repl
         twins.push(if has(&here) { 1 } else { u64::from(has(&before)) * 2 });
         before.extend(own);
     }
-    let items = slot.import.insert(items);
+    let items = slot.import.insert(items.into_iter().zip(theirs).collect());
     reply(4, room, |w| {
         w.array(items.len());
-        for (p, twin) in items.iter().zip(twins) {
+        for ((p, _), twin) in items.iter().zip(twins) {
             let [title, username, site] = names(p, max);
             w.array(4).text(title).text(username).text(site).u64(twin);
         }
@@ -1225,6 +1243,7 @@ impl Slot {
                         gone.push((id, revision));
                     }
                 })?;
+                files::leave(vault, session, &gone.iter().map(|(id, _)| *id).collect())?;
                 for (id, revision) in &gone {
                     vault.delete(session, RequestId(random(&OsEntropy)?), *id, *revision)?;
                 }
@@ -1288,6 +1307,38 @@ impl Slot {
                 }
                 let times = health::times(&p.secret, answer)?;
                 reply(1, 16, |w| _ = w.u64(times))
+            }
+            Op::Files => {
+                expects(2)?;
+                let item = ItemId(r.id()?);
+                r.end()?;
+                let all = files::of(vault, session, item)?;
+                reply(all.len(), all.len() * (limits::SHORT_FIELD + 48), |w| {
+                    for f in &all {
+                        w.array(4).bytes(&f.file).text(&f.name).u64(f.size).u64(f.whole.into());
+                    }
+                })
+            }
+            Op::AddFile => {
+                expects(6)?;
+                let (file, item, base) = (r.id()?, ItemId(r.id()?), RevisionId(r.id()?));
+                let (name, from) = (r.text(limits::SHORT_FIELD)?, path(&mut r)?);
+                r.end()?;
+                let (revision, anchored) = files::add(vault, session, file, item, base, name, &from)?;
+                saved(item, Saved { revision, anchored })
+            }
+            Op::SaveFile => {
+                expects(3)?;
+                let (file, to) = (r.id()?, path(&mut r)?);
+                r.end()?;
+                files::save(vault, session, file, &to)?;
+                reply(0, 8, |_| {})
+            }
+            Op::RemoveFile => {
+                expects(2)?;
+                let file = r.id()?;
+                r.end()?;
+                confirmed(files::remove(vault, session, file)?)
             }
             Op::Edit => {
                 expects(5)?;
@@ -1416,6 +1467,9 @@ impl Slot {
                 expects(4)?;
                 let (request, item, base) = (RequestId(r.id()?), ItemId(r.id()?), RevisionId(r.id()?));
                 r.end()?;
+                if vault.revision(session, item) == Ok(base) {
+                    files::leave(vault, session, &BTreeSet::from([item]))?;
+                }
                 confirmed(vault.delete(session, request, item, base)?.anchored)
             }
             Op::PrepareRecovery => {
@@ -1475,6 +1529,7 @@ impl Slot {
                     return Err(Code::BadRequest);
                 }
                 let chosen = chosen.iter().map(|i| items.get(*i)).collect::<Option<Vec<_>>>().ok_or(Code::BadRequest)?;
+                let chosen: Vec<_> = chosen.into_iter().flat_map(|(p, files)| std::iter::once(p).chain(files)).collect();
                 let done = vault.add_all(session, request, &chosen)?;
                 if done {
                     self.import = None; // until then a retry must find it, to be recognised as one

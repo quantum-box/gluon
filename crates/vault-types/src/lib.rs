@@ -28,6 +28,10 @@ pub mod limits {
     /// Bytes of a file in one item, and how many of those one file may take.
     pub const FILE_PIECE: usize = 512 << 10;
     pub const FILE_PIECES: usize = 64;
+    /// One file. The format would take 32 MiB.
+    pub const FILE: usize = 10 << 20;
+    /// All files of a vault: each device keeps all of them, and sends them to every new one.
+    pub const FILES: u64 = 50 << 20;
     /// In characters. The owner is shown the whole name before a rule counts, and longer ones are cut there.
     pub const RULE_NAME: usize = 60;
     pub const RULE_PER_HOUR: u64 = 1000;
