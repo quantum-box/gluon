@@ -114,7 +114,8 @@ export function launch(profile, extension, extraArgs) {
         : [...(node.children ?? []), ...(node.contentDocument ? [node.contentDocument] : [])].map(find).find(Boolean));
       const button = find(root);
       if (!button) return null;
-      const { model } = await call('DOM.getBoxModel', { backendNodeId: button.backendNodeId });
+      const { model } = await call('DOM.getBoxModel', { backendNodeId: button.backendNodeId }).catch(() => ({})); // gone meanwhile
+      if (!model) return null;
       const [x, y, , , right, bottom] = model.content;
       const color = /[;^ ]color: ?([^;]+)/.exec(button.attributes[button.attributes.indexOf('style') + 1])?.[1];
       const label = button.children.find((child) => child.nodeName === 'SPAN');

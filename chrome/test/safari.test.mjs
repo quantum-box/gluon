@@ -82,8 +82,9 @@ before(async () => {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   base = `http://localhost:${server.address().port}`;
   const change = (name, to) => writeFileSync(join(made, name), to(readFileSync(join(made, name), 'utf8')));
+  // Not a global one: some versions of Chromium have a `browser` of their own, which would come back in its place.
   change('host.js', (text) => `globalThis.asked = []; globalThis.state = 'yes';
-    globalThis.browser = { runtime: { id: chrome.runtime.id, sendNativeMessage: async (to, m) => { asked.push(m); return m.op === 'save' ? { saved: 'yes' } : { state }; } } };\n${text}`);
+    const browser = { runtime: { id: chrome.runtime.id, sendNativeMessage: async (to, m) => { asked.push(m); return m.op === 'save' ? { saved: 'yes' } : { state }; } } };\n${text}`);
   change('safari.js', (text) => `delete IntersectionObserverEntry.prototype.isVisible;\n${text}`);
   // The same ID as in Chrome, so that its background part can be found.
   const { key } = JSON.parse(readFileSync(path('../extension/manifest.json'), 'utf8'));
