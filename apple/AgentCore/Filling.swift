@@ -8,22 +8,30 @@ struct Filling: Sendable {
     /// macOS found the page for a name it had from us, and does not tell which one it is.
     let suggested: Bool
     private let page: [Value]
+    /// The page of another site that holds this one.
+    private let outer: Value?
 
     init(_ m: Message, _ op: FillOp, from program: Program) throws {
         try m.expect(op == .fill ? 4 : 3)
         guard let wanted = Wanted(rawValue: try m.number(0)) else { throw BadMessage() }
         self.wanted = wanted
         suggested = try m.number(1) == 3
-        page = [.number(suggested ? 1 : try m.number(1)), try m.value(2)]
+        let embedded = try m.number(1) == 4 ? try m.list(2) : nil
+        try embedded?.expect(2)
+        page = [.number(suggested || embedded != nil ? 1 : try m.number(1)), try embedded?.value(0) ?? m.value(2)]
+        outer = try embedded?.value(1)
         let named = op == .fill ? try m.list(3) : nil
         item = try named.flatMap { $0.count == 0 ? nil : try $0.data(0) }
         if let named, named.count > 1 { throw BadMessage() }
         guard !suggested || item != nil else { throw BadMessage() }
-        guard program != .safari || wanted == .password else { throw BadMessage() }
+        // In Safari, macOS fills in logins and codes, and asks the other extension for them.
+        guard program != .safari || wanted.isOfNoSite || wanted == .password && op == .find else { throw BadMessage() }
         // macOS never asks its extension for these.
-        guard program == .chromeHost || !wanted.isOfNoSite else { throw BadMessage() }
+        guard program != .autofill || !wanted.isOfNoSite else { throw BadMessage() }
         // An extension beside the page always knows the address. And it has never seen an item that it could name.
-        if [.chromeHost, .safari].contains(program), try m.number(1) != 1 || item != nil { throw BadMessage() }
+        let beside = [.chromeHost, .safari].contains(program)
+        if beside, try ![1, 4].contains(m.number(1)) || item != nil { throw BadMessage() }
+        guard embedded == nil || beside && op == .fill else { throw BadMessage() }
     }
 
     /// For what the owner chose in Gluon's own window.
@@ -35,10 +43,14 @@ struct Filling: Sendable {
 
     /// The page as the owner is shown it, read by the same code that compares it with the items.
     func origin() throws -> Page {
+        let (o, known) = try Self.read(page)
+        return Page(origin: o, addressKnown: known && !suggested, suggested: suggested, outer: try outer.map { try Self.read([.number(1), $0]).origin })
+    }
+    private static func read(_ page: [Value]) throws -> (origin: String, known: Bool) {
         let r = try Message(try RustVault().call(0, .pageOrigin, try Message(list: page)))
         let origin = try r.list(0)
         guard origin.count == 1, case .text(let o) = try origin.value(0) else { throw Failure.badPage }
-        return Page(origin: o, addressKnown: try r.number(1) == 1 && !suggested, suggested: suggested)
+        return (o, try r.number(1) == 1)
     }
 
     func request(_ session: UInt64) throws -> Message { try Message(list: [.number(session), .number(wanted.rawValue)] + page) }
@@ -86,6 +98,8 @@ struct Page: Equatable, Sendable {
     let addressKnown: Bool
     /// If so, this is only where the item was saved for.
     var suggested = false
+    /// The site of the page that holds this one in a frame, if it is another.
+    var outer: String?
 }
 
 /// An item that fits the page, without anything secret.

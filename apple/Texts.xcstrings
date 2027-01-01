@@ -159,6 +159,16 @@
         }
       }
     },
+    "%@ (in a frame on the page of %@)": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@（%2$@のページに埋め込まれた枠）"
+          }
+        }
+      }
+    },
     "%@ (the whole site)": {
       "localizations": {
         "ja": {
@@ -6597,12 +6607,12 @@
         }
       }
     },
-    "To save the passwords that you type in Safari, and to make strong ones, also turn on the extension %@ in Safari’s settings. Safari asks on which sites it may work. It cannot fill in anything: macOS does that, with the setting above.": {
+    "To fill in cards and addresses in Safari, to save the passwords that you type, and to make strong ones, also turn on the extension %@ in Safari’s settings. Safari asks on which sites it may work. Passwords and codes it does not fill in: macOS does that, with the setting above.": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Safariで打ったパスワードを保存したり、強いパスワードを作ったりするには、Safariの設定で、機能拡張の%@もオンにします。どのサイトで使ってよいかは、Safariが聞きます。この機能拡張は入力をしません。入力は、上の設定でmacOSが行います。"
+            "value": "Safariでカードと住所を入力したり、打ったパスワードを保存したり、強いパスワードを作ったりするには、Safariの設定で、機能拡張の%@もオンにします。どのサイトで使ってよいかは、Safariが聞きます。この機能拡張は、パスワードとコードは入力しません。それは、上の設定でmacOSが行います。"
           }
         }
       }

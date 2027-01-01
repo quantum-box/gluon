@@ -126,12 +126,64 @@ if (chrome.contextMenus) {
   });
 }
 
-// One question for each connection. The connection ends with the page's document, and the host of a fill with
+// A field in a frame of another site. The page around it shows the button, because only there can be seen whether the frame is
+// hidden. So the frame asks for one here, and the press comes back. What is filled in then, the frame asks for itself, and
+// only right after the press: that tells us what page is around it, from the browser, so that the owner can be told.
+const lent = new Map();
+const grants = new Map();
+const placeOf = (sender) => `${sender.tab.id} ${sender.frameId}`;
+const inPage = (sender) => trustedOrigin(sender, chrome.runtime.id) !== null && sender.frameId === 0;
+const inFrame = (sender) => trustedOrigin(sender, chrome.runtime.id) !== null && sender.frameId > 0;
+const lend = (port, sender, { kind, text, button, box }) => {
+  const [id, tab] = [crypto.randomUUID(), sender.tab.id];
+  const send = (message) => { chrome.tabs.sendMessage(tab, { ...message, id }, { frameId: 0 })?.catch(() => {}); };
+  const fits = (b) => Array.isArray(b) && b.length === 4 && b.every(Number.isFinite);
+  if (!fits(box)) return () => {};
+  lent.set(id, { tab, place: placeOf(sender), origin: sender.origin, kind, button: button === true, port });
+  port.onDisconnect.addListener(() => { lent.delete(id); send({ op: 'unlend' }); });
+  send({ op: 'lend', text, button: button === true, box });
+  return (message) => {
+    if (message?.op === 'move' && fits(message.box)) send({ op: 'move', box: message.box });
+    if (message?.op === 'press') send({ op: 'press' });
+  };
+};
+const pressedFor = (sender, id) => {
+  const l = inPage(sender) ? lent.get(id) : null;
+  if (!l?.button || l.tab !== sender.tab.id) return false;
+  grants.set(l.place, { origin: l.origin, kind: l.kind, outer: sender.origin, until: Date.now() + PRESSED });
+  l.port.postMessage({ op: 'pressed' });
+  return true;
+};
+const takeGrant = (sender, kind) => {
+  const g = grants.get(placeOf(sender));
+  grants.delete(placeOf(sender));
+  return g && g.origin === sender.origin && g.kind === kind && Date.now() < g.until ? g : null;
+};
+// Payment services put each field of a card into a frame of its own. After the owner has agreed to one, the other frames of
+// the very same site in this page may have it too, once each and at once.
+const SHARED = 2000;
+const rests = new Map();
+const share = (sender, outer, reply) => {
+  const tab = sender.tab.id;
+  const r = { origin: sender.origin, outer, reply, served: new Set([sender.frameId]) };
+  rests.set(tab, r);
+  setTimeout(() => { if (rests.get(tab) === r) rests.delete(tab); }, SHARED);
+  chrome.tabs.sendMessage(tab, { op: 'rest' })?.catch(() => {});
+};
+const restFor = (sender, around) => {
+  const r = inFrame(sender) ? rests.get(sender.tab.id) : null;
+  if (!r || r.origin !== sender.origin || r.outer !== around || r.served.has(sender.frameId)) return { error: 'refused' };
+  r.served.add(sender.frameId);
+  return r.reply;
+};
+
+// One question for each connection, except for a button that is lent. The connection ends with the page's document, and the host of a fill with
 // it, so the owner is not left with a question for a page that has gone.
 chrome.runtime.onConnect.addListener((page) => {
   let asked = false;
   let gone = false;
   let stop = null;
+  let more = null;
   page.onDisconnect.addListener(() => { gone = true; stop?.(); });
   const answer = (reply) => { stop = null; if (!gone) page.postMessage(reply); };
   const take = (message) => {
@@ -143,6 +195,12 @@ chrome.runtime.onConnect.addListener((page) => {
       return answer({});
     }
     if (gone) return;
+    if (message?.op === 'lend') {
+      if (inFrame(sender)) more = lend(page, sender, message);
+      return;
+    }
+    if (message?.op === 'lent') return answer(pressedFor(sender, message.id) ? {} : { error: 'refused' });
+    if (message?.op === 'rest') return answer(restFor(sender, message.around));
     if (message?.op === 'quiet') {
       if (!pressed(sender, 'quiet')) return answer({ error: 'refused' });
       toggle(sender.origin).then(answer, () => answer({ error: 'refused' }));
@@ -164,17 +222,23 @@ chrome.runtime.onConnect.addListener((page) => {
       stop = () => { k.saving = false; cancel(); }; // the page has gone: the next one offers it again
       return;
     }
-    const request = hostRequest(message, sender, chrome.runtime.id);
-    if (!request || request.op === 'search' && !pressed(sender, 'search')) return answer({ error: 'refused' });
+    const embedded = message?.around !== undefined;
+    const grant = embedded && message.op === 'fill' && inFrame(sender) ? takeGrant(sender, message.kind) : null;
+    const request = hostRequest(message, sender, chrome.runtime.id, grant?.outer);
+    if (!request || embedded && !grant && request.op !== 'available' || request.op === 'search' && !pressed(sender, 'search')) return answer({ error: 'refused' });
     const tab = sender.tab.id;
     if (request.op === 'available') {
       // Unless the owner called for it.
-      return quiet.has(request.origin) && message.called !== true ? answer({ state: 'none' }) : look(request, tab, answer);
+      return (quiet.has(request.origin) || quiet.has(message.around)) && message.called !== true ? answer({ state: 'none' }) : look(request, tab, answer);
     }
-    stop = askHost(request, (reply) => { forget(tab); answer(reply); });
+    stop = askHost(request, (reply) => {
+      forget(tab);
+      answer(reply);
+      if (grant && request.kind === 'card' && !reply.error) share(sender, grant.outer, reply);
+    });
   };
   page.onMessage.addListener((message) => {
-    if (asked || gone) return;
+    if (asked || gone) return more?.(message);
     asked = true;
     whenRead(() => take(message));
   });

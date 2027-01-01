@@ -362,7 +362,7 @@ import XCTest
     }
 
     /// Which browser it was is said as it is: the owner compares it with what is on the screen.
-    func testSafariMaySaveAndNothingElse() async throws {
+    func testSafariMaySaveAndFillsInNoLogin() async throws {
         let m = try await ready()
         try await save("me", "typed", from: .safari)
         try await save("you", "typed", from: .safari)
@@ -376,10 +376,51 @@ import XCTest
         XCTAssertEqual([found.ready == .yes, found.choices.isEmpty], [true, true], "only that there is something")
         await assertThrows(.badRequest) { _ = try await self.find(c, .code) }
         await assertThrows(.badRequest) { _ = try await self.find(c, .password, .host("example.test")) }
-        await assertThrows(.notAllowed) { _ = try await self.filled(c) }
-        await assertThrows(.notAllowed) { _ = try await background { try c.code(Self.page) } }
+        await assertThrows(.badRequest) { _ = try await self.filled(c) }
+        await assertThrows(.badRequest) { _ = try await background { try c.code(Self.page) } }
         XCTAssertEqual(rig.touch.texts.count, 2, "nobody is asked")
         XCTAssertEqual(rig.engine.count(.fill), 0)
+    }
+
+    func testSafariFillsInACardAfterAYesThatNamesIt() async throws {
+        let m = try await ready()
+        try await addCard(m)
+        let c = fill(.safari), shop = FillClient.Page.address("https://shop.test")
+        let found = try await find(c, .card, shop)
+        XCTAssertEqual(found.ready, .yes)
+        let card = try await background { try c.parts(.card, shop) }
+        XCTAssertEqual(card["cc-csc"], "123")
+        XCTAssertEqual(rig.touch.texts, ["Safariから、shop.testのページに、「Visa」のカードの番号、有効期限、セキュリティコード、名前を入力"])
+        await assertThrows(.notFound) { _ = try await background { try c.parts(.address, shop) } }
+        // Of two the owner chooses.
+        try await addCard(m, "Other")
+        rig.touch.choice = 0
+        _ = try await background { try c.parts(.card, shop) }
+        XCTAssertEqual(rig.touch.offered.last.map(Set.init), ["「Visa」", "「Other」"])
+    }
+
+    /// Whoever holds the frame decides what it is for, so the owner sees both.
+    func testForAFrameInAPageOfAnotherSiteBothAreNamed() async throws {
+        let m = try await ready()
+        try await addCard(m)
+        for p in [Program.chromeHost, .safari] {
+            let c = fill(p)
+            _ = try await background { try c.parts(.card, .embedded("https://pay.test", in: "https://shop.test/cart")) }
+            XCTAssertEqual(rig.touch.texts.last, "\(p == .safari ? "Safari" : "Chrome")から、pay.test（shop.testのページに埋め込まれた枠）のページに、「Visa」のカードの番号、有効期限、セキュリティコード、名前を入力")
+            for outer in ["http://shop.test", "null", ""] {
+                await assertThrows(.badPage, outer) { _ = try await background { try c.parts(.card, .embedded("https://pay.test", in: outer)) } }
+            }
+        }
+        XCTAssertEqual(rig.touch.texts.count, 2)
+        // A login is that of the frame, never that of the page around it.
+        let chrome = fill(.chromeHost)
+        let got = try await filled(chrome, .embedded("https://example.test", in: "https://shop.test"))
+        XCTAssertEqual(got.first, "me")
+        XCTAssertEqual(rig.touch.texts.last, "Chromeから、example.test（shop.testのページに埋め込まれた枠）のページに、「Example」（ユーザー名「me」）のユーザー名とパスワードを入力")
+        await assertThrows(.notFound) { _ = try await self.filled(chrome, .embedded("https://pay.test", in: "https://example.test")) }
+        // The other programs never see such a frame, and only to fill it in does it matter.
+        await assertThrows(.badRequest) { _ = try await self.filled(self.fill(.autofill), .embedded("https://example.test", in: "https://shop.test")) }
+        await assertThrows(.badRequest) { _ = try await self.find(chrome, .card, .embedded("https://pay.test", in: "https://shop.test")) }
     }
 
     func testTheProgramInSafariPassesOnOnlyWhatItMay() async throws {
@@ -387,11 +428,11 @@ import XCTest
         let transport = rig.transport(as: .safari), made = Mutex(0)
         let s = SafariSaver { made.withLock { $0 += 1 }; return FillClient(transport) }
         func ask(_ more: [String: String]) async throws -> [String: String] {
-            try await background { s.answer(["origin": "https://example.test", "talk": "4", "call": "1"].merging(more) { $1 }) }
+            try await background { s.answer(["origin": "https://example.test", "talk": "6", "call": "1"].merging(more) { $1 }) }
         }
         let refused = ["error": "refused"]
         for wrong in [
-            ["op": "fill", "kind": "password"], ["op": "fill", "kind": "otp"], ["op": "available"], ["op": "cancel"], ["op": "list", "kind": "password"],
+            ["op": "fill", "kind": "password"], ["op": "fill", "kind": "otp"], ["op": "search", "kind": "card"], ["op": "fill", "kind": "password", "outer": "https://shop.test"], ["op": "available"], ["op": "cancel"], ["op": "list", "kind": "password"],
             ["op": "save", "user": "me"], ["op": "save", "user": "me", "password": String(repeating: "x", count: 5000)],
         ] {
             let got = try await ask(wrong)
@@ -401,7 +442,7 @@ import XCTest
         XCTAssertEqual(s.answer([:]), refused)
         var got = try await ask(["op": "available", "kind": "password", "talk": "1"])
         XCTAssertEqual(got["state"], "reload")
-        got = try await ask(["op": "available", "kind": "password", "talk": "5"])
+        got = try await ask(["op": "available", "kind": "password", "talk": "7"])
         XCTAssertEqual(got["state"], "update")
         XCTAssertEqual(made.withLock { $0 }, 0, "the agent has heard nothing")
         got = try await ask(["op": "available", "kind": "password"])
@@ -409,13 +450,17 @@ import XCTest
         got = try await ask(["op": "save", "user": "new", "password": "typed"])
         XCTAssertEqual(got, ["saved": "yes"])
         await eventually { m.items.count == 3 }
+        try await addCard(m)
+        got = try await ask(["op": "fill", "kind": "card", "outer": "https://shop.test"])
+        XCTAssertEqual(got["cc-number"], "4111111111111111")
+        XCTAssertEqual(rig.touch.texts.last, "Safariから、example.test（shop.testのページに埋め込まれた枠）のページに、「Visa」のカードの番号、有効期限、セキュリティコード、名前を入力")
     }
 
     func testAPageInSafariThatLeavesTakesItsQuestionBack() async throws {
         let m = try await ready()
         let transport = rig.transport(as: .safari), s = SafariSaver { FillClient(transport) }
         rig.touch.owner = .silent
-        let question = Task { try await background { s.answer(["op": "save", "origin": "https://example.test", "user": "you", "password": "typed", "talk": "4", "call": "7"]) } }
+        let question = Task { try await background { s.answer(["op": "save", "origin": "https://example.test", "user": "you", "password": "typed", "talk": "6", "call": "7"]) } }
         await eventually { self.rig.touch.texts.count == 1 }
         XCTAssertEqual(s.answer(["op": "cancel", "call": "8"]), [:], "another question")
         XCTAssertEqual(rig.touch.cancelled, 0)
@@ -913,9 +958,9 @@ import XCTest
                 try await self.send(t, findOp, [.number(1), .number(1), page], FileHandle(forReadingAtPath: "/dev/null"))
             }
         }
-        for p in [Program.autofill, .safari] {
-            let t = rig.transport(as: p)
-            for wanted in [UInt64(3), 4] { await assertThrows(.badRequest, "only for Chrome") { try await self.send(t, findOp, [.number(wanted), .number(1), page]) } }
+        for wanted in [UInt64(3), 4] { await assertThrows(.badRequest, "only beside a page") { try await self.send(self.rig.transport(as: .autofill), findOp, [.number(wanted), .number(1), page]) } }
+        for frame in [page, .list([]), .list([page]), .list([page, page, page])] {
+            await assertThrows(.badRequest, "a frame") { try await self.send(self.rig.transport(as: .chromeHost), fillOp, [.number(3), .number(4), frame, .list([])]) }
         }
         // Chrome always knows the address, and has never seen an item.
         let t = rig.transport(as: .chromeHost)
