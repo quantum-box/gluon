@@ -21,7 +21,6 @@ import androidx.lifecycle.viewModelScope
 import java.io.File
 import java.io.IOException
 import java.security.GeneralSecurityException
-import java.text.Collator
 import java.text.Normalizer
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -45,6 +44,13 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
     var items by mutableStateOf(emptyList<Item>()); private set
     /** Which of them the list shows. */
     var filter by mutableStateOf<Filter>(Filter.All)
+    /** How the list is sorted. Kept for the next time. */
+    var order by mutableStateOf(app.getSharedPreferences("list", Context.MODE_PRIVATE).getString("order", null).let { s -> Order.entries.find { it.name == s } } ?: Order.Name); private set
+    fun sortBy(o: Order) {
+        order = o
+        app.getSharedPreferences("list", Context.MODE_PRIVATE).edit().putString("order", o.name).apply()
+        items = o.sorted(items)
+    }
     /** The passwords that could be better. Worked out by the vault after each opening and change. */
     var reviews by mutableStateOf(emptyMap<Bytes, Review>()); private set
     var hasLatch by mutableStateOf(false); private set
@@ -57,6 +63,8 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
     var editing by mutableStateOf<Editing?>(null); private set
     /** Counts what was saved, to say so each time. */
     var saves by mutableIntStateOf(0); private set
+    /** What to say then. */
+    @get:StringRes var done by mutableIntStateOf(R.string.edit_saved); private set
     /** A backup that the owner chose, copied here because the place it came from may go away. */
     var backup by mutableStateOf<File?>(null); private set
     /** Counts copies, to say so each time. */
@@ -158,13 +166,20 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
         touched()
         sync?.begin(vault, session)
     }
-    private fun sorted(all: List<Item>) = all.sortedWith(compareBy(Collator.getInstance()) { it.title })
     private fun take(all: List<Item>) {
-        items = sorted(all)
+        items = order.sorted(all)
         (filter as? Filter.Tag)?.let { if (it.tag !in all.tags) filter = Filter.All }
         val mine = turn
         // Only advice. If it cannot be had now, it comes the next time.
-        viewModelScope.launch { try { vault.review().let { if (mine == turn) reviews = it } } catch (_: Failure) {} }
+        viewModelScope.launch {
+            try { vault.review().let { if (mine == turn) reviews = it } } catch (_: Failure) {}
+            // What was put there so long ago that nobody will want it back.
+            val end = System.currentTimeMillis() / 1000 - Shelf.DAYS_IN_TRASH * Shelf.DAY
+            if (canEdit && mine == turn && items.any { i -> i.shelf.trashed?.let { it < end } == true }) try {
+                vault.emptyTrash(end)
+                if (mine == turn) { reload(); sync?.hurry() }
+            } catch (_: Failure) {}
+        }
     }
     /** Another device has changed something. */
     private suspend fun reload() {
@@ -319,18 +334,42 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
         viewModelScope.launch { if (value { vault.delete(item) } != null) changed(mine) }
     }
     /** Changes only how the owner keeps it, so a tap is enough. */
-    fun arrange(item: Item, shelf: Shelf) {
-        if (!canEdit || shelf == item.shelf) return
+    fun arrange(item: Item, shelf: Shelf) { if (shelf != item.shelf) change { vault.arrange(item, shelf) } }
+    /** Into the trash or out of it. It can be taken out again, so nothing is asked. */
+    fun trash(item: Item) {
+        val away = item.shelf.trashed == null
+        change(if (away) R.string.trash_done else R.string.trash_back) { vault.arrange(item, item.shelf.copy(trashed = if (away) System.currentTimeMillis() / 1000 else null)) }
+    }
+    fun emptyTrash() = change(R.string.trash_emptied) { vault.emptyTrash() }
+    fun duplicate(item: Item) {
+        val title = app.getString(R.string.duplicate_name, item.title)
+        change(R.string.duplicate_done) { vault.duplicate(item, if (title.toByteArray().size > 200) item.title else title) }
+    }
+    private fun change(@StringRes said: Int = R.string.edit_saved, act: suspend () -> Unit) {
+        if (!canEdit) return
         touched()
         problem = null
         val mine = turn
-        viewModelScope.launch { if (value { vault.arrange(item, shelf) } != null) changed(mine) }
+        viewModelScope.launch { if (value(act) != null) changed(mine, said) }
+    }
+
+    /** In case it is never saved. Nobody waits for it. */
+    suspend fun keepMade(password: String, site: String) {
+        if (!canEdit || example) return
+        try { vault.keepMade(password, site); sync?.hurry() } catch (_: Failure) {}
+    }
+    suspend fun made(): List<Made>? = if (example) listOf(Made(Bytes(byteArrayOf(9)), "shop.example.com", 1798700000), Made(Bytes(byteArrayOf(8)), "", 1798600000)) else value { vault.made() }
+    suspend fun words(): List<String>? = value { vault.words() }
+    suspend fun reveal(m: Made): String? {
+        touched()
+        return value { vault.reveal(m.id, Part.secret) }
     }
     /** The other devices should have it before the owner leaves the app. */
-    private suspend fun changed(mine: Int) {
+    private suspend fun changed(mine: Int, @StringRes said: Int = R.string.edit_saved) {
         if (mine != turn) return
         value { reload() }
         sync?.hurry()
+        done = said
         saves++
     }
     /** The QR code that a site shows for its one-time codes. The camera is another app, so the vault may be locked now. */

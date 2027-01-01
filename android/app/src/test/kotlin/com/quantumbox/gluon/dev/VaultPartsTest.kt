@@ -32,7 +32,7 @@ class VaultPartsTest {
         val code = File("src/main/kotlin/com/quantumbox/gluon/dev/PhoneVault.kt").readText()
         val (failures, ops) = mine(code.substringAfter("class Failure").substringBefore("class Bytes")) to mine(code.substringAfter("private val line"))
         val sync = mine(File("src/main/kotlin/com/quantumbox/gluon/dev/PhoneSync.kt").readText()).filterKeys { it.startsWith("Sync") || it.startsWith("Share") }
-        assertEquals(23 to 15, ops.size to sync.size)
+        assertEquals(28 to 15, ops.size to sync.size)
         for ((n, v) in ops + sync) assertEquals(n, numbers("Op")[n], v)
         for ((n, v) in failures) assertEquals(n, numbers("Code")[if (n == "Integrity") "IntegrityFailure" else if (n == "Rollback") "RollbackRejected" else n], v)
     }
@@ -146,7 +146,8 @@ class VaultPartsTest {
         fun item(title: String, kind: Int = Item.LOGIN, site: String = "https://example.com", shelf: Shelf = Shelf()) = Item(Bytes(title.toByteArray()), kind, title, "", listOf(site), true, false, false, shelf = shelf)
         val all = listOf(
             item("GitHub", shelf = Shelf(favorite = true, tags = listOf("Work"))), item("Old", site = "http://example.com", shelf = Shelf(favorite = true, archived = true, tags = listOf("Past"))),
-            item("Shop", site = "http://shop.example.com"), item("Router", site = "http://localhost:8080"), item("Token", Item.TOKEN), item("Bank"))
+            item("Shop", site = "http://shop.example.com"), item("Router", site = "http://localhost:8080"), item("Token", Item.TOKEN), item("Bank"),
+            item("Gone", shelf = Shelf(favorite = true, archived = true, trashed = 1)))
         val reviews = mapOf(all[5].id to Review(true, 0))
         fun names(f: Filter) = all.filter { f.lists(it, reviews[it.id]) }.map { it.title }
         assertEquals(listOf("GitHub", "Shop", "Router", "Token", "Bank"), names(Filter.All))
@@ -155,9 +156,21 @@ class VaultPartsTest {
         assertEquals(listOf("Token"), names(Filter.Kind(Item.TOKEN)))
         assertEquals(listOf("Shop", "Bank"), names(Filter.Attention))
         assertEquals(listOf("Old"), names(Filter.Archive))
+        assertEquals(listOf("Gone"), names(Filter.Trash))
         assertEquals("not those of the archive", listOf("Work"), all.tags)
         assertEquals(listOf("GitHub"), all.found("work").map { it.title })
         for ((tag, fits) in listOf("Work" to true, "仕事" to true, " " to false, "a\nb" to false, "\uD83D\uDE00".repeat(60) to true, "a".repeat(61) to false)) assertEquals(tag, fits, isTag(tag))
+    }
+
+    @Test fun `the trash keeps an item for 30 days, and the list can be sorted by date`() {
+        fun item(title: String, kind: Int = Item.LOGIN, shelf: Shelf = Shelf()) = Item(Bytes(title.toByteArray()), kind, title, "", emptyList(), true, false, false, shelf = shelf)
+        assertEquals(null, item("a").daysLeftInTrash(0))
+        for ((now, left) in listOf(1000L to 30L, 1001L to 30L, 1000 + Shelf.DAY to 29L, 1000 + 29 * Shelf.DAY to 1L, 1000 + 99 * Shelf.DAY to 1L)) assertEquals(left, item("a", shelf = Shelf(trashed = 1000)).daysLeftInTrash(now))
+        val all = listOf(item("x", Item.DAMAGED), item("b", shelf = Shelf(created = 1, changed = 9)), item("c", shelf = Shelf(created = 2, changed = 2)), item("a"))
+        assertEquals(listOf("a", "b", "c", "x"), Order.Name.sorted(all).map { it.title })
+        assertEquals(listOf("c", "b", "a", "x"), Order.Created.sorted(all).map { it.title })
+        assertEquals(listOf("b", "c", "a", "x"), Order.Changed.sorted(all).map { it.title })
+        assertEquals(listOf("a", "\uD83D\uDE00", "1"), "a\uD83D\uDE001".characters())
     }
 
     @Test fun `items are found whatever the case, width or kana`() {

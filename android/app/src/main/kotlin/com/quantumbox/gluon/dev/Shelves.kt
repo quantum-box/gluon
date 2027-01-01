@@ -1,5 +1,6 @@
 package com.quantumbox.gluon.dev
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,6 +15,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,7 +42,46 @@ data class Shelf(
     val tags: List<String> = emptyList(),
     /** Until when each earlier password was in use, in Unix seconds, the latest first. */
     val earlier: List<Long> = emptyList(),
-)
+    /** Since when it is in the trash, if it is. All times are Unix seconds, and 0 is one that nobody knows. */
+    val trashed: Long? = null,
+    val space: String = "",
+    val created: Long = 0,
+    val changed: Long = 0,
+    /** What other parts said before, the latest first. */
+    val replaced: List<Replaced> = emptyList(),
+) {
+    /** [name] is that of the field. */
+    data class Replaced(val what: Int, val name: String, val hidden: Boolean, val until: Long) {
+        companion object {
+            const val USER = 1
+            const val NOTES = 2
+            const val FIELD = 3
+        }
+    }
+    /** Filled in nowhere, and not among the others. */
+    val isAway get() = archived || trashed != null
+
+    companion object {
+        /** As apple/Core: after that an item in the trash is gone. */
+        const val DAYS_IN_TRASH = 30
+        const val DAY = 86400L
+    }
+}
+
+/** For how many more days the trash keeps it. */
+fun Item.daysLeftInTrash(now: Long = System.currentTimeMillis() / 1000): Long? = shelf.trashed?.let { maxOf(1, (it + Shelf.DAYS_IN_TRASH * Shelf.DAY - now + Shelf.DAY - 1) / Shelf.DAY) }
+
+/** A password that was made, and perhaps never saved. */
+data class Made(val id: Bytes, val site: String, val at: Long)
+
+enum class Order(@StringRes val label: Int) {
+    Name(R.string.order_name), Created(R.string.order_created), Changed(R.string.order_changed);
+
+    /** The latest first. Those without a date are last, and those that cannot be read after everything. */
+    fun sorted(all: List<Item>): List<Item> = all.sortedWith(compareBy<Item> { it.damaged }.thenByDescending {
+        when (this) { Name -> 0L; Created -> it.shelf.created; Changed -> it.shelf.changed }
+    }.thenBy(Collator.getInstance()) { it.title })
+}
 
 /** What could be better about a password. Told by the vault, which says nothing else of it. */
 data class Review(val isWeak: Boolean, /** How many other items have the same one. */ val others: Int)
@@ -51,11 +92,12 @@ sealed interface Filter {
     data object Favorites : Filter
     data object Attention : Filter
     data object Archive : Filter
+    data object Trash : Filter
     data class Kind(val kind: Int) : Filter
     data class Tag(val tag: String) : Filter
 
-    fun lists(i: Item, review: Review?) = if (this == Archive) i.shelf.archived else !i.shelf.archived && when (this) {
-        All, Archive -> true
+    fun lists(i: Item, review: Review?) = if (this == Trash) i.shelf.trashed != null else if (this == Archive) i.shelf.archived && i.shelf.trashed == null else !i.shelf.isAway && when (this) {
+        All, Archive, Trash -> true
         Favorites -> i.shelf.favorite
         Attention -> i.needsAttention(review)
         is Kind -> i.kind == kind
@@ -69,10 +111,10 @@ val Item.hasOpenSite get() = kind == Item.LOGIN && hasSecret && sites.any { s ->
     val host = u?.host?.lowercase()
     u?.scheme.equals("http", true) && host != null && host != "localhost" && !host.endsWith(".localhost") && host != "127.0.0.1" && host != "[::1]"
 }
-fun Item.needsAttention(review: Review?) = !shelf.archived && (review != null || hasOpenSite)
+fun Item.needsAttention(review: Review?) = !shelf.isAway && (review != null || hasOpenSite)
 
 /** The tags in use, in the order of the alphabet. */
-val List<Item>.tags get() = filter { !it.shelf.archived }.flatMap { it.shelf.tags }.distinct().sortedWith(Collator.getInstance())
+val List<Item>.tags get() = filter { !it.shelf.isAway }.flatMap { it.shelf.tags }.distinct().sortedWith(Collator.getInstance())
 
 /** What the vault takes: no line break or the like, and not too long. */
 fun isTag(typed: String) = typed.isNotBlank() && typed.visible == typed && typed.codePointCount(0, typed.length) <= LONGEST_TAG
@@ -85,6 +127,7 @@ fun Filter.name(): String = when (this) {
     Filter.Favorites -> stringResource(R.string.filter_favorites)
     Filter.Attention -> stringResource(R.string.filter_attention)
     Filter.Archive -> stringResource(R.string.filter_archive)
+    Filter.Trash -> stringResource(R.string.filter_trash)
     is Filter.Kind -> kindName(kind)
     is Filter.Tag -> stringResource(R.string.filter_tag, tag.visible)
 }
@@ -92,17 +135,35 @@ fun Filter.name(): String = when (this) {
 @Composable
 fun FilterMenu(model: VaultModel) {
     var open by remember { mutableStateOf(false) }
-    val live = model.items.filter { !it.shelf.archived }
+    val live = model.items.filter { !it.shelf.isAway }
     val kinds = listOf(Item.LOGIN, Item.CARD, Item.ADDRESS, Item.NOTE, Item.TOKEN, Item.SSH_KEY).filter { k -> live.any { it.kind == k } }.map { Filter.Kind(it) }
     val first = listOf(Filter.All, Filter.Favorites) + if (model.filter == Filter.Attention || live.any { it.needsAttention(model.reviews[it.id]) }) listOf(Filter.Attention) else emptyList()
-    Column(Modifier.padding(horizontal = 8.dp)) {
+    Row(Modifier.padding(horizontal = 8.dp)) { Column(Modifier.weight(1f)) {
         TextButton({ open = true }) { Text(stringResource(R.string.filter_shown, model.filter.name()), maxLines = 1, overflow = TextOverflow.Ellipsis) }
         DropdownMenu(open, { open = false }) {
-            listOf(first, kinds, live.tags.map { Filter.Tag(it) }, listOf(Filter.Archive)).filter { it.isNotEmpty() }.forEachIndexed { i, group ->
+            listOf(first, kinds, live.tags.map { Filter.Tag(it) }, listOf(Filter.Archive, Filter.Trash)).filter { it.isNotEmpty() }.forEachIndexed { i, group ->
                 if (i > 0) HorizontalDivider()
                 for (f in group) DropdownMenuItem({ Text(f.name()) }, { open = false; model.touched(); model.filter = f })
             }
         }
+    }
+    Column {
+        var sorting by remember { mutableStateOf(false) }
+        TextButton({ sorting = true }) { Text(stringResource(R.string.order_shown, stringResource(model.order.label)), maxLines = 1) }
+        DropdownMenu(sorting, { sorting = false }) {
+            for (o in Order.entries) DropdownMenuItem({ Text(stringResource(o.label)) }, { sorting = false; model.touched(); model.sortBy(o) })
+        }
+    } }
+    if (model.filter == Filter.Trash && model.canEdit && model.items.any { it.shelf.trashed != null }) {
+        var asked by remember { mutableStateOf(false) }
+        TextButton({ asked = true }, Modifier.padding(horizontal = 8.dp)) { Text(stringResource(R.string.trash_empty), color = MaterialTheme.colorScheme.error) }
+        if (asked) AlertDialog(
+            onDismissRequest = { asked = false },
+            title = { Text(stringResource(R.string.trash_empty_title)) },
+            text = { Text(stringResource(R.string.trash_empty_text)) },
+            confirmButton = { TextButton({ asked = false; model.emptyTrash() }) { Text(stringResource(R.string.edit_delete_item), color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton({ asked = false }) { Text(stringResource(R.string.cancel)) } },
+        )
     }
 }
 
@@ -111,21 +172,23 @@ fun FilterMenu(model: VaultModel) {
 fun ShelfLines(item: Item, review: Review?) {
     val lines = listOfNotNull(
         if (item.shelf.tags.isEmpty()) null else stringResource(R.string.tags_of, item.shelf.tags.joinToString(", ") { it.visible }),
-        if (item.shelf.archived) stringResource(R.string.archive_text) else null,
-        if (!item.shelf.archived && review?.isWeak == true) stringResource(R.string.advice_weak) else null,
-        if (!item.shelf.archived && review != null && review.others > 0) stringResource(R.string.advice_same, review.others) else null,
-        if (!item.shelf.archived && item.hasOpenSite) stringResource(R.string.advice_open) else null)
+        item.daysLeftInTrash()?.let { stringResource(R.string.trash_text, it) } ?: if (item.shelf.archived) stringResource(R.string.archive_text) else null,
+        if (!item.shelf.isAway && review?.isWeak == true) stringResource(R.string.advice_weak) else null,
+        if (!item.shelf.isAway && review != null && review.others > 0) stringResource(R.string.advice_same, review.others) else null,
+        if (!item.shelf.isAway && item.hasOpenSite) stringResource(R.string.advice_open) else null)
     for (l in lines) Quiet(l, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
 }
 
 @Composable
 fun ShelfButtons(model: VaultModel, item: Item) {
     if (!model.canEdit) return
+    if (item.shelf.trashed != null) return TextButton({ model.trash(item) }) { Text(stringResource(R.string.trash_out)) }
     var tagging by remember(item.id) { mutableStateOf(false) }
     Column {
         TextButton({ model.arrange(item, item.shelf.copy(favorite = !item.shelf.favorite)) }) { Text(stringResource(if (item.shelf.favorite) R.string.favorite_remove else R.string.favorite_add)) }
         TextButton({ tagging = true }) { Text(stringResource(R.string.tags_choose)) }
         TextButton({ model.arrange(item, item.shelf.copy(archived = !item.shelf.archived)) }) { Text(stringResource(if (item.shelf.archived) R.string.archive_out else R.string.archive_in)) }
+        TextButton({ model.duplicate(item) }) { Text(stringResource(R.string.duplicate)) }
     }
     if (tagging) TagDialog(model, item) { tagging = false }
 }

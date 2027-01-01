@@ -78,7 +78,7 @@ class VaultTest {
         refused(Failure.UNLOCK_FAILED) { vault.unlock(onMac) }
         vault.unlock(onPhone)
         val one = vault.items().first { it.title == "GitHub" }
-        assertEquals(Item(one.id, Item.LOGIN, "GitHub", "hanako", listOf("https://github.com"), true, false, true, revision = one.revision), one)
+        assertEquals(Item(one.id, Item.LOGIN, "GitHub", "hanako", listOf("https://github.com"), true, false, true, revision = one.revision, shelf = one.shelf), one)
         assertEquals("dummy-GitHub", vault.reveal(one.id, Part.secret))
         assertEquals(6, vault.code(one.id).code.length)
 
@@ -105,9 +105,28 @@ class VaultTest {
         assertEquals(1, vault.review()[work.id]?.others)
         vault.arrange(work, Shelf(archived = true, tags = listOf("Past")))
         refused(Failure.REVISION_CONFLICT) { vault.arrange(work, Shelf()) }
-        assertEquals(Shelf(archived = true, tags = listOf("Past")), vault.items().first { it.title == "Work" }.shelf)
+        vault.items().first { it.title == "Work" }.shelf.let { assertEquals(Shelf(archived = true, tags = listOf("Past"), created = it.created, changed = it.changed), it) }
         assertEquals(listOf("GitHub"), vault.logins(Wanted.Password, "https://github.com/login").map { it.title })
         assertNull(vault.review()[work.id])
+
+        // Into the trash and out of it, another one like it, and what was made and never saved.
+        vault.arrange(vault.items().first { it.title == "GitHub" }, Shelf(trashed = 1))
+        assertTrue(vault.logins(Wanted.Password, "https://github.com/login").isEmpty())
+        val gone = vault.items().first { it.title == "GitHub" }
+        assertTrue(gone.shelf.trashed!! > 1_700_000_000)
+        assertEquals("nothing is that old", 0, vault.emptyTrash(1_700_000_000))
+        vault.arrange(gone, gone.shelf.copy(trashed = null))
+        vault.duplicate(vault.items().first { it.title == "GitHub" }, "Copy")
+        val copy = vault.items().first { it.title == "Copy" }
+        assertEquals("dummy-GitHub", vault.reveal(copy.id, Part.secret))
+        vault.arrange(copy, copy.shelf.copy(trashed = 1))
+        assertEquals(1, vault.emptyTrash())
+        assertEquals(setOf("GitHub", "Work"), vault.items().map { it.title }.toSet())
+        vault.keepMade("made-on-the-phone", "example.com")
+        val made = vault.made().single()
+        assertEquals("example.com", made.site)
+        assertEquals("made-on-the-phone", vault.reveal(made.id, Part.secret))
+        assertEquals(6, vault.words().size)
 
         // A newer backup replaces everything.
         vault.bring(backup("Only one"), onMac, onPhone)
