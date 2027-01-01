@@ -38,6 +38,24 @@ actor PhoneVault {
         let authenticatorData: Data
         let signature: Data
     }
+    /// A site that wants a new passkey for an account.
+    struct NewPasskey: Sendable, Equatable {
+        let site: String
+        let userName: String
+        let userHandle: Data
+        /// The site takes no other beside one of these.
+        let excluded: [Data]
+        /// COSE numbers, as the site gives them: all that matter are negative.
+        let algorithms: [Int]
+        fileprivate var values: [Value] {
+            [.text(userName), .bytes(userHandle), .list(excluded.map(Value.bytes)), .list(algorithms.filter { $0 < 0 }.map { .number(UInt64(-$0)) })]
+        }
+    }
+    enum Registered: Sendable, Equatable {
+        case passkey(credential: Data, attestation: Data)
+        /// There is one already that the site excludes.
+        case excluded
+    }
     enum Page: Sendable {
         case address(String), host(String)
         fileprivate var values: [Value] {
@@ -147,6 +165,12 @@ actor PhoneVault {
     /// A password that was made, in case it is never saved.
     func keepMade(_ password: String, site: String) throws { try VaultClient(Direct(handle: try opened())).keepMade(.init(number: session), password, site: site) }
     func made() throws -> [Made] { try VaultClient(Direct(handle: try opened())).made(.init(number: session)) }
+    /// Six words, for a password that is easy to type. Needs no vault.
+    static func words() throws -> String {
+        var (p, all) = (try Parts(try Raw.call(0, .suggestPassword, []), 6), [String]())
+        while !p.isEmpty { all.append(try p.text()) }
+        return all.joined(separator: "-")
+    }
     func words() throws -> [String] { try VaultClient(Direct(handle: try opened())).suggestWords() }
     func delete(_ item: Item) throws { try VaultClient(Direct(handle: try opened())).delete(.init(number: session), item) }
 
@@ -191,6 +215,32 @@ actor PhoneVault {
         var p = try ask(.passkeySign, [.number(session), .text(s.site), .bytes(s.hash), s.credentials, .bytes(k.id), .bytes(k.revision), .bytes(k.credential)], 3)
         return Signed(userHandle: try p.bytes(), authenticatorData: try p.bytes(), signature: try p.bytes())
     }
+    /// Whether it could be made at all. Needs no open vault, so nobody is asked in vain.
+    static func check(_ n: NewPasskey) throws { _ = try Raw.call(0, .passkeyCheck, [.text(n.site), .list([.list(n.values)])]) }
+    /// On disk before the site hears of it. Always an item of its own, or the same once more if the site lost the answer
+    /// a moment ago. States that the owner was verified, as `sign`.
+    func make(_ n: NewPasskey) throws -> Registered {
+        // Any clock that only goes forward will do.
+        let asked = [.number(session), .number(UInt64(ProcessInfo.processInfo.systemUptime)), .text(n.site)] + n.values
+        var plan = try ask(.passkeyPlan, asked, 2)
+        let kind = try plan.number()
+        let there = try plan.each(parts: 4) { Value.list([.bytes(try $0.bytes()), .bytes(try $0.bytes())]) }
+        if kind == 2 { return .excluded }
+        var p = try ask(.passkeyCreate, asked + [.list(there)], 2)
+        return .passkey(credential: try p.bytes(), attestation: try p.bytes())
+    }
+
+    /// The page as it is saved with an item. Nil if nothing may be filled in there.
+    static func origin(_ page: Page) throws -> String? {
+        var p = try Parts(try Raw.call(0, .pageOrigin, page.values), 2)
+        return try p.texts().first
+    }
+    /// Only then may something be changed here: it would be lost with the next backup from the Mac.
+    func syncs() throws -> Bool {
+        var p = try ask(.syncState, [.number(session)], 3)
+        return try p.number() == SyncState.Situation.on.rawValue
+    }
+
     private func fill(_ wanted: Wanted, _ page: Page, _ l: Login, at now: Date) throws -> Parts {
         try ask(.fill, [.number(session), .number(wanted.rawValue)] + page.values + [.bytes(l.id), .bytes(l.revision), .number(now.seconds)], 2)
     }

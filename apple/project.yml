@@ -121,8 +121,8 @@ targets:
   GluonPhoneFill:
     type: app-extension
     platform: iOS
-    sources: [PhoneFill, PhoneVault, {path: Phone, includes: ["**/*.strings"]}]
-    dependencies: [{target: GluonPhoneCore}]
+    sources: [PhoneFill, PhoneVault, {path: Phone, includes: ["**/*.strings"]}, *syncer]
+    dependencies: [{target: GluonPhoneCore}, {target: GluonPhoneLink}]
     settings:
       base:
         <<: *phone
@@ -141,11 +141,21 @@ targets:
         NSFaceIDUsageDescription: *face
         gluonGroup: *group
         gluonKeychain: *keychain
+        gluonRelay: $(RELAY)
+        gluonSync: $(SYNC)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.authentication-services-credential-provider-ui
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ProviderViewController
           NSExtensionAttributes:
-            ASCredentialProviderExtensionCapabilities: {ProvidesPasswords: true, ProvidesOneTimeCodes: true, ProvidesPasskeys: true}
+            # Saving and making passwords is asked for only from iOS 26.2 on. A password is made without a sheet of ours.
+            ASCredentialProviderExtensionCapabilities:
+              ProvidesPasswords: true
+              ProvidesOneTimeCodes: true
+              ProvidesPasskeys: true
+              ProvidesTextToInsert: true
+              SupportsSavePasswordCredentials: true
+              SupportsGeneratePasswordCredentials: true
+              SupportsGeneratePasswordCredentialsWithUI: false
   # In the simulator, inside the app, because a test alone gets no keychain there. With files of its own, as for the Mac.
   GluonPhoneTests:
     type: bundle.unit-test

@@ -6,17 +6,21 @@ import XCTest
     private var filled: FillModel.Filled?
 
     /// As after the app was opened once.
-    private func ready() async throws {
+    private func ready(_ entries: [Entry] = PhoneCase.usual) async throws {
         let vault = PhoneVault(home)
         _ = try await vault.look()
-        _ = try await vault.bring(try backup(passkeyAt: "example.org"), .password(Self.onMac), newPassword: Self.onPhone)
+        _ = try await vault.bring(try backup(entries, passkeyAt: "example.org"), .password(Self.onMac), newPassword: Self.onPhone)
         try Latch(try await vault.unlock(password: Self.onPhone)).save(home)
         await vault.close()
     }
     private func ask(_ request: FillModel.Ask) async throws -> FillModel {
-        let model = FillModel(home)
+        let model = FillModel(home, nil)
         filled = nil
         model.start(request) { self.filled = $0 }
+        if request.saves {
+            guard case .offer = model.step else { return model }
+            model.look()
+        }
         try await wait("an answer") { model.step != .looking }
         return model
     }
@@ -63,6 +67,59 @@ import XCTest
         let other = try await ask(.signIn(.init(site: "example.net", hash: hash, allowed: []), orAt: nil))
         XCTAssertEqual(choices(other), [])
         other.leave()
+    }
+
+    /// The next backup from the Mac would undo it.
+    func testNothingIsSavedIntoACopy() async throws {
+        try await ready()
+        let typed = FillModel.Typed(page: .address("https://github.com/login"), name: "github.com", user: "hanako@example.com", password: "dummy-other", visit: "1")
+        let key = PhoneVault.NewPasskey(site: "example.org", userName: "hanako", userHandle: Data([8]), excluded: [], algorithms: [-7])
+        for request in [FillModel.Ask.save(typed), .create(key)] {
+            let model = try await ask(request)
+            guard case .stopped(_, canRetry: false) = model.step else { return XCTFail("\(model.step)") }
+            XCTAssertNil(filled)
+            model.leave()
+        }
+        XCTAssertFalse(FillModel.isSaved(typed))
+        // Nobody is asked for a face in vain.
+        let model = FillModel(home, nil)
+        model.start(.create(.init(site: "example.org", userName: "hanako", userHandle: Data([8]), excluded: [], algorithms: [-257]))) { _ in }
+        guard case .stopped(_, canRetry: false) = model.step else { return XCTFail("\(model.step)") }
+    }
+
+    func testOnlyCardsAndAddressesGoIntoAnyField() async throws {
+        try await ready(Self.usual + [Entry(kind: .card, title: "Travel", user: "HANAKO TEST", secret: "4111 1111 1111 1111")])
+        let model = try await ask(.insert)
+        guard case .cards(let all) = model.step else { return XCTFail("\(model.step)") }
+        XCTAssertEqual(all.map(\.name), ["Travel"])
+        model.open(all[0])
+        guard case .pieces(_, let pieces) = model.step else { return XCTFail("\(model.step)") }
+        XCTAssertEqual(pieces.map(\.part), [.secret, nil])
+        model.insert(pieces[0])
+        try await wait("the number") { filled != nil }
+        guard case .text("4111111111111111") = filled else { return XCTFail("\(String(describing: filled))") }
+    }
+
+    func testAMadePasswordKeepsToTheRulesOfTheSite() {
+        for (rules, length) in [
+            ("", 20),
+            ("minlength: 8; maxlength: 12; required: lower; required: upper; required: digit; allowed: [-_];", 12),
+            ("minlength: 30; something else; required: nonsense", 30),
+            ("maxlength: 4; required: digit", 4),
+            ("required: lower; max-consecutive: 1; allowed: digit, [;]];", 20),
+        ] {
+            let r = PasswordRules(rules)
+            for _ in 0..<50 {
+                let p = r.password()
+                XCTAssertEqual(p.count, length, rules)
+                XCTAssertTrue(r.allows(p), "\(rules): \(p)")
+            }
+        }
+        XCTAssertTrue(PasswordRules("maxlength: 4; required: digit").password().allSatisfy(\.isNumber))
+        XCTAssertNil(PasswordRules("required: special").password(symbols: false))
+        XCTAssertFalse(PasswordRules("maxlength: 20").allows("one-two-three-four-five-six"))
+        XCTAssertTrue(PasswordRules("").allows("one-two-three-four-five-six"))
+        XCTAssertEqual(PasswordRules("required: lower; required: [!]").password(symbols: false), nil)
     }
 
     func testWithoutAFaceOrAFingerThereIsNothing() async throws {
