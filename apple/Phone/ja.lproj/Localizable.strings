@@ -295,3 +295,7 @@
 "There’s a copy of it now" = "複製しました";
 "What was there before" = "前の中身";
 "You can put it back for %@ days." = "%@日の間は、元に戻せます。";
+"Look for leaked passwords" = "漏えいしたパスワードを調べる";
+"Look for leaked passwords?" = "漏えいしたパスワードを調べますか？";
+"Turn on" = "オンにする";
+"Once a day, Gluon asks the service Have I Been Pwned on the internet whether your passwords are in known leaks. Only the first five digits of a password’s fingerprint leave this iPhone, and about a thousand leaked passwords share them. No password, site or user name is sent." = "1日に1回、インターネットのHave I Been Pwnedに、パスワードが漏えいの一覧にあるかを尋ねます。このiPhoneから出るのは、パスワードの指紋の先頭5桁だけで、漏えいした約1000個のパスワードに共通です。パスワード、サイト、ユーザー名は送りません。";

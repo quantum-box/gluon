@@ -72,6 +72,7 @@ extension Listening {
     private let phoneLimit: Duration
     /// Nil if this build knows no sync server.
     private let syncer: Syncer?
+    private let leaks: Leaks?
     private var phoneHalf: PhoneHalf?
     /// After opening, locking and a change of the rules.
     package var changed: @MainActor () -> Void = {}
@@ -125,8 +126,10 @@ extension Listening {
         keeper: Keeper? = nil,
         // Shorter than the two minutes that programs like to wait for a command.
         phone: PhoneLine? = nil, phoneLimit: Duration = .seconds(100),
-        syncer: Syncer? = nil
+        syncer: Syncer? = nil,
+        leaks: Leaks? = nil
     ) {
+        self.leaks = leaks
         var rules = rules
         rules.asks = trust?.load() != true
         self.trust = trust
@@ -292,6 +295,11 @@ extension Listening {
             case .suggestions:
                 try m.expect(1)
                 return try await opened(m) { Self.reply(.list(try $0.suggestions(try m.number(0)).map(\.value))) }
+            case .leaks:
+                try m.expect(1)
+                guard let leaks else { throw Failure.notAllowed }
+                let found = try await leaks.find(toVault(try m.number(0)))
+                return Self.reply(.list(found.map(Value.bytes)))
             case .withdraw:
                 try m.expect(0)
                 gate.withdraw(for: client)

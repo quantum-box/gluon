@@ -1,7 +1,7 @@
 //! One-time codes (RFC 6238) and the ways sites hand out their seeds.
 
 use hkdf::hmac::{Hmac, Mac};
-use sha1::Sha1;
+use sha1::{Digest as _, Sha1};
 use sha2::{Sha256, Sha512};
 use vault_format::{Totp, TotpHash};
 use zeroize::{Zeroize, Zeroizing};
@@ -111,6 +111,11 @@ fn base32(s: &str) -> Option<Vec<u8>> {
         return None;
     }
     Some(out)
+}
+
+/// Only for asking about a password by the name that lists of leaked ones have for it. Protects nothing.
+pub fn sha1(data: &[u8]) -> [u8; 20] {
+    Sha1::digest(data).into()
 }
 
 #[cfg(test)]

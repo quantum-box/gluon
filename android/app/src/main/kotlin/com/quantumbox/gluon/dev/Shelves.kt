@@ -84,13 +84,23 @@ enum class Order(@StringRes val label: Int) {
 }
 
 /** What could be better about a password. Told by the vault, which says nothing else of it. */
-data class Review(val isWeak: Boolean, /** How many other items have the same one. */ val others: Int)
+data class Review(
+    val isWeak: Boolean, /** How many other items have the same one. */ val others: Int,
+    /** Its site takes one-time codes, and there is neither one nor a passkey here. */
+    val lacksCode: Boolean = false,
+    /** It is in a known leak. Only if the owner lets Gluon ask. */
+    val isLeaked: Boolean = false,
+) {
+    /** A code is an offer, and nothing is wrong without it. */
+    val needsAttention get() = isWeak || others > 0 || isLeaked
+}
 
 /** Which items the list shows. As apple/Core/Filter.swift. */
 sealed interface Filter {
     data object All : Filter
     data object Favorites : Filter
     data object Attention : Filter
+    data object Codes : Filter
     data object Archive : Filter
     data object Trash : Filter
     data class Kind(val kind: Int) : Filter
@@ -100,6 +110,7 @@ sealed interface Filter {
         All, Archive, Trash -> true
         Favorites -> i.shelf.favorite
         Attention -> i.needsAttention(review)
+        Codes -> review?.lacksCode == true
         is Kind -> i.kind == kind
         is Tag -> tag in i.shelf.tags
     }
@@ -111,7 +122,7 @@ val Item.hasOpenSite get() = kind == Item.LOGIN && hasSecret && sites.any { s ->
     val host = u?.host?.lowercase()
     u?.scheme.equals("http", true) && host != null && host != "localhost" && !host.endsWith(".localhost") && host != "127.0.0.1" && host != "[::1]"
 }
-fun Item.needsAttention(review: Review?) = !shelf.isAway && (review != null || hasOpenSite)
+fun Item.needsAttention(review: Review?) = !shelf.isAway && (review?.needsAttention == true || hasOpenSite)
 
 /** The tags in use, in the order of the alphabet. */
 val List<Item>.tags get() = filter { !it.shelf.isAway }.flatMap { it.shelf.tags }.distinct().sortedWith(Collator.getInstance())
@@ -126,6 +137,7 @@ fun Filter.name(): String = when (this) {
     Filter.All -> stringResource(R.string.filter_all)
     Filter.Favorites -> stringResource(R.string.filter_favorites)
     Filter.Attention -> stringResource(R.string.filter_attention)
+    Filter.Codes -> stringResource(R.string.filter_codes)
     Filter.Archive -> stringResource(R.string.filter_archive)
     Filter.Trash -> stringResource(R.string.filter_trash)
     is Filter.Kind -> kindName(kind)
@@ -138,10 +150,11 @@ fun FilterMenu(model: VaultModel) {
     val live = model.items.filter { !it.shelf.isAway }
     val kinds = listOf(Item.LOGIN, Item.CARD, Item.ADDRESS, Item.NOTE, Item.TOKEN, Item.SSH_KEY).filter { k -> live.any { it.kind == k } }.map { Filter.Kind(it) }
     val first = listOf(Filter.All, Filter.Favorites) + if (model.filter == Filter.Attention || live.any { it.needsAttention(model.reviews[it.id]) }) listOf(Filter.Attention) else emptyList()
+    val codes = if (model.filter == Filter.Codes || live.any { model.reviews[it.id]?.lacksCode == true }) listOf(Filter.Codes) else emptyList()
     Row(Modifier.padding(horizontal = 8.dp)) { Column(Modifier.weight(1f)) {
         TextButton({ open = true }) { Text(stringResource(R.string.filter_shown, model.filter.name()), maxLines = 1, overflow = TextOverflow.Ellipsis) }
         DropdownMenu(open, { open = false }) {
-            listOf(first, kinds, live.tags.map { Filter.Tag(it) }, listOf(Filter.Archive, Filter.Trash)).filter { it.isNotEmpty() }.forEachIndexed { i, group ->
+            listOf(first + codes, kinds, live.tags.map { Filter.Tag(it) }, listOf(Filter.Archive, Filter.Trash)).filter { it.isNotEmpty() }.forEachIndexed { i, group ->
                 if (i > 0) HorizontalDivider()
                 for (f in group) DropdownMenuItem({ Text(f.name()) }, { open = false; model.touched(); model.filter = f })
             }
@@ -173,9 +186,11 @@ fun ShelfLines(item: Item, review: Review?) {
     val lines = listOfNotNull(
         if (item.shelf.tags.isEmpty()) null else stringResource(R.string.tags_of, item.shelf.tags.joinToString(", ") { it.visible }),
         item.daysLeftInTrash()?.let { stringResource(R.string.trash_text, it) } ?: if (item.shelf.archived) stringResource(R.string.archive_text) else null,
+        if (!item.shelf.isAway && review?.isLeaked == true) stringResource(R.string.advice_leaked) else null,
         if (!item.shelf.isAway && review?.isWeak == true) stringResource(R.string.advice_weak) else null,
         if (!item.shelf.isAway && review != null && review.others > 0) stringResource(R.string.advice_same, review.others) else null,
-        if (!item.shelf.isAway && item.hasOpenSite) stringResource(R.string.advice_open) else null)
+        if (!item.shelf.isAway && item.hasOpenSite) stringResource(R.string.advice_open) else null,
+        if (!item.shelf.isAway && review?.lacksCode == true) stringResource(R.string.advice_code) else null)
     for (l in lines) Quiet(l, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
 }
 

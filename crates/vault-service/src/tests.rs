@@ -1239,7 +1239,8 @@ fn damaged_requests_are_refused_and_change_nothing() {
             Op::Duplicate => { head(w, 5); w.bytes(&[11; 16]).bytes(&item).bytes(&base).text("t 2"); }
             Op::EmptyTrash => { head(w, 2); w.u64(5); }
             Op::KeepMade => { head(w, 3); w.text("https://a.test").text("dummy"); }
-            Op::ListMade => head(w, 1),
+            Op::ListMade | Op::LeakPrefixes => head(w, 1),
+            Op::LeakCount => { head(w, 4); w.bytes(&item).bytes(&base).text("0018A45C4D1DEF81644B54AB7F969B88D65:1"); }
             Op::SpareState | Op::SpareNew | Op::SpareShow | Op::SpareRequest => head(w, 1),
             Op::SpareMake => { head(w, 3); w.text("GSK0").text(PASSWORD); }
             Op::SpareEnter => { head(w, 4); w.text("GSK0").text(PASSWORD).u64(3); }
@@ -1311,7 +1312,7 @@ fn the_app_uses_the_same_numbers() {
             })
             .collect()
     };
-    for (s, r, n) in [("enum Op:", "pub enum Op {", 91), ("enum Failure:", "pub enum Code {", 35)] {
+    for (s, r, n) in [("enum Op:", "pub enum Op {", 93), ("enum Failure:", "pub enum Code {", 35)] {
         let (s, r) = (numbers(swift, s, "case "), numbers(rust, r, ""));
         assert_eq!(s, r);
         assert_eq!(r.len(), n);
@@ -1628,8 +1629,10 @@ fn weak_and_repeated_passwords_are_told_without_showing_any() {
         let mut r = Request::new(&bytes).ok().unwrap();
         let mut all: Vec<_> = (0..r.array(99).unwrap())
             .map(|_| {
-                r.tuple(3).unwrap();
-                (r.id().unwrap(), r.flag().unwrap(), r.u64().unwrap())
+                r.tuple(4).unwrap();
+                let one = (r.id().unwrap(), r.flag().unwrap(), r.u64().unwrap());
+                assert!(!r.flag().unwrap(), "no site is known");
+                one
             })
             .collect();
         all.sort();
@@ -1638,6 +1641,30 @@ fn weak_and_repeated_passwords_are_told_without_showing_any() {
     assert_eq!(review(), [(weak.0, true, 0), (a.0, false, 1), (b.0, false, 1), (named.0, true, 0)]);
     bed.arrange(s, b, false, true, &[], true).unwrap();
     assert_eq!(review(), [(weak.0, true, 0), (named.0, true, 0)]);
+}
+
+#[test]
+fn a_leaked_password_is_found_without_telling_which_one_is_meant() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let add = |n: u8, secret: &str| bed.add(s, [n; 16], [Some("t"), Some("me"), Some(secret), None, None]).unwrap();
+    let (leaked, away) = (add(1, "password"), add(2, "other"));
+    bed.arrange(s, away, false, true, &[], true).unwrap();
+    let b = bed.call(Op::LeakPrefixes, |w| _ = w.array(1).u64(s)).unwrap();
+    let mut r = Request::new(&b).ok().unwrap();
+    assert_eq!(r.array(9).unwrap(), 1, "not what is in the archive");
+    r.tuple(3).unwrap();
+    assert_eq!((r.id().unwrap(), r.id().unwrap(), r.text(9).unwrap()), (leaked.0, leaked.1, "5BAA6"));
+    let count = |base: [u8; 16], answer: &str| {
+        let b = bed.call(Op::LeakCount, |w| _ = w.array(4).u64(s).bytes(&leaked.0).bytes(&base).text(answer))?;
+        let mut r = Request::new(&b).ok().unwrap();
+        r.tuple(1).unwrap();
+        Ok(r.u64().unwrap())
+    };
+    assert_eq!(count(leaked.1, "1E4C9B93F3F0682250B6CF8331B7EE68FD8:7\r\n"), Ok(7));
+    assert_eq!(count(leaked.1, "0018A45C4D1DEF81644B54AB7F969B88D65:7"), Ok(0));
+    assert_eq!(count(leaked.1, "sorry"), Err(Code::BadRequest));
+    assert_eq!(count([9; 16], "0018A45C4D1DEF81644B54AB7F969B88D65:7"), Err(Code::RevisionConflict));
 }
 
 /// `vectors` holds a vault from before the format was fixed, and one that a later version wrote.

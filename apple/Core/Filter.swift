@@ -4,7 +4,7 @@ import Foundation
 
 /// Which items the list shows.
 public enum Filter: Hashable, Sendable {
-    case all, favorites, attention, archive, trash
+    case all, favorites, attention, codes, archive, trash
     case kind(Kind)
     case tag(String)
 
@@ -13,6 +13,7 @@ public enum Filter: Hashable, Sendable {
         case .all: L("All Items")
         case .favorites: L("Favorites")
         case .attention: L("Needs Attention")
+        case .codes: L("Could Use One-Time Codes")
         case .archive: L("Archive")
         case .trash: L("Trash")
         case .kind(let k): k.name
@@ -34,7 +35,7 @@ public extension Item {
 
 public extension Filter {
     /// `needsAttention` is asked only where it matters.
-    func lists(_ i: Item, needsAttention: (Item) -> Bool) -> Bool {
+    func lists(_ i: Item, lacksCode: (Item) -> Bool, needsAttention: (Item) -> Bool) -> Bool {
         // In the trash it is nowhere else, whatever else is said of it.
         if self == .trash || i.shelf.trashed != nil { return self == .trash && i.shelf.trashed != nil }
         if self == .archive || i.shelf.archived { return self == .archive && i.shelf.archived }
@@ -42,6 +43,7 @@ public extension Filter {
         case .all, .archive, .trash: true
         case .favorites: i.shelf.favorite
         case .attention: needsAttention(i)
+        case .codes: lacksCode(i)
         case .kind(let k): i.kind == k && !i.damaged
         case .tag(let t): i.shelf.tags.contains(t)
         }
@@ -90,9 +92,14 @@ public extension Item {
     func advice(_ review: Review?) -> [String] {
         guard !shelf.isAway else { return [] }
         let r = review ?? Review()
-        return (r.isWeak ? [L("This password is easy to guess. Make a new one at the site, and save it here.")] : [])
+        return (r.isLeaked ? [L("This password is in a known leak, so anybody can try it. Make a new one at the site, and save it here.")] : [])
+            + (r.isWeak ? [L("This password is easy to guess. Make a new one at the site, and save it here.")] : [])
             + (r.others > 0 ? [L("The same password is in \(r.others) other items. If one site leaks it, the others are open too.")] : [])
             + (openSite == nil ? [] : [L("The saved site is not encrypted (http). If the site has an https address, save that one.")])
+    }
+    /// What the owner could do, although nothing is wrong.
+    func offer(_ review: Review?) -> String? {
+        !shelf.isAway && review?.lacksCode == true ? L("This site also takes one-time codes. Turn on two-step sign-in there, and save the setup key here.") : nil
     }
 }
 

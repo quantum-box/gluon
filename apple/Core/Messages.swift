@@ -93,6 +93,8 @@ package enum Op: UInt32, CaseIterable, Sendable {
     case emptyTrash = 89
     case keepMade = 90
     case listMade = 91
+    case leakPrefixes = 92
+    case leakCount = 93
 }
 
 public enum Failure: Int32, Error, CaseIterable, Sendable {
@@ -163,6 +165,7 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
     case badSecretKey = 127
     case oldSecretKey = 128
     case tooManyTries = 129
+    case leaksUnreachable = 130
 
     public var message: String {
         switch self {
@@ -227,6 +230,7 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
         case .badSecretKey: L("The Secret Key or the password is wrong. Use the master password that your other devices had when you made the Secret Key")
         case .oldSecretKey: L("This Secret Key is no longer in use. Look for the newest one, or add this device from another one")
         case .tooManyTries: L("There were too many tries. Wait an hour, and then try again")
+        case .leaksUnreachable: L("The list of leaked passwords cannot be reached. Gluon will try again")
         case .unsigned: L("This Gluon is not signed, so it cannot open the vault")
         }
     }
@@ -344,6 +348,9 @@ package enum AgentOp: UInt32, CaseIterable, Sendable {
     case syncKeyShow = 1040
     /// `[session, code, password]` → `[]`, on the new device. Asks the owner, and joins the others.
     case syncKeyEnter = 1041
+    /// `[session]` → `[[item...]]`: whose password is in a known leak. Asks a service on the internet about those that
+    /// were not asked about today, so the window wants it only if the owner does.
+    case leaks = 1042
 }
 
 /// Asked by the programs that fill in pages, which can ask nothing else but `hello`. `wanted` is a `Wanted`.
@@ -511,7 +518,13 @@ public struct Review: Equatable, Sendable {
     public var isWeak = false
     /// How many other items have the same one.
     public var others = 0
-    public init(isWeak: Bool = false, others: Int = 0) { (self.isWeak, self.others) = (isWeak, others) }
+    /// Its site takes one-time codes, and there is neither one nor a passkey here.
+    public var lacksCode = false
+    /// It is in a known leak. Only if the owner lets Gluon ask.
+    public var isLeaked = false
+    public init(isWeak: Bool = false, others: Int = 0, lacksCode: Bool = false, isLeaked: Bool = false) { (self.isWeak, self.others, self.lacksCode, self.isLeaked) = (isWeak, others, lacksCode, isLeaked) }
+    /// A code is an offer, and nothing is wrong without it.
+    public var needsAttention: Bool { isWeak || others > 0 || isLeaked }
 }
 
 /// Lets an item be used without a question. Only the owner's yes makes one, and every edit of the item ends it.

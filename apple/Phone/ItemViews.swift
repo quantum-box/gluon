@@ -43,6 +43,7 @@ struct FilterMenu: View {
                 row(.all, "tray.full")
                 row(.favorites, "star")
                 if model.filter == .attention || live.contains(where: { !model.advice($0).isEmpty }) { row(.attention, "exclamationmark.shield") }
+                if model.filter == .codes || live.contains(where: { model.reviews[$0.id]?.lacksCode == true }) { row(.codes, "clock.badge.checkmark") }
                 Section { ForEach(Kind.allCases.filter { k in live.contains { $0.kind == k && !$0.damaged } }, id: \.self) { row(.kind($0), $0.picture) } }
                 if !tags.isEmpty { Section { ForEach(tags, id: \.self) { row(.tag($0), "tag") } } }
                 Section {
@@ -128,6 +129,7 @@ struct ItemPage: View {
                 ForEach(model.advice(item), id: \.self) { text in
                     Label { Text(verbatim: text) } icon: { Image(systemName: "exclamationmark.shield").foregroundStyle(.orange) }.font(.subheadline)
                 }
+                if let offer = item.offer(model.reviews[item.id]) { Label { Text(verbatim: offer) } icon: { Image(systemName: "clock.badge.checkmark") }.font(.subheadline).foregroundStyle(.secondary) }
             }
             if item.damaged {
                 Section { Text("This item can’t be read. Look at it on your Mac.") }

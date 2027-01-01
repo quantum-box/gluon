@@ -205,8 +205,8 @@ class PhoneVault(private val folder: File) {
     suspend fun words(): List<String> = alone { Parts(ask(SUGGEST_PASSWORD), 6).rest { it.text() } }
     /** Only of those that need something. */
     suspend fun review(): Map<Bytes, Review> = alone {
-        val all = (ask(REVIEW, session) as List<*>).map { one -> Parts(one!!, 3).let { Triple(Bytes(it.bytes()), it.flag(), it.number()) } }
-        all.associate { (id, weak, group) -> id to Review(weak, if (group == 0L) 0 else all.count { it.third == group } - 1) }
+        val all = (ask(REVIEW, session) as List<*>).map { one -> Parts(one!!, 4).let { Triple(Bytes(it.bytes()), it.flag(), it.number()) to it.flag() } }
+        all.associate { (r, code) -> r.first to Review(r.second, if (r.third == 0L) 0 else all.count { it.first.third == r.third } - 1, code) }
     }
     suspend fun delete(item: Item): Unit = alone { ask(DELETE, session, number(), item.id.b, item.revision.b) }
     suspend fun reveal(item: Bytes, part: Part): String = alone { Parts(ask(REVEAL, session, item.b, part.kind, part.index), 1).text() }
@@ -274,6 +274,8 @@ class PhoneVault(private val folder: File) {
         const val EMPTY_TRASH = 89
         const val KEEP_MADE = 90
         const val LIST_MADE = 91
+        const val LEAK_PREFIXES = 92
+        const val LEAK_COUNT = 93
 
         /** Another one for each thing that is asked for. */
         fun number() = ByteArray(16).also { SecureRandom().nextBytes(it) }

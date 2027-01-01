@@ -188,13 +188,20 @@ public struct VaultClient: Sendable {
     }
     /// Only of those that need something.
     public func review(_ s: Session) throws -> [Data: Review] {
-        var p = try call(.review, s, [], nil), all = [(id: Data, weak: Bool, group: UInt64)]()
+        var p = try call(.review, s, [], nil), all = [(id: Data, weak: Bool, group: UInt64, code: Bool)]()
         while !p.isEmpty {
-            var i = try Parts(try p.next(), 3)
-            all.append((try i.bytes(), try i.flag(), try i.number()))
+            var i = try Parts(try p.next(), 4)
+            all.append((try i.bytes(), try i.flag(), try i.number(), try i.flag()))
         }
         let sizes = Dictionary(all.map { ($0.group, 1) }, uniquingKeysWith: +)
-        return Dictionary(all.map { ($0.id, Review(isWeak: $0.weak, others: $0.group == 0 ? 0 : sizes[$0.group, default: 1] - 1)) }) { $1 }
+        return Dictionary(all.map { ($0.id, Review(isWeak: $0.weak, others: $0.group == 0 ? 0 : sizes[$0.group, default: 1] - 1, lacksCode: $0.code)) }) { $1 }
+    }
+    /// Whose password is in a known leak.
+    public func leaks(_ s: Session) throws -> [Data] {
+        var p = try Parts(try call(AgentOp.leaks.rawValue, [.number(s.number)]), 1)
+        var all = try Parts(try p.next()), ids = [Data]()
+        while !all.isEmpty { ids.append(try all.bytes()) }
+        return ids
     }
 
     public func reveal(_ s: Session, _ item: Data, _ part: SecretPart) throws -> String {

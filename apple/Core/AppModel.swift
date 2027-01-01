@@ -45,7 +45,17 @@ public final class AppModel {
         }
     }
     /// The passwords that could be better. Worked out by the vault when the window asks for it.
-    public private(set) var reviews: [Data: Review] = [:] { didSet { if reviews != oldValue, filter == .attention { look() } } }
+    public private(set) var reviews: [Data: Review] = [:] { didSet { if reviews != oldValue, filter == .attention || filter == .codes { look() } } }
+    private var leaked: Set<Data> = []
+    /// Whether Gluon may ask on the internet about leaks. Off until the owner says so.
+    public var findsLeaks: Bool {
+        didSet {
+            guard findsLeaks != oldValue else { return }
+            store?.set(findsLeaks, forKey: Self.leaksKey)
+            if !findsLeaks { leaked = []; for id in reviews.keys { reviews[id]?.isLeaked = false } }
+        }
+    }
+    private static let leaksKey = "findsLeaks"
     private func look() {
         listed = items.filter(isListed).count
         shown = index.found(search).filter(isListed)
@@ -183,6 +193,7 @@ public final class AppModel {
 
     public init(_ transport: any VaultTransport, store: UserDefaults? = nil, now: @escaping @MainActor () -> Date = { Date() }) {
         (client, self.store, self.now) = (VaultClient(transport), store, now)
+        findsLeaks = store?.bool(forKey: Self.leaksKey) ?? false
         order = store?.string(forKey: Self.orderKey).flatMap(Order.init) ?? .name
         savedCode = store?.string(forKey: Self.savedKey).map { URL(filePath: $0) }
         unfinished = store?.data(forKey: Self.unfinishedKey).flatMap { try? JSONDecoder().decode(Unfinished.self, from: $0) }
@@ -371,7 +382,7 @@ public final class AppModel {
         (job, writing) = (nil, false)
         locks += 1
         (session, items, activity, search, selection, examined, sync, sharing) = (nil, [], [], "", nil, false, nil, Sharing())
-        (filter, reviews) = (.all, [:])
+        (filter, reviews, leaked) = (.all, [:], [])
         (openedByCode, lacksCode, hasUnsaved, copied) = (false, false, false, nil)
         asking.forget()
         quick.forget()
@@ -552,7 +563,21 @@ public final class AppModel {
     public func refreshReviews() async {
         guard phase == .open, let new = try? await run(quietly: true, { try $0.review($1) }), phase == .open else { return }
         reviews = new
+        merge()
+        // Only advice. Without a connection it comes the next time.
+        if findsLeaks { _ = try? await findLeaks() }
     }
+    /// Returns how many there are.
+    @discardableResult public func findLeaks() async throws -> Int {
+        guard findsLeaks else { return 0 }
+        let found = Set(try await run(quietly: true) { try $0.leaks($1) })
+        guard phase == .open, findsLeaks else { return 0 }
+        leaked = found
+        for id in reviews.keys { reviews[id]?.isLeaked = false }
+        merge()
+        return found.count
+    }
+    private func merge() { for id in leaked { reviews[id, default: Review()].isLeaked = true } }
 
     // MARK: Signing for git
 

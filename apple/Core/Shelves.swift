@@ -1,9 +1,9 @@
 import Foundation
 
 extension AppModel {
-    public func needsAttention(_ i: Item) -> Bool { !i.shelf.isAway && (reviews[i.id] != nil || i.openSite != nil || i.rules.contains { $0.isEnding() }) }
+    public func needsAttention(_ i: Item) -> Bool { !i.shelf.isAway && (reviews[i.id]?.needsAttention == true || i.openSite != nil || i.rules.contains { $0.isEnding() }) }
 
-    func isListed(_ i: Item) -> Bool { filter.lists(i, needsAttention: needsAttention) }
+    func isListed(_ i: Item) -> Bool { filter.lists(i, lacksCode: { reviews[$0.id]?.lacksCode == true }, needsAttention: needsAttention) }
     public var tags: [String] { items.tags }
 
     /// Changes nothing that anybody else sees or that the item holds, so nothing is asked.

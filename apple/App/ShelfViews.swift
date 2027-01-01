@@ -14,6 +14,7 @@ struct FilterMenu: View {
                 row(.all, "tray.full")
                 row(.favorites, "star")
                 if attention > 0 || model.filter == .attention { Label(L("Needs Attention (\(attention))"), systemImage: "exclamationmark.shield").tag(Filter.attention) }
+                if live.contains(where: { model.reviews[$0.id]?.lacksCode == true }) || model.filter == .codes { row(.codes, "clock.badge.checkmark") }
                 Divider()
                 ForEach(kinds) { row(.kind($0), nil) }
                 if !model.tags.isEmpty {
@@ -50,13 +51,19 @@ struct AdviceLines: View {
     let item: Item
 
     var body: some View {
-        let all = advice
-        if !all.isEmpty {
+        let all = advice, offer = item.offer(model.reviews[item.id])
+        if !all.isEmpty || offer != nil {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(all, id: \.self) { text in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Image(systemName: "exclamationmark.shield").foregroundStyle(Color.warn).accessibilityHidden(true)
                         Text(verbatim: text).styled(.callout).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                if let offer {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Image(systemName: "clock.badge.checkmark").foregroundStyle(Color.soft).accessibilityHidden(true)
+                        Text(verbatim: offer).styled(.callout).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }

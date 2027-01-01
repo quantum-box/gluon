@@ -8,7 +8,7 @@ mod secret_key;
 mod totp;
 
 pub use secret_key::{SecretKey, SpareKey, SparePass, SpareSeal};
-pub use totp::{parse_totp, totp_code};
+pub use totp::{parse_totp, sha1, totp_code};
 
 use argon2::{Algorithm, Argon2, Block, Params, Version};
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305, aead::{Aead, Payload}};

@@ -30,7 +30,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** The vault on this phone, for the screens. Open only while the app is on the screen. As apple/Phone/VaultModel.swift. */
-class VaultModel(private val app: Application, private val vault: PhoneVault) : AndroidViewModel(app) {
+class VaultModel(private val app: Application, private val vault: PhoneVault, asking: LeakAsking = PwnedPasswords) : AndroidViewModel(app) {
     constructor(app: Application) : this(app, PhoneVault(app))
 
     /** Null if this build knows no sync server. */
@@ -44,12 +44,22 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
     var items by mutableStateOf(emptyList<Item>()); private set
     /** Which of them the list shows. */
     var filter by mutableStateOf<Filter>(Filter.All)
+    private val list = app.getSharedPreferences("list", Context.MODE_PRIVATE)
     /** How the list is sorted. Kept for the next time. */
-    var order by mutableStateOf(app.getSharedPreferences("list", Context.MODE_PRIVATE).getString("order", null).let { s -> Order.entries.find { it.name == s } } ?: Order.Name); private set
+    var order by mutableStateOf(list.getString("order", null).let { s -> Order.entries.find { it.name == s } } ?: Order.Name); private set
     fun sortBy(o: Order) {
         order = o
-        app.getSharedPreferences("list", Context.MODE_PRIVATE).edit().putString("order", o.name).apply()
+        list.edit().putString("order", o.name).apply()
         items = o.sorted(items)
+    }
+    private val leaks = Leaks(asking, list.getStringSet("leaksKnown", null).orEmpty()) { list.edit().putStringSet("leaksKnown", it).apply() }
+    /** Whether Gluon may ask on the internet about leaks. Off until the owner says so. */
+    var findsLeaks by mutableStateOf(list.getBoolean("findsLeaks", false)); private set
+    fun findLeaks(on: Boolean) {
+        touched()
+        findsLeaks = on
+        list.edit().putBoolean("findsLeaks", on).also { if (!on) it.remove("leaksKnown") }.apply()
+        if (step == Step.Open && !example) take(items)
     }
     /** The passwords that could be better. Worked out by the vault after each opening and change. */
     var reviews by mutableStateOf(emptyMap<Bytes, Review>()); private set
@@ -173,6 +183,11 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
         // Only advice. If it cannot be had now, it comes the next time.
         viewModelScope.launch {
             try { vault.review().let { if (mine == turn) reviews = it } } catch (_: Failure) {}
+            if (findsLeaks) try {
+                val session = vault.current()
+                val found = leaks.find { op, values -> vault.pass(session, op, *values) }
+                if (mine == turn && findsLeaks) reviews = reviews + found.associateWith { (reviews[it] ?: Review(false, 0)).copy(isLeaked = true) }
+            } catch (_: Failure) {} catch (_: IOException) {} catch (_: BadMessage) {}
             // What was put there so long ago that nobody will want it back.
             val end = System.currentTimeMillis() / 1000 - Shelf.DAYS_IN_TRASH * Shelf.DAY
             if (canEdit && mine == turn && items.any { i -> i.shelf.trashed?.let { it < end } == true }) try {

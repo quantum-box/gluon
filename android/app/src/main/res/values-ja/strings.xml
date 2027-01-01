@@ -332,4 +332,12 @@
     <string name="made_days">新しいものから50件まで、30日間残ります。</string>
     <string name="date_created">追加: %1$s</string>
     <string name="date_changed">変更: %1$s</string>
+    <string name="filter_codes">ワンタイムコードを使えるもの</string>
+    <string name="advice_leaked">このパスワードは、漏えいの一覧に載っています。だれでも試せるので、サイトで新しいものに変えて、ここに保存してください。</string>
+    <string name="advice_code">このサイトでは、ワンタイムコードも使えます。サイトで2段階認証をオンにして、セットアップキーをここに保存してください。</string>
+    <string name="leaks_on">漏えいしたパスワードを調べる</string>
+    <string name="leaks_off">漏えいしたパスワードを調べるのをやめる</string>
+    <string name="leaks_title">漏えいしたパスワードを調べますか？</string>
+    <string name="leaks_yes">オンにする</string>
+    <string name="leaks_text">1日に1回、インターネットのHave I Been Pwnedに、パスワードが漏えいの一覧にあるかを尋ねます。このスマホから出るのは、パスワードの指紋の先頭5桁だけで、漏えいした約1000個のパスワードに共通です。パスワード、サイト、ユーザー名は送りません。</string>
 </resources>

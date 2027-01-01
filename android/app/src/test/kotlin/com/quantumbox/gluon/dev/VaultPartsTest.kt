@@ -5,6 +5,7 @@ import java.io.File
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import kotlinx.coroutines.runBlocking
 import org.junit.Test
 
 class VaultPartsTest {
@@ -32,7 +33,7 @@ class VaultPartsTest {
         val code = File("src/main/kotlin/com/quantumbox/gluon/dev/PhoneVault.kt").readText()
         val (failures, ops) = mine(code.substringAfter("class Failure").substringBefore("class Bytes")) to mine(code.substringAfter("private val line"))
         val sync = mine(File("src/main/kotlin/com/quantumbox/gluon/dev/PhoneSync.kt").readText()).filterKeys { it.startsWith("Sync") || it.startsWith("Share") }
-        assertEquals(28 to 15, ops.size to sync.size)
+        assertEquals(30 to 15, ops.size to sync.size)
         for ((n, v) in ops + sync) assertEquals(n, numbers("Op")[n], v)
         for ((n, v) in failures) assertEquals(n, numbers("Code")[if (n == "Integrity") "IntegrityFailure" else if (n == "Rollback") "RollbackRejected" else n], v)
     }
@@ -148,7 +149,7 @@ class VaultPartsTest {
             item("GitHub", shelf = Shelf(favorite = true, tags = listOf("Work"))), item("Old", site = "http://example.com", shelf = Shelf(favorite = true, archived = true, tags = listOf("Past"))),
             item("Shop", site = "http://shop.example.com"), item("Router", site = "http://localhost:8080"), item("Token", Item.TOKEN), item("Bank"),
             item("Gone", shelf = Shelf(favorite = true, archived = true, trashed = 1)))
-        val reviews = mapOf(all[5].id to Review(true, 0))
+        val reviews = mapOf(all[5].id to Review(true, 0), all[0].id to Review(false, 0, lacksCode = true))
         fun names(f: Filter) = all.filter { f.lists(it, reviews[it.id]) }.map { it.title }
         assertEquals(listOf("GitHub", "Shop", "Router", "Token", "Bank"), names(Filter.All))
         assertEquals(listOf("GitHub"), names(Filter.Favorites))
@@ -157,9 +158,34 @@ class VaultPartsTest {
         assertEquals(listOf("Shop", "Bank"), names(Filter.Attention))
         assertEquals(listOf("Old"), names(Filter.Archive))
         assertEquals(listOf("Gone"), names(Filter.Trash))
+        assertEquals(listOf("GitHub"), names(Filter.Codes))
         assertEquals("not those of the archive", listOf("Work"), all.tags)
         assertEquals(listOf("GitHub"), all.found("work").map { it.title })
         for ((tag, fits) in listOf("Work" to true, "仕事" to true, " " to false, "a\nb" to false, "\uD83D\uDE00".repeat(60) to true, "a".repeat(61) to false)) assertEquals(tag, fits, isTag(tag))
+    }
+
+    @Test fun `about a leak each password is asked once a day, and only by five digits`() = runBlocking<Unit> {
+        val asked = java.util.Collections.synchronizedList(mutableListOf<String>())
+        var down = false
+        var written = emptySet<String>()
+        val service = LeakAsking { asked += it; if (down) throw java.io.IOException(); "answer for $it" }
+        fun id(n: Int) = ByteArray(16) { n.toByte() }
+        var logins = listOf(listOf(id(1), id(11), "5BAA6"), listOf(id(2), id(12), "5BAA6"), listOf(id(3), id(13), "00000"))
+        val vault: suspend (Int, Array<Any>) -> Any = { op, v ->
+            if (op == PhoneVault.LEAK_PREFIXES) logins else listOf(if (v[2] == "answer for 5BAA6") 7L else 0L)
+        }
+        val leaks = Leaks(service) { written = it }
+        assertEquals(setOf(Bytes(id(1)), Bytes(id(2))), leaks.find(1000, vault))
+        assertEquals(listOf("00000", "5BAA6"), asked.sorted())
+        leaks.find(1000 + Leaks.GOOD - 1, vault)
+        // Also after the app was ended.
+        assertEquals(setOf(Bytes(id(1)), Bytes(id(2))), Leaks(service, written).find(2000, vault))
+        assertEquals(2, asked.size)
+        logins = listOf(listOf(id(1), id(21), "11111"))
+        assertEquals("with another password", emptySet<Bytes>(), leaks.find(2000, vault))
+        assertEquals("11111", asked.last())
+        down = true
+        assertThrows(java.io.IOException::class.java) { runBlocking { leaks.find(2000 + Leaks.GOOD, vault) } }
     }
 
     @Test fun `the trash keeps an item for 30 days, and the list can be sorted by date`() {

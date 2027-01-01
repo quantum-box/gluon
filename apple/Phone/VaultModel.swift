@@ -28,6 +28,16 @@ import UniformTypeIdentifiers
     private static let orderKey = "itemOrder"
     /// The passwords that could be better. Worked out by the vault after each opening and change.
     private(set) var reviews: [Data: Review] = [:]
+    /// Whether Gluon may ask on the internet about leaks. Off until the owner says so.
+    var findsLeaks = UserDefaults.standard.bool(forKey: VaultModel.leaksKey) {
+        didSet {
+            UserDefaults.standard.set(findsLeaks, forKey: Self.leaksKey)
+            if !findsLeaks { UserDefaults.standard.removeObject(forKey: Self.leaksKnownKey) }
+            take(items)
+        }
+    }
+    private static let leaksKey = "findsLeaks", leaksKnownKey = "leaksKnown"
+    @ObservationIgnored private let leaks: Leaks
     private(set) var hasLatch = false
     private(set) var working = false
     private(set) var problem: String?
@@ -50,7 +60,9 @@ import UniformTypeIdentifiers
     /// Nil if this build knows no sync server.
     let sync: PhoneSync?
 
-    init(_ home: Home? = .shared, sync: PhoneSync? = .built()) {
+    init(_ home: Home? = .shared, sync: PhoneSync? = .built(), leaks: (any LeakAsking)? = nil) {
+        // An app on a phone does not stay, so what is known is written down. Else every start would ask again about all.
+        self.leaks = Leaks(leaks ?? PwnedPasswords(), stored: UserDefaults.standard.data(forKey: Self.leaksKnownKey)) { UserDefaults.standard.set($0, forKey: Self.leaksKnownKey) }
         (self.home, vault, self.sync) = (home, home.map(PhoneVault.init), sync)
         sync?.arrived = { [weak self] in await self?.reload() }
         sync?.prove = { [weak self] in try await self?.prove($0) ?? { throw Failure.sessionExpired }() }
@@ -148,13 +160,23 @@ import UniformTypeIdentifiers
         if case .tag(let t) = filter, !all.tags.contains(t) { filter = .all }
         let mine = turn
         Task {
-            if let vault, let new = try? await vault.review(), mine == turn { reviews = new }
+            if let vault, let new = try? await vault.review(), mine == turn {
+                reviews = new
+                await findLeaks(mine)
+            }
             // What was put there so long ago that nobody will want it back.
             let end = Date().addingTimeInterval(-Double(Shelf.daysInTrash) * 86400)
             if canEdit, mine == turn, items.contains(where: { $0.shelf.trashed.map { $0 < end } == true }), let vault {
                 if (try? await vault.emptyTrash(before: end)) != nil { await changed() }
             }
         }
+    }
+    /// Only advice. Without a connection it comes the next time.
+    private func findLeaks(_ mine: Int) async {
+        guard findsLeaks, let vault else { return }
+        let session = await vault.current
+        guard let found = try? await leaks.find({ op, values in try await vault.pass(session, op, values) }), mine == turn, findsLeaks else { return }
+        for id in found { reviews[id, default: Review()].isLeaked = true }
     }
     /// Another device has changed something.
     private func reload() async {
@@ -360,7 +382,7 @@ import UniformTypeIdentifiers
     // MARK: One item
 
     func advice(_ item: Item) -> [String] { item.advice(reviews[item.id]) }
-    func isListed(_ item: Item) -> Bool { filter.lists(item) { !advice($0).isEmpty } }
+    func isListed(_ item: Item) -> Bool { filter.lists(item, lacksCode: { reviews[$0.id]?.lacksCode == true }) { !advice($0).isEmpty } }
 
     func reveal(_ item: Item, _ part: SecretPart) async -> String? {
         touched()

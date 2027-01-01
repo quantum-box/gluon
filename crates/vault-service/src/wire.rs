@@ -592,7 +592,7 @@ pub(crate) fn review(vault: &Vault<Store, Checkpoints>, s: &Session) -> Outcome<
     each_item(vault, s, |id, _, p| {
         if p.kind == ItemKind::Login && !p.secret.is_empty() {
             groups.entry(vault_crypto::intent_digest(p.secret.as_bytes())).or_default().push(all.len());
-            all.push((id, !password::is_strong(&p.secret, &[&p.username, &p.title]), 0));
+            all.push((id, !password::is_strong(&p.secret, &[&p.username, &p.title]), 0, health::could_have_code(&p)));
         }
     })?;
     let mut same: Vec<_> = groups.into_values().filter(|g| g.len() > 1).collect();
@@ -602,10 +602,10 @@ pub(crate) fn review(vault: &Vault<Store, Checkpoints>, s: &Session) -> Outcome<
             all[*at].2 = n as u64 + 1;
         }
     }
-    all.retain(|(_, weak, group)| *weak || *group > 0);
+    all.retain(|(_, weak, group, code)| *weak || *group > 0 || *code);
     reply(all.len(), all.len() * 32, |w| {
-        for (id, weak, group) in &all {
-            w.array(3).bytes(&id.0).u64((*weak).into()).u64(*group);
+        for (id, weak, group, code) in &all {
+            w.array(4).bytes(&id.0).u64((*weak).into()).u64(*group).u64((*code).into());
         }
     })
 }

@@ -125,6 +125,7 @@ fun VaultScreen(model: VaultModel, scanSync: (Boolean) -> Unit, scanCode: () -> 
     val copied = stringResource(R.string.copied)
     LaunchedEffect(model.copies) { if (model.copies > 0) said.showSnackbar(copied) }
     val saved = stringResource(model.done)
+    var allowing by remember(model.step) { mutableStateOf(false) }
     var listing by remember(model.step) { mutableStateOf(false) }
     LaunchedEffect(model.saves) { if (model.saves > 0) said.showSnackbar(saved) }
     // Not over the lock: the camera is another app, so the vault may have to be opened again after it.
@@ -158,6 +159,7 @@ fun VaultScreen(model: VaultModel, scanSync: (Boolean) -> Unit, scanCode: () -> 
                             if (model.step == VaultModel.Step.Open) DropdownMenuItem({ Text(stringResource(R.string.lock)) }, { menu = false; model.lockHere() })
                             if (model.sync != null && model.step == VaultModel.Step.Open) DropdownMenuItem({ Text(stringResource(R.string.sync_title)) }, { menu = false; model.connecting = true })
                             if (model.step == VaultModel.Step.Open) DropdownMenuItem({ Text(stringResource(R.string.made_title)) }, { menu = false; listing = true })
+                            if (model.step == VaultModel.Step.Open) DropdownMenuItem({ Text(stringResource(if (model.findsLeaks) R.string.leaks_off else R.string.leaks_on)) }, { menu = false; if (model.findsLeaks) model.findLeaks(false) else allowing = true })
                             // It would replace what is kept in step with the Mac.
                             if (model.sync?.isOn != true) DropdownMenuItem({ Text(stringResource(R.string.update)) }, { menu = false; pick() })
                             DropdownMenuItem({ Text(stringResource(R.string.autofill_on)) }, {
@@ -208,6 +210,13 @@ fun VaultScreen(model: VaultModel, scanSync: (Boolean) -> Unit, scanCode: () -> 
         }
     }
     if (listing && model.step == VaultModel.Step.Open) MadeDialog(model) { listing = false }
+    if (allowing) AlertDialog(
+        onDismissRequest = { allowing = false },
+        title = { Text(stringResource(R.string.leaks_title)) },
+        text = { Text(stringResource(R.string.leaks_text)) },
+        confirmButton = { TextButton({ allowing = false; model.findLeaks(true) }) { Text(stringResource(R.string.leaks_yes)) } },
+        dismissButton = { TextButton({ allowing = false }) { Text(stringResource(R.string.cancel)) } },
+    )
     if (discarding) AlertDialog(
         onDismissRequest = { discarding = false },
         title = { Text(stringResource(R.string.edit_discard_title)) },

@@ -1197,6 +1197,16 @@
         }
       }
     },
+    "Could Use One-Time Codes": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ワンタイムコードを使えるもの"
+          }
+        }
+      }
+    },
     "Country": {
       "localizations": {
         "ja": {
@@ -1585,6 +1595,16 @@
         }
       }
     },
+    "Look for leaked passwords": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "漏えいしたパスワードを調べる"
+          }
+        }
+      }
+    },
     "made in Gluon": {
       "localizations": {
         "ja": {
@@ -1661,6 +1681,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Chromeの%@のページに合う項目はありません。コピーはできます"
+          }
+        }
+      }
+    },
+    "Once a day, Gluon asks the service Have I Been Pwned on the internet whether your passwords are in known leaks. Only the first five digits of a password’s fingerprint leave this Mac, and about a thousand leaked passwords share them. No password, site or user name is sent.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1日に1回、インターネットのHave I Been Pwnedに、パスワードが漏えいの一覧にあるかを尋ねます。このMacから出るのは、パスワードの指紋の先頭5桁だけで、漏えいした約1000個のパスワードに共通です。パスワード、サイト、ユーザー名は送りません。"
           }
         }
       }
@@ -1949,6 +1979,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "新しいものから50件まで、30日間残ります"
+          }
+        }
+      }
+    },
+    "The list of leaked passwords cannot be reached. Gluon will try again": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "漏えいしたパスワードの一覧につながりません。あとでもう一度試します"
           }
         }
       }
@@ -6899,6 +6939,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "このパスワードは当てられやすいものです。サイトで新しいものに変えて、ここに保存してください。"
+          }
+        }
+      }
+    },
+    "This password is in a known leak, so anybody can try it. Make a new one at the site, and save it here.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このパスワードは、漏えいの一覧に載っています。だれでも試せるので、サイトで新しいものに変えて、ここに保存してください。"
+          }
+        }
+      }
+    },
+    "This site also takes one-time codes. Turn on two-step sign-in there, and save the setup key here.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このサイトでは、ワンタイムコードも使えます。サイトで2段階認証をオンにして、セットアップキーをここに保存してください。"
           }
         }
       }

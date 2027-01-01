@@ -3,6 +3,7 @@
 //! Messages are arrays with a fixed length, in the same strict encoding as the vault itself.
 //! An optional value is an array of none or one. No reply names a key, and no error carries text.
 
+mod health;
 mod http;
 mod kept;
 mod password;
@@ -354,8 +355,9 @@ pub enum Op {
     /// Without `keep earlier` all that was there before is deleted. `BadRequest` if a tag or the space could not be
     /// stored. What is in the trash stays there until `Delete` or `EmptyTrash`.
     Arrange = 77,
-    /// `[session]` → `[[item, weak, group]...]`: the logins whose password is easy to guess, or used by several.
-    /// Those with the same one have the same group, and 0 is for one of its own. Not those in the archive.
+    /// `[session]` → `[[item, weak, group, could have a code]...]`: the logins whose password is easy to guess, or used by
+    /// several, or whose site takes one-time codes and the item has none. Those with the same password have the same
+    /// group, and 0 is for one of its own. Not those in the archive or the trash.
     Review = 78,
     /// `[session]` → `[hint?]`, for the picture that a new device reads. None unless a password opened the vault
     /// since it was loaded.
@@ -393,10 +395,15 @@ pub enum Op {
     KeepMade = 90,
     /// `[session]` → `[[item, revision, site, Unix seconds]...]`, the latest first. `Reveal` shows one, and `Delete` ends it.
     ListMade = 91,
+    /// `[session]` → `[[item, revision, five digits]...]`: the logins, each with what Have I Been Pwned is asked about its password.
+    /// That service then gives all that begin the same. Sending it is up to the caller, and only if the owner wants it.
+    LeakPrefixes = 92,
+    /// `[session, item, base, answer]` → `[times]`: how often the password was seen in leaks, by that answer.
+    LeakCount = 93,
 }
 
 impl Op {
-    pub const ALL: [Op; 91] = [
+    pub const ALL: [Op; 93] = [
         Op::Open, Op::Close, Op::Create, Op::Unlock, Op::Lock, Op::State, Op::List, Op::Reveal, Op::OneTimeCode, Op::Add, Op::Edit,
         Op::Delete, Op::PrepareRecovery, Op::ConfirmRecovery, Op::PrepareRotation, Op::Rotate, Op::CancelRotation, Op::Backup,
         Op::VerifyBackup, Op::Restore, Op::PreviewImport, Op::CommitImport, Op::CheckPassword, Op::SuggestPassword,
@@ -410,7 +417,7 @@ impl Op {
         Op::ShareAnswered, Op::ShareKeep, Op::ShareItem, Op::ShareFollow, Op::ShareForget,
         Op::Shelves, Op::Arrange, Op::Review, Op::PasswordHint, Op::PasswordFits,
         Op::SpareState, Op::SpareNew, Op::SpareMake, Op::SpareShow, Op::SpareEnter, Op::SpareRequest, Op::SpareAnswered,
-        Op::Duplicate, Op::EmptyTrash, Op::KeepMade, Op::ListMade,
+        Op::Duplicate, Op::EmptyTrash, Op::KeepMade, Op::ListMade, Op::LeakPrefixes, Op::LeakCount,
     ];
 
     fn from_number(n: u32) -> Option<Self> {
@@ -1255,6 +1262,32 @@ impl Slot {
                         w.array(4).bytes(&id.0).bytes(&revision.0).text(&p.title).u64(*at);
                     }
                 })
+            }
+            Op::LeakPrefixes => {
+                expects(1)?;
+                r.end()?;
+                let mut all = Vec::new();
+                each_item(vault, session, |id, revision, p| {
+                    if p.kind == ItemKind::Login && !p.secret.is_empty() {
+                        all.push((id, revision, health::prefix(&p.secret)));
+                    }
+                })?;
+                reply(all.len(), all.len() * 48, |w| {
+                    for (id, revision, prefix) in &all {
+                        w.array(3).bytes(&id.0).bytes(&revision.0).text(prefix);
+                    }
+                })
+            }
+            Op::LeakCount => {
+                expects(4)?;
+                let (item, base, answer) = (ItemId(r.id()?), RevisionId(r.id()?), r.text(health::ANSWER)?);
+                r.end()?;
+                let (current, p) = vault.read(session, item)?;
+                if current != base {
+                    return Err(Code::RevisionConflict);
+                }
+                let times = health::times(&p.secret, answer)?;
+                reply(1, 16, |w| _ = w.u64(times))
             }
             Op::Edit => {
                 expects(5)?;

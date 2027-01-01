@@ -333,4 +333,12 @@
     <string name="made_days">The latest 50 stay here, for 30 days.</string>
     <string name="date_created">Added %1$s</string>
     <string name="date_changed">Changed %1$s</string>
+    <string name="filter_codes">Could use one-time codes</string>
+    <string name="advice_leaked">This password is in a known leak, so anybody can try it. Make a new one at the site, and save it here.</string>
+    <string name="advice_code">This site also takes one-time codes. Turn on two-step sign-in there, and save the setup key here.</string>
+    <string name="leaks_on">Look for leaked passwords</string>
+    <string name="leaks_off">Stop looking for leaked passwords</string>
+    <string name="leaks_title">Look for leaked passwords?</string>
+    <string name="leaks_yes">Turn on</string>
+    <string name="leaks_text">Once a day, Gluon asks the service Have I Been Pwned on the internet whether your passwords are in known leaks. Only the first five digits of a password’s fingerprint leave this phone, and about a thousand leaked passwords share them. No password, site or user name is sent.</string>
 </resources>
