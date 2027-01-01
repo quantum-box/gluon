@@ -1,7 +1,7 @@
 //! Whole devices with their stored files and a server. With `GLUON_SYNC=127.0.0.1:8788` it is the real one,
 //! started with `node sync/start.mjs`; otherwise one that behaves the same.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{BufRead, Read, Write};
 use vault_crypto::{Entropy, OsEntropy};
 use vault_sync::*;
@@ -29,10 +29,14 @@ impl Local for Vault {
     }
 }
 
-#[derive(Default)]
 struct Server {
     real: Option<String>,
+    /// Every one that there ever was.
     messages: Vec<Vec<u8>>,
+    gone: BTreeSet<usize>,
+    base: usize,
+    able: BTreeSet<String>,
+    max: usize,
     /// The digest of who may do what.
     access: HashMap<String, char>,
 }
@@ -58,7 +62,29 @@ fn digest(pass: &str) -> String {
 
 impl Server {
     fn new() -> Self {
-        Self { real: std::env::var("GLUON_SYNC").ok(), ..Self::default() }
+        let real = std::env::var("GLUON_SYNC").ok();
+        Self { real, messages: vec![], gone: BTreeSet::new(), base: 0, able: BTreeSet::new(), max: 256 * 1024 * 1024, access: HashMap::new() }
+    }
+
+    /// The places and the messages that are left from there on, as the real one gives them.
+    fn rest(&self, at: usize, some: usize, more: &str) -> Vec<u8> {
+        let left = (at..self.messages.len()).filter(|i| !self.gone.contains(i)).take(some);
+        if more.is_empty() {
+            return if at < self.base { vec![0, 0, 0, 3, 0xa5, 0, 1] } else { left.flat_map(|i| frame(&self.messages[i])).collect() };
+        }
+        assert_eq!(more, "&v=2");
+        let numbers = |all: &[usize]| all.iter().flat_map(|n| (*n as u32).to_be_bytes()).collect::<Vec<_>>();
+        let hex = |who: &String| (0..32).map(|i| u8::from_str_radix(&who[2 * i..2 * i + 2], 16).unwrap()).collect::<Vec<_>>();
+        let able: Vec<_> = self.able.iter().filter(|who| self.access.contains_key(*who)).collect();
+        let used = self.used();
+        let mut all = [b"GLS2".to_vec(), numbers(&[self.base, self.messages.len(), used, self.max, able.len()])].concat();
+        able.into_iter().for_each(|who| all.extend(hex(who)));
+        left.for_each(|i| all.extend([numbers(&[i]), frame(&self.messages[i])].concat()));
+        all
+    }
+
+    pub fn used(&self) -> usize {
+        (0..self.messages.len()).filter(|i| !self.gone.contains(i)).map(|i| self.messages[i].len()).sum()
     }
 
     fn call(&mut self, r: &Request) -> (u16, Vec<u8>) {
@@ -73,13 +99,36 @@ impl Server {
                 None if self.access.is_empty() => (404, vec![]),
                 None => (403, vec![]),
                 // Never everything at once, so that this is tried too.
-                Some(_) => (200, self.messages.iter().skip(at).take(2).flat_map(|m| frame(m)).collect()),
+                Some(_) => {
+                    if !r.more.is_empty() {
+                        self.able.insert(who);
+                    }
+                    (200, self.rest(at, 2, &r.more))
+                }
             };
         };
         if !self.access.is_empty() && (may.is_none() || may == Some('r') || (post.access.is_some() && may != Some('m'))) {
             return (403, vec![]);
         }
+        if let Some(n) = r.more.strip_prefix("&keep=") {
+            let n: usize = n.parse().unwrap();
+            let (places, rest) = post.body.split_at(4 * n);
+            let new = unframe(rest);
+            assert_eq!(new.len(), 1);
+            if at != self.messages.len() {
+                return (if self.messages.get(at) == new.first() { 200 } else { 409 }, vec![]);
+            }
+            let keep: Vec<usize> = places.chunks(4).map(|p| u32::from_be_bytes(p.try_into().unwrap()) as usize).collect();
+            let commit = |m: &[u8]| m.starts_with(&[0xa5, 0, 0, 1, 1, 2, 2]);
+            self.gone.extend((0..at).filter(|i| commit(&self.messages[*i]) && !keep.contains(i)));
+            self.base = at;
+            self.messages.extend(new);
+            return (200, vec![]);
+        }
         let new = unframe(&post.body);
+        if self.used() + new.iter().map(Vec::len).sum::<usize>() > self.max {
+            return (507, vec![]);
+        }
         if at != self.messages.len() {
             let again = self.messages.get(at..at + new.len()).is_some_and(|kept| kept == new);
             return (if again { 200 } else { 409 }, vec![]);
@@ -96,8 +145,11 @@ fn http(server: &str, r: &Request) -> (u16, Vec<u8>) {
     let mut s = std::net::TcpStream::connect(server).unwrap();
     let (method, body) = r.send.as_ref().map_or(("GET", &[][..]), |p| ("POST", &p.body[..]));
     let access = r.send.as_ref().and_then(|p| p.access.as_ref()).map_or(String::new(), |a| format!("x-access: {a}\r\n"));
-    let (group, at, pass, size) = (&r.group, r.at, &*r.pass, body.len());
-    write!(s, "{method} /v1/{group}?at={at} HTTP/1.1\r\nhost: sync\r\nconnection: close\r\nauthorization: Bearer {pass}\r\n{access}content-length: {size}\r\n\r\n").unwrap();
+    // As if from many addresses, since the server takes only so many requests from each.
+    static ASKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let from = ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) / 100;
+    let (group, at, more, pass, size) = (&r.group, r.at, &r.more, &*r.pass, body.len());
+    write!(s, "{method} /v1/{group}?at={at}{more} HTTP/1.1\r\nhost: sync\r\ncf-connecting-ip: test {from}\r\nconnection: close\r\nauthorization: Bearer {pass}\r\n{access}content-length: {size}\r\n\r\n").unwrap();
     s.write_all(body).unwrap();
     let mut r = std::io::BufReader::new(s);
     let mut line = || {
@@ -122,7 +174,7 @@ struct Mac {
     client: Client,
     vault: Vault,
     /// The two files.
-    messages: Vec<Vec<u8>>,
+    messages: Vec<Placed>,
     record: Vec<u8>,
 }
 
@@ -136,11 +188,26 @@ impl Mac {
         Self::new(Client::found(RNG, Device::generate(RNG).unwrap(), VaultId([1; 16])).unwrap(), 1)
     }
     fn store(&mut self) {
-        self.messages.extend(self.client.fresh());
+        self.write();
+        if self.client.untidy() {
+            let mut all = self.messages.clone().into_iter();
+            self.client.shrink(|| all.next()).unwrap();
+            self.write();
+        }
+    }
+    fn write(&mut self) {
+        if let Some(all) = self.client.whole() {
+            self.messages = all;
+        }
+        for m in self.client.fresh() {
+            let place = self.messages.last().map_or(0, |(place, _)| place + 1);
+            self.messages.push((place, m));
+        }
         self.record = self.client.record().unwrap().to_vec();
     }
     fn restart(&mut self) {
-        self.client = Client::resume(&self.record, |at| self.messages.get(at as usize).cloned()).unwrap();
+        let mut all = self.messages.clone().into_iter();
+        self.client = Client::resume(&self.record, || all.next()).unwrap();
     }
     fn set(&mut self, item: ItemId, content: Option<&str>) {
         match content {
@@ -162,7 +229,9 @@ impl Mac {
     /// Stops and starts again after every step.
     fn sync(&mut self, server: &mut Server) -> Result<(Outcome, Vec<ItemId>), SyncError> {
         loop {
-            self.restart();
+            if !self.client.catching_up() {
+                self.restart();
+            }
             match self.exchange(server)? {
                 Outcome::More => continue,
                 Outcome::Quiet => {}
@@ -173,7 +242,7 @@ impl Mac {
                 let content = content.as_ref().map(|c| String::from_utf8(c.to_vec()).unwrap());
                 self.set(*item, content.as_deref());
             }
-            let sending = self.client.send(RNG, &self.vault, &plan)?;
+            let sending = self.client.full() && self.client.tidy(RNG, &|_| true)? || self.client.send(RNG, &self.vault, &plan)? || self.client.tidy(RNG, &|_| true)?;
             self.store();
             if !sending && plan.bring.is_empty() {
                 return Ok((Outcome::Quiet, plan.conflicts));
@@ -255,7 +324,7 @@ fn who_comes_second_makes_a_new_message() {
     // Both changed the same item, and both stay.
     assert_eq!(mac.sync(&mut s), Ok((Outcome::Quiet, vec![A])));
     // The first one was made for what counted then, perhaps with a key that a removed device still has.
-    assert!(!mac.messages.contains(&first));
+    assert!(!mac.messages.iter().any(|(_, m)| *m == first));
     assert_eq!(other.sync(&mut s), Ok((Outcome::Quiet, vec![A])));
     assert_eq!((mac.get(A), other.get(A)), (Some("mac"), Some("other")));
     let seen = mac.client.replica().items().unwrap().next().unwrap().1.iter().map(|v| v.id).collect();
@@ -304,15 +373,18 @@ fn a_removed_device_is_shut_out() {
 #[test]
 fn a_shorter_or_changed_file_is_noticed() {
     let (_, mac, _) = pair();
-    let resume = |messages: Vec<Vec<u8>>| Client::resume(&mac.record, |at| messages.get(at as usize).cloned()).err();
+    let resume = |messages: Vec<Placed>| {
+        let mut all = messages.into_iter();
+        Client::resume(&mac.record, || all.next()).err()
+    };
     let mut m = mac.messages.clone();
     assert_eq!(resume(m.clone()), None);
     // Some more, from a moment before a crash.
-    m.push(vec![1]);
+    m.push((m.len() as u64, vec![1]));
     assert_eq!(resume(m.clone()), None);
     m.truncate(mac.messages.len() - 1);
     assert_eq!(resume(m.clone()), Some(SyncError::Missing));
-    *m[0].last_mut().unwrap() ^= 1;
+    *m[0].1.last_mut().unwrap() ^= 1;
     m.push(mac.messages.last().unwrap().clone());
     assert_eq!(resume(m), Some(SyncError::Refused));
 }
@@ -359,4 +431,212 @@ fn a_message_left_out_by_the_server_is_missed() {
     s.messages.remove(at);
     assert_eq!(mac.sync(&mut s), Err(SyncError::Missing));
     assert_eq!(mac.get(A), Some("one"));
+}
+
+/// Edits of one item, each sent on its own, so that most of what the server has is of no use any more.
+fn edit_often(mac: &mut Mac, s: &mut Server, times: usize) {
+    for i in 0..times {
+        mac.set(A, Some(&format!("{i:-<20000}")));
+        mac.sync(s).unwrap();
+    }
+}
+
+/// As a new device would find it, only with what the server still has.
+fn whole_again(mac: &mut Mac, s: &mut Server, id: u8) {
+    let new = mac.add(s, id, Role::Read);
+    assert_eq!((new.get(A), new.get(B)), (mac.get(A), mac.get(B)));
+}
+
+#[test]
+fn changing_the_same_again_and_again_does_not_fill_the_server() {
+    let (mut s, mut mac, mut other) = pair();
+    mac.set(B, Some("never changed"));
+    mac.sync(&mut s).unwrap();
+    let mut most = 0;
+    for _ in 0..4 {
+        edit_often(&mut mac, &mut s, 20);
+        other.sync(&mut s).unwrap();
+        most = most.max(mac.client.room().unwrap().used);
+        assert_eq!((other.get(A), other.get(B)), (mac.get(A), Some("never changed")));
+        // What is stored on each device stops growing too.
+        for m in [&mac, &other] {
+            assert!(m.messages.iter().map(|(_, m)| m.len()).sum::<usize>() < 500_000);
+            assert!(m.client.base() > 0);
+        }
+    }
+    assert!(most < 700_000, "{most}");
+    whole_again(&mut mac, &mut s, 3);
+}
+
+#[test]
+fn a_device_that_was_away_catches_up_over_what_is_gone() {
+    let (mut s, mut mac, mut other) = pair();
+    other.set(B, Some("from the other"));
+    other.sync(&mut s).unwrap();
+    // Changed there, and not sent before it was away.
+    other.set(B, Some("changed while away"));
+    mac.sync(&mut s).unwrap();
+    for _ in 0..3 {
+        edit_often(&mut mac, &mut s, 20);
+    }
+    assert!(other.client.base() == 0 && mac.client.base() > 0);
+    assert_eq!(other.sync(&mut s), Ok((Outcome::Quiet, vec![])));
+    assert_eq!(other.client.base(), mac.client.base());
+    assert_eq!(mac.sync(&mut s), Ok((Outcome::Quiet, vec![])));
+    assert_eq!((mac.get(A), mac.get(B)), (other.get(A), Some("changed while away")));
+    // And again, from what it has now.
+    edit_often(&mut mac, &mut s, 40);
+    other.sync(&mut s).unwrap();
+    assert_eq!(other.get(A), mac.get(A));
+}
+
+#[test]
+fn what_was_changed_on_both_sides_of_a_gap_is_a_conflict_and_nothing_is_lost() {
+    let (mut s, mut mac, mut other) = pair();
+    other.set(A, Some("other"));
+    edit_often(&mut mac, &mut s, 30);
+    assert_eq!(other.sync(&mut s), Ok((Outcome::Quiet, vec![A])));
+    assert_eq!(mac.sync(&mut s), Ok((Outcome::Quiet, vec![A])));
+    assert_eq!(other.get(A), Some("other"));
+    // A conflict outlives the next note as well.
+    for i in 0..30 {
+        mac.set(B, Some(&format!("{i:-<20000}")));
+        mac.sync(&mut s).unwrap();
+    }
+    let new = mac.add(&mut s, 3, Role::Write);
+    let versions = new.client.replica().items().unwrap().find(|(i, _)| **i == A).unwrap().1.len();
+    assert_eq!(versions, 2);
+}
+
+/// The server has taken the message, its answer was lost, and then somebody else replaced and let go of it.
+#[test]
+fn a_message_that_came_in_and_is_gone_again_was_sent() {
+    let (mut s, mut mac, mut other) = pair();
+    other.set(A, Some("from the other"));
+    let plan = other.client.look(&other.vault).unwrap();
+    assert!(other.client.send(RNG, &other.vault, &plan).unwrap());
+    other.store();
+    assert_eq!(s.call(&other.client.request().unwrap()).0, 200);
+    mac.sync(&mut s).unwrap();
+    assert_eq!(mac.get(A), Some("from the other"));
+    edit_often(&mut mac, &mut s, 40);
+    assert!(mac.client.base() > 0);
+    // No conflict: it was replaced by someone who had seen it.
+    assert_eq!(other.sync(&mut s), Ok((Outcome::Quiet, vec![])));
+    assert_eq!(other.get(A), mac.get(A));
+}
+
+#[test]
+fn nothing_is_let_go_of_before_every_program_understands() {
+    let (mut s, mut mac, mut other) = pair();
+    if s.real.is_some() {
+        return;
+    }
+    let old = digest(&other.client.request().unwrap().pass);
+    s.able.remove(&old);
+    edit_often(&mut mac, &mut s, 30);
+    assert!(s.gone.is_empty());
+    other.sync(&mut s).unwrap();
+    mac.sync(&mut s).unwrap();
+    assert!(!s.gone.is_empty());
+}
+
+#[test]
+fn a_full_server_gets_room_again() {
+    let (mut s, mut mac, mut other) = pair();
+    if s.real.is_some() {
+        return;
+    }
+    s.max = 600_000;
+    let old = digest(&other.client.request().unwrap().pass);
+    for i in 0..40 {
+        s.able.remove(&old);
+        mac.set(A, Some(&format!("{i:-<20000}")));
+        if mac.sync(&mut s).unwrap().0 == Outcome::Full {
+            break;
+        }
+    }
+    assert!(mac.client.full() && s.gone.is_empty());
+    // The other one is updated at last.
+    other.sync(&mut s).unwrap();
+    s.max = 600_000;
+    let mut left = 5;
+    while mac.exchange(&mut s).unwrap() != Outcome::Quiet || {
+        let plan = mac.client.look(&mac.vault).unwrap();
+        let sending = mac.client.full() && mac.client.tidy(RNG, &|_| true).unwrap() || mac.client.send(RNG, &mac.vault, &plan).unwrap();
+        mac.store();
+        sending
+    } {
+        left -= 1;
+        assert!(left > -10, "it never ends");
+    }
+    other.sync(&mut s).unwrap();
+    assert_eq!(other.get(A), mac.get(A));
+    assert!(!s.gone.is_empty());
+}
+
+/// Only with the server of the tests: it leaves out more than the note allows, or shows another one.
+#[test]
+fn a_server_cannot_say_itself_what_is_of_no_use() {
+    let (mut s, mut mac, mut other) = pair();
+    if s.real.is_some() {
+        return;
+    }
+    edit_often(&mut mac, &mut s, 1);
+    mac.set(B, Some("x".repeat(20_000).as_str()));
+    mac.sync(&mut s).unwrap();
+    let b = s.messages.len() - 1;
+    edit_often(&mut mac, &mut s, 20);
+    let (base, gone) = (s.base, s.gone.clone());
+    assert!(base > 0 && !gone.contains(&b));
+
+    type Lie = Box<dyn Fn(&mut Server)>;
+    let mut tries: Vec<(&str, SyncError, Lie)> = vec![
+        ("one that counts is left out", SyncError::Missing, Box::new(move |s| _ = s.gone.insert(b))),
+        ("a list is left out", SyncError::Refused, Box::new(|s| _ = s.gone.insert(3))),
+        ("the note is another commit", SyncError::Refused, Box::new(move |s| s.base = b)),
+        ("the note is not there", SyncError::Refused, Box::new(move |s| s.base = b + 1)),
+        ("the note is changed", SyncError::Refused, Box::new(move |s| *s.messages[base].last_mut().unwrap() ^= 1)),
+        ("one that counts is changed", SyncError::Missing, Box::new(move |s| *s.messages[b].last_mut().unwrap() ^= 1)),
+        ("there is no note", SyncError::Missing, Box::new(|s| s.base = 0)),
+    ];
+    let messages = s.messages.clone();
+    for (what, expected, lie) in &mut tries {
+        lie(&mut s);
+        let before = (other.messages.clone(), other.get(A).map(str::to_owned));
+        assert_eq!(other.sync(&mut s).unwrap_err(), *expected, "{what}");
+        assert!(before == (other.messages.clone(), other.get(A).map(str::to_owned)), "{what}");
+        (s.messages, s.base, s.gone) = (messages.clone(), base, gone.clone());
+    }
+    other.sync(&mut s).unwrap();
+    assert_eq!((other.get(A), other.get(B)), (mac.get(A), mac.get(B)));
+}
+
+#[test]
+fn a_lost_answer_to_a_note_changes_nothing() {
+    let (mut s, mut mac, mut other) = pair();
+    let mut twice = 0;
+    for i in 0..30 {
+        mac.set(A, Some(&format!("{i:-<20000}")));
+        loop {
+            mac.restart();
+            let r = mac.client.request().unwrap();
+            if r.more.starts_with("&keep") {
+                assert_eq!(s.call(&r).0, 200);
+                twice += 1;
+            }
+            if mac.exchange(&mut s).unwrap() == Outcome::More {
+                continue;
+            }
+            let plan = mac.client.look(&mac.vault).unwrap();
+            let sending = mac.client.send(RNG, &mac.vault, &plan).unwrap() || mac.client.tidy(RNG, &|_| true).unwrap();
+            mac.store();
+            if !sending {
+                break;
+            }
+        }
+    }
+    assert!(twice > 0);
+    other.sync(&mut s).unwrap();
+    assert_eq!(other.get(A), mac.get(A));
 }

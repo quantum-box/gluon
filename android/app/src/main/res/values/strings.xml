@@ -172,6 +172,7 @@
     <string name="sync_unreachable">Can’t reach the server. What’s on this phone still works, and Gluon will try again.</string>
     <string name="sync_unknown">The sync server doesn’t know this vault. Stop syncing here, then connect again.</string>
     <string name="sync_shut">This phone isn’t let in any more. It may have been removed on your Mac.</string>
+    <string name="sync_nearly_full">The sync server is almost full. Once Gluon is up to date on all your devices, old changes there are cleared by themselves. If this stays, delete items you no longer need.</string>
     <string name="sync_full">The sync server has no room for more.</string>
     <string name="sync_refused">What came from the sync server doesn’t fit together. Nothing was taken from it.</string>
     <string name="sync_conflicting">Your devices contradict each other. Look at the list of devices on your Mac.</string>

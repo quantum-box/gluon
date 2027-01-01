@@ -94,6 +94,93 @@ test("anything else is refused", async () => {
   assert.deepEqual(await get(g, mac), ["a"]);
 });
 
+const commit = (text) => Buffer.concat([Buffer.from([0xa5, 0, 0, 1, 1, 2, 2]), Buffer.from(text)]);
+const list = (text) => Buffer.concat([Buffer.from([0xa5, 0, 0, 1, 1, 2, 1]), Buffer.from(text)]);
+/** The answer that also tells places. */
+async function row(g, d, at = 0) {
+  const r = await call(g, d, "GET", `${at}&v=2`);
+  if (r.status !== 200) return r.status;
+  const n = (i) => r.body.readUInt32BE(i);
+  assert.equal(n(0), 0x474c5332);
+  let i = 24 + 32 * n(20);
+  const able = r.body.subarray(24, i).toString("hex").match(/.{64}/g) ?? [], all = {};
+  for (; i < r.body.length; i += 8 + n(i + 4)) all[n(i)] = r.body.subarray(i + 15, i + 8 + n(i + 4)).toString();
+  return { base: n(4), count: n(8), used: n(12), max: n(16), able, all };
+}
+const tidy = async (g, d, at, keep, message, roles) => {
+  const places = Buffer.alloc(4 * keep.length);
+  keep.forEach((k, i) => places.writeUInt32BE(k, 4 * i));
+  const r = await call(g, d, "POST", `${at}&keep=${keep.length}`, Buffer.concat([places, frames(message)]), roles);
+  return [r.status, r.count];
+};
+
+test("old changes go when the manager says which stay, and each keeps its place", async () => {
+  const [g, mac, phone] = [name(), device(), device()];
+  await add(g, mac, 0, [list("list"), commit("one"), commit("two"), list("more"), commit("three")], { m: mac, w: phone });
+  assert.equal((await tidy(g, phone, 5, [2], commit("note")))[0], 403);
+  assert.deepEqual(await tidy(g, mac, 4, [2], commit("note")), [409, "5"]);
+  assert.deepEqual(await tidy(g, mac, 5, [2], commit("note")), [200, "6"]);
+  // The answer was lost, and the same comes again.
+  assert.deepEqual(await tidy(g, mac, 5, [2], commit("note")), [200, "6"]);
+  const { base, count, used, max, all } = await row(g, mac);
+  assert.deepEqual([base, count, all], [5, 6, { 0: "list", 2: "two", 3: "more", 5: "note" }]);
+  assert.ok(used > 0 && used < 100_000 && max === 256 * 1024 * 1024);
+  assert.deepEqual((await row(g, mac, 3)).all, { 3: "more", 5: "note" });
+  // Places go on as if nothing had gone, and what is gone cannot be added again.
+  assert.deepEqual(await add(g, phone, 6, [commit("four")]), [200, "7"]);
+  assert.deepEqual(await add(g, phone, 1, [commit("one")]), [409, "7"]);
+  assert.equal(await get(g, mac, 8), 404);
+  assert.deepEqual(await tidy(g, mac, 7, [], commit("note 2")), [200, "8"]);
+  assert.deepEqual((await row(g, mac)).all, { 0: "list", 3: "more", 7: "note 2" });
+});
+
+test("a device that knows nothing of gaps goes on, unless it would meet one", async () => {
+  const [g, mac] = [name(), device()];
+  await add(g, mac, 0, [list("list"), commit("one"), commit("two")], { m: mac });
+  await tidy(g, mac, 3, [], commit("note"));
+  await add(g, mac, 4, [commit("three")]);
+  for (const at of [3, 4]) assert.equal((await get(g, mac, at)).length, 5 - at);
+  // The beginning of a message of a later format. So it says that it is too old.
+  for (const at of [0, 1, 2]) assert.deepEqual((await call(g, mac, "GET", at)).body, Buffer.from([0, 0, 0, 3, 0xa5, 0, 1]));
+});
+
+test("it is told which devices understand gaps, of those that are let in", async () => {
+  const [g, mac, phone] = [name(), device(), device()];
+  await add(g, mac, 0, [list("a")], { m: mac, w: phone });
+  assert.deepEqual((await row(g, mac)).able, [mac.who]);
+  await get(g, phone);
+  assert.deepEqual((await row(g, mac)).able, [mac.who]);
+  assert.deepEqual((await row(g, phone)).able, [mac.who, phone.who].sort());
+  await add(g, mac, 1, [list("b")], { m: mac });
+  assert.deepEqual((await row(g, mac)).able, [mac.who]);
+});
+
+test("what would be wrong to tidy with is refused", async () => {
+  const [g, mac] = [name(), device()];
+  await add(g, mac, 0, [list("list"), commit("one"), commit("two")], { m: mac });
+  for (const keep of [[2, 1], [1, 1], [3]]) assert.equal((await tidy(g, mac, 3, keep, commit("note")))[0], 400);
+  assert.equal((await tidy(g, mac, 3, [1], commit("note"), { m: mac }))[0], 400);
+  for (const at of ["3&keep=", "3&keep=01", "3&keep=1", "3&keep=0&v=2", "3&v=2"]) assert.equal((await call(g, mac, "POST", at, Buffer.alloc(2))).status, 400);
+  assert.equal((await call(g, mac, "POST", "3&keep=0", frames(commit("x"), commit("y")))).status, 400);
+  for (const at of ["0&v=1", "0&keep=0", "0&v=2&v=2"]) assert.equal((await call(g, mac, "GET", at)).status, 400);
+  assert.equal(Object.keys((await row(g, mac)).all).length, 3);
+});
+
+test("changing the same large thing again and again does not fill the group", async () => {
+  const [g, mac] = [name(), device()];
+  await add(g, mac, 0, [list("list")], { m: mac });
+  const large = commit(Buffer.alloc(1_300_000, 1));
+  let at = 1, most = 0;
+  // In all more than four times of what a group may have would take long. That the room comes back is enough.
+  for (let round = 0; round < 4; round++) {
+    for (let i = 0; i < 6; i++) assert.equal((await add(g, mac, at++, [large]))[0], 200);
+    assert.equal((await tidy(g, mac, at, [at - 1], commit("note")))[0], 200);
+    at++;
+    most = Math.max(most, (await row(g, mac, at)).used);
+  }
+  assert.ok(most < 1_500_000, String(most));
+});
+
 test("large ones come in several answers", async () => {
   const [g, mac] = [name(), device()];
   await add(g, mac, 0, ["a"], { m: mac });

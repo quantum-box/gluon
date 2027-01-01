@@ -28,7 +28,7 @@ impl From<SpareRequest> for Web {
 
 impl From<Request> for Web {
     fn from(r: Request) -> Self {
-        let path = format!("/v1/{}?at={}", r.group, r.at);
+        let path = format!("/v1/{}?at={}{}", r.group, r.at, r.more);
         match r.send {
             None => Self { method: "GET", path, pass: r.pass, header: None, body: vec![] },
             Some(p) => Self { method: "POST", path, pass: r.pass, header: p.access.map(|a| ("x-access", a)), body: p.body },
@@ -196,7 +196,9 @@ impl Spares {
                 return Ok(None);
             }
         }
-        let Some(old) = self.old.first() else { return Ok(None) };
+        let Some(old) = self.old.first() else {
+            return Ok(None);
+        };
         self.asked = Some(Asked::Delete);
         Ok(Some(old.delete().into()))
     }
@@ -237,7 +239,9 @@ struct Inside {
 impl Link {
     /// The devices without this one. With one that managed, the Secret Key goes too, as it may have been kept there.
     pub fn without(&self, device: &Digest) -> Result<Option<Vec<(PublicKeys, Role)>>> {
-        let Some(gone) = self.replica().members()?.find(|(id, _)| *id == device).map(|(_, m)| m.role) else { return Ok(None) };
+        let Some(gone) = self.replica().members()?.find(|(id, _)| *id == device).map(|(_, m)| m.role) else {
+            return Ok(None);
+        };
         let mut all = members(self)?;
         all.retain(|(k, r)| k.id() != *device && (gone != Role::Manage || *r != Role::Spare));
         Ok(Some(all))
@@ -245,7 +249,9 @@ impl Link {
 
     fn enter<S: Storage, C: CheckpointStore>(folder: &Path, vault: &Vault<S, C>, s: &Session, rng: &dyn Entropy, group: Digest, list: Digest) -> Result<Self> {
         let device = match Self::open(folder, vault, s)? {
-            Opened::Link(l) if l.replica().joined() => return Err(SyncError::Vault(VaultError::AlreadyExists)),
+            Opened::Link(l) if l.replica().joined() => {
+                return Err(SyncError::Vault(VaultError::AlreadyExists));
+            }
             // Begun before, and maybe in the list already.
             Opened::Link(l) if l.replica().group() == group => l.replica().device().again()?,
             _ => Device::generate(rng)?,
@@ -267,7 +273,8 @@ impl Entering {
             return Ok(o.request().into());
         }
         let r = self.inside.as_ref().ok_or(SyncError::Refused)?.client.request()?;
-        let copy = Request { group: r.group.clone(), at: r.at, pass: r.pass.clone(), send: r.send.as_ref().map(|p| Post { access: p.access.clone(), body: vec![] }) };
+        let copy =
+            Request { group: r.group.clone(), at: r.at, more: String::new(), pass: r.pass.clone(), send: r.send.as_ref().map(|p| Post { access: p.access.clone(), body: vec![] }) };
         self.asked = Some(copy);
         Ok(r.into())
     }
@@ -290,9 +297,12 @@ impl Entering {
                 _ => Err(SyncError::Refused),
             };
         }
-        let (Some(asked), Some(i)) = (self.asked.take(), &mut self.inside) else { return Err(SyncError::Refused) };
+        let (Some(asked), Some(i)) = (self.asked.take(), &mut self.inside) else {
+            return Err(SyncError::Refused);
+        };
         let outcome = i.client.answered(&asked, status, body)?;
-        i.client.fresh();
+        // Nothing of this client is ever stored.
+        (_, _) = (i.client.fresh(), i.client.whole());
         if outcome != Outcome::Quiet {
             // The group is gone, so this Secret Key is of no use either.
             return Ok(if outcome == Outcome::Unknown { Outcome::Shut } else { outcome });

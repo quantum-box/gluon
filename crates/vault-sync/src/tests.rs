@@ -361,3 +361,60 @@ fn a_spare_adds_devices_and_does_nothing_else() {
     assert!(spare.commit(RNG, &[Edit { item: ITEM, replaces: vec![], content: Some(b"x") }]) == Err(SyncError::NotAllowed));
     assert!(spare.invite(RNG).is_err());
 }
+
+/// Who was away believes only the note of a device that manages the others, and only what bears it out.
+#[test]
+fn a_false_note_brings_nobody_up_to_date() {
+    use crate::tidy::{Kept, place};
+    let start = || {
+        let mut g = group();
+        let m = g.phone.commit(RNG, &[Edit { item: ItemId([2; 16]), replaces: vec![], content: Some(b"two") }]).unwrap();
+        for r in [&mut g.mac, &mut g.phone] {
+            r.receive(&m).unwrap();
+        }
+        g.messages.push(m);
+        g
+    };
+    let after = |g: &Group, by: &Replica, change: &dyn Fn(&mut Kept)| {
+        let mut kept = by.live(|_| false).unwrap();
+        change(&mut kept);
+        let note = by.commit(RNG, &[Edit { item: place(&by.group()), replaces: vec![], content: Some(&kept.encode()) }]).unwrap();
+        let all = || g.messages.iter().chain([&note]).map(|m| &m[..]);
+        Replica::rebuild(g.phone.device().again().unwrap(), by.group(), g.list().0, all(), [].into_iter())
+    };
+    let g = start();
+    let new = after(&g, &g.mac, &|_| {}).unwrap();
+    assert_eq!(new.items().unwrap().count(), 2);
+
+    assert_eq!(after(&g, &g.phone, &|_| {}).err(), Some(SyncError::Refused), "it may write, and no more");
+    type Lie<'a> = &'a dyn Fn(&mut Kept);
+    let false_ones: [(Lie<'_>, SyncError); 6] = [
+        // A version that the commit does not have.
+        (&|k| _ = k.commits.values_mut().next().unwrap().indices.insert(7), SyncError::Refused),
+        // Something that the server should have, and does not.
+        (&|k| { let (_, one) = k.commits.pop_first().unwrap(); k.commits.insert(Digest([7; 32]), one); }, SyncError::Missing),
+        // Two commits, each in the name of the other's author.
+        (&|k| {
+            let mut all: Vec<_> = std::mem::take(&mut k.commits).into_iter().collect();
+            let (a, b) = all.split_at_mut(1);
+            std::mem::swap(&mut a[0].1, &mut b[0].1);
+            k.commits = all.into_iter().collect();
+        }, SyncError::Refused),
+        // A list that does not exist, a device that never was, and one that is left out.
+        (&|k| k.lists.values_mut().for_each(|n| *n = 9), SyncError::Refused),
+        (&|k| _ = k.lists.insert(Digest([7; 32]), 1), SyncError::Refused),
+        (&|k| _ = k.lists.pop_first(), SyncError::Refused),
+    ];
+    for (i, (change, says)) in false_ones.into_iter().enumerate() {
+        assert_eq!(after(&g, &g.mac, change).err(), Some(says), "{i}");
+    }
+
+    // Who has seen everything takes such a commit, as it takes any, but throws nothing away for it.
+    let mut g = start();
+    let mut kept = g.mac.live(|_| false).unwrap();
+    kept.commits.pop_first();
+    let note = g.mac.commit(RNG, &[Edit { item: place(&g.mac.group()), replaces: vec![], content: Some(&kept.encode()) }]).unwrap();
+    g.phone.receive(&note).unwrap();
+    assert_eq!(g.phone.items().unwrap().count(), 2);
+    assert_eq!(g.phone.needed().len(), 3, "both items, and the note itself");
+}

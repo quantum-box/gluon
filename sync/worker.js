@@ -12,6 +12,16 @@ const SENDER_MAX = 300; // requests a minute
 const BOX_MAX = 4096;
 const MISS_MAX = 10; // wrong passwords an hour for one box
 const NEW_MAX = 20; // new groups a day from one address
+const KEEP_MAX = 100_000; // commits that stay when the others go
+
+// What a device that knows nothing of gaps gets in place of a row with gaps: a message of a later format, so
+// that it says it is too old, and not that something is missing.
+const TOO_NEW = Uint8Array.of(0xa5, 0x00, 0x01);
+// How every commit begins, as in crates/vault-sync/src/wire.rs: five fields, format 0, suite 1, kind 2.
+const COMMIT = Uint8Array.of(0xa5, 0x00, 0x00, 0x01, 0x01, 0x02, 0x02);
+// The first bytes of an answer with places. An answer without them begins with the length of a message, which
+// is never so large.
+const WITH_PLACES = 0x474c5332;
 
 const answer = (status, count, body = null) =>
   new Response(body, { status, headers: { "cache-control": "no-store", "content-type": "application/octet-stream", ...(count === undefined ? {} : { "x-count": String(count) }) } });
@@ -31,10 +41,10 @@ export default {
     const group = env.GROUPS.get(env.GROUPS.idFromName(`group ${found[2]}`));
 
     if (request.method === "DELETE") return answer(await group.remove(who));
-    const at = /^\?at=(0|[1-9][0-9]{0,8})$/.exec(url.search);
-    if (!at) return answer(400);
+    const at = /^\?at=(0|[1-9][0-9]{0,8})(?:&(v=2)|&keep=(0|[1-9][0-9]{0,5}))?$/.exec(url.search);
+    if (!at || (at[2] && request.method !== "GET") || (at[3] && request.method !== "POST")) return answer(400);
     if (request.method === "GET") {
-      const { status, count, body } = await group.read(who, Number(at[1]));
+      const { status, count, body } = await group.read(who, Number(at[1]), Boolean(at[2]));
       return answer(status, count, body);
     }
     if (request.method !== "POST") return answer(405);
@@ -44,6 +54,13 @@ export default {
     if (access === undefined) return answer(400);
     const body = await read(request, REQUEST_MAX);
     if (body === null) return answer(413);
+    if (at[3]) {
+      const size = Number(at[3]);
+      const [keep, messages] = [places(body, size, Number(at[1])), split(body.subarray(4 * size))];
+      if (access || size > KEEP_MAX || !keep || messages?.length !== 1) return answer(400);
+      const { status, count } = await group.tidy(who, Number(at[1]), messages[0], keep);
+      return answer(status, count);
+    }
     const messages = split(body);
     if (!messages) return answer(400);
     let { status, count } = await group.append(who, Number(at[1]), messages, access, false);
@@ -118,6 +135,30 @@ function split(body) {
   return messages.length ? messages : null;
 }
 
+/** The places of messages before `end`, each in four bytes, the lowest first. */
+function places(body, size, end) {
+  if (4 * size > body.length) return null;
+  const view = new DataView(body.buffer, body.byteOffset, body.byteLength);
+  const all = Array.from({ length: size }, (_, i) => view.getUint32(4 * i));
+  return all.every((at, i) => at < end && (i === 0 || at > all[i - 1])) ? all : null;
+}
+
+const numbers = (...all) => {
+  const out = new DataView(new ArrayBuffer(4 * all.length));
+  all.forEach((n, i) => out.setUint32(4 * i, n));
+  return new Uint8Array(out.buffer);
+};
+
+function concat(parts) {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.byteLength, 0));
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.byteLength;
+  }
+  return out;
+}
+
 function join(messages) {
   const out = new Uint8Array(messages.reduce((n, m) => n + 4 + m.byteLength, 0));
   let at = 0;
@@ -131,7 +172,10 @@ function join(messages) {
 
 const same = (a, b) => a.byteLength === b.byteLength && new Uint8Array(a).every((x, i) => x === b[i]);
 
-/** The messages of one group, in the order they were taken. Nothing is ever changed or taken out alone. */
+/**
+ * The messages of one group, in the order they were taken. None is ever changed, and each keeps its place. Old
+ * ones go only together, when a device that manages the others names those that stay.
+ */
 export class Group extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -149,7 +193,19 @@ export class Group extends DurableObject {
     return this.sql.exec("SELECT may FROM access WHERE who = ?", who).toArray()[0]?.may;
   }
   count() {
-    return this.sql.exec("SELECT COUNT(*) AS n FROM message").one().n;
+    return this.sql.exec("SELECT COALESCE(MAX(at) + 1, 0) AS n FROM message").one().n;
+  }
+  /** Before this place some are gone. The message there tells which stayed, sealed for the devices. */
+  base() {
+    // Groups from before this was possible have neither table.
+    this.sql.exec("CREATE TABLE IF NOT EXISTS base (at INTEGER NOT NULL)");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS able (who TEXT PRIMARY KEY)");
+    return this.sql.exec("SELECT at FROM base").toArray()[0]?.at ?? 0;
+  }
+  /** Whether these messages are here already: the answer to the same request may have been lost. */
+  again(at, messages) {
+    const kept = this.sql.exec("SELECT body FROM message WHERE at >= ? AND at < ? ORDER BY at", at, at + messages.length).toArray();
+    return kept.length === messages.length && kept.every((k, i) => same(k.body, messages[i]));
   }
 
   /** Adds them all or none, and only for someone who knows everything before. */
@@ -164,12 +220,7 @@ export class Group extends DurableObject {
         if (!may || may === "r" || (access && may !== "m")) return { status: 403 };
       }
       const count = this.count();
-      if (at < count) {
-        // The answer to the same request may have been lost.
-        const kept = this.sql.exec("SELECT body FROM message WHERE at >= ? AND at < ? ORDER BY at", at, at + messages.length).toArray();
-        const again = kept.length === messages.length && kept.every((k, i) => same(k.body, messages[i]));
-        return { status: again ? 200 : 409, count };
-      }
+      if (at < count) return { status: this.again(at, messages) ? 200 : 409, count };
       if (at > count) return { status: 409, count };
       const size = messages.reduce((n, m) => n + m.byteLength, 0);
       if (this.sql.databaseSize + size > GROUP_MAX) return { status: 507, count };
@@ -182,19 +233,60 @@ export class Group extends DurableObject {
     });
   }
 
-  read(who, at) {
+  /**
+   * Adds one message and takes out every commit before it that is not in `keep`, both or neither. The lists of
+   * devices and their keys all stay. That nothing was taken out wrongly is for the devices to check.
+   */
+  tidy(who, at, message, keep) {
+    const full = new Error("full");
+    try {
+      return this.ctx.storage.transactionSync(() => {
+        if (!this.exists()) return { status: 404 };
+        if (this.may(who) !== "m") return { status: 403 };
+        const count = this.count();
+        if (at !== count) return { status: at < count && this.again(at, [message]) ? 200 : 409, count };
+        this.base();
+        const stays = new Set(keep);
+        const commits = this.sql.exec("SELECT at FROM message WHERE substr(body, 1, ?) = ?", COMMIT.length, COMMIT).toArray();
+        for (const one of commits) if (!stays.has(one.at)) this.sql.exec("DELETE FROM message WHERE at = ?", one.at);
+        if (this.sql.databaseSize + message.byteLength > GROUP_MAX) throw full;
+        this.sql.exec("INSERT INTO message VALUES (?, ?)", at, message);
+        this.sql.exec("DELETE FROM base");
+        this.sql.exec("INSERT INTO base VALUES (?)", at);
+        return { status: 200, count: count + 1 };
+      });
+    } catch (e) {
+      if (e !== full) throw e;
+      return { status: 507, count: this.count() };
+    }
+  }
+
+  /** `gaps`: the device understands that some are gone. It is told of the others that do, and how much room is left. */
+  read(who, at, gaps) {
     if (!this.exists()) return { status: 404 };
     if (!this.may(who)) return { status: 403 };
     // A device that has more than is here saw messages that were lost. Without this it would hear "nothing new" for ever.
-    if (at > this.count()) return { status: 404 };
-    const messages = [];
-    let size = 0;
-    for (const { body } of this.sql.exec("SELECT body FROM message WHERE at >= ? ORDER BY at", at)) {
-      size += 4 + body.byteLength;
-      if (messages.length && size > ANSWER_MAX) break;
-      messages.push(body);
+    const count = this.count();
+    if (at > count) return { status: 404 };
+    const base = this.base();
+    if (!gaps && at < base) return { status: 200, count, body: join([TOO_NEW]) };
+    const head = [];
+    if (gaps) {
+      this.sql.exec("INSERT OR IGNORE INTO able VALUES (?)", who);
+      const able = this.sql.exec("SELECT who FROM able WHERE who IN (SELECT who FROM access) ORDER BY who").toArray();
+      head.push(numbers(WITH_PLACES, base, count, this.sql.databaseSize, GROUP_MAX, able.length));
+      for (const one of able) head.push(Uint8Array.from(one.who.match(/../g), (b) => parseInt(b, 16)));
     }
-    return { status: 200, count: this.count(), body: join(messages) };
+    const messages = [];
+    const each = gaps ? 8 : 4;
+    let size = head.reduce((n, p) => n + p.byteLength, 0);
+    for (const one of this.sql.exec("SELECT at, body FROM message WHERE at >= ? ORDER BY at", at)) {
+      size += each + one.body.byteLength;
+      if (messages.length && size > ANSWER_MAX) break;
+      messages.push(one);
+    }
+    if (!gaps) return { status: 200, count, body: join(messages.map((m) => m.body)) };
+    return { status: 200, count, body: concat([...head, ...messages.flatMap((m) => [numbers(m.at, m.body.byteLength), new Uint8Array(m.body)])]) };
   }
 
   async remove(who) {

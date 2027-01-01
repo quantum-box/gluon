@@ -114,6 +114,7 @@ struct SyncSettings: View {
             Label(t.message, systemImage: "exclamationmark.triangle").foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true)
             if t == .syncConflicting { Button(L("These Are All My Devices")) { ask(L("Nothing was changed")) { try await model.trustDevices() } }.disabled(asking.waiting) }
         }
+        if sync.isNearlyFull { Label(L("The sync server is almost full. Once Gluon is up to date on all your devices, old changes there are cleared by themselves. If this stays, delete items that you no longer need."), systemImage: "exclamationmark.triangle").foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true) }
         if let t = sync.sharing { Label(sentences(L("Something about the items you share with other people did not work."), t.message), systemImage: "exclamationmark.triangle").foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true) }
         if sync.left > 0 { Text(L("\(sync.left) items were left out, because they are damaged or made by a later version.")).foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true) }
         stop
