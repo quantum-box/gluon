@@ -372,9 +372,9 @@ import UniformTypeIdentifiers
         defer { if rights { file.stopAccessingSecurityScopedResource() } }
         let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
         let request = UUID()
-        guard canEdit, await value({
+        guard canEdit, await value({ (vault: PhoneVault) async throws -> Void in
             guard size <= ItemFile.most else { throw Failure.fileTooLarge }
-            do { try await $0.add(file, name: name ?? file.lastPathComponent, to: item, request: request) } catch Failure.resourceLimit { throw Failure.fileTooLarge }
+            do { try await vault.add(file, name: name ?? file.lastPathComponent, to: item, request: request) } catch Failure.resourceLimit { throw Failure.fileTooLarge }
         }) != nil else { return }
         await changed()
         tell(String(localized: "The file is in the vault now"))
