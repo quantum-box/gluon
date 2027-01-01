@@ -124,7 +124,7 @@ globalThis.gluonForms = (() => {
     if (el.type === 'password' || cardByName(`${label(el)} ${words(el)}`)) return null;
     const [seen, own] = [addressByName(label(el)), addressByName(words(el))];
     // A heading can stand for all of a name or an address, whose fields then say more.
-    const part = ['name', 'name-kana', 'address-line1'].includes(seen) && own && !(seen === 'name-kana' && !own.endsWith('-kana')) ? own : seen ?? own;
+    const part = ['name', 'name-kana', 'address-line1'].includes(seen) && own && !(seen === 'name-kana' && !own.endsWith('-kana')) || own && own === `${seen}-kana` ? own : seen ?? own;
     return part ?? (el.type === 'email' ? 'email' : null);
   };
 

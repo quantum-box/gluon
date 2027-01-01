@@ -187,7 +187,11 @@ import Observation
     private func save(_ t: Typed, _ vault: PhoneVault, _ mine: Int) async throws {
         if try await needsSync(vault) { if mine == turn { stop(Self.onlyCopy) }; return }
         var all = [PhoneVault.Login]()
-        if let page = t.page { do { all = try await vault.logins(.password, page) } catch Failure.badSite {} }
+        if let page = t.page { do { all = try await vault.logins(.password, page) } catch Failure.badSite {} } else {
+            // Nothing tells whose app it is, but what was saved from here before has its name.
+            all = try await vault.items().filter { $0.kind == .login && !$0.damaged && !$0.shelf.isAway && $0.sites.isEmpty && $0.title == t.name }
+                .map { .init(id: $0.id, revision: $0.revision, title: $0.title, username: $0.username) }
+        }
         for l in all where l.username.isEmpty || t.user.isEmpty || Self.same(l.username, t.user) {
             guard try await vault.reveal(l.id, .secret) == t.password else { continue }
             // It is there. Made for the form before the name was typed, it may still lack that.

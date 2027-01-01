@@ -245,15 +245,43 @@ class PhoneSyncTest {
         phone.vault.arrange(phone.vault.items().first { it.title == "Work" }, Shelf(favorite = true, archived = true, tags = listOf("Job")))
         eventually("the archive", mac, phone) { mac.vault.items().first { it.title == "Work" }.shelf.let { it.favorite && it.archived && it.tags == listOf("Job") && it.earlier.size == 1 } }
 
+        // What is saved over another app, without the screens of this one.
+        assertTrue(phone.vault.syncs())
+        fun typed(password: String, user: String = "hanako") = Typed("https://shop.example.com/join?a=b", "shop.example.com", user, password)
+        repeat(2) { assertNull("the same is no second item", typed("dummy-shop").save(phone.vault)) }
+        withContext(thread) { PhoneSync(scope, server, box, 5).send(phone.vault) }
+        eventually("what was saved", mac, phone) { mac.titles() == listOf("GitHub", "Work", "shop.example.com") }
+        val shop = mac.vault.items().first { it.title == "shop.example.com" }
+        assertEquals(listOf("https://shop.example.com") to "hanako", shop.sites to shop.user)
+        assertEquals("dummy-shop", mac.vault.reveal(shop.id, Part.secret))
+        val other = typed("dummy-shop-2", "Hanako")
+        val whose = other.save(phone.vault)!!
+        assertEquals("up to the owner", listOf("shop.example.com"), whose.map { it.title })
+        other.keep(phone.vault, whose[0])
+        eventually("the other password", mac, phone) { mac.vault.reveal(shop.id, Part.secret) == "dummy-shop-2" }
+        assertEquals("dummy-shop", mac.vault.reveal(shop.id, Part.earlier(0)))
+        repeat(2) { assertNull(Typed(null, "Example App", "hanako", "dummy-app").save(phone.vault)) }
+        try { Typed("http://shop.example.com", "x", "hanako", "dummy").save(phone.vault); throw AssertionError("without TLS") } catch (e: Failure) { assertEquals(Failure.BAD_SITE, e.code) }
+
+        fun wanted(excluded: List<ByteArray> = emptyList(), algorithm: Int = -7) = NewPasskey("example.org", "hanako", byteArrayOf(9), excluded, listOf(algorithm))
+        assertTrue(PhoneVault.canMake(wanted()))
+        assertFalse(PhoneVault.canMake(wanted(algorithm = -257)))
+        val made = phone.vault.make(wanted())!!
+        assertEquals(-7, org.json.JSONObject(Passkeys.write(made)).getJSONObject("response").getInt("publicKeyAlgorithm"))
+        assertNull("the site knows it already", phone.vault.make(wanted(listOf(made.credential))))
+        eventually("the passkey", mac, phone) { mac.vault.passkeys(SignIn("example.org", ByteArray(32), listOf(made.credential))).map { it.user } == listOf("hanako") }
+        val all = phone.titles()
+        assertEquals(5, all.size)
+
         server.down = true
         eventually("trouble", phone) { phone.sync.trouble == R.string.sync_unreachable }
-        assertEquals(listOf("GitHub", "Work"), phone.titles())
+        assertEquals(all, phone.titles())
         server.down = false
         eventually("no trouble", phone) { phone.sync.trouble == null }
 
         withContext(thread) { phone.sync.leave() }
         eventually("the end") { phone.sync.state?.situation == SyncState.Situation.Off }
-        assertEquals(listOf("GitHub", "Work"), phone.titles())
+        assertEquals(all, phone.titles())
         for (d in listOf(mac, phone)) { withContext(thread) { d.sync.stop() }; d.vault.close() }
     }
 

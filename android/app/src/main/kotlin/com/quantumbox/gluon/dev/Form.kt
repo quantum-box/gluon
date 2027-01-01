@@ -13,11 +13,17 @@ data class Field(
     val hints: List<String> = emptyList(), val html: Map<String, String> = emptyMap(), val type: Int = 0,
     /** The page that the field itself is in. A frame of another site has its own. */
     val page: String? = null,
+    val placeholder: String = "",
+    /** How much it takes, as far as the page says. */
+    val room: Int = Int.MAX_VALUE,
+    /** Of a list to choose from. */
+    val options: List<String>? = null,
+    val isShown: Boolean = true,
 )
 enum class Use { User, Password, Code }
 
 /**
- * Which fields of a page to fill. Only fields of one page, so that a frame of another site never gets anything, and
+ * Which fields of a login to fill. Only fields of one page, so that a frame of another site never gets anything, and
  * nothing where a new password is made up.
  */
 object Fields {
@@ -38,8 +44,39 @@ object Fields {
         return if (at in found.values) found else emptyMap()
     }
 
+    /** [passwords]: all that belong together, as a new one is often typed twice, after the old one. */
+    class Typed(val user: Int?, val passwords: List<Int>)
+
+    /** What could be worth saving once it is typed. Also where a new password is made up. */
+    fun typed(all: List<Field>, focused: Int?): Typed? {
+        fun isPassword(f: Field) = isSecret(f) && use(f) != Use.Code && !Wallet.isCard(f)
+        val at = focused?.takeIf { it in all.indices } ?: all.indexOfFirst(::isPassword)
+        val page = all.getOrNull(at)?.page ?: return null
+        val here = all.indices.filter { all[it].page == page }
+        val next = here.indexOfFirst { it >= at && isPassword(all[it]) }.takeIf { it >= 0 } ?: return null
+        var (first, last) = next to next
+        while (first > 0 && isPassword(all[here[first - 1]])) first--
+        while (last + 1 < here.size && isPassword(all[here[last + 1]])) last++
+        val before = here.take(first).takeLastWhile { !isSecret(all[it]) }
+        // What was touched is not part of it, such as a search.
+        if (at !in before.filter { use(all[it]) == Use.User || isText(all[it]) } + here.subList(first, last + 1)) return null
+        val user = before.lastOrNull { use(all[it]) == Use.User } ?: before.lastOrNull { use(all[it]) == null && isText(all[it]) && !Wallet.isCard(all[it]) }
+        return Typed(user, here.subList(first, last + 1))
+    }
+    /** The one that counts from now on, of what was typed into [fields]. Null if that is not clear. */
+    fun password(fields: List<Field>, typed: List<String>): String? {
+        val there = fields.zip(typed).filter { it.second.isNotEmpty() }
+        val new = there.filter { (f, _) -> names(f).any { it in listOf("new-password", "newpassword") } }.ifEmpty { there }.map { it.second }
+        // The old one, then the new one, which may be there twice.
+        return if (new.size == 1) new[0] else if (new.size >= 2 && new.last() == new[new.size - 2]) new.last() else if (new.size == 2 && there.size == 2) new[1] else null
+    }
+
+    private fun names(f: Field) = (f.hints + f.html["autocomplete"].orEmpty().split(' ')).map { it.lowercase() }
+    fun isPassword(f: Field) = isSecret(f)
+
     private fun use(f: Field): Use? {
-        val hints = (f.hints + f.html["autocomplete"].orEmpty().split(' ')).map { it.lowercase() }
+        if (f.options != null) return null
+        val hints = names(f)
         return when {
             hints.any { it in listOf("one-time-code", "smsotpcode", "2faappotpcode") } -> Use.Code
             hints.any { it in listOf("new-password", "newpassword") } -> null
@@ -49,17 +86,44 @@ object Fields {
         }
     }
     /** Also a new one. */
-    private fun isSecret(f: Field) = f.html["type"]?.lowercase() == "password" || isPassword(f.type) || use(f) == Use.Password
-    private fun isText(f: Field) = f.html["type"]?.lowercase() in listOf(null, "", "text", "tel") && f.html["autocomplete"]?.contains("new-password") != true
+    private fun isSecret(f: Field) = f.options == null && (f.html["type"]?.lowercase() == "password" || isPassword(f.type) || use(f) == Use.Password || names(f).any { it in listOf("new-password", "newpassword") })
+    private fun isText(f: Field) = f.options == null && f.html["type"]?.lowercase() in listOf(null, "", "text", "tel") && f.html["autocomplete"]?.contains("new-password") != true
     private fun isPassword(t: Int) = t and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT && t and InputType.TYPE_MASK_VARIATION in
         listOf(InputType.TYPE_TEXT_VARIATION_PASSWORD, InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD, InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)
 }
 
 /** What is asked for on the page of a browser, or by another [app]. Then there is no page. */
-class Form(val page: String?, val app: String, val fields: Map<Use, AutofillId>) {
-    val wanted get() = if (Use.Code in fields) Wanted.Code else Wanted.Password
+class Form private constructor(
+    val page: String?, val app: String, private val all: List<Field>, private val ids: List<AutofillId>, private val values: List<String>, focused: Int?,
+    /** The page around, if the fields are in a frame of another site. */
+    val around: String?,
+) {
+    /** Only on a page: nothing tells where else a card would go. */
+    val wallet: Wallet.Section? = if (page == null) null else Wallet.choose(all, focused)
+    private val chosen = if (wallet != null) emptyMap() else Fields.choose(all, focused)
+    val fields: Map<Use, AutofillId> get() = chosen.mapValues { ids[it.value] }
+    private val typed = if (page?.startsWith("https://") == false) null else Fields.typed(all, focused)
+
+    val wanted get() = wallet?.wanted ?: if (Use.Code in chosen) Wanted.Code else Wanted.Password
+    val toFill get() = wallet?.spots?.map { ids[it.index] } ?: fields.values.toList()
+    /** The field for the user name, if there is one, and those for passwords. */
+    val toSave get() = typed?.let { t -> t.user?.let(ids::get) to t.passwords.map(ids::get) }
+
+    /** What goes where. [from] has the parts of a card or an address. */
+    fun put(from: Map<String, String>): Map<AutofillId, Put> =
+        wallet?.run { spots.mapNotNull { s -> Wallet.value(this, s, from)?.let { ids[s.index] to it } }.toMap() }.orEmpty()
+
+    /** What the owner typed. Null if no password can be told from it. [before]: earlier steps of the same login. */
+    fun login(before: List<Form>): Login? {
+        val t = typed ?: return null
+        val password = Fields.password(t.passwords.map(all::get), t.passwords.map(values::get)) ?: return null
+        val earlier = before.filter { it.page == page && it.app == app }.asReversed().firstNotNullOfOrNull { f -> f.chosen[Use.User]?.let(f.values::get)?.ifEmpty { null } }
+        return Login(t.user?.let(values::get)?.ifEmpty { null } ?: earlier.orEmpty(), password)
+    }
+    class Login(val user: String, val password: String)
 
     companion object {
+        /** Null if there is nothing to fill and nothing to save. */
         fun read(c: Context, s: AssistStructure): Form? {
             val app = s.activityComponent.packageName
             if (app == c.packageName) return null
@@ -67,24 +131,33 @@ class Form(val page: String?, val app: String, val fields: Map<Use, AutofillId>)
             val isBrowser = Browsers.has(c, app)
             // Whatever goes by the name of one, but is none.
             if (!isBrowser && app in Browsers.known) return null
-            val (fields, ids) = mutableListOf<Field>() to mutableListOf<AutofillId>()
+            val (fields, ids, values) = Triple(mutableListOf<Field>(), mutableListOf<AutofillId>(), mutableListOf<String>())
             var focused: Int? = null
+            var outer: String? = null
             fun walk(n: ViewNode, above: String?) {
                 val page = n.webDomain?.takeIf { it.isNotEmpty() }?.let { (n.webScheme ?: "http") + "://" + it } ?: above
+                if (outer == null) outer = page
                 val id = n.autofillId
                 // In a browser only what is on a page, and in an app only what is not: there nobody knows whose page it is.
-                if (id != null && n.autofillType == View.AUTOFILL_TYPE_TEXT && (page != null) == isBrowser) {
+                if (id != null && n.autofillType in listOf(View.AUTOFILL_TYPE_TEXT, View.AUTOFILL_TYPE_LIST) && (page != null) == isBrowser) {
                     if (n.isFocused) focused = fields.size
-                    fields += Field(n.autofillHints?.toList().orEmpty(), n.htmlInfo?.attributes.orEmpty().associate { it.first.lowercase() to it.second.orEmpty() }, n.inputType, page ?: app)
+                    val options = if (n.autofillType == View.AUTOFILL_TYPE_LIST) n.autofillOptions?.map { it?.toString().orEmpty() }.orEmpty() else null
+                    fields += Field(
+                        n.autofillHints?.toList().orEmpty(), n.htmlInfo?.attributes.orEmpty().associate { it.first.lowercase() to it.second.orEmpty() }, n.inputType, page ?: app,
+                        n.hint.orEmpty(), n.maxTextLength.takeIf { it > 0 } ?: Int.MAX_VALUE, options, n.visibility == View.VISIBLE)
                     ids += id
+                    values += n.autofillValue?.takeIf { it.isText }?.textValue?.toString().orEmpty()
                 }
                 for (i in 0 until n.childCount) walk(n.getChildAt(i), page)
             }
             for (i in 0 until s.windowNodeCount) walk(s.getWindowNodeAt(i).rootViewNode, null)
-            val chosen = Fields.choose(fields, focused)
-            return if (chosen.isEmpty()) null else Form(if (isBrowser) fields[chosen.values.first()].page else null, app, chosen.mapValues { ids[it.value] })
+            fun form(page: String?) = Form(page, app, fields, ids, values, focused, outer.takeIf { it != page })
+            if (!isBrowser) return form(null).takeIf { it.isUseful }
+            val first = focused ?: Fields.choose(fields, null).values.firstOrNull() ?: Fields.typed(fields, null)?.passwords?.first() ?: return null
+            return form(fields[first].page).takeIf { it.isUseful }
         }
     }
+    private val isUseful get() = toFill.isNotEmpty() || typed != null
 }
 
 /**

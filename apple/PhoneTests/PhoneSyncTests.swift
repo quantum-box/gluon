@@ -367,7 +367,7 @@ import XCTest
         XCTAssertEqual(now, "dummy-GitHub-new")
 
         // An app that belongs to no site.
-        _ = try await save(.save(.init(page: nil, name: "Example App", user: "hanako", password: "dummy-app", visit: "2")))
+        for visit in ["2", "3"] { _ = try await save(.save(.init(page: nil, name: "Example App", user: "hanako", password: "dummy-app", visit: visit))) }
         XCTAssertTrue(isSaved())
         let apps = try await macs("Example App")
         XCTAssertEqual(apps.map(\.sites), [[]])
