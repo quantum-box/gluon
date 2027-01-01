@@ -199,7 +199,7 @@ import XCTest
         XCTAssertEqual(m.items.count, 3)
 
         await m.saveFileAsked(holder, file, to: to)
-        XCTAssertEqual(rig.touch.texts.last, "Gluonの画面から、「Alpha」のファイルを、暗号化されない形で保管庫の外に保存")
+        XCTAssertEqual(rig.touch.texts.last, "Gluonの画面から、example.comの「Alpha」（ユーザー名「me」）のファイルを、暗号化されない形で保管庫の外に保存")
         XCTAssertEqual(try Data(contentsOf: to), data)
 
         FileManager.default.createFile(atPath: large.path(percentEncoded: false), contents: nil)
@@ -208,7 +208,7 @@ import XCTest
         XCTAssertEqual(m.asking.outcome, .failed(Failure.fileTooLarge.message))
 
         await m.removeFileAsked(holder, file)
-        XCTAssertEqual(rig.touch.texts.last, "Gluonの画面から、「Alpha」のファイルを完全に削除")
+        XCTAssertEqual(rig.touch.texts.last, "Gluonの画面から、example.comの「Alpha」（ユーザー名「me」）のファイルを完全に削除")
         let left = try await m.files(holder)
         XCTAssertEqual(left, [])
     }
