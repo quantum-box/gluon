@@ -738,11 +738,7 @@ test('what was typed inside a component can be saved', async () => {
 
 const allFrames = async (documents) => { await until(async () => (await page.beside('1')).length === documents, 'our script in every document'); };
 const inEach = async (expression) => Object.fromEntries((await page.beside(`(() => { const f = document.querySelector('input'); return [location.pathname, ${expression}]; })()`)));
-// As the owner does it, so that the page around knows where the focus is.
-const pressIn = async (frame, dx = 20, dy = 10) => {
-  const [x, y] = await page.run(`(({ x, y }) => [x, y])(document.getElementById('${frame}').getBoundingClientRect())`);
-  await page.click(x + dx, y + dy);
-};
+const pressIn = (frame, dx = 20, dy = 10) => page.clickInto(`document.getElementById('${frame}')`, dx, dy);
 const pay = async (name, documents) => {
   await visit(name);
   await allFrames(documents);

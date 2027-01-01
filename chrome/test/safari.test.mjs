@@ -158,8 +158,7 @@ test('a card is filled in after one click, as in Chrome', async () => {
 test('a card goes into the frames of a payment service', async () => {
   await visit('/shop');
   await until(async () => (await page.beside('1')).length === 3, 'our script in every document');
-  const [x, y] = await page.run('(({ x, y }) => [x + 20, y + 10])(one.getBoundingClientRect())');
-  await page.click(x, y);
+  await page.clickInto('one', 20, 10);
   await hint();
   await click();
   await until(async () => (await page.beside("document.querySelector('input')?.value")).filter(Boolean).sort().join() === '123,4111111111111111', 'the card');

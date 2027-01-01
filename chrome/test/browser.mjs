@@ -127,6 +127,15 @@ export function launch(profile, extension, extraArgs) {
       if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
       return result.value;
     }));
+    // Into the frame with this id, as the owner does it, so that the page around knows where the focus is. On a busy Mac the
+    // first click after the page has loaded now and then does not reach a frame of another site. The owner would click again.
+    const clickInto = async (frame, dx, dy) => {
+      const [x, y, path] = await run(`(({ x, y }, f) => [x, y, new URL(f.src).pathname])(${frame}.getBoundingClientRect(), ${frame})`);
+      await until(async () => {
+        await click(x + dx, y + dy);
+        return until(async () => (await beside('document.hasFocus() && location.pathname')).includes(path), 'a moment', 2000).catch(() => false);
+      }, `the focus in ${path}`);
+    };
     // In the frame of another site whose address ends so. The focus there has to be real.
     const sessionOf = async (end) => {
       for (const { session, contextId } of scripts.values()) {
@@ -143,7 +152,7 @@ export function launch(profile, extension, extraArgs) {
     const logs = () => events.filter((e) => e.sessionId === sessionId && /consoleAPICalled|exceptionThrown/.test(e.method));
     await go(url);
     const close = () => { listeners.delete(listener); return send('Target.closeTarget', { targetId }); };
-    return { run, go, click, key, keyIn, textIn, hint, beside, logs, call, close };
+    return { run, go, click, clickInto, key, keyIn, textIn, hint, beside, logs, call, close };
   };
   // Runs in the background part of the extension. Being watched, it is not ended for having nothing to do.
   const worker = async (url) => {
