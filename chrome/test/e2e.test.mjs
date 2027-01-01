@@ -738,15 +738,10 @@ test('what was typed inside a component can be saved', async () => {
 
 const allFrames = async (documents) => { await until(async () => (await page.beside('1')).length === documents, 'our script in every document'); };
 const inEach = async (expression) => Object.fromEntries((await page.beside(`(() => { const f = document.querySelector('input'); return [location.pathname, ${expression}]; })()`)));
-// As the owner does it, so that the page around knows where the focus is.
-const pressIn = async (frame, dx = 20, dy = 10) => {
-  const [x, y] = await page.run(`(({ x, y }) => [x, y])(document.getElementById('${frame}').getBoundingClientRect())`);
-  await page.click(x + dx, y + dy);
-};
 const pay = async (name, documents) => {
   await visit(name);
   await allFrames(documents);
-  await pressIn('num');
+  await page.clickIn('num');
   await until(page.hint, 'the hint');
 };
 
@@ -772,11 +767,11 @@ test('the keyboard reaches the button for a frame', async () => {
 test('what the owner typed into one of the frames stays', async () => {
   await visit('/shop');
   await allFrames(4);
-  await pressIn('csc');
+  await page.clickIn('csc');
   await until(async () => (await inEach('document.hasFocus() && document.activeElement === f'))['/part-csc'], 'focus in the frame');
   await page.textIn('/part-csc', '999');
   await until(async () => (await inEach('f?.value'))['/part-csc'] === '999', 'what was typed');
-  await pressIn('num');
+  await page.clickIn('num');
   await clickHint();
   await until(async () => (await inEach('f?.value'))['/part-exp'], 'the expiry date');
   assert.equal((await inEach('f?.value'))['/part-csc'], '999');
@@ -793,7 +788,7 @@ test('the card goes to no frame of a third site', async () => {
 test('a frame that can hardly be seen gets no button', async () => {
   await visit('/shop-faint');
   await allFrames(4);
-  await pressIn('num');
+  await page.clickIn('num');
   await settled(4);
   await sleep(500);
   assert.equal(await page.hint(), null);
@@ -815,7 +810,7 @@ test('the button for a frame goes with the focus, and says what went wrong', asy
   await focus('holder');
   await until(async () => !(await page.hint()), 'no button');
   answer({ fill: { ...ANSWERS.fill, card: { error: 'notFound' } } });
-  await pressIn('num');
+  await page.clickIn('num');
   await until(page.hint, 'the hint');
   await clickHint();
   await notice('noCard');
@@ -825,7 +820,7 @@ test('the button for a frame goes with the focus, and says what went wrong', asy
 test('a login in a frame of another site is filled, and the page around it learns nothing', async () => {
   await visit('/holds-login');
   await allFrames(2);
-  await pressIn('frame');
+  await page.clickIn('frame');
   assert.equal((await until(page.hint, 'the hint')).text, text('fillPassword'));
   await clickHint();
   await until(async () => (await page.beside("document.querySelector('#pass')?.value")).includes(PASSWORD), 'the password');
@@ -836,7 +831,7 @@ test('a login in a frame of another site is filled, and the page around it learn
 test('no password is made in a frame of another site', async () => {
   await visit('/holds-new');
   await allFrames(2);
-  await pressIn('frame');
+  await page.clickIn('frame');
   await settled(2);
   await sleep(300);
   assert.equal(await page.hint(), null);
