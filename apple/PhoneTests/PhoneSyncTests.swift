@@ -293,6 +293,12 @@ import XCTest
         XCTAssertEqual(phone.items.count, 4)
         try await reaches("the deletion") { _ in try await macs("Wi-Fi") == nil }
 
+        await phone.duplicate(try XCTUnwrap(phone.items.first { $0.name == "Example Bank" }))
+        try await reaches("the copy") { _ in try await macs("Example Bankのコピー") != nil }
+        await phone.keepMade("made on the phone", site: "example.com")
+        let made = await phone.made()
+        XCTAssertEqual(made?.map(\.site), ["example.com"])
+
         // Without sync the next backup would undo it.
         await sync.leave()
         XCTAssertFalse(phone.canEdit)

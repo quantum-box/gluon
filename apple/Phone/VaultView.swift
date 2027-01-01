@@ -4,6 +4,8 @@ import UniformTypeIdentifiers
 
 struct VaultView: View {
     @Bindable var model: VaultModel
+    @State private var listing = false
+    @State private var emptying = false
     @State private var choosing = false
     @State private var removing = false
     @State private var connecting = false
@@ -17,7 +19,7 @@ struct VaultView: View {
             content
                 .navigationTitle(model.step == .open && model.filter != .all ? Text(verbatim: model.filter.name) : Text("Items"))
                 .toolbar {
-                    if model.step == .open { ToolbarItem(placement: .topBarLeading) { FilterMenu(model: model) } }
+                    if model.step == .open { ToolbarItem(placement: .topBarLeading) { FilterMenu(model: model) { emptying = true } } }
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         if model.canEdit { Button("New item", systemImage: "plus", action: model.add) }
                         if [.open, .locked].contains(model.step) { menu }
@@ -31,6 +33,10 @@ struct VaultView: View {
         // Only the page itself ends it. While the vault is locked it is out of sight, and what was typed waits.
         .sheet(item: Binding(get: { model.step == .open ? model.editing : nil }, set: { _ in })) { EditorPage(model: model, editing: $0).tint(Color.mark) }
         .sheet(isPresented: $connecting, onDismiss: { byKey = false }) { if let s = model.sync { SyncPage(model: model, sync: s, byKey: byKey) } }
+        .sheet(isPresented: Binding(get: { listing && model.step == .open }, set: { listing = $0 })) { MadePage(model: model).tint(Color.mark) }
+        .confirmationDialog("Delete everything in the trash?", isPresented: $emptying, titleVisibility: .visible) {
+            Button("Delete for good", role: .destructive) { Task { await model.emptyTrash() } }
+        } message: { Text("It’s deleted on your other devices too. This cannot be undone.") }
         .confirmationDialog("Remove the vault from this iPhone?", isPresented: $removing, titleVisibility: .visible) {
             Button("Remove", role: .destructive) { Task { await model.remove() } }
         } message: { Text("Only the copy on this iPhone is deleted. The vault on your Mac stays as it is.") }
@@ -44,6 +50,7 @@ struct VaultView: View {
         Menu("Settings", systemImage: "ellipsis.circle") {
             if model.step == .open { Button("Lock", systemImage: "lock") { Task { await model.lockHere() } } }
             if model.sync != nil, model.step == .open { Button("Sync with your Mac", systemImage: "arrow.triangle.2.circlepath") { connecting = true } }
+            if model.step == .open { Button("Passwords that were made", systemImage: "wand.and.sparkles") { listing = true } }
             // It would replace what is kept in step with the Mac.
             if model.sync?.isOn != true { Button("Update from a Mac backup", systemImage: "arrow.down.doc") { choosing = true } }
             Button("Remove from this iPhone", systemImage: "trash", role: .destructive) { removing = true }

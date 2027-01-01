@@ -10,6 +10,7 @@ struct EditorPage: View {
     @State private var scanning = false
     @State private var length = 20.0
     @State private var symbols = true
+    @State private var words = false
     @Environment(\.scenePhase) private var phase
 
     private var item: Item? { editing.item }
@@ -94,19 +95,30 @@ struct EditorPage: View {
     @ViewBuilder private var maker: some View {
         if let made = editing.made, made == draft.secret {
             Text(verbatim: made).font(.body.monospaced()).textSelection(.enabled)
-            HStack {
+            Picker("Kind of password", selection: $words) {
+                Text("Characters").tag(false)
+                Text("Words").tag(true)
+            }
+            .pickerStyle(.segmented).onChange(of: words) { make() }
+            if !words { HStack {
                 Slider(value: $length, in: 12...40, step: 1) { Text("Length") }.onChange(of: length) { make() }
                 Text("\(Int(length)) characters").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
             }
-            Toggle("Use symbols", isOn: $symbols).onChange(of: symbols) { make() }
+            Toggle("Use symbols", isOn: $symbols).onChange(of: symbols) { make() } }
             Text("You don’t need to remember it. Change the password at the site to this one too.").font(.footnote).foregroundStyle(.secondary)
         }
         Button("Make a strong password", systemImage: "wand.and.sparkles", action: make)
+            // It may be copied from here and never saved. Not each one on the way to the right length.
+            .task(id: editing.made) {
+                guard let made = editing.made, (try? await Task.sleep(for: .seconds(1.5))) != nil else { return }
+                await model.keepMade(made, site: draft.addresses.first?.site.link?.host() ?? draft.title)
+            }
     }
     private func make() {
-        let new = randomPassword(length: Int(length), symbols: symbols)
-        (editing.made, editing.draft.secret) = (new, new)
+        guard words else { return take(randomPassword(length: Int(length), symbols: symbols)) }
+        Task { if let all = await model.words(), words { take(all.joined(separator: "-")) } }
     }
+    private func take(_ new: String) { (editing.made, editing.draft.secret) = (new, new) }
 
     @ViewBuilder private var code: some View {
         if item?.hasCode == true, !editing.opened.contains(.code) || draft.removesCode {

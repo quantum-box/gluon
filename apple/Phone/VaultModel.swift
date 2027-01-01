@@ -18,6 +18,14 @@ import UniformTypeIdentifiers
     private(set) var items: [Item] = []
     /// Which of them the list shows.
     var filter = Filter.all
+    /// How the list is sorted. Kept for the next time.
+    var order = UserDefaults.standard.string(forKey: VaultModel.orderKey).flatMap(Order.init) ?? .name {
+        didSet {
+            UserDefaults.standard.set(order.rawValue, forKey: Self.orderKey)
+            items = order.sorted(items)
+        }
+    }
+    private static let orderKey = "itemOrder"
     /// The passwords that could be better. Worked out by the vault after each opening and change.
     private(set) var reviews: [Data: Review] = [:]
     private(set) var hasLatch = false
@@ -135,13 +143,17 @@ import UniformTypeIdentifiers
         (step, used, declined) = (.open, Date(), false)
         sync?.begin(vault, session)
     }
-    private static func sorted(_ all: [Item]) -> [Item] { all.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending } }
     private func take(_ all: [Item]) {
-        items = Self.sorted(all)
+        items = order.sorted(all)
         if case .tag(let t) = filter, !all.tags.contains(t) { filter = .all }
         let mine = turn
         Task {
             if let vault, let new = try? await vault.review(), mine == turn { reviews = new }
+            // What was put there so long ago that nobody will want it back.
+            let end = Date().addingTimeInterval(-Double(Shelf.daysInTrash) * 86400)
+            if canEdit, mine == turn, items.contains(where: { $0.shelf.trashed.map { $0 < end } == true }), let vault {
+                if (try? await vault.emptyTrash(before: end)) != nil { await changed() }
+            }
         }
     }
     /// Another device has changed something.
@@ -306,6 +318,38 @@ import UniformTypeIdentifiers
         await changed()
         if let said { tell(said) }
     }
+    /// It can be taken out again, so nothing is asked.
+    func trash(_ item: Item) async {
+        let away = item.shelf.trashed == nil
+        await arrange(item, said: away ? String(localized: "Moved to the trash") : String(localized: "It’s back among your items")) { $0.trashed = away ? .now : nil }
+    }
+    func emptyTrash() async {
+        touched()
+        guard canEdit, await value({ try await $0.emptyTrash() }) != nil else { return }
+        await changed()
+        tell(String(localized: "The trash is empty"))
+    }
+    func duplicate(_ item: Item) async {
+        touched()
+        let title = String(localized: "Copy of \(item.title)")
+        guard canEdit, await value({ try await $0.duplicate(item, title: title.utf8.count > 200 ? item.title : title) }) != nil else { return }
+        await changed()
+        tell(String(localized: "There’s a copy of it now"))
+    }
+
+    // MARK: Passwords that were made
+
+    func keepMade(_ password: String, site: String) async {
+        guard let vault, canEdit, (try? await vault.keepMade(password, site: site)) != nil else { return }
+        sync?.hurry()
+    }
+    func made() async -> [Made]? { await value { try await $0.made() } }
+    func words() async -> [String]? { await value { try await $0.words() } }
+    func reveal(_ m: Made) async -> String? {
+        touched()
+        return await value { try await $0.reveal(m.id, .secret) }
+    }
+
     /// The other devices should have it before the owner leaves the app.
     private func changed() async {
         await reload()

@@ -31,10 +31,13 @@ final class VaultTests: PhoneCase {
     @MainActor func testItemsAreKeptAsOnTheMac() async throws {
         var (work, old) = (Shelf(), Shelf())
         (work.favorite, work.tags, old.archived) = (true, ["Work"], true)
+        var gone = Shelf()
+        gone.trashed = .now
         var entries = Self.usual
         entries[0].shelf = work
         entries += [
             Entry(title: "Old GitHub", secret: "dummy-old-5", site: "https://github.com", shelf: old),
+            Entry(title: "Deleted GitHub", secret: "dummy-gone-6", site: "https://github.com", shelf: gone),
             Entry(title: "Shop", secret: "dummy-Bank-2", site: "https://shop.example.com"),
         ]
         let model = VaultModel(home)
@@ -50,6 +53,7 @@ final class VaultTests: PhoneCase {
         XCTAssertEqual(names(.tag("Work")), ["GitHub"])
         XCTAssertEqual(names(.kind(.token)), ["Deploy Token"])
         XCTAssertEqual(names(.archive), ["Old GitHub"])
+        XCTAssertEqual(names(.trash), ["Deleted GitHub"])
         try await wait("the advice") { !model.reviews.isEmpty }
         XCTAssertTrue(Set(names(.attention)).isSuperset(of: ["Example Bank", "Shop"]), "the same password twice")
         XCTAssertFalse(names(.attention).contains("Old GitHub"))
@@ -62,6 +66,7 @@ final class VaultTests: PhoneCase {
         model.lock()
         await model.closing?.value
 
+        XCTAssertEqual(model.order, .name)
         // Filled in nowhere.
         let vault = PhoneVault(home)
         _ = try await vault.look()

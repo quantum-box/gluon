@@ -38,6 +38,8 @@ import XCTest
         try await wait("the advice") { !vault.reviews.isEmpty }
         let shop = try XCTUnwrap(vault.items.first { $0.name == "Example Shop" })
         try await shot("4-advice", NavigationStack { ItemPage(model: vault, item: shop) }.tint(Color.mark))
+        try await shot("4-large", LargePage(large: Large(name: "Password", text: "kT9_vLq2-xWzRmA4pNcd")).tint(Color.mark))
+        try await shot("4-made", MadePage(model: vault).tint(Color.mark))
         try await shot("4-tags", TagPage(model: vault, item: one).tint(Color.mark))
         await vault.lockHere()
         try await shot("5-locked", VaultView(model: vault).tint(Color.mark))

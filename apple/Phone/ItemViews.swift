@@ -33,9 +33,10 @@ struct ItemList: View {
 /// Which items the list shows.
 struct FilterMenu: View {
     @Bindable var model: VaultModel
+    let empty: () -> Void
 
     var body: some View {
-        let live = model.items.filter { !$0.shelf.archived }
+        let live = model.items.filter { !$0.shelf.isAway }
         let tags = model.items.tags
         Menu {
             Picker("Show items", selection: $model.filter) {
@@ -44,8 +45,13 @@ struct FilterMenu: View {
                 if model.filter == .attention || live.contains(where: { !model.advice($0).isEmpty }) { row(.attention, "exclamationmark.shield") }
                 Section { ForEach(Kind.allCases.filter { k in live.contains { $0.kind == k && !$0.damaged } }, id: \.self) { row(.kind($0), $0.picture) } }
                 if !tags.isEmpty { Section { ForEach(tags, id: \.self) { row(.tag($0), "tag") } } }
-                Section { row(.archive, "archivebox") }
+                Section {
+                    row(.archive, "archivebox")
+                    row(.trash, "trash")
+                }
             }
+            Picker("Sort by", selection: $model.order) { ForEach(Order.allCases) { Text(verbatim: $0.name).tag($0) } }.pickerStyle(.menu)
+            if model.filter == .trash, model.canEdit, model.items.contains(where: { $0.shelf.trashed != nil }) { Button("Empty the trash", systemImage: "trash", role: .destructive, action: empty) }
         } label: {
             Label("Show items", systemImage: model.filter == .all ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
         }
@@ -97,6 +103,8 @@ struct ItemPage: View {
     @State private var shown: [SecretPart: String] = [:]
     @State private var deleting = false
     @State private var tagging = false
+    /// Shown in letters that can be read from afar.
+    @State private var large: Large?
     /// The Mac may have changed it meanwhile.
     private var item: Item { model.items.first { $0.id == given.id } ?? given }
 
@@ -116,7 +124,7 @@ struct ItemPage: View {
                         }.font(.subheadline).foregroundStyle(.secondary).padding(.top, 4) }
                     }
                 }
-                if item.shelf.archived { Label("In the archive. It isn’t filled in anywhere.", systemImage: "archivebox").font(.subheadline) }
+                if let left = item.daysLeftInTrash() { Label("In the trash. It’s deleted for good in \(String(left)) days.", systemImage: "trash").font(.subheadline) } else if item.shelf.archived { Label("In the archive. It isn’t filled in anywhere.", systemImage: "archivebox").font(.subheadline) }
                 ForEach(model.advice(item), id: \.self) { text in
                     Label { Text(verbatim: text) } icon: { Image(systemName: "exclamationmark.shield").foregroundStyle(.orange) }.font(.subheadline)
                 }
@@ -143,20 +151,26 @@ struct ItemPage: View {
                 }
                 if !item.fields.isEmpty { Section("More") { ForEach(item.fields.indices, id: \.self) { secret(.field($0)) } } }
                 if item.hasNotes { Section { secret(.notes) } }
-                if !item.shelf.earlier.isEmpty {
+                if item.shelf.hasEarlier {
                     Section {
-                        DisclosureGroup("Earlier passwords") {
+                        DisclosureGroup("What was there before") {
                             ForEach(Array(item.shelf.earlier.enumerated()), id: \.offset) { i, until in
                                 secret(.earlier(i), Text("Until \(until.formatted(date: .abbreviated, time: .omitted))"))
+                            }
+                            ForEach(Array(item.shelf.replaced.enumerated()), id: \.offset) { i, r in
+                                secret(.replaced(i), Text(verbatim: item.name(of: .replaced(i)) + " · ") + Text("Until \(r.until.formatted(date: .abbreviated, time: .omitted))"))
                             }
                         }
                     }
                 }
-                if let sync = model.sync, let s = sync.sharing { SharingSection(model: model, sync: sync, item: item, sharing: s) }
+                if item.shelf.trashed == nil, let sync = model.sync, let s = sync.sharing { SharingSection(model: model, sync: sync, item: item, sharing: s) }
             }
-            if model.canEdit, !item.damaged {
+            if model.canEdit, item.shelf.trashed != nil {
+                Section { Button("Put back", systemImage: "arrow.uturn.backward") { Task { await model.trash(item) } } }
+            } else if model.canEdit, !item.damaged {
                 Section {
                     Button("Tags", systemImage: "tag") { tagging = true }
+                    Button("Duplicate", systemImage: "plus.square.on.square") { Task { await model.duplicate(item) } }
                     if item.shelf.archived {
                         Button("Take out of the archive", systemImage: "tray.and.arrow.up") { Task { await model.arrange(item, said: String(localized: "It’s back among your items")) { $0.archived = false } } }
                     } else {
@@ -165,12 +179,19 @@ struct ItemPage: View {
                 }
             }
             if model.canEdit {
-                Section {
-                    Button("Delete item", role: .destructive) { deleting = true }
+                if item.damaged || item.shelf.trashed != nil { Section {
+                    Button("Delete for good", role: .destructive) { deleting = true }
                         .confirmationDialog("Delete “\(item.name)”?", isPresented: $deleting, titleVisibility: .visible) {
                             Button("Delete", role: .destructive) { Task { await model.delete(item) } }
                         } message: { Text(verbatim: item.lostByDeleting) }
-                } footer: { Text("It’s deleted on your other devices too.") }
+                } footer: { Text("It’s deleted on your other devices too.") } } else {
+                    Section { Button("Move to the trash", role: .destructive) { Task { await model.trash(item) } } } footer: {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("You can put it back for \(String(Shelf.daysInTrash)) days.")
+                            if let dates = item.dates { Text(verbatim: dates) }
+                        }
+                    }
+                }
             }
         }
         .navigationBarTitleDisplayMode(.inline)
@@ -182,6 +203,7 @@ struct ItemPage: View {
         }
         // While the vault is locked it is out of sight.
         .sheet(isPresented: Binding(get: { tagging && model.step == .open }, set: { tagging = $0 })) { TagPage(model: model, item: item).tint(Color.mark) }
+        .sheet(item: Binding(get: { model.step == .open ? large : nil }, set: { large = $0 })) { LargePage(large: $0).tint(Color.mark) }
         .onAppear { model.touched() }
         .onDisappear { shown = [:] }
         .onChange(of: item.revision) { shown = [:] }
@@ -201,6 +223,11 @@ struct ItemPage: View {
                         let value = await model.reveal(asked, part)
                         if asked.revision == item.revision { shown[part] = value }
                     }
+                }
+            }
+            if part == .secret, item.kind != .sshKey {
+                Button("Large type", systemImage: "textformat.size.larger") {
+                    Task { if let value = await model.reveal(item, part) { large = Large(name: item.name(of: part), text: value) } }
                 }
             }
             copyButton { Task { await model.copy(item, part) } }
