@@ -309,6 +309,83 @@ import XCTest
         await mac.vault.close()
     }
 
+    /// Without opening the app: only the sheet over another one.
+    func testWhatIsSavedInAnotherAppReachesTheMac() async throws {
+        let mac = try await mac()
+        let sync = PhoneSync(Syncer(server, post, every: .milliseconds(5)))
+        let phone = try await phone(of: mac, sync)
+        phone.lock()
+        await phone.closing?.value
+        func macs(_ name: String) async throws -> [Item] {
+            await mac.exchange()
+            return try await mac.vault.items().filter { $0.name == name }
+        }
+        var filled: FillModel.Filled?
+        func save(_ request: FillModel.Ask) async throws -> FillModel {
+            let model = FillModel(home, Syncer(server, post, every: .milliseconds(5)))
+            filled = nil
+            model.start(request) { filled = $0 }
+            guard case .offer = model.step else { XCTFail("\(model.step)"); return model }
+            model.look()
+            try await wait("an answer") { model.step != .looking && model.step != .sending || filled != nil }
+            return model
+        }
+        func typed(_ page: String, _ user: String, _ password: String) -> FillModel.Typed {
+            .init(page: .address(page), name: URL(string: page)?.host() ?? "", user: user, password: password, visit: "1")
+        }
+        func isSaved() -> Bool { if case .saved = filled { true } else { false } }
+
+        let new = typed("https://shop.example.com/join?a=b", "hanako", "dummy-shop")
+        _ = try await save(.save(new))
+        XCTAssertTrue(isSaved())
+        XCTAssertTrue(FillModel.isSaved(new))
+        XCTAssertFalse(FillModel.isSaved(typed("https://shop.example.com", "hanako", "dummy-shop-2")))
+        let shops = try await macs("shop.example.com")
+        XCTAssertEqual(shops.map(\.sites), [[Site(url: "https://shop.example.com")]])
+        XCTAssertEqual(shops.map(\.username), ["hanako"])
+        let secret = try await mac.vault.reveal(XCTUnwrap(shops.first).id, .secret)
+        XCTAssertEqual(secret, "dummy-shop")
+
+        // Again the same is no second item.
+        _ = try await save(.save(new))
+        XCTAssertTrue(isSaved())
+        let still = try await macs("shop.example.com")
+        XCTAssertEqual(still.count, 1)
+
+        // Another password for the same account is up to the owner.
+        let changed = typed("https://github.com/settings", "Hanako@example.com", "dummy-GitHub-new")
+        let model = try await save(.save(changed))
+        guard case .replace(let all) = model.step else { return XCTFail("\(model.step)") }
+        XCTAssertEqual(all.map(\.title), ["GitHub"])
+        model.keep(all[0])
+        try await wait("the answer") { filled != nil }
+        XCTAssertTrue(isSaved())
+        let github = try await macs("GitHub")
+        XCTAssertEqual(github.map(\.shelf.earlier.count), [1])
+        XCTAssertEqual(github.first?.username, "hanako@example.com")
+        let now = try await mac.vault.reveal(XCTUnwrap(github.first).id, .secret)
+        XCTAssertEqual(now, "dummy-GitHub-new")
+
+        // An app that belongs to no site.
+        for visit in ["2", "3"] { _ = try await save(.save(.init(page: nil, name: "Example App", user: "hanako", password: "dummy-app", visit: visit))) }
+        XCTAssertTrue(isSaved())
+        let apps = try await macs("Example App")
+        XCTAssertEqual(apps.map(\.sites), [[]])
+
+        let key = PhoneVault.NewPasskey(site: "example.org", userName: "hanako", userHandle: Data([9]), excluded: [], algorithms: [-257, -7])
+        _ = try await save(.create(key))
+        guard case .created(_, let credential, let attestation) = filled else { return XCTFail("\(String(describing: filled))") }
+        XCTAssertFalse(attestation.isEmpty)
+        let hash = Data(count: 32)
+        await mac.exchange()
+        let onMac = try await mac.vault.passkeys(.init(site: "example.org", hash: hash, allowed: [credential]))
+        XCTAssertEqual(onMac.map(\.user), ["hanako"])
+        // The site knows it already, and wants no second one here.
+        let refused = try await save(.create(.init(site: "example.org", userName: "hanako", userHandle: Data([9]), excluded: [credential], algorithms: [-7])))
+        guard case .excluded = filled else { return XCTFail("\(refused.step)") }
+        await mac.vault.close()
+    }
+
     func testOneItemGoesToSomeoneElseAndComesBack() async throws {
         let (mac, other) = (try await mac(), try await mac())
         let sync = PhoneSync(Syncer(server, post, every: .milliseconds(5)))

@@ -54,6 +54,11 @@
             android:excludeFromRecents="true"
             android:exported="false"
             android:taskAffinity="" />
+        <activity
+            android:name=".SaveActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity="" />
         <!-- Android asks it only from 14 on. -->
         <service
             android:name=".PasskeyService"
@@ -66,6 +71,12 @@
         </service>
         <activity
             android:name=".PasskeyActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            tools:targetApi="34" />
+        <activity
+            android:name=".NewPasskeyActivity"
             android:excludeFromRecents="true"
             android:exported="false"
             android:taskAffinity=""

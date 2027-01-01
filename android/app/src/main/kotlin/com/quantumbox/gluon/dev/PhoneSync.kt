@@ -188,6 +188,14 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
         last = null
         seen = null
     }
+    /**
+     * Gives the other devices what was just saved, if that takes no longer than somebody would wait. Otherwise the app does it
+     * when it opens next.
+     */
+    suspend fun send(vault: PhoneVault, limit: Long = 6000) {
+        begin(vault, vault.current())
+        try { withTimeoutOrNull(limit) { while (last == null && trouble == null) delay(50) } } finally { stop() }
+    }
     /** Without waiting for the next time. */
     fun hurry() { hurried.trySend(Unit) }
 

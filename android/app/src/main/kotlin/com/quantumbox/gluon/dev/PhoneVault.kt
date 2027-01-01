@@ -74,6 +74,11 @@ data class Login(val id: Bytes, val revision: Bytes, val title: String, val user
 data class Passkey(val id: Bytes, val revision: Bytes, val title: String, val user: String, val credential: Bytes)
 /** What a site asks for when it wants a passkey. Only the browser knows that the page belongs to that site. */
 class SignIn(val site: String, val hash: ByteArray, val allowed: List<ByteArray>)
+/** A site that wants a new passkey for an account. It takes no other beside one of [excluded]. [algorithms] are COSE's numbers. */
+class NewPasskey(val site: String, val user: String, val handle: ByteArray, val excluded: List<ByteArray>, val algorithms: List<Int>) {
+    val values: List<Any> get() = listOf(user, handle, excluded, algorithms.filter { it < 0 }.map { -it })
+}
+class MadePasskey(val credential: ByteArray, val attestation: ByteArray)
 class Signed(val user: ByteArray, val authenticator: ByteArray, val signature: ByteArray)
 data class Part(val kind: Int, val index: Int = 0) {
     companion object {
@@ -86,7 +91,7 @@ data class Part(val kind: Int, val index: Int = 0) {
         fun replaced(i: Int) = Part(7, i)
     }
 }
-enum class Wanted(val number: Int) { Password(1), Code(2) }
+enum class Wanted(val number: Int) { Password(1), Code(2), Card(3), Address(4) }
 enum class Situation { NothingYet, Ready, NeedsRescue, Trial, Newer }
 
 /**
@@ -231,6 +236,13 @@ class PhoneVault(private val folder: File) {
         if (wanted == Wanted.Password) p.text() to p.text() else "" to p.text()
     }
 
+    /** The parts of a card or an address, by the names of HTML's autocomplete. */
+    suspend fun parts(wanted: Wanted, page: String, l: Login): Map<String, String> = alone {
+        (ask(FILL, session, wanted.number, 1, page, l.id.b, l.revision.b, System.currentTimeMillis() / 1000) as List<*>).associate { one -> Parts(one!!, 2).let { it.text() to it.text() } }
+    }
+    /** Only then may something be changed here: it would be lost with the next backup from the Mac. */
+    suspend fun syncs(): Boolean = alone { Parts(ask(PhoneSync.SYNC_STATE, session), 3).number() == SyncState.Situation.On.ordinal.toLong() }
+
     /** Those of exactly this site. */
     suspend fun passkeys(s: SignIn): List<Passkey> = alone {
         (ask(PASSKEY_MATCH, session, s.site, s.allowed) as List<*>).map { one ->
@@ -241,6 +253,19 @@ class PhoneVault(private val folder: File) {
     suspend fun sign(s: SignIn, k: Passkey): Signed = alone {
         val p = Parts(ask(PASSKEY_SIGN, session, s.site, s.hash, s.allowed, k.id.b, k.revision.b, k.credential.b), 3)
         Signed(p.bytes(), p.bytes(), p.bytes())
+    }
+
+    /**
+     * On disk before the site hears of it. Always an item of its own: unlike on the Mac, nothing here remembers the one from a
+     * moment ago whose answer the site has lost. States that the owner was verified, as [sign]. Null if there is one already that the site excludes.
+     */
+    suspend fun make(n: NewPasskey): MadePasskey? = alone {
+        // Any clock that only goes forward will do.
+        val asked = arrayOf<Any>(session, System.nanoTime() / 1_000_000_000, n.site, *n.values.toTypedArray())
+        val plan = Parts(ask(PASSKEY_PLAN, *asked), 2)
+        val kind = plan.number()
+        val there = plan.each(4) { listOf(it.bytes(), it.bytes()) }
+        if (kind == 2L) null else Parts(ask(PASSKEY_CREATE, *asked, there), 2).let { MadePasskey(it.bytes(), it.bytes()) }
     }
 
     private fun ask(op: Int, vararg values: Any): Any = call(handle ?: throw Failure(Failure.SESSION_EXPIRED), op, values.asList())
@@ -268,8 +293,12 @@ class PhoneVault(private val folder: File) {
         const val LIST_RESCUABLE = 25
         const val MATCH = 33
         const val FILL = 34
+        const val PAGE_ORIGIN = 32
+        const val PASSKEY_CHECK = 35
         const val PASSKEY_MATCH = 36
         const val PASSKEY_SIGN = 37
+        const val PASSKEY_PLAN = 38
+        const val PASSKEY_CREATE = 39
         const val UNLOCK_KEEPING = 49
         const val UNLOCK_KEPT = 50
         const val SHELVES = 76
@@ -289,6 +318,11 @@ class PhoneVault(private val folder: File) {
 
         /** Another one for each thing that is asked for. */
         fun number() = ByteArray(16).also { SecureRandom().nextBytes(it) }
+
+        /** Whether it could be made at all. Needs no open vault, so nobody is asked in vain. */
+        fun canMake(n: NewPasskey) = try { call(0, PASSKEY_CHECK, listOf(n.site, listOf(n.values))); true } catch (_: Failure) { false }
+        /** The page as it is saved with an item. Null if nothing may be filled in there. */
+        fun origin(page: String): String? = Parts(Parts(call(0, PAGE_ORIGIN, listOf(1, page)), 2).next()).rest { it.text() }.firstOrNull()
 
         fun call(handle: Long, op: Int, values: List<Any> = emptyList()): Any {
             val request = Cbor.write(values)

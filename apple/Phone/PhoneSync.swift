@@ -1,6 +1,5 @@
 import Foundation
 import GluonCore
-import GluonPhoneLink
 import Observation
 
 /// What the same QR code can bring along: this phone may answer the Mac's questions too.
@@ -60,12 +59,7 @@ import Observation
             }
         }
     }
-    /// Part of what is signed, as on the Mac.
-    static func built() -> PhoneSync? {
-        func server(_ name: String) -> URL? { (Bundle.main.object(forInfoDictionaryKey: name) as? String).flatMap(Pair.relay) }
-        guard let sync = server("gluonSync"), let relay = server("gluonRelay") else { return nil }
-        return PhoneSync(Syncer(SyncServer(sync), RelayMailbox(relay)))
-    }
+    static func built() -> PhoneSync? { Syncer.built().map(PhoneSync.init) }
 
     func begin(_ vault: PhoneVault, _ session: UInt64) {
         stop()

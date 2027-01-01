@@ -97,10 +97,18 @@ class VaultTest {
         // Two with the same password, until one of them is out of the way.
         val same = backup("GitHub") { mac, s ->
             val none = emptyList<Any>()
+            call(mac, 10, s, PhoneVault.number(), Item.CARD, listOf(listOf("Travel"), listOf("HANAKO TEST"), listOf("4111 1111 1111 1111"), none, none, none, listOf(listOf(listOf("cc-exp", false, none, listOf("05/30")), listOf("PIN", true, none, listOf("0000")))), none))
             call(mac, 10, s, PhoneVault.number(), Item.LOGIN, listOf(listOf("Work"), none, listOf("dummy-GitHub"), none, listOf(listOf(listOf("https://github.com", false))), none, none, none))
         }
         vault.bring(same, onMac, onPhone)
         vault.unlock(onPhone)
+        // A card fits every page with TLS, and never gives what no page asks for.
+        val travel = vault.logins(Wanted.Card, "https://shop.example.com").single()
+        assertEquals(mapOf("cc-number" to "4111111111111111", "cc-name" to "HANAKO TEST", "cc-exp-month" to "05", "cc-exp-year" to "2030"), vault.parts(Wanted.Card, "https://shop.example.com", travel))
+        refused(Failure.BAD_SITE) { vault.logins(Wanted.Card, "http://shop.example.com") }
+        assertTrue(vault.logins(Wanted.Address, "https://shop.example.com").isEmpty())
+        assertEquals("the next backup would undo it", false, vault.syncs())
+
         val work = vault.items().first { it.title == "Work" }
         assertEquals(1, vault.review()[work.id]?.others)
         vault.arrange(work, Shelf(archived = true, tags = listOf("Past")))
@@ -121,7 +129,7 @@ class VaultTest {
         assertEquals("dummy-GitHub", vault.reveal(copy.id, Part.secret))
         vault.arrange(copy, copy.shelf.copy(trashed = 1))
         assertEquals(1, vault.emptyTrash())
-        assertEquals(setOf("GitHub", "Work"), vault.items().map { it.title }.toSet())
+        assertEquals(setOf("GitHub", "Work", "Travel"), vault.items().map { it.title }.toSet())
 
         // A file goes in and comes out as it was.
         val (from, to) = File(places, "from") to File(places, "to")

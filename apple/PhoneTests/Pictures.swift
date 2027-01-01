@@ -47,11 +47,22 @@ import XCTest
         // As when the owner goes to Safari.
         vault.lock()
         await vault.closing?.value
-        let fill = FillModel(home)
+        let fill = FillModel(home, nil)
         fill.start(.fill(.password, .address("https://github.com/login"))) { _ in }
         try await wait("the choices") { fill.step != .looking }
         guard case .choices = fill.step else { return XCTFail("\(fill.step)") }
         try await shot("6-fill", FillView(model: fill) {})
+        fill.leave()
+        let typed = FillModel.Typed(page: .address("https://shop.example.com/join"), name: "shop.example.com", user: "hanako@example.com", password: "dummy-typed", visit: "1")
+        fill.start(.save(typed)) { _ in }
+        try await shot("6-save", FillView(model: fill) {})
+        // This one only has a copy from the Mac.
+        fill.look()
+        try await wait("the answer") { fill.step != .looking }
+        try await shot("6-save-not", FillView(model: fill) {})
+        fill.leave()
+        fill.start(.create(.init(site: "example.org", userName: "hanako@example.com", userHandle: Data([7]), excluded: [], algorithms: [-7]))) { _ in }
+        try await shot("6-passkey", dark: true, FillView(model: fill) {})
         fill.leave()
 
         let sync = PhoneSync(Syncer(FakeServer(), FakePost()))
