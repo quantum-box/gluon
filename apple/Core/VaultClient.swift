@@ -229,7 +229,7 @@ public struct VaultClient: Sendable {
 
     public func sync(_ s: Session) throws -> SyncState {
         var p = try Parts(try call(AgentOp.sync.rawValue, [.number(s.number)]), 1)
-        var state = try Parts(try p.next(), 10)
+        var state = try Parts(try p.next(), 11)
         return try SyncState(&state)
     }
     public func startSync(_ s: Session) throws { _ = try call(.syncFound, s) }
