@@ -24,13 +24,15 @@ class SyncQuestion(reply: Any) {
 
     val group: String
     val at: Long
+    val more: String
     val pass: String
     val send: Send?
 
     init {
-        val p = Parts(reply, 4)
+        val p = Parts(reply, 5)
         group = p.text()
         at = p.number()
+        more = p.text()
         pass = p.text()
         send = p.each(2) { s -> Send((s.next() as? List<*>)?.firstOrNull() as String?, s.bytes()) }.firstOrNull()
     }
@@ -116,6 +118,8 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
     var trouble by mutableStateOf<Int?>(null); private set
     /** Why something shared with other people did not arrive. */
     var sharing by mutableStateOf(false); private set
+    /** The server has little room left for what these devices keep there. */
+    var nearlyFull by mutableStateOf(false); private set
     /** Null until this phone is one of the owner's devices. */
     var people by mutableStateOf<Sharing?>(null); private set
     /** Items of other people that were changed in vain. */
@@ -176,6 +180,7 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
         state = null
         trouble = null
         sharing = false
+        nearlyFull = false
         people = null
         kept = emptySet()
         conflicts = 0
@@ -231,7 +236,7 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
             val change = Parts(o.ask(PhoneVault.STATE)).run { next(); number() }
             if (came || decided || change != seen) {
                 decided = false
-                val p = Parts(o.ask(SYNC_STEP), 7)
+                val p = Parts(o.ask(SYNC_STEP), 8)
                 val brought = p.number()
                 conflicts = p.count()
                 left = p.count() + p.count()
@@ -239,6 +244,7 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
                 if (open === o) kept = vain
                 sharing = p.number() != 0L
                 val more = p.flag()
+                nearlyFull = p.number() >= 80
                 seen = change // what it brought is one more change, and is looked at once more
                 came = false
                 know(o) // someone may have come in without any item having changed
@@ -485,7 +491,7 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
 /** Our small server, sync/worker.js. It keeps what is sealed. The vault checks all that it says. */
 class SyncServer(private val at: URI) : SyncServing {
     override fun ask(q: SyncQuestion) = ask(
-        if (q.send == null) "GET" else "POST", "/v1/${q.group}?at=${java.lang.Long.toUnsignedString(q.at)}", q.pass, q.send?.access?.let { "X-Access" to it }, q.send?.body)
+        if (q.send == null) "GET" else "POST", "/v1/${q.group}?at=${java.lang.Long.toUnsignedString(q.at)}${q.more}", q.pass, q.send?.access?.let { "X-Access" to it }, q.send?.body)
     override fun ask(q: KeyQuestion) = ask(q.method, q.path, q.pass, q.header, q.body.takeIf { it.isNotEmpty() })
 
     private fun ask(method: String, path: String, pass: String, header: kotlin.Pair<String, String>?, send: ByteArray?): kotlin.Pair<Int, ByteArray> {

@@ -48,13 +48,17 @@ public struct SyncState: Equatable, Sendable {
     /// Why something that is shared with other people did not arrive or could not be sent.
     public let sharing: Failure?
     public let key: Key
+    /// How much of its room on the server is used, in percent.
+    public let used: Int
+    public var isNearlyFull: Bool { used >= 80 }
 
     package init(
         possible: Bool, situation: Situation = .off, devices: [Device] = [], trouble: Failure? = nil, conflicts: [Data] = [], left: Int = 0, last: Date? = nil,
-        kept: [Data] = [], sharing: Failure? = nil, key: Key = .none
+        kept: [Data] = [], sharing: Failure? = nil, key: Key = .none, used: Int = 0
     ) {
         (self.possible, self.situation, self.devices, self.trouble) = (possible, situation, devices, trouble)
         (self.conflicts, self.left, self.last, self.kept, self.sharing, self.key) = (conflicts, left, last, kept, sharing, key)
+        self.used = used
     }
     init(_ p: inout Parts) throws {
         possible = try p.flag()
@@ -70,12 +74,13 @@ public struct SyncState: Equatable, Sendable {
         sharing = Failure(number: try p.number())
         guard let k = Key(rawValue: try p.number()) else { throw BadMessage() }
         key = k
+        used = try p.count()
     }
     package var value: Value {
         .list([
             .flag(possible), .number(situation.rawValue), .list(devices.map { .list([.bytes($0.id), .flag($0.manages), .flag($0.isThis), .flag($0.byKey)]) }),
             .number(UInt64(trouble?.rawValue ?? 0)), .list(conflicts.map(Value.bytes)), .number(UInt64(left)),
-            .maybe(last.map { .number(UInt64(max(0, $0.timeIntervalSince1970))) }), .list(kept.map(Value.bytes)), .number(UInt64(sharing?.rawValue ?? 0)), .number(key.rawValue),
+            .maybe(last.map { .number(UInt64(max(0, $0.timeIntervalSince1970))) }), .list(kept.map(Value.bytes)), .number(UInt64(sharing?.rawValue ?? 0)), .number(key.rawValue), .number(UInt64(used)),
         ])
     }
 }

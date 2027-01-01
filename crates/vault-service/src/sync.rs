@@ -5,7 +5,7 @@ use zeroize::Zeroize;
 use std::collections::{BTreeSet, VecDeque};
 use vault_crypto::SecretKey;
 use vault_link::{Answering, Entering, Greeting, Link, Met, Opened, Sharing, SpareState, Spares, Web};
-use vault_sync::{Applicant, History, Invitation, Joining, Outcome as Answer, Replica, Role, SyncError, VersionId};
+use vault_sync::{Applicant, History, Invitation, Joining, Outcome as Answer, Replica, Role, Room, SyncError, VersionId};
 
 /// Everything between two operations. Nothing of it outlives a lock, except what the link has on disk.
 #[derive(Default)]
@@ -62,6 +62,15 @@ fn outcome_number(o: Answer) -> u64 {
         Answer::Shut => 4,
         Answer::Full => 5,
     }
+}
+
+/// The first time that the server is full, the next step may let it drop what nobody needs.
+fn once_more(o: Answer, was_full: bool) -> Answer {
+    if o == Answer::Full && !was_full { Answer::More } else { o }
+}
+
+fn percent(r: Room) -> u64 {
+    (u128::from(r.used) * 100 / u128::from(r.max.max(1))).min(100) as u64
 }
 
 /// Go on, without anything having arrived.
@@ -255,8 +264,8 @@ impl Slot {
                 if room > MESSAGE_MAX - 1024 {
                     return Err(Code::ResourceLimit);
                 }
-                reply(4, room + 256, |w| {
-                    w.text(&q.group).u64(q.at).text(&q.pass).array(q.send.iter().len());
+                reply(5, room + 256, |w| {
+                    w.text(&q.group).u64(q.at).text(&q.more).text(&q.pass).array(q.send.iter().len());
                     if let Some(p) = &q.send {
                         w.array(2).array(p.access.iter().len());
                         if let Some(a) = &p.access {
@@ -273,7 +282,8 @@ impl Slot {
                 let (whom, asked) = sync.asked.take().ok_or(Code::NotFound)?;
                 let outcome = match whom {
                     None => {
-                        let done = link.answered(vault, session, &asked, status, body);
+                        let before = link.full();
+                        let done = link.answered(vault, session, &asked, status, body).map(|o| once_more(o, before));
                         if !matches!(done, Ok(Answer::More | Answer::Quiet)) {
                             sync.round.clear();
                         }
@@ -281,7 +291,8 @@ impl Slot {
                     }
                     Some(g) => {
                         let theirs = sync.sharing.as_mut().and_then(|s| s.links().find(|(l, _)| *l == g)).ok_or(Code::NotFound)?.1;
-                        match theirs.answered(vault, session, &asked, status, body) {
+                        let before = theirs.full();
+                        match theirs.answered(vault, session, &asked, status, body).map(|o| once_more(o, before)) {
                             Ok(o @ (Answer::More | Answer::Quiet)) => o,
                             // Not now, not let in yet, or no longer, or wrong. The others and the own devices go
                             // on, and this one is asked again the next time.
@@ -305,6 +316,7 @@ impl Slot {
                     return Err(Code::SyncNotAllowed);
                 }
                 let mut p = link.step(vault, session, &OsEntropy)?;
+                let own = link.room();
                 // A trouble with someone else is told, and does not stop the own devices.
                 let told = sync.people(&shared, vault, session).and_then(|both| match both {
                     Some((own, sharing)) => Ok(sharing.tend(own, vault, session, &OsEntropy)?),
@@ -319,13 +331,15 @@ impl Slot {
                 p.unusable.extend(told.unusable);
                 p.sending |= told.sending.iter().any(|g| !sync.stuck.contains(g));
                 let room = (p.conflicts.len() + p.unreadable.len() + p.unusable.len() + told.kept.len()) * 18 + 64;
-                reply(7, room, |w| {
+                let others = sync.sharing.as_mut().into_iter().flat_map(|s| s.links()).filter_map(|(_, l)| l.room());
+                let used = own.into_iter().chain(others).map(percent).max().unwrap_or(0);
+                reply(8, room, |w| {
                     w.u64(p.brought as u64);
                     items(w, &p.conflicts);
                     items(w, &p.unreadable);
                     items(w, &p.unusable);
                     items(w, &told.kept);
-                    w.u64(trouble).u64(p.sending.into());
+                    w.u64(trouble).u64(p.sending.into()).u64(used);
                 })
             }
             Op::SyncInvite => {

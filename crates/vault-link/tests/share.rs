@@ -85,9 +85,14 @@ fn exchange(link: &mut Link, vault: &mut Vault, s: &vault_protocol::Session, ser
     loop {
         let r = link.request().unwrap();
         let (status, body) = servers.call(&r);
-        match link.answered(vault, s, &r, status, &body).unwrap() {
-            Outcome::More => {}
-            _ => return,
+        match link.answered(vault, s, &r, status, &body) {
+            Ok(Outcome::More) => {}
+            // Only who has just come, and only until the owner has written a note that they can read.
+            Err(SyncError::Missing) if !link.replica().joined() => return,
+            done => {
+                done.unwrap();
+                return;
+            }
         }
     }
 }
@@ -537,4 +542,36 @@ fn of_two_changes_at_once_the_stricter_role_and_the_stricter_programs_hold() {
         settle(&mut servers, &mut [&mut a, &mut a2, &mut b]);
         assert_eq!((b.received().first().and_then(|r| r.role), b.sharing.barred(b.own()).unwrap().len()), (None, 1));
     }
+}
+
+/// What is of no use any more goes here too, and who comes later still gets what counts.
+#[test]
+fn a_shared_item_that_changes_often_does_not_fill_the_server() {
+    let (mut servers, mut a, mut b, _, group) = sharing(Role::Write);
+    let item = b.received()[0].item;
+    let large = |i: usize| {
+        let mut p = login(&format!("number {i}"));
+        p.notes = "x".repeat(30_000);
+        p
+    };
+    for i in 0..30 {
+        let (d, item) = if i % 2 == 0 { (&mut a, A) } else { (&mut b, item) };
+        d.mac.set(item, &large(i));
+        settle(&mut servers, &mut [&mut a, &mut b]);
+    }
+    let room = |servers: &Servers| servers.0[&hex(&group)].used();
+    assert!(room(&servers) < 600_000, "{}", room(&servers));
+    assert!(servers.0[&hex(&group)].base > 0);
+    assert_eq!((a.mac.secret(A).as_deref(), b.got().as_deref()), (Some("number 29"), Some("number 29")));
+
+    let mut c = Desk::first();
+    let (with_c, _) = meet(&mut a, &mut c);
+    settle(&mut servers, &mut [&mut a, &mut b, &mut c]);
+    assert_eq!(a.share(A, with_c, Role::Read), group);
+    settle(&mut servers, &mut [&mut a, &mut b, &mut c]);
+    assert_eq!(c.got().as_deref(), Some("number 29"));
+    // So do all own devices that come later.
+    let mut other = b.add(&mut servers);
+    settle(&mut servers, &mut [&mut a, &mut b, &mut c, &mut other]);
+    assert_eq!(other.got().as_deref(), Some("number 29"));
 }

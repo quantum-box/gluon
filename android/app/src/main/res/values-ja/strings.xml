@@ -171,6 +171,7 @@
     <string name="sync_unreachable">サーバーにつながりません。このスマホにあるものは使えます。あとでもう一度試します</string>
     <string name="sync_unknown">同期サーバーに、この保管庫がありません。ここで同期をやめてから、もう一度つないでください</string>
     <string name="sync_shut">このスマホは同期できなくなりました。Macで外されたのかもしれません</string>
+    <string name="sync_nearly_full">同期サーバーの空きが、残りわずかです。すべての端末のGluonを新しくすると、古い変更は自動で片づきます。それでも消えないときは、要らない項目を削除してください。</string>
     <string name="sync_full">同期サーバーがいっぱいです</string>
     <string name="sync_refused">同期サーバーから届いたものに矛盾があります。何も取り込んでいません</string>
     <string name="sync_conflicting">端末どうしの記録が食い違っています。Macで端末の一覧を確かめてください</string>

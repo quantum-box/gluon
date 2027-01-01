@@ -147,6 +147,11 @@ pub struct Report {
     pub sending: bool,
 }
 
+/// For `Client::tidy`, among the own devices. Of the notes about sharing it matters which device wrote them.
+fn may_move(content: Option<&[u8]>) -> bool {
+    !content.is_some_and(share::is_note)
+}
+
 /// One of the versions of an item, for the owner to look at.
 pub struct Choice {
     pub id: VersionId,
@@ -212,7 +217,9 @@ impl Link {
     fn open_as<S: Storage, C: CheckpointStore>(folder: &Path, vault: &Vault<S, C>, s: &Session, scope: Scope, group: &vault_types::Digest) -> Result<Opened> {
         let id = vault.identity(s).map_err(SyncError::Vault)?;
         let mut files = Files::new(folder);
-        let Some(bytes) = files.read_record().map_err(SyncError::Vault)? else { return Ok(Opened::None) };
+        let Some(bytes) = files.read_record().map_err(SyncError::Vault)? else {
+            return Ok(Opened::None);
+        };
         let read = || {
             let mut r = Reader::new(&bytes, usize::MAX)?;
             let fields = r.map_len(usize::MAX)?;
@@ -221,19 +228,26 @@ impl Link {
             }
             let vault: [u8; 16] = r.f(1)?.fixed()?;
             let sealed = Sealed { nonce: r.f(2)?.fixed()?, commitment: r.f(3)?.fixed()?, ciphertext: r.f(4)?.bytes(usize::MAX)?.to_vec() };
+            // Not sealed, but a wrong one leads to messages that do not fit the record.
+            let base = if fields == 6 { r.f(5)?.u64()? } else { 0 };
             r.end()?;
-            if fields == 5 { Ok((VaultId(vault), sealed)) } else { Err(VaultError::IntegrityFailure) }
+            if fields == 5 || base > 0 { Ok((VaultId(vault), sealed, base)) } else { Err(VaultError::IntegrityFailure) }
         };
-        let (of, sealed) = read().map_err(SyncError::Vault)?;
+        let (of, sealed, base) = read().map_err(SyncError::Vault)?;
         if of != id.vault {
             return Ok(Opened::Outdated);
         }
         let record = vault.open_beside(s, &context(&id, scope, group), &sealed).map_err(SyncError::Vault)?;
         let client = {
             // `resume` asks for them in order.
-            let mut next = files.reader().map_err(SyncError::Vault)?;
-            Client::resume(&record, |_| next())?
+            let next = files.reader(base).map_err(SyncError::Vault)?;
+            Client::resume(&record, next)?
         };
+        if client.base() != base {
+            return Err(SyncError::Refused);
+        }
+        // From a moment before a crash. They do no harm, so it may fail.
+        _ = files.remove_others();
         Ok(Opened::Link(Box::new(Self { scope, client, files, broken: false })))
     }
 
@@ -243,15 +257,39 @@ impl Link {
     }
 
     fn save<S: Storage, C: CheckpointStore>(&mut self, vault: &Vault<S, C>, s: &Session) -> Result<()> {
+        self.write(vault, s)?;
+        self.shrink(vault, s)
+    }
+
+    /// The same messages go that the server lets go of. What is on the disk is right before and after.
+    fn shrink<S: Storage, C: CheckpointStore>(&mut self, vault: &Vault<S, C>, s: &Session) -> Result<()> {
+        if !self.client.untidy() {
+            return Ok(());
+        }
+        let stored = Files::read_again(&self.files).map_err(SyncError::Vault)?;
+        self.client.shrink(stored)?;
+        self.write(vault, s)
+    }
+
+    fn write<S: Storage, C: CheckpointStore>(&mut self, vault: &Vault<S, C>, s: &Session) -> Result<()> {
         self.broken = true;
         let mut write = || {
+            let whole = self.client.whole();
+            if let Some(all) = &whole {
+                self.files.restart(self.client.base(), all)?;
+            }
+            let base = self.client.base();
             let id = vault.identity(s)?;
             let record = self.client.record().map_err(|_| VaultError::IntegrityFailure)?;
             let sealed = vault.seal_beside(s, &context(&id, self.scope, &self.client.replica().group()), &record)?;
             let mut w = Writer::default();
-            w.map(5).f(0).u64(FORMAT).f(1).bytes(&id.vault.0);
+            w.map(5 + u64::from(base > 0)).f(0).u64(FORMAT).f(1).bytes(&id.vault.0);
             w.f(2).bytes(&sealed.nonce).f(3).bytes(&sealed.commitment).f(4).bytes(&sealed.ciphertext);
-            self.files.save(&self.client.fresh(), &w.finish_public())
+            if base > 0 {
+                w.f(5).u64(base);
+            }
+            self.files.save(&self.client.fresh(), &w.finish_public())?;
+            if whole.is_some() { self.files.remove_others() } else { Ok(()) }
         };
         write().map_err(SyncError::Vault)?;
         self.broken = false;
@@ -271,6 +309,21 @@ impl Link {
         let done = change(&mut self.client, vault);
         self.save(vault, s)?;
         done
+    }
+
+    /// See `Client::catching_up`.
+    pub fn catching_up(&self) -> bool {
+        self.client.catching_up()
+    }
+
+    /// How much of its room this group uses, if the server has said.
+    pub fn room(&self) -> Option<Room> {
+        self.client.room()
+    }
+
+    /// The server had no room for the last message.
+    pub fn full(&self) -> bool {
+        self.client.full()
     }
 
     /// The devices, the invitations, and whether something contradicts itself.
@@ -330,7 +383,8 @@ impl Link {
             if report.brought > 0 {
                 plan = client.look(&View::new(Scope::Own, vault, s)?)?;
             }
-            report.sending = client.send(rng, &View::new(Scope::Own, vault, s)?, &plan)?;
+            let view = View::new(Scope::Own, vault, s)?;
+            report.sending = client.full() && client.tidy(rng, &may_move)? || client.send(rng, &view, &plan)? || client.tidy(rng, &may_move)?;
             let notes: BTreeSet<_> = client.replica().items()?.filter(|(_, v)| v.iter().any(|v| v.content.as_ref().is_some_and(|c| share::is_note(c)))).map(|(i, _)| *i).collect();
             plan.conflicts.retain(|i| !notes.contains(i));
             (report.conflicts, report.unreadable) = (plan.conflicts, plan.unreadable);

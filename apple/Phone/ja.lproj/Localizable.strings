@@ -123,6 +123,7 @@
 "Not yet" = "まだです";
 "One moment…" = "お待ちください…";
 "Some items were changed on several devices. Choose on your Mac which version stays." = "複数の端末で変えた項目があります。どの版を残すかを、Macで選んでください。";
+"The sync server is almost full. Once Gluon is up to date on all your devices, old changes there are cleared by themselves. If this stays, delete items you no longer need." = "同期サーバーの空きが、残りわずかです。すべての端末のGluonを新しくすると、古い変更は自動で片づきます。それでも消えないときは、要らない項目を削除してください。";
 "Some items were left out, because they’re damaged or made by a newer Gluon." = "壊れているか、新しい版のGluonで作られたため、届いていない項目があります。";
 "Stop syncing" = "同期をやめる";
 "Stop syncing on this iPhone?" = "このiPhoneの同期をやめますか？";

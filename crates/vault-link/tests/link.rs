@@ -315,3 +315,48 @@ fn what_cannot_be_read_is_left_out_and_told() {
     assert_eq!((report.brought, report.sending), (1, false));
     assert_eq!(mac.vault.items(&mac.s).unwrap(), [A]);
 }
+
+/// The program ends at any moment while the stored messages are replaced by those that still count.
+#[test]
+fn letting_go_of_stored_messages_can_stop_anywhere() {
+    let (mut server, mut mac, mut other) = pair();
+    let files = |m: &Mac| {
+        let mut all: Vec<_> = fs::read_dir(m.folder()).unwrap().map(|e| e.unwrap()).map(|e| (e.file_name(), fs::read(e.path()).unwrap())).collect();
+        all.sort();
+        all
+    };
+    let mut p = login("first");
+    p.notes = "x".repeat(20_000);
+    let mut replaced = 0;
+    for i in 0..40 {
+        p.secret = format!("{i}");
+        mac.set(A, &p);
+        let before = files(&other);
+        mac.sync(&mut server);
+        other.sync(&mut server);
+        let after = files(&other);
+        let messages = |all: &[(std::ffi::OsString, Vec<u8>)]| all.iter().find(|(n, _)| n.to_str().unwrap().starts_with("messages")).unwrap().clone();
+        assert_eq!(after.iter().filter(|(n, _)| n.to_str().unwrap().starts_with("messages")).count(), 1);
+        if messages(&before).0 == messages(&after).0 {
+            continue;
+        }
+        replaced += 1;
+        // The new messages are there, whole or in part, with the record from before.
+        let (name, new) = messages(&after);
+        for cut in [0, 1, new.len()] {
+            after.iter().for_each(|(n, _)| fs::remove_file(other.folder().join(n)).unwrap());
+            before.iter().for_each(|(n, b)| fs::write(other.folder().join(n), b).unwrap());
+            fs::write(other.folder().join(&name), &new[..new.len() - cut]).unwrap();
+            assert_eq!(other.sync(&mut server).conflicts, []);
+            assert_eq!(messages(&files(&other)).0, name);
+        }
+        // The new record is there, and the old messages too.
+        fs::write(other.folder().join(messages(&before).0), &messages(&before).1).unwrap();
+        other.sync(&mut server);
+        assert_eq!(files(&other).len(), after.len());
+        assert_eq!(other.secret(A).as_deref(), Some(&*p.secret));
+    }
+    assert!(replaced > 1);
+    Link::leave(&other.folder()).unwrap();
+    assert!(files(&other).is_empty());
+}

@@ -144,6 +144,7 @@ struct SyncPage: View {
         Section {
             LabeledContent("Last exchange") { if let last = s.last { Text(last, format: .dateTime.month().day().hour().minute()) } else { Text("Not yet") } }
             if let t = s.trouble { Problem(text: said(t)) }
+            if s.isNearlyFull { Problem(text: String(localized: "The sync server is almost full. Once Gluon is up to date on all your devices, old changes there are cleared by themselves. If this stays, delete items you no longer need.")) }
             if let t = s.sharing { Problem(text: said(t)) }
             if s.left > 0 { Text("Some items were left out, because they’re damaged or made by a newer Gluon.") }
             if !s.conflicts.isEmpty { Text("Some items were changed on several devices. Choose on your Mac which version stays.") }

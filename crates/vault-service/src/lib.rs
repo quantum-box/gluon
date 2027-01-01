@@ -284,15 +284,16 @@ pub enum Op {
     SyncState = 51,
     /// `[session]` → `[]`: starts a group with this device alone.
     SyncFound = 52,
-    /// `[session]` → `[group, at, password, [access?, body]?]`, to be sent to the sync server.
+    /// `[session]` → `[group, at, what else the query has, password, [access?, body]?]`, to be sent to the sync server.
     SyncRequest = 53,
     /// `[session, status, body]` → `[outcome]`: the answer to the latest `SyncRequest`. Outcomes: 0 ask again
     /// now, 1 nothing more, 2 ask later, 3 no such group, 4 not let in, 5 the server is full, 6 ask again now,
     /// though nothing has come: there are several groups, and each is asked in turn.
     SyncAnswered = 54,
     /// `[session]` → `[items changed here, [conflict...], [damaged here...], [unusable...], [kept...], trouble,
-    /// something to send]`, after the outcome 1. Kept are items from someone else that only they may change, and
-    /// that were changed here. Trouble is a code that concerns only what is shared with others, or 0.
+    /// something to send, percent]`, after the outcome 1. Kept are items from someone else that only they may change, and
+    /// that were changed here. Trouble is a code that concerns only what is shared with others, or 0. The
+    /// percent are how much of its room on the server the fullest group uses.
     SyncStep = 55,
     /// `[session]` → `[code, place of the request, place of the reply]`. The code is for the screen only.
     SyncInvite = 56,

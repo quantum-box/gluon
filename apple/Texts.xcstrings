@@ -7085,6 +7085,16 @@
         }
       }
     },
+    "The sync server is almost full. Once Gluon is up to date on all your devices, old changes there are cleared by themselves. If this stays, delete items that you no longer need.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同期サーバーの空きが、残りわずかです。すべての端末のGluonを新しくすると、古い変更は自動で片づきます。それでも消えないときは、要らない項目を削除してください。"
+          }
+        }
+      }
+    },
     "The user name is empty. Only the password will be filled in.": {
       "localizations": {
         "ja": {

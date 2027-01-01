@@ -74,6 +74,7 @@ fun SyncPage(model: VaultModel, sync: PhoneSync, byKey: Boolean = false, scanFor
             val last = sync.last?.let { DateUtils.formatDateTime(context, it, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH) }
             Between(stringResource(R.string.sync_last), last ?: stringResource(R.string.sync_not_yet))
             Problem(sync.trouble)
+            if (sync.nearlyFull) Problem(R.string.sync_nearly_full)
             if (sync.sharing) Problem(R.string.sync_sharing)
             if (sync.left > 0) Text(stringResource(R.string.sync_left))
             if (sync.conflicts > 0) Text(stringResource(R.string.sync_conflicts))

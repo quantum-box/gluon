@@ -2364,6 +2364,7 @@ mod syncing {
         messages: Vec<Vec<u8>>,
         access: String,
         down: bool,
+        full: bool,
     }
 
     fn parts(b: &[u8], n: usize) -> Request<'_> {
@@ -2392,11 +2393,11 @@ mod syncing {
         }
         fn exchange(&self, s: u64, server: &mut Server) -> u64 {
             let b = self.one(Op::SyncRequest, s).unwrap();
-            let mut r = parts(&b, 4);
+            let mut r = parts(&b, 5);
             let group = r.text(64).unwrap();
             assert_eq!(group.len(), 64);
             let server = server.0.entry(group.into()).or_default();
-            let (at, pass) = (r.u64().unwrap() as usize, r.text(64).unwrap());
+            let (at, more, pass) = (r.u64().unwrap() as usize, r.text(20).unwrap().to_string(), r.text(64).unwrap());
             let bytes: Vec<u8> = (0..32).map(|i| u8::from_str_radix(&pass[2 * i..2 * i + 2], 16).unwrap()).collect();
             let who: String = vault_crypto::intent_digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
             let known = server.access.is_empty() || server.access.contains(&who);
@@ -2406,7 +2407,16 @@ mod syncing {
             } else if !known {
                 status = 403;
             } else if r.array(1).unwrap() == 0 {
-                body = server.messages[at..].iter().flat_map(|m| [&(m.len() as u32).to_be_bytes()[..], m].concat()).collect();
+                if server.full {
+                    assert_eq!(more, "&v=2");
+                    body = [&b"GLS2"[..], &[0, at as u32, 90, 100, 0].map(u32::to_be_bytes).concat()].concat();
+                }
+                for (i, m) in server.messages.iter().enumerate().skip(at) {
+                    body.extend(if server.full { (i as u32).to_be_bytes().to_vec() } else { vec![] });
+                    body.extend([&(m.len() as u32).to_be_bytes()[..], m].concat());
+                }
+            } else if server.full {
+                status = 507;
             } else if at != server.messages.len() {
                 status = 409;
             } else {
@@ -2434,7 +2444,7 @@ mod syncing {
                     n => panic!("{n}"),
                 }
                 let b = self.one(Op::SyncStep, s).unwrap();
-                let mut r = parts(&b, 7);
+                let mut r = parts(&b, 8);
                 brought += r.u64().unwrap();
                 let conflicts = r.array(10).unwrap();
                 (0..conflicts).for_each(|_| _ = r.id().unwrap());
@@ -2515,6 +2525,7 @@ mod syncing {
                 }
             } else {
                 let (group, at) = path.strip_prefix("/v1/").unwrap().split_once("?at=").unwrap();
+                let at = at.split('&').next().unwrap();
                 let server = server.0.get_mut(group).unwrap();
                 let at: usize = at.parse().unwrap();
                 if method == "GET" {
@@ -2579,6 +2590,31 @@ mod syncing {
         assert_eq!(new.call(Op::SpareEnter, |w| _ = w.array(4).u64(n).text(&code).text(PASSWORD).u64(2)), Err(Code::AlreadyExists));
         mac.sync_all(s, &mut server);
         assert_eq!(mac.sync_state(s).1.len(), 3);
+    }
+
+    #[test]
+    fn a_full_server_is_told_and_nothing_is_lost() {
+        let (mut server, (mac, s), (other, o)) = pair();
+        mac.add(s, [1; 16], [Some("t"), Some("me"), Some("dummy"), None, None]).unwrap();
+        server.0.values_mut().for_each(|g| g.full = true);
+        let step = |left: bool| {
+            let b = mac.one(Op::SyncStep, s).unwrap();
+            let mut r = parts(&b, 8);
+            r.u64().unwrap();
+            assert_eq!([0; 4].map(|_| r.array(10).unwrap()), [0; 4]);
+            assert_eq!((r.u64().unwrap(), r.flag().unwrap(), r.u64().unwrap()), (0, left, 90));
+        };
+        assert_eq!(mac.exchange(s, &mut server), 1);
+        step(true);
+        // Once it is worth looking for something that nobody needs. There is nothing here.
+        assert_eq!(mac.exchange(s, &mut server), 0);
+        assert_eq!(mac.exchange(s, &mut server), 1);
+        step(true);
+        assert_eq!(mac.exchange(s, &mut server), 5);
+        assert_eq!(mac.exchange(s, &mut server), 1, "it goes on with what the others send");
+        server.0.values_mut().for_each(|g| g.full = false);
+        mac.sync_all(s, &mut server);
+        assert_eq!(other.sync_all(o, &mut server), (1, 0));
     }
 
     #[test]
@@ -2799,7 +2835,7 @@ mod syncing {
     #[test]
     fn a_group_that_cannot_be_reached_does_not_hold_up_the_own_devices() {
         let (mut server, (a, s), (b, o), who) = people();
-        let own = parts(&a.one(Op::SyncRequest, s).unwrap(), 4).text(64).unwrap().to_owned();
+        let own = parts(&a.one(Op::SyncRequest, s).unwrap(), 5).text(64).unwrap().to_owned();
         let (item, _) = a.add(s, [1; 16], [Some("t"), None, Some("dummy"), None, None]).unwrap();
         a.share(s, item, who, 1).unwrap();
         server.0.iter_mut().for_each(|(g, k)| k.down = *g != own);
