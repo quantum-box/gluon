@@ -9,15 +9,15 @@ const PARTS = {
 const TEXT_MAX = 10000;
 // Of what we and the app say to each other, as in PageRequest.swift, where it says when to raise it. The app may be older or
 // newer than this extension. It answers `reload` if we are the older one, and `update` if it is.
-const TALK = '4';
+const TALK = '6';
 // Milliseconds. For what asks the owner a little more than the host takes to give up.
 export const LIMIT = { available: 10_000, fill: 140_000, save: 140_000, search: 310_000 };
 // As in Filling.swift. Both together fit into one message to the host.
 const NAME_MAX = 256;
 const PASSWORD_MAX = 512;
 
-// Only the browser's own description of the sender counts, never what a message says about its site. In a
-// frame, content.js runs only if everything around it is the same site; here that cannot be seen.
+// Only the browser's own description of the sender counts, never what a message says about its site. That a frame is in a
+// page of another site is known here only from content.js in that frame. Which page that is, the page's own sender tells.
 export function trustedOrigin(sender, extensionId) {
   if (sender?.id !== extensionId || !sender.tab || !(sender.frameId >= 0)) return null;
   if (sender.documentLifecycle !== 'active' || !URL.canParse(sender.origin)) return null;
@@ -26,11 +26,12 @@ export function trustedOrigin(sender, extensionId) {
   return allowed && origin === sender.origin ? origin : null;
 }
 
-export function hostRequest(message, sender, extensionId) {
+// `outer`: the site of the page that holds this frame, if it is another one. The owner is told both.
+export function hostRequest(message, sender, extensionId, outer = null) {
   const origin = trustedOrigin(sender, extensionId);
   const { op, kind } = message ?? {};
   if (!origin || !['available', 'fill', 'search'].includes(op) || !(Object.hasOwn(ANSWER, kind) || Object.hasOwn(PARTS, kind))) return null;
-  return { op, origin, kind, talk: TALK };
+  return { op, origin, kind, ...outer && { outer }, talk: TALK };
 }
 
 // Where there is nothing to fill in, the owner can still search and copy.

@@ -782,10 +782,8 @@ extension Listening {
 
     private func fill(_ op: FillOp, _ m: Message, _ client: any Listening) async throws -> Data {
         switch op {
-        case .find:
+        case .find, .fill:
             break
-        case .fill:
-            guard client.program != .safari else { throw Failure.notAllowed } // macOS asks the other extension for that
         case .findPasskeys, .signIn, .createPasskey:
             guard client.program == .autofill else { throw Failure.notAllowed }
             return try await passkey(op, m, client.id)
@@ -902,7 +900,7 @@ extension Listening {
             return one
         }
         if found.count == 1 { return found[0] }
-        guard client.program == .chromeHost else { throw Failure.chooseOne }
+        guard client.program != .autofill else { throw Failure.chooseOne }
         return try await choose(found, PromptText.choose(f, page, from: client.program), page, client, session)
     }
     private func choose(_ found: [Candidate], _ text: String, _ page: Page, _ client: any Listening, _ session: UInt64) async throws -> Candidate {

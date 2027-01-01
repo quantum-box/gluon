@@ -128,12 +128,15 @@ package struct FillClient: Sendable {
         case host(String)
         /// Of a suggestion that macOS showed. Needs its item.
         case suggested(String)
+        /// A frame in a page of another site. The owner is told both.
+        case embedded(String, in: String)
 
         var values: [Value] {
             switch self {
             case .address(let s): [.number(1), .text(s)]
             case .host(let s): [.number(2), .text(s)]
             case .suggested(let s): [.number(3), .text(s)]
+            case .embedded(let s, let outer): [.number(4), .list([.text(s), .text(outer)])]
             }
         }
     }

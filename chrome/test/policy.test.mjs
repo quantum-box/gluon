@@ -52,7 +52,7 @@ for (const [name, change] of Object.entries(untrusted)) {
 
 test('the site in a message is ignored', () => {
   const message = { op: 'fill', kind: 'otp', origin: 'https://bank.example', talk: '9', extra: 1 };
-  assert.deepEqual(hostRequest(message, sender(), id), { op: 'fill', origin: 'https://example.com', kind: 'otp', talk: '4' });
+  assert.deepEqual(hostRequest(message, sender(), id), { op: 'fill', origin: 'https://example.com', kind: 'otp', talk: '6' });
 });
 
 test('a frame is named by its own origin', () => {
@@ -121,7 +121,7 @@ test('what was typed is kept with the site that the browser named, and only if i
   const typed = { op: 'keep', user: 'me', password: 'p"\\パ', origin: 'https://bank.example', extra: 1 };
   const kept = typedAt(typed, sender(), id);
   assert.deepEqual(kept, { origin: 'https://example.com', user: 'me', password: typed.password });
-  assert.deepEqual(saveRequest(kept), { op: 'save', ...kept, talk: '4' });
+  assert.deepEqual(saveRequest(kept), { op: 'save', ...kept, talk: '6' });
   assert.ok(typedAt({ ...typed, user: '' }, sender(), id) && typedAt({ ...typed, password: '' }, sender(), id));
   for (const change of [{ user: 1 }, { password: undefined }, { user: '', password: '' }, { user: 'a\nb' }, { user: 'x'.repeat(257) }, { password: 'x'.repeat(513) }]) {
     assert.equal(typedAt({ ...typed, ...change }, sender(), id), null);
@@ -138,7 +138,7 @@ test('of a save the page hears only that it was done, or what helps the owner', 
 });
 
 test('a search carries what a fill does, or that nothing is to be filled in', () => {
-  assert.deepEqual(hostRequest({ op: 'search', kind: 'password' }, sender(), id), { op: 'search', origin: 'https://example.com', kind: 'password', talk: '4' });
+  assert.deepEqual(hostRequest({ op: 'search', kind: 'password' }, sender(), id), { op: 'search', origin: 'https://example.com', kind: 'password', talk: '6' });
   assert.equal(hostRequest({ op: 'search', kind: 'none' }, sender(), id), null, 'only the background part searches without a field');
   const all = { user: 'u', password: 'p', code: '1', title: 't' };
   assert.deepEqual(pageReply({ op: 'search', kind: 'password' }, all), { user: 'u', password: 'p' });
@@ -154,7 +154,7 @@ test('of a card or an address go only the parts with a name that we know, and at
   for (const op of ['fill', 'search']) assert.deepEqual(pageReply({ op, kind: 'card' }, card), { 'cc-number': '4111111111111111', 'cc-csc': '123' });
   assert.deepEqual(pageReply({ op: 'fill', kind: 'address' }, card), { tel: '1' });
   for (const reply of [null, {}, { title: 'x' }, { ...card, error: 'x' }, { 'cc-number': 1 }]) assert.deepEqual(pageReply({ op: 'fill', kind: 'card' }, reply), refused);
-  assert.deepEqual(hostRequest({ op: 'available', kind: 'card' }, sender(), id), { op: 'available', origin: 'https://example.com', kind: 'card', talk: '4' });
+  assert.deepEqual(hostRequest({ op: 'available', kind: 'card' }, sender(), id), { op: 'available', origin: 'https://example.com', kind: 'card', talk: '6' });
 });
 
 test('an incomplete or failed fill releases nothing', () => {

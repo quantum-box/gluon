@@ -25,6 +25,10 @@ const HOME = { name: '見本 花子', 'family-name': '見本', 'given-name': '�
   'address-level1': '東京都', 'address-level2': '千代田区', 'address-line1': '千代田1-1', 'address-line2': '見本ビル101', country: '日本', tel: '090-1234-5678', email: 'hanako@example.com' };
 const ANSWERS = { state: 'yes', save: { saved: 'yes' }, fill: { password: { user: 'dummy-user', password: PASSWORD }, otp: { code: '123456' }, card: CARD, address: HOME } };
 const LOGIN = '<input id=user autocomplete=username><input id=pass type=password autocomplete=current-password>';
+const define = (name, html, mode = 'open') => `<script>customElements.define('${name}', class extends HTMLElement { connectedCallback() {
+  const root = this.attachShadow({ mode: '${mode}' }); root.innerHTML = ${JSON.stringify(html)}; (window.all ??= {})['${name}'] = root; } })</script>`;
+const component = (name, html, mode) => `<${name}></${name}>${define(name, html, mode)}`;
+const frames = (...names) => names.map((name) => `<iframe id=${name} src="http://127.0.0.1:PORT/part-${name}" width=200 height=22 style="border:0"></iframe>`).join('<br>');
 const PAGES = {
   '/login': `<form>${LOGIN}<button id=go>Go</button></form>`,
   '/bare': `${LOGIN}`,
@@ -123,6 +127,25 @@ const PAGES = {
   '/one-time-password': '<form><input id=code type=password name=otp placeholder="One-time password"></form>',
   '/code-names': `<form>${['otpCode', 'smsOTP', 'user2FA', 'google2fa', 'totp_1', 'verificationCode'].map((name, i) => `<input id=c${i} name=${name}>`).join('<br>')}</form>`,
   '/many-frames': `<input id=pass type=password><br>${'<iframe src="/login" width=60 height=60></iframe>'.repeat(20)}`,
+  // Components that keep their fields inside (shadow DOM), open or closed to the page.
+  '/component': component('x-login', `<form>${LOGIN}<button id=go>Go</button></form>`),
+  '/component-closed': component('x-login', `<form>${LOGIN}<button id=go>Go</button></form>`, 'closed'),
+  '/component-fields': `<form><x-field name=email label="Email"></x-field><x-secret></x-secret><button id=go>Go</button></form>${define('x-field', '<input id=user>')}${define('x-secret', '<input id=pass type=password>')}`,
+  '/component-nested': `<x-app></x-app>${define('x-app', `<main><x-login></x-login></main>`)}${define('x-login', `<form>${LOGIN}</form>`)}`,
+  '/component-pay': `<form><x-num></x-num><x-exp></x-exp><x-csc autocomplete=cc-csc></x-csc></form>${define('x-num', '<input id=num autocomplete=cc-number>')}${define('x-exp', '<input id=exp autocomplete=cc-exp>')}${define('x-csc', '<input id=csc>')}`,
+  '/component-goes-on': component('x-login', `<form action="/welcome"><input id=user autocomplete=username><input id=pass type=password><button id=go>Go</button></form>`),
+  '/component-cross': component('x-login', `<form action="https://other.test/">${LOGIN}</form>`),
+  '/component-covered': `<x-app>${LOGIN}</x-app>${define('x-app', '<slot></slot><div style="position:fixed;inset:0;background:#fff;pointer-events:none"></div>')}`,
+  '/component-over': `${LOGIN}<x-cover></x-cover>${define('x-cover', '<div style="position:fixed;inset:0;background:#fff;pointer-events:none"></div>')}`,
+  // A payment service with a frame for each field, which is no higher than the text in it, and a shop with them.
+  ...Object.fromEntries([['num', 'number'], ['exp', 'exp'], ['csc', 'csc']].map(([name, hint]) => [`/part-${name}`, `<style>*{margin:0;border:0}</style><input id=${name} autocomplete=cc-${hint} style="width:180px;height:20px">`])),
+  '/shop': `<input id=holder autocomplete=cc-name><br>${frames('num', 'exp', 'csc')}`,
+  '/shop-two-services': `${frames('num')}<br><iframe id=alien src="SECURE/part-csc" width=200 height=22></iframe>`,
+  '/shop-faint': `<div style="opacity:.1">${frames('num', 'exp', 'csc')}</div>`,
+  '/part-login': `<form>${LOGIN}</form>`,
+  '/part-new': '<form><input id=pass type=password autocomplete=new-password></form>',
+  '/holds-login': '<iframe id=frame src="http://127.0.0.1:PORT/part-login" width=400 height=60></iframe>',
+  '/holds-new': '<iframe id=frame src="http://127.0.0.1:PORT/part-new" width=400 height=60></iframe>',
   '/dialog': `<dialog id=box><form>${LOGIN}</form></dialog><script>box.showModal()</script>`,
 };
 
@@ -209,7 +232,7 @@ const changeDuringFill = async (change) => {
 before(async () => {
   const serve = (request, response) => {
     response.setHeader('content-type', 'text/html; charset=utf-8');
-    response.end(`<!doctype html><body>${(PAGES[request.url.split('?')[0]] ?? '').replaceAll('PORT', port)}`);
+    response.end(`<!doctype html><body>${(PAGES[request.url.split('?')[0]] ?? '').replaceAll('PORT', port).replaceAll('SECURE', secure)}`);
   };
   const [key, cert] = [join(dir, 'key.pem'), join(dir, 'cert.pem')];
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=gluon.test', '-keyout', key, '-out', cert], { stdio: 'ignore' });
@@ -240,7 +263,7 @@ afterEach(async () => { for (const f of [hold, `${hold}-available`]) rmSync(f, {
 test('focus shows a hint without a username and releases nothing', async () => {
   await visit('/login');
   assert.equal((await hintFor('pass')).text, text('fillPassword'));
-  assert.deepEqual(calls(), [{ caller, op: 'available', origin: base, kind: 'password', talk: '4' }]);
+  assert.deepEqual(calls(), [{ caller, op: 'available', origin: base, kind: 'password', talk: '6' }]);
   assert.equal(await values(), '|');
 });
 
@@ -263,7 +286,7 @@ test('a click fills the username and password, and nothing else learns them', as
   await hintFor('pass');
   await clickHint();
   await until(async () => (await values()) === `dummy-user|${PASSWORD}`, 'the values');
-  assert.deepEqual(calls('fill'), [{ caller, op: 'fill', origin: base, kind: 'password', talk: '4' }]);
+  assert.deepEqual(calls('fill'), [{ caller, op: 'fill', origin: base, kind: 'password', talk: '6' }]);
   assert.deepEqual(await page.run('seen'), ['input', 'change', 'input', 'change'].map((n) => [n, null, null]));
   assert.equal(await page.run('document.documentElement.outerHTML.includes("dummy-") || localStorage.length + sessionStorage.length > 0'), false);
   assert.deepEqual(page.logs(), []);
@@ -633,7 +656,7 @@ test('a button in a frame that the page covers is not pressed', async () => {
   assert.equal(await fills(2), 0);
 });
 
-for (const [name, documents] of [['/other-frame', 2], ['/frame-in-other-frame', 3], ['/sandboxed-frame', 2]]) {
+for (const [name, documents] of [['/frame-in-other-frame', 3], ['/sandboxed-frame', 2]]) {
   test(`an embedded page gets no hint (${name})`, async () => {
     await visit(name);
     await inFrame();
@@ -643,6 +666,179 @@ for (const [name, documents] of [['/other-frame', 2], ['/frame-in-other-frame', 
     await hintFor('pass'); // the outer page still works
   });
 }
+
+// ---- Components that keep their fields inside
+
+const inside = (name, rest) => page.run(`all['${name}'].${rest}`);
+for (const [name, root, one = root] of [['/component', 'x-login'], ['/component-closed', 'x-login'], ['/component-nested', 'x-login'], ['/component-fields', 'x-field', 'x-secret']]) {
+  test(`a login inside a component is filled (${name})`, async () => {
+    await visit(name);
+    await inside(root, "getElementById('user').focus()");
+    await until(page.hint, 'the hint');
+    // From here on the page around it hears nothing of the focus.
+    await inside(one, "getElementById('pass').focus()");
+    await settled();
+    await until(page.hint, 'the hint');
+    await clickHint();
+    await until(() => inside(one, `getElementById('pass').value === '${PASSWORD}'`), 'the password');
+    assert.equal(await inside(root, "getElementById('user').value"), 'dummy-user');
+  });
+}
+
+test('a card goes into the components of one form, and the page hears of it', async () => {
+  await visit('/component-pay');
+  await page.run("window.heard = []; document.addEventListener('input', (e) => heard.push(e.target.localName))");
+  await inside('x-num', "getElementById('num').focus()");
+  assert.equal((await until(page.hint, 'the hint')).text, text('fillCard'));
+  await clickHint();
+  await until(() => inside('x-csc', "getElementById('csc').value === '123'"), 'the code');
+  assert.deepEqual([await inside('x-num', "getElementById('num').value"), await inside('x-exp', "getElementById('exp').value")], [CARD['cc-number'], '09/31']);
+  assert.deepEqual(await page.run('heard'), ['x-num', 'x-exp', 'x-csc']);
+});
+
+test('a component whose form goes to another site gets no hint', async () => {
+  await visit('/component-cross');
+  await inside('x-login', "getElementById('pass').focus()");
+  await settled();
+  assert.deepEqual((await seen()).asks, []);
+});
+
+for (const name of ['/component-covered', '/component-over']) {
+  test(`a field that a component covers is not filled (${name})`, async () => {
+    await visit(name);
+    await focus('pass');
+    await until(page.hint, 'the hint');
+    await page.key('ArrowDown', 1);
+    await sleep(700);
+    await page.key('ArrowDown', 1);
+    await sleep(500);
+    assert.equal(calls('fill').length, 0);
+    assert.equal(await page.run('pass.value'), '');
+  });
+}
+
+test('what was typed inside a component can be saved', async () => {
+  await visit('/component-goes-on');
+  for (const [field, value] of [['user', 'me'], ['pass', 'typed']]) {
+    await inside('x-login', `getElementById('${field}').focus()`);
+    await page.call('Input.insertText', { text: value });
+  }
+  await page.key('Escape');
+  const [x, y] = await inside('x-login', "getElementById('go').getBoundingClientRect().toJSON()").then(({ x, y, width, height }) => [x + width / 2, y + height / 2]);
+  await page.click(x, y);
+  await until(() => page.run("location.pathname === '/welcome'").catch(() => false), 'the next page');
+  await until(async () => (await page.hint())?.text === text('savePassword'), 'the offer');
+  await clickHint();
+  await until(() => calls('save').length, 'the question');
+  const [{ user, password }] = calls('save');
+  assert.deepEqual([user, password], ['me', 'typed']);
+});
+
+// ---- Frames of another site
+
+const allFrames = async (documents) => { await until(async () => (await page.beside('1')).length === documents, 'our script in every document'); };
+const inEach = async (expression) => Object.fromEntries((await page.beside(`(() => { const f = document.querySelector('input'); return [location.pathname, ${expression}]; })()`)));
+// As the owner does it, so that the page around knows where the focus is.
+const pressIn = async (frame, dx = 20, dy = 10) => {
+  const [x, y] = await page.run(`(({ x, y }) => [x, y])(document.getElementById('${frame}').getBoundingClientRect())`);
+  await page.click(x + dx, y + dy);
+};
+const pay = async (name, documents) => {
+  await visit(name);
+  await allFrames(documents);
+  await pressIn('num');
+  await until(page.hint, 'the hint');
+};
+
+test('a card goes into all frames of a payment service after one click, and both sites are named', async () => {
+  await pay('/shop', 4);
+  assert.equal((await page.hint()).text, text('fillCard'));
+  assert.equal(calls('fill').length, 0);
+  await clickHint();
+  await until(async () => (await inEach('f?.value'))['/part-csc'] === '123', 'the code');
+  assert.deepEqual(await inEach('f?.value'), { '/shop': '', '/part-num': CARD['cc-number'], '/part-exp': '09/31', '/part-csc': '123' });
+  const service = base.replace('localhost', '127.0.0.1');
+  assert.deepEqual(calls('fill'), [{ caller, op: 'fill', origin: service, kind: 'card', outer: base, talk: '6' }]);
+  assert.equal(await page.hint(), null);
+});
+
+test('the keyboard reaches the button for a frame', async () => {
+  await pay('/shop', 4);
+  await ready();
+  await page.keyIn('/part-num', 'ArrowDown', 1);
+  await until(async () => (await inEach('f?.value'))['/part-num'], 'the number');
+});
+
+test('what the owner typed into one of the frames stays', async () => {
+  await visit('/shop');
+  await allFrames(4);
+  await pressIn('csc');
+  await page.textIn('/part-csc', '999');
+  await pressIn('num');
+  await clickHint();
+  await until(async () => (await inEach('f?.value'))['/part-exp'], 'the expiry date');
+  assert.equal((await inEach('f?.value'))['/part-csc'], '999');
+});
+
+test('the card goes to no frame of a third site', async () => {
+  await pay('/shop-two-services', 3);
+  await clickHint();
+  await until(async () => (await inEach('f?.value'))['/part-num'], 'the number');
+  await sleep(500);
+  assert.equal((await inEach('f?.value'))['/part-csc'], '');
+});
+
+test('a frame that can hardly be seen gets no button', async () => {
+  await visit('/shop-faint');
+  await allFrames(4);
+  await pressIn('num');
+  await settled(4);
+  await sleep(500);
+  assert.equal(await page.hint(), null);
+});
+
+test('a frame that is covered after the button came up is not filled', async () => {
+  await pay('/shop', 4);
+  await ready();
+  const { x, y } = await page.hint();
+  await page.run("{ const c = document.createElement('div'); c.style = 'position:fixed;left:0;top:0;right:0;height:' + (num.getBoundingClientRect().bottom) + 'px;background:#fff;pointer-events:none'; document.body.append(c); }");
+  await page.click(x, y);
+  await sleep(500);
+  assert.equal(calls('fill').length, 0);
+  assert.equal(await page.hint(), null);
+});
+
+test('the button for a frame goes with the focus, and says what went wrong', async () => {
+  await pay('/shop', 4);
+  await focus('holder');
+  await until(async () => !(await page.hint()), 'no button');
+  answer({ fill: { ...ANSWERS.fill, card: { error: 'notFound' } } });
+  await pressIn('num');
+  await until(page.hint, 'the hint');
+  await clickHint();
+  await notice('noCard');
+  assert.deepEqual(Object.values(await inEach('f?.value')).join(''), '');
+});
+
+test('a login in a frame of another site is filled, and the page around it learns nothing', async () => {
+  await visit('/holds-login');
+  await allFrames(2);
+  await pressIn('frame');
+  assert.equal((await until(page.hint, 'the hint')).text, text('fillPassword'));
+  await clickHint();
+  await until(async () => (await page.beside("document.querySelector('#pass')?.value")).includes(PASSWORD), 'the password');
+  const [{ origin, outer }] = calls('fill');
+  assert.deepEqual([origin, outer], [base.replace('localhost', '127.0.0.1'), base]);
+});
+
+test('no password is made in a frame of another site', async () => {
+  await visit('/holds-new');
+  await allFrames(2);
+  await pressIn('frame');
+  await settled(2);
+  await sleep(300);
+  assert.equal(await page.hint(), null);
+});
 
 test('an https page whose form sends without encryption gets no hint', async () => {
   await visit('/http-action', secure);
@@ -1167,7 +1363,7 @@ test('what is chosen in the search goes into the page, whether or not a field ha
     await page.run(field);
     await search();
     await until(async () => (await values()) === `dummy-user|${PASSWORD}`, 'the values');
-    assert.deepEqual(calls('search').at(-1), { caller, op: 'search', origin: base, kind: 'password', talk: '4' });
+    assert.deepEqual(calls('search').at(-1), { caller, op: 'search', origin: base, kind: 'password', talk: '6' });
     assert.equal(calls('fill').length, 0);
     await page.close();
   }
@@ -1191,7 +1387,7 @@ for (const [what, name] of [['without a login', '/shop-search'], ['that sends to
     const before = await values();
     await search();
     const [call] = await until(() => calls('search').length && calls('search'), 'the search');
-    assert.deepEqual(call, { caller, op: 'search', origin: '', kind: 'none', talk: '4' });
+    assert.deepEqual(call, { caller, op: 'search', origin: '', kind: 'none', talk: '6' });
     await settled();
     assert.deepEqual([await values(), await badge()], [before, '']);
   });
