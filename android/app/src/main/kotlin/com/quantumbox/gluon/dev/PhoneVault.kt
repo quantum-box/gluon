@@ -322,7 +322,7 @@ class PhoneVault(private val folder: File) {
         /** Whether it could be made at all. Needs no open vault, so nobody is asked in vain. */
         fun canMake(n: NewPasskey) = try { call(0, PASSKEY_CHECK, listOf(n.site, listOf(n.values))); true } catch (_: Failure) { false }
         /** The page as it is saved with an item. Null if nothing may be filled in there. */
-        fun origin(page: String): String? = Parts(call(0, PAGE_ORIGIN, listOf(1, page)), 2).each { it.text() }.firstOrNull()
+        fun origin(page: String): String? = Parts(Parts(call(0, PAGE_ORIGIN, listOf(1, page)), 2).next()).rest { it.text() }.firstOrNull()
 
         fun call(handle: Long, op: Int, values: List<Any> = emptyList()): Any {
             val request = Cbor.write(values)
