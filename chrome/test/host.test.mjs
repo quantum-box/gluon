@@ -125,14 +125,14 @@ test('refuses a message that is cut off, and says nothing', async () => {
 
 test('talks as the extension in the same app does', () => {
   assert.ok(read('../../apple/Core/PageRequest.swift').includes('static let talk = 6\n'));
-  assert.ok(read('../extension/policy.js').includes("const TALK = '4';"));
+  assert.ok(read('../extension/policy.js').includes("const TALK = '6';"));
 });
 
 test('has the older one of the two renewed, whatever is asked', async () => {
   const reload = { state: 'reload', error: 'reload' }, update = { state: 'update', error: 'update' };
   const { talk, ...before } = ask;
   for (const body of [{ ...before, version: '0.4.0' }, { ...ask, talk: '1' }, { version: '0.1.9', op: 'something old' }]) assert.deepEqual(await call(body), reload);
-  for (const body of [{ ...ask, talk: '5' }, { ...ask, op: 'available', talk: '99' }, { talk: '5', op: 'something new', more: 'x' }]) assert.deepEqual(await call(body), update);
+  for (const body of [{ ...ask, talk: '7' }, { ...ask, op: 'available', talk: '99' }, { talk: '7', op: 'something new', more: 'x' }]) assert.deepEqual(await call(body), update);
   assert.deepEqual(await call({ ...ask, talk: '6' }, { program: host }), refused, 'only Chrome is told');
   assert.deepEqual(asked(), []);
 });
