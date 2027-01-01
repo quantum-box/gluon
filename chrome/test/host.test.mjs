@@ -118,7 +118,7 @@ test('refuses a message that is cut off, and says nothing', async () => {
 
 test('talks as the extension in the same app does', () => {
   assert.ok(read('../../apple/Core/PageRequest.swift').includes('static let talk = 5\n'));
-  assert.ok(read('../extension/policy.js').includes("const TALK = '4';"));
+  assert.ok(read('../extension/policy.js').includes("const TALK = '5';"));
 });
 
 test('has the older one of the two renewed, whatever is asked', async () => {
