@@ -381,7 +381,8 @@ extension Listening {
              .passkeyCheck, .passkeyMatch, .passkeySign, .passkeyPlan, .passkeyCreate, .sshAnswer, .ruleCheck, .httpPrepare, .httpCheck, .locate, .keepBackup, .unlockKeeping, .unlockKept,
              .syncState, .syncRequest, .syncAnswered, .syncStep, .syncInvite, .syncApplicant, .syncAdmit, .syncJoin, .syncJoined, .syncConfirm,
              .shareState, .shareGreet, .shareGreeted, .shareAnswer, .shareAnswered, .shareKeep, .passwordHint, .passwordFits,
-             .spareState, .spareNew, .spareMake, .spareShow, .spareEnter, .spareRequest, .spareAnswered:
+             .spareState, .spareNew, .spareMake, .spareShow, .spareEnter, .spareRequest, .spareAnswered,
+             .leakPrefixes, .leakCount: // the agent asks these itself, as `leaks`
             throw Failure.notAllowed
         case .checkPassword, .suggestPassword:
             return try await vault(op, m)
