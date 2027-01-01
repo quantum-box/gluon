@@ -6,7 +6,7 @@ struct FilterMenu: View {
     @Bindable var model: AppModel
 
     var body: some View {
-        let live = model.items.filter { !$0.shelf.archived }
+        let live = model.items.filter { !$0.shelf.isAway }
         let kinds = Kind.allCases.filter { k in live.contains { $0.kind == k && !$0.damaged } }
         let attention = live.count(where: model.needsAttention)
         Menu {
@@ -22,8 +22,11 @@ struct FilterMenu: View {
                 }
                 Divider()
                 row(.archive, "archivebox")
+                row(.trash, "trash")
             }
             .pickerStyle(.inline).labelsHidden()
+            Divider()
+            Picker(L("Sort By"), selection: $model.order) { ForEach(Order.allCases) { Text(verbatim: $0.name).tag($0) } }.pickerStyle(.menu)
         } label: {
             HStack(spacing: 4) {
                 Text(verbatim: model.filter.name).lineLimit(1).truncationMode(.tail)
@@ -61,7 +64,7 @@ struct AdviceLines: View {
         }
     }
     private var advice: [String] {
-        guard !item.shelf.archived else { return [] }
+        guard !item.shelf.isAway else { return [] }
         return item.advice(model.reviews[item.id])
             + item.rules.filter { $0.isEnding() }.map(ending)
     }
@@ -71,7 +74,7 @@ struct AdviceLines: View {
     }
 }
 
-/// The passwords from before, for a site that did not take the new one.
+/// What was there before: a password for a site that did not take the new one, or something changed by mistake.
 struct EarlierSection: View {
     let model: AppModel
     let desk: Desk
@@ -83,27 +86,36 @@ struct EarlierSection: View {
             Button { open.toggle() } label: {
                 HStack(spacing: 6) {
                     Image(systemName: open ? "chevron.down" : "chevron.right").imageScale(.small)
-                    Text(L("Earlier Passwords (\(item.shelf.earlier.count))"))
+                    Text(L("What Was There Before (\(item.shelf.earlier.count + item.shelf.replaced.count))"))
                 }
                 .foregroundStyle(Color.soft).contentShape(.rect)
             }
             .buttonStyle(.plain).padding(.vertical, 10).accessibilityValue(open ? L("Open") : L("Closed"))
             if open {
                 Hairline()
-                ForEach(Array(item.shelf.earlier.enumerated()), id: \.offset) { i, until in
-                    let part = SecretPart.earlier(i), shown = model.revealed[part]
-                    FieldRow(L("Until \(until.formatted(date: .abbreviated, time: .omitted))")) {
-                        if let shown { Stored(shown, mono: true) } else { Hidden(name: L("Earlier Password")) }
-                    } action: {
-                        IconButton(shown == nil ? "eye" : "eye.slash", shown == nil ? L("Show Earlier Password") : L("Hide Earlier Password")) { desk.show(part) }
-                        IconButton("doc.on.doc", L("Copy Earlier Password")) { desk.copy(part) }
-                    }
-                }
-                TextButton(L("Delete the Earlier Passwords…")) { desk.forgetEarlier() }.disabled(!desk.canSave).padding(.vertical, 10)
+                ForEach(Array(item.shelf.earlier.enumerated()), id: \.offset) { i, until in row(.earlier(i), until) }
+                ForEach(Array(item.shelf.replaced.enumerated()), id: \.offset) { i, r in row(.replaced(i), r.until) }
+                TextButton(L("Delete All of This…")) { desk.forgetEarlier() }.disabled(!desk.canSave).padding(.vertical, 10)
             }
         }
     }
 }
+
+private extension EarlierSection {
+    func row(_ part: SecretPart, _ until: Date) -> some View {
+        let shown = model.revealed[part], name = item.name(of: part)
+        return FieldRow(L("Until \(until.formatted(date: .abbreviated, time: .omitted))")) {
+            VStack(alignment: .leading, spacing: 3) {
+                if case .replaced = part { Text(verbatim: name).help() }
+                if let shown { Stored(shown, mono: part.isPassword) } else { Hidden(name: name) }
+            }
+        } action: {
+            IconButton(shown == nil ? "eye" : "eye.slash", shown == nil ? L("Show \(name)") : L("Hide \(name)")) { desk.show(part) }
+            IconButton("doc.on.doc", L("Copy \(name)")) { desk.copy(part) }
+        }
+    }
+}
+private extension SecretPart { var isPassword: Bool { if case .earlier = self { true } else { false } } }
 
 /// Chooses among the tags in use, or makes a new one.
 struct TagSheet: View {

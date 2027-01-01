@@ -4,7 +4,7 @@ import Foundation
 
 /// Which items the list shows.
 public enum Filter: Hashable, Sendable {
-    case all, favorites, attention, archive
+    case all, favorites, attention, archive, trash
     case kind(Kind)
     case tag(String)
 
@@ -14,6 +14,7 @@ public enum Filter: Hashable, Sendable {
         case .favorites: L("Favorites")
         case .attention: L("Needs Attention")
         case .archive: L("Archive")
+        case .trash: L("Trash")
         case .kind(let k): k.name
         case .tag(let t): t.visible
         }
@@ -34,10 +35,11 @@ public extension Item {
 public extension Filter {
     /// `needsAttention` is asked only where it matters.
     func lists(_ i: Item, needsAttention: (Item) -> Bool) -> Bool {
-        if self == .archive { return i.shelf.archived }
-        guard !i.shelf.archived else { return false }
+        // In the trash it is nowhere else, whatever else is said of it.
+        if self == .trash || i.shelf.trashed != nil { return self == .trash && i.shelf.trashed != nil }
+        if self == .archive || i.shelf.archived { return self == .archive && i.shelf.archived }
         return switch self {
-        case .all, .archive: true
+        case .all, .archive, .trash: true
         case .favorites: i.shelf.favorite
         case .attention: needsAttention(i)
         case .kind(let k): i.kind == k && !i.damaged
@@ -49,14 +51,44 @@ public extension Filter {
 public extension [Item] {
     /// Those in use, in the order of the alphabet.
     var tags: [String] {
-        Set(filter { !$0.shelf.archived }.flatMap(\.shelf.tags)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        Set(filter { !$0.shelf.isAway }.flatMap(\.shelf.tags)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+}
+
+/// In which order the list shows them.
+public enum Order: String, CaseIterable, Identifiable, Sendable {
+    case name, created, changed
+    public var id: Self { self }
+    public var name: String {
+        switch self {
+        case .name: L("Name")
+        case .created: L("Date Added")
+        case .changed: L("Date Changed")
+        }
+    }
+    /// The latest first. Those without a date are last, and those that cannot be read after everything.
+    public func sorted(_ items: [Item]) -> [Item] {
+        func date(_ i: Item) -> Date {
+            switch self {
+            case .name: .distantPast
+            case .created: i.shelf.created ?? .distantPast
+            case .changed: i.shelf.changed ?? .distantPast
+            }
+        }
+        return items.sorted {
+            if $0.damaged != $1.damaged { return $1.damaged }
+            let (a, b) = (date($0), date($1))
+            if a != b { return a > b }
+            let order = $0.title.localizedStandardCompare($1.title)
+            return order == .orderedSame ? $0.id.lexicographicallyPrecedes($1.id) : order == .orderedAscending
+        }
     }
 }
 
 public extension Item {
     /// What could be better about its password and its sites, and what to do.
     func advice(_ review: Review?) -> [String] {
-        guard !shelf.archived else { return [] }
+        guard !shelf.isAway else { return [] }
         let r = review ?? Review()
         return (r.isWeak ? [L("This password is easy to guess. Make a new one at the site, and save it here.")] : [])
             + (r.others > 0 ? [L("The same password is in \(r.others) other items. If one site leaks it, the others are open too.")] : [])

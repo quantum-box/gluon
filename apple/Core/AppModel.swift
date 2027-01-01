@@ -36,6 +36,14 @@ public final class AppModel {
             if selection == nil || !shown.contains(where: { $0.id == selection }) { selection = search.isEmpty ? nil : shown.first?.id }
         }
     }
+    /// How the list is sorted. Kept for the next time.
+    public var order: Order {
+        didSet {
+            guard order != oldValue else { return }
+            store?.set(order.rawValue, forKey: Self.orderKey)
+            items = order.sorted(items)
+        }
+    }
     /// The passwords that could be better. Worked out by the vault when the window asks for it.
     public private(set) var reviews: [Data: Review] = [:] { didSet { if reviews != oldValue, filter == .attention { look() } } }
     private func look() {
@@ -94,7 +102,7 @@ public final class AppModel {
     @ObservationIgnored private var leftOver: Unfinished?
     /// For these two, which hold only a place and what a file must look like.
     private let store: UserDefaults?
-    private static let savedKey = "recoveryCodeFile", unfinishedKey = "unfinishedRecoveryCode", strangersKey = "devicesByKey"
+    private static let savedKey = "recoveryCodeFile", unfinishedKey = "unfinishedRecoveryCode", strangersKey = "devicesByKey", orderKey = "itemOrder"
     /// The long job that has the whole window.
     public internal(set) var job: Job?
     /// Something typed in the editor is not saved. A lock drops it, and says so.
@@ -175,6 +183,7 @@ public final class AppModel {
 
     public init(_ transport: any VaultTransport, store: UserDefaults? = nil, now: @escaping @MainActor () -> Date = { Date() }) {
         (client, self.store, self.now) = (VaultClient(transport), store, now)
+        order = store?.string(forKey: Self.orderKey).flatMap(Order.init) ?? .name
         savedCode = store?.string(forKey: Self.savedKey).map { URL(filePath: $0) }
         unfinished = store?.data(forKey: Self.unfinishedKey).flatMap { try? JSONDecoder().decode(Unfinished.self, from: $0) }
         leftOver = unfinished
@@ -325,7 +334,7 @@ public final class AppModel {
         let client = client
         let (items, state) = try await background { (try client.keptItems(session), try client.state(session)) }
         guard before == locks, ended != session.number else { throw Failure.sessionExpired }
-        (self.session, status, origin, lacksCode, self.items) = (session, state.status, state.origin, state.lacksCode, Self.sorted(items))
+        (self.session, status, origin, lacksCode, self.items) = (session, state.status, state.origin, state.lacksCode, order.sorted(items))
         phase = .open
         Task {
             await refreshBackups()
@@ -514,6 +523,31 @@ public final class AppModel {
         try await refresh()
         if !shown.contains(where: { $0.id == item.id }) { goOn(from: item, at) }
     }
+    func emptyTrash() async throws {
+        saving += 1
+        defer { saving -= 1 }
+        _ = try await run { try $0.emptyTrash($1) }
+        try await refresh()
+        if !shown.contains(where: { $0.id == selection }) { selection = nil }
+    }
+    func duplicate(_ item: Item, title: String) async throws {
+        saving += 1
+        defer { saving -= 1 }
+        let id = try await run { try $0.duplicate($1, item, title: title) }
+        try await refresh()
+        show(id)
+    }
+
+    // MARK: Passwords that were made
+
+    /// Nothing is said if it fails: the password is still where it was made.
+    public func keepMade(_ password: String, site: String) async {
+        _ = try? await run(quietly: true) { try $0.keepMade($1, password, site: site) }
+    }
+    public func made() async throws -> [Made] { try await run(quietly: true) { try $0.made($1) } }
+    public func reveal(_ m: Made) async throws -> String { try await run(quietly: true) { try $0.reveal($1, m.id, .secret) } }
+    public func copy(_ m: Made) async throws { try await run(quietly: true) { try $0.copy($1, m.id, .secret) } }
+
     /// Takes the vault a while when there are many, so the window asks for it after the items are there.
     public func refreshReviews() async {
         guard phase == .open, let new = try? await run(quietly: true, { try $0.review($1) }), phase == .open else { return }
@@ -554,15 +588,7 @@ public final class AppModel {
         let (items, state) = try await run(quietly: quietly) { (try $0.keptItems($1), try $0.state($1)) }
         guard mine > refreshed else { return } // a later one was faster
         refreshed = mine
-        (self.items, status, origin, lacksCode) = (Self.sorted(items), state.status, state.origin, state.lacksCode)
-    }
-
-    private static func sorted(_ items: [Item]) -> [Item] {
-        items.sorted {
-            if $0.damaged != $1.damaged { return $1.damaged }
-            let order = $0.title.localizedStandardCompare($1.title)
-            return order == .orderedSame ? $0.id.lexicographicallyPrecedes($1.id) : order == .orderedAscending
-        }
+        (self.items, status, origin, lacksCode) = (order.sorted(items), state.status, state.origin, state.lacksCode)
     }
 
     // MARK: Long jobs

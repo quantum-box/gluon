@@ -382,6 +382,9 @@ package enum FillOp: UInt32, CaseIterable, Sendable {
     /// for `fill`. Opens the search in Gluon's own window and waits for it. Only an item that fits the page can be filled
     /// in, after the owner said yes to it once more. With 0 there is nothing to fill in, and the page is empty.
     case search = 2007
+    /// Only for the browser. As for `save`, for a password that was made there. Nobody is asked, and nothing that is
+    /// saved changes: it only goes to those that were made. Not while the vault is locked.
+    case made = 2008
 }
 
 /// Asked by `vlt`, which can ask nothing else but `hello`. There is no way to ask what there is. Everything
@@ -462,7 +465,44 @@ public struct Shelf: Equatable, Sendable {
     public var tags: [String] = []
     /// When each earlier password was replaced, the latest first.
     public var earlier: [Date] = []
+    /// When it was put in the trash. It is deleted for good after `daysInTrash`.
+    public var trashed: Date?
+    /// Which part of the vault it belongs to. Empty is none of them.
+    public var space = ""
+    /// Nil where it is not known, as for what is from an earlier version.
+    public package(set) var created: Date?
+    public package(set) var changed: Date?
+    /// What else was there before, the latest first.
+    public package(set) var replaced: [Replaced] = []
+    public static let daysInTrash = 30
     public init() {}
+
+    /// Something other than the password that was changed or deleted.
+    public struct Replaced: Equatable, Sendable {
+        public enum What: UInt64, Sendable { case username = 1, notes = 2, field = 3 }
+        public let what: What
+        /// Of the field.
+        public let name: String
+        public let hidden: Bool
+        public let until: Date
+    }
+    /// Filled in nowhere, and not among the others.
+    public var isAway: Bool { archived || trashed != nil }
+    public var hasEarlier: Bool { !earlier.isEmpty || !replaced.isEmpty }
+}
+
+/// A password that was made, whether or not it was ever saved.
+public struct Made: Identifiable, Equatable, Sendable {
+    public let id: Data
+    /// What it was made for. May be empty.
+    public let site: String
+    public let date: Date
+    /// For the questions of the agent.
+    package var item: Item {
+        Item(
+            id: id, revision: Data(), kind: .login, title: site.isEmpty ? L("made in Gluon") : site, username: "", sites: [],
+            hasSecret: true, hasNotes: false, hasCode: false, fields: [], passkeys: [])
+    }
 }
 
 /// What the owner may want to change about a password. Told by the vault, which says nothing else of it.
@@ -673,6 +713,8 @@ public enum SecretPart: Hashable, Sendable {
     case field(Int)
     /// A password from before, the latest first.
     case earlier(Int)
+    /// Something else from before, the latest first.
+    case replaced(Int)
 
     var values: [Value] {
         switch self {
@@ -680,6 +722,7 @@ public enum SecretPart: Hashable, Sendable {
         case .notes: [.number(2), .number(0)]
         case .field(let i): [.number(3), .number(UInt64(i))]
         case .earlier(let i): [.number(6), .number(UInt64(i))]
+        case .replaced(let i): [.number(7), .number(UInt64(i))]
         }
     }
 }

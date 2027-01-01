@@ -1,7 +1,7 @@
 import Foundation
 
 extension AppModel {
-    public func needsAttention(_ i: Item) -> Bool { !i.shelf.archived && (reviews[i.id] != nil || i.openSite != nil || i.rules.contains { $0.isEnding() }) }
+    public func needsAttention(_ i: Item) -> Bool { !i.shelf.isAway && (reviews[i.id] != nil || i.openSite != nil || i.rules.contains { $0.isEnding() }) }
 
     func isListed(_ i: Item) -> Bool { filter.lists(i, needsAttention: needsAttention) }
     public var tags: [String] { items.tags }
@@ -21,7 +21,25 @@ extension AppModel {
     public func forgetEarlierAsked(_ item: Item) async {
         await asking(refused: L("Canceled. Nothing was changed")) { [self] in
             try await arrange(item, item.shelf, forgetting: true)
-            return L("The earlier passwords were deleted")
+            return L("What was there before is deleted")
         }
+    }
+    /// Asks nothing, because it can be taken out again.
+    public func trashAsked(_ item: Item) async {
+        let away = item.shelf.trashed == nil
+        let shared = away && !sharing.given(item.id).isEmpty ? L("The people you share it with no longer see it.") : ""
+        await arrangeAsked(item, said: away ? sentences(L("“\(item.shortName)” is in the trash. It is deleted for good after \(Shelf.daysInTrash) days."), shared) : L("“\(item.shortName)” is back among your items")) { $0.trashed = away ? .now : nil }
+    }
+    public var trash: [Item] { items.filter { $0.shelf.trashed != nil } }
+    public func emptyTrashAsked() async {
+        await asking(refused: L("Canceled. Nothing was deleted")) { [self] in
+            try await emptyTrash()
+            return L("The trash is empty")
+        }
+    }
+    /// Opens the new one.
+    public func duplicateAsked(_ item: Item) async {
+        let title = L("\(item.title) copy")
+        await asking.quietly { [self] in try await duplicate(item, title: title.utf8.count > 200 ? item.title : title) }
     }
 }

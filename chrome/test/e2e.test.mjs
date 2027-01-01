@@ -240,7 +240,7 @@ afterEach(async () => { for (const f of [hold, `${hold}-available`]) rmSync(f, {
 test('focus shows a hint without a username and releases nothing', async () => {
   await visit('/login');
   assert.equal((await hintFor('pass')).text, text('fillPassword'));
-  assert.deepEqual(calls(), [{ caller, op: 'available', origin: base, kind: 'password', talk: '4' }]);
+  assert.deepEqual(calls(), [{ caller, op: 'available', origin: base, kind: 'password', talk: '5' }]);
   assert.equal(await values(), '|');
 });
 
@@ -263,7 +263,7 @@ test('a click fills the username and password, and nothing else learns them', as
   await hintFor('pass');
   await clickHint();
   await until(async () => (await values()) === `dummy-user|${PASSWORD}`, 'the values');
-  assert.deepEqual(calls('fill'), [{ caller, op: 'fill', origin: base, kind: 'password', talk: '4' }]);
+  assert.deepEqual(calls('fill'), [{ caller, op: 'fill', origin: base, kind: 'password', talk: '5' }]);
   assert.deepEqual(await page.run('seen'), ['input', 'change', 'input', 'change'].map((n) => [n, null, null]));
   assert.equal(await page.run('document.documentElement.outerHTML.includes("dummy-") || localStorage.length + sessionStorage.length > 0'), false);
   assert.deepEqual(page.logs(), []);
@@ -1167,7 +1167,7 @@ test('what is chosen in the search goes into the page, whether or not a field ha
     await page.run(field);
     await search();
     await until(async () => (await values()) === `dummy-user|${PASSWORD}`, 'the values');
-    assert.deepEqual(calls('search').at(-1), { caller, op: 'search', origin: base, kind: 'password', talk: '4' });
+    assert.deepEqual(calls('search').at(-1), { caller, op: 'search', origin: base, kind: 'password', talk: '5' });
     assert.equal(calls('fill').length, 0);
     await page.close();
   }
@@ -1191,7 +1191,7 @@ for (const [what, name] of [['without a login', '/shop-search'], ['that sends to
     const before = await values();
     await search();
     const [call] = await until(() => calls('search').length && calls('search'), 'the search');
-    assert.deepEqual(call, { caller, op: 'search', origin: '', kind: 'none', talk: '4' });
+    assert.deepEqual(call, { caller, op: 'search', origin: '', kind: 'none', talk: '5' });
     await settled();
     assert.deepEqual([await values(), await badge()], [before, '']);
   });

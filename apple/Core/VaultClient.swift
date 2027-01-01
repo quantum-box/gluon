@@ -128,15 +128,25 @@ public struct VaultClient: Sendable {
     public func shelves(_ s: Session) throws -> [Data: Shelf] {
         var p = try call(.shelves, s, [], nil), all = [Data: Shelf]()
         while !p.isEmpty {
-            var i = try Parts(try p.next(), 5), shelf = Shelf()
+            var i = try Parts(try p.next(), 10), shelf = Shelf()
             let id = try i.bytes()
             (shelf.favorite, shelf.archived, shelf.tags) = (try i.flag(), try i.flag(), try i.texts())
             var times = try Parts(try i.next())
-            while !times.isEmpty { shelf.earlier.append(Date(timeIntervalSince1970: Double(try times.number()))) }
+            while !times.isEmpty { shelf.earlier.append(Self.date(try times.number())) }
+            var trashed = try Parts(try i.next())
+            if !trashed.isEmpty { shelf.trashed = Self.date(try trashed.number()) }
+            shelf.space = try i.text()
+            (shelf.created, shelf.changed) = (Self.known(try i.number()), Self.known(try i.number()))
+            shelf.replaced = try i.each(parts: 4) {
+                guard let what = Shelf.Replaced.What(rawValue: try $0.number()) else { throw BadMessage() }
+                return Shelf.Replaced(what: what, name: try $0.text(), hidden: try $0.flag(), until: Self.date(try $0.number()))
+            }
             all[id] = shelf
         }
         return all
     }
+    private static func date(_ seconds: UInt64) -> Date { Date(timeIntervalSince1970: Double(seconds)) }
+    private static func known(_ seconds: UInt64) -> Date? { seconds == 0 ? nil : date(seconds) }
     /// With how each one is kept.
     public func keptItems(_ s: Session) throws -> [Item] {
         let shelves = try shelves(s)
@@ -146,11 +156,35 @@ public struct VaultClient: Sendable {
             return i
         }
     }
-    /// The times are not sent: the earlier passwords stay, or all of them go, which the agent asks about.
+    /// The times are not sent: what was there before stays, or all of it goes, which the agent asks about.
     public func arrange(_ s: Session, _ item: Item, _ shelf: Shelf, forgetting: Bool = false) throws {
         _ = try call(.arrange, s, [
             .bytes(UUID().data), .bytes(item.id), .bytes(item.revision), .flag(shelf.favorite), .flag(shelf.archived), .list(shelf.tags.map(Value.text)), .flag(!forgetting),
+            .flag(shelf.trashed != nil), .text(shelf.space),
         ], 3)
+    }
+    /// Another one like it, without its passkeys, its rules and what was there before.
+    public func duplicate(_ s: Session, _ item: Item, title: String) throws -> Data {
+        var p = try call(.duplicate, s, [.bytes(UUID().data), .bytes(item.id), .bytes(item.revision), .text(title)], 3)
+        return try p.bytes()
+    }
+    /// Deletes what was put there before this time, for good. Returns how many there were.
+    @discardableResult public func emptyTrash(_ s: Session, before: Date = .distantFuture) throws -> Int {
+        var p = try call(.emptyTrash, s, [.number(before == .distantFuture ? .max : UInt64(max(0, before.timeIntervalSince1970)))], 1)
+        return try p.count()
+    }
+    /// In case it is never saved.
+    public func keepMade(_ s: Session, _ password: String, site: String) throws { _ = try call(.keepMade, s, [.text(site), .text(password)]) }
+    /// The latest first.
+    public func made(_ s: Session) throws -> [Made] {
+        var p = try call(.listMade, s, [], nil), all = [Made]()
+        while !p.isEmpty {
+            var m = try Parts(try p.next(), 4)
+            let id = try m.bytes()
+            _ = try m.bytes()
+            all.append(Made(id: id, site: try m.text(), date: Self.date(try m.number())))
+        }
+        return all
     }
     /// Only of those that need something.
     public func review(_ s: Session) throws -> [Data: Review] {

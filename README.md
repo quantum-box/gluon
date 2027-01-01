@@ -83,10 +83,13 @@ TEST_RUNNER_GLUON_PICTURES=/tmp/gluon-pictures apple/build.sh test -only-testing
 
 - The vault stays open when you close the window, and even when you quit Gluon. To close the vault, choose **Lock** (⌘L).
 - ⇧⌥Space opens a small search from any app. Find an item, press ↩ to copy, and you are back where you were. You can change the keys in Settings (⌘,) under **General**, also to ⇧⌘Space as in 1Password.
-- **All Items**, above the list, narrows it to favorites, a kind, a tag, **Needs Attention** or the archive. **Needs Attention** shows passwords that are easy to guess or used twice, and sites on http. This is worked out on your Mac. Passwords are not compared with lists of leaked ones.
-- When you change a password, the earlier ones stay at the bottom of the item's page, up to the latest 20, in case the site did not take the new one. You can delete them all at once.
+- **All Items**, above the list, narrows it to favorites, a kind, a tag, **Needs Attention**, the archive or the trash. You can also sort it there by name, date added or date changed. **Needs Attention** shows passwords that are easy to guess or used twice, and sites on http. This is worked out on your Mac. Passwords are not compared with lists of leaked ones.
+- When you change a password, the earlier ones stay at the bottom of the item's page under **What Was There Before**, up to the latest 20, in case the site did not take the new one. Earlier user names, notes and extra fields stay there in the same way. You can delete them all at once.
+- An item that you delete goes to the trash first, and you can put it back. **After 30 days it is deleted for good, the next time the vault opens.** Nothing in the trash is used by AutoFill or `vlt`, and the people you share it with do not see it.
+- Gluon makes passwords of characters or of six words. A password that it made stays for 30 days even if you never save it, up to the latest 50. Find them in the **Vault** menu under **Passwords That Were Made…**. Those made on a page in a browser stay too, if the vault is open.
+- The button beside a password shows it in large type, with a number under each character, for typing it into a TV.
 - To skip Touch ID each time you show or copy something, turn off **Ask each time before showing or copying** in Settings under **Locking**. It is on at first. While it is off, anyone who sits down at your Mac with the vault open can read everything in it. Changes, AutoFill and the terminal still ask.
-- Credit cards and addresses have item types of their own, and a 1PUX file of 1Password is imported into them. **Once you save one, a Gluon from before this feature can no longer open that vault,** so update your other synced devices first.
+- Credit cards and addresses have item types of their own, and a 1PUX file of 1Password is imported into them. **Once you add or change any item with this version, an earlier Gluon can no longer open that vault,** so update your other synced devices first.
 - You can still read an item in the archive, but AutoFill, `vlt` and Git signing no longer use it.
 - The padlock in the menu bar shows whether the vault is open. You can also lock it from there. It never shows item names.
 - Select one item and press ↩ to copy its password. Switch to another app and back, then press ↩ again to copy its one-time code.

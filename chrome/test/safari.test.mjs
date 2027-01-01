@@ -147,7 +147,7 @@ test('what was typed is offered on the next page, and saved after the click', as
   assert.deepEqual(await asked('save'), []);
   await click();
   const [{ call, ...saved }] = await until(async () => { const all = await asked('save'); return all.length && all; }, 'the question');
-  assert.deepEqual(saved, { op: 'save', origin: base, user: 'me', password: 'typed', talk: '4' });
+  assert.deepEqual(saved, { op: 'save', origin: base, user: 'me', password: 'typed', talk: '5' });
   assert.ok(call);
   assert.deepEqual(await asked('fill'), []);
 });

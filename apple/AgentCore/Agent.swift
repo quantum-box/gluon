@@ -233,7 +233,7 @@ extension Listening {
     }
 
     /// What others may want to have. Rules stay on this Mac.
-    private static let changes: Set<UInt32> = Set([Op.add, .edit, .arrange, .delete, .makeSshKey, .commitImport, .syncFound, .syncRemove, .syncChoose, .syncSettle, .shareItem, .shareFollow, .shareForget].map(\.rawValue) + [FillOp.createPasskey, .save].map(\.rawValue))
+    private static let changes: Set<UInt32> = Set([Op.add, .edit, .arrange, .duplicate, .emptyTrash, .keepMade, .delete, .makeSshKey, .commitImport, .syncFound, .syncRemove, .syncChoose, .syncSettle, .shareItem, .shareFollow, .shareForget].map(\.rawValue) + [FillOp.createPasskey, .save, .made].map(\.rawValue))
 
     private func run(_ number: UInt32, _ m: Message, _ file: FileHandle?, _ client: any Listening) async throws -> Data {
         if number == AgentOp.hello.rawValue {
@@ -411,7 +411,7 @@ extension Listening {
             examined = true
             return found
         // Taking a rule away asks nothing: stopping must be easy.
-        case .state, .list, .shelves, .review, .add, .makeSshKey, .removeRule, .prepareRecovery, .prepareRotation:
+        case .state, .list, .shelves, .review, .add, .duplicate, .keepMade, .listMade, .makeSshKey, .removeRule, .prepareRecovery, .prepareRotation:
             return try await opened(m) { try $0.call(op, m) }
         case .confirmRecovery, .rotate:
             return try await changeKeys(op, m, client)
@@ -443,8 +443,10 @@ extension Listening {
             try patch.expect(8)
             // Names too: the owner knows an item in every later question by nothing else.
             return try await approved(op.rawValue, m, item: 2, base: 3, client, { try PromptText.edit($0, patch) }) { try $0.call(op, m) }
+        case .emptyTrash:
+            return try await approved(op.rawValue, m, client, PromptText.emptyTrash) { try $0.call(op, m) }
         case .arrange:
-            try m.expect(8)
+            try m.expect(10)
             // How it is kept is no secret, and can be put back. What is deleted cannot.
             if try m.number(7) == 1 { return try await opened(m) { try $0.call(op, m) } }
             return try await approved(op.rawValue, m, item: 2, base: 3, client, PromptText.forgetEarlier) { try $0.call(op, m) }
@@ -764,7 +766,20 @@ extension Listening {
         (open, examined, news) = (Open(session: try r.number(0), byPassword: byPassword, since: clock()), false, nil)
         (lastPresence, lastCheck) = (clock(), clock())
         for c in clients.values where c.program == .app && c.id != client { c.opened() }
+        emptyOldTrash()
         return (reply, before)
+    }
+
+    /// What was put there so long ago that nobody will want it back. If it cannot be done now, the next time will do.
+    private func emptyOldTrash() {
+        guard let open else { return }
+        let before = Self.unixTime(time()) - UInt64(Shelf.daysInTrash) * 86400
+        Task {
+            guard let reply = try? await opened(.of(.number(open.session), .number(before)), { try $0.call(.emptyTrash, .of(.number(open.session), .number(before))) }),
+                  let n = try? Message(reply).number(0), n > 0 else { return }
+            tellWindows()
+            hurrySync()
+        }
     }
 
     private func endEnrolment() {
@@ -792,6 +807,12 @@ extension Listening {
         case .save:
             guard [.chromeHost, .safari].contains(client.program) else { throw Failure.notAllowed }
             return try await save(try Saving(m), client)
+        case .made:
+            guard [.chromeHost, .safari].contains(client.program) else { throw Failure.notAllowed }
+            let s = try Saving(m), page = try s.filling.origin()
+            guard let open else { throw Failure.openGluon }
+            _ = try await opened(.of(.number(open.session))) { try $0.call(.keepMade, .of(.number(open.session), .text(page.origin), .text(s.password))) }
+            return Self.reply()
         case .search:
             guard client.program == .chromeHost else { throw Failure.notAllowed }
             return try await search(m, client)
@@ -961,7 +982,7 @@ extension Listening {
             defer { if plan == .new { for c in clients.values where c.program == .app { c.changed() } } }
             guard let c = plan.item else { return try await approved(op.rawValue, .of(.number(session)), client, text, work) }
             return try await approved(op.rawValue, .of(.number(session), .bytes(c.id), .bytes(c.revision)), item: 1, base: 2, client, { _ in text }, work)
-        case .find, .fill, .save, .search:
+        case .find, .fill, .save, .search, .made:
             throw Failure.badRequest // answered elsewhere
         }
     }

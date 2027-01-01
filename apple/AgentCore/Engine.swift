@@ -40,7 +40,10 @@ struct Direct: VaultTransport {
     func onNews(_ act: @escaping @Sendable (AgentNews) -> Void) {}
 
     func item(_ session: UInt64, _ id: Data) throws -> Item {
-        guard let i = try VaultClient(self).items(.init(number: session)).first(where: { $0.id == id }) else { throw Failure.notFound }
-        return i
+        let client = VaultClient(self), s = VaultClient.Session(number: session)
+        if let i = try client.items(s).first(where: { $0.id == id }) { return i }
+        // One that was made is in no list of items, but is shown and copied like them.
+        guard let m = try client.made(s).first(where: { $0.id == id }) else { throw Failure.notFound }
+        return m.item
     }
 }

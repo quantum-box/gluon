@@ -161,7 +161,7 @@ struct EditorSheet: View {
                         if let makeKey, onlyNamed { TextButton(L("Make a New Key for Git Instead…")) { makeKey(draft.title) } }
                     }
                 } else {
-                    NewSecret(text: $draft.secret, prompt: draft.kind == .login ? L("Site password") : title, makes: draft.kind == .login, focus: $focus)
+                    NewSecret(text: $draft.secret, prompt: draft.kind == .login ? L("Site password") : title, makes: draft.kind == .login, model: model, site: draft.addresses.first?.site.link?.host() ?? draft.title, focus: $focus)
                 }
             }
         }
@@ -331,11 +331,14 @@ private struct NewSecret: View {
     @Binding var text: String
     let prompt: String
     let makes: Bool
+    let model: AppModel
+    let site: String
     let focus: FocusState<EditorSheet.Focus?>.Binding
     @State private var made: String?
     @State private var visible = false
     @State private var length = 20.0
     @State private var symbols = true
+    @State private var words = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -344,23 +347,31 @@ private struct NewSecret: View {
                 if makes { SideButton(made == nil ? L("Make a New One") : L("Another One"), action: make).fixedSize() }
             }
             if made != nil {
-                HStack(spacing: 10) {
+                Choices(name: L("Kind of Password"), all: [(false, L("Characters")), (true, L("Words"))], value: $words)
+                if words { Text(L("Six words are easier to read and to type.")).help() } else { HStack(spacing: 10) {
                     Text(L("Length"))
                     Slider(value: $length, in: 12...40) { Text(L("Length")) }.labelsHidden().accessibilityValue(L("\(Int(length)) characters")).tint(.fill).frame(width: 120)
                     Text(L("\(Int(length)) characters")).monospacedDigit()
                     Spacer(minLength: 0)
                     Toggle(L("Use symbols"), isOn: $symbols).toggleStyle(.checkbox)
                 }
-                .styled(.callout)
+                .styled(.callout) }
                 Text(L("You do not need to remember it. Change the password at the site to this one too.")).help()
             }
         }
         .onChange(of: Int(length)) { make() }
         .onChange(of: symbols) { make() }
+        .onChange(of: words) { make() }
+        // It may be copied from here and never saved. Not each one on the way to the right length.
+        .task(id: made) {
+            guard let made, (try? await Task.sleep(for: .seconds(1.5))) != nil else { return }
+            await model.keepMade(made, site: site)
+        }
         .onChange(of: text) { if text != made { made = nil } } // the owner's own now
     }
     private func make() {
-        let new = randomPassword(length: Int(length), symbols: symbols)
-        (made, text, visible) = (new, new, true)
+        guard words else { return take(randomPassword(length: Int(length), symbols: symbols)) }
+        Task { if let all = try? await model.suggestWords(), words { take(all.joined(separator: "-")) } }
     }
+    private func take(_ new: String) { (made, text, visible) = (new, new, true) }
 }

@@ -61,7 +61,8 @@ enum PromptText {
         let lost = [(i.passkeys.count, L("\(i.passkeys.count) passkeys")), (i.rules.count, L("\(i.rules.count) automatic rules"))].filter { $0.0 > 0 }.map { $0.1 }
         return lost.isEmpty ? L("delete \(name(i)), asked for in Gluon’s window") : L("delete \(name(i)) together with \(lost.joined(separator: L(" and "))), asked for in Gluon’s window")
     }
-    static func forgetEarlier(_ i: Item) -> String { L("delete the earlier passwords of \(name(i)), asked for in Gluon’s window") }
+    static var emptyTrash: String { L("delete everything in the trash for good, asked for in Gluon’s window") }
+    static func forgetEarlier(_ i: Item) -> String { L("delete what was there before in \(name(i)), asked for in Gluon’s window") }
     /// All of the rule, because nobody is asked again until it ends. The days as text: only the times decide
     /// between one and many.
     static func allow(_ i: Item, _ r: Rule) throws -> String {
@@ -262,6 +263,7 @@ enum PromptText {
             } else { throw Failure.notFound }
         case 4: L("the one-time code")
         case 6: L("an earlier password")
+        case 7: L("what was there before")
         default: throw BadMessage()
         }
     }

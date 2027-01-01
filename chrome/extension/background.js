@@ -1,5 +1,5 @@
 import { connectHost, senderOf } from './host.js';
-import { hostRequest, LIMIT, pageReply, saveRequest, searchAlone, trustedOrigin, typedAt } from './policy.js';
+import { hostRequest, LIMIT, madeRequest, pageReply, saveRequest, searchAlone, trustedOrigin, typedAt } from './policy.js';
 
 const FRESH = 3000; // milliseconds that an answer to `available` counts
 const LOOKING = 4; // hosts that may look for items at a time for one tab
@@ -65,6 +65,7 @@ const keep = (typed, tab, made) => {
     return;
   }
   const name = names.get(tab);
+  if (made && kept.get(tab)?.password !== typed.password) askHost(madeRequest(typed), () => {});
   drop(tab);
   const user = typed.user || (name?.origin === typed.origin ? name.user : '');
   const k = { ...typed, user, until: Date.now() + (made ? KEPT_IF_MADE : KEPT), made, saving: false };

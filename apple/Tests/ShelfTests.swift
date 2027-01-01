@@ -71,9 +71,82 @@ import XCTest
         rig.touch.owner = .yes
         rig.clock.advance(Gate.cancelWindow)
         await m.forgetEarlierAsked(try item(m, "Alpha"))
-        XCTAssertEqual(rig.touch.texts.last?.hasSuffix("の前のパスワードを削除"), true)
+        XCTAssertEqual(rig.touch.texts.last?.hasSuffix("の前の中身を削除"), true)
         XCTAssertEqual(try item(m, "Alpha").shelf.earlier, [])
         XCTAssertTrue(m.revealed.isEmpty)
+    }
+
+    func testWhatElseWasThereBeforeCanBeSeen() async throws {
+        let m = try await filled()
+        m.selection = try item(m, "Alpha").id
+        let before = try item(m, "Alpha").username
+        var p = Patch()
+        p.username = "another name"
+        try await m.edit(try item(m, "Alpha"), p)
+        let now = try item(m, "Alpha")
+        XCTAssertEqual(now.shelf.replaced.map(\.what), [.username])
+        XCTAssertEqual(now.name(of: .replaced(0)), "ユーザー名")
+        await m.showAsked(.replaced(0))
+        XCTAssertEqual(m.revealed[.replaced(0)], before)
+        XCTAssertEqual(rig.touch.texts.last?.contains("前の中身"), true)
+        XCTAssertNotNil(now.dates)
+    }
+
+    func testTheTrashGivesBackUntilItIsEmptied() async throws {
+        let m = try await filled(), asked = rig.touch.texts.count
+        m.selection = try item(m, "Beta").id
+        await m.trashAsked(try item(m, "Beta"))
+        XCTAssertEqual(rig.touch.texts.count, asked, "it can be taken out again")
+        XCTAssertEqual(m.shown.map(\.title), ["Alpha", "Gamma"])
+        XCTAssertEqual(try item(m, "Beta").daysLeftInTrash(), 30)
+        m.quick.begin()
+        XCTAssertEqual(m.quick.found.map(\.title), ["Alpha", "Gamma"])
+        let suggested = try await m.suggestions()
+        XCTAssertEqual(suggested.count, 2)
+        m.filter = .trash
+        XCTAssertEqual(m.shown.map(\.title), ["Beta"])
+        await m.trashAsked(try item(m, "Beta"))
+        XCTAssertEqual(m.trash, [])
+        await m.trashAsked(try item(m, "Beta"))
+        rig.touch.owner = .no
+        await m.emptyTrashAsked()
+        XCTAssertEqual(m.trash.count, 1)
+        rig.touch.owner = .yes
+        rig.clock.advance(Gate.cancelWindow)
+        await m.emptyTrashAsked()
+        XCTAssertEqual(rig.touch.texts.last, "Gluonの画面から、ごみ箱の中身をすべて完全に削除")
+        XCTAssertEqual(m.items.map(\.title), ["Alpha", "Gamma"])
+    }
+
+    func testAnotherOneLikeItAndTheOrder() async throws {
+        let m = try await filled()
+        await m.duplicateAsked(try item(m, "Alpha"))
+        XCTAssertEqual(m.selected?.title, "Alphaのコピー")
+        XCTAssertEqual(m.items.count, 4)
+        XCTAssertEqual(m.order, .name)
+        let all = m.items
+        func dated(_ i: Item, _ seconds: Double?) -> Item {
+            var i = i
+            i.shelf.created = seconds.map { Date(timeIntervalSince1970: $0) }
+            return i
+        }
+        let some = [dated(all[0], nil), dated(all[1], 10), dated(all[2], 20)]
+        XCTAssertEqual(Order.created.sorted(some).map(\.id), [all[2].id, all[1].id, all[0].id], "the latest first, and the unknown last")
+    }
+
+    func testAPasswordThatWasMadeStaysWithoutBeingSaved() async throws {
+        let m = try await filled()
+        await m.keepMade("made-1", site: "example.com")
+        await m.keepMade("made-2", site: "")
+        let all = try await m.made()
+        XCTAssertEqual(all.map(\.site).sorted(), ["", "example.com"])
+        XCTAssertEqual(m.items.count, 3, "it is no item")
+        let one = try XCTUnwrap(all.first { !$0.site.isEmpty })
+        let text = try await m.reveal(one)
+        XCTAssertEqual(text, "made-1")
+        XCTAssertEqual(rig.touch.texts.last, "Gluonの画面から、「example.com」のパスワードを表示")
+        try await m.copy(one)
+        XCTAssertEqual(rig.clipboard.text, "made-1")
     }
 
     func testWeakAndRepeatedPasswordsNeedAttention() async throws {

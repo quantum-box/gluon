@@ -39,7 +39,7 @@ final class SafariSaver: Sendable {
         switch PageRequest.read(m) {
         case .byAnOlderOne: return PageRequest.reload
         case .byANewerOne: return PageRequest.update
-        case .request(let r) where r.op == .available || r.op == .save:
+        case .request(let r) where [.available, .save, .made].contains(r.op):
             let client = connect()
             guard waiting.withLock({ all in
                 guard all[call] == nil else { return false }

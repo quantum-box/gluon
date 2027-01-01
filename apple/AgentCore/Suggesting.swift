@@ -5,7 +5,7 @@ import GluonCore
 extension Direct {
     func suggestions(_ session: UInt64) throws -> [Suggestion] {
         var all = [Suggestion](), sites = [String]()
-        for i in try VaultClient(self).keptItems(.init(number: session)) where !i.damaged && !i.shelf.archived {
+        for i in try VaultClient(self).keptItems(.init(number: session)) where !i.damaged && !i.shelf.isAway {
             for k in i.passkeys where !sites.contains(k.site) { sites.append(k.site) }
             // Only from these does the vault fill in pages.
             guard i.kind == .login else { continue }

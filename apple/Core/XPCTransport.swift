@@ -220,6 +220,8 @@ package struct FillClient: Sendable {
     package func save(_ page: Page, username: String, password: String) throws {
         _ = try ask(.save, page.values + [.text(username), .text(password)], 0)
     }
+    /// One that was made there, in case it is never saved.
+    package func keepMade(_ page: Page, password: String) throws { _ = try ask(.made, page.values + [.text(""), .text(password)], 0) }
 
     package func passkeys(for l: Login) throws -> (ready: Ready, choices: [Choice]) {
         var p = try ask(.findPasskeys, [.text(l.site), Self.list(l.allowed)])

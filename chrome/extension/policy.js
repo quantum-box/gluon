@@ -9,9 +9,9 @@ const PARTS = {
 const TEXT_MAX = 10000;
 // Of what we and the app say to each other, as in PageRequest.swift, where it says when to raise it. The app may be older or
 // newer than this extension. It answers `reload` if we are the older one, and `update` if it is.
-const TALK = '4';
+const TALK = '5';
 // Milliseconds. For what asks the owner a little more than the host takes to give up.
-export const LIMIT = { available: 10_000, fill: 140_000, save: 140_000, search: 310_000 };
+export const LIMIT = { available: 10_000, made: 10_000, fill: 140_000, save: 140_000, search: 310_000 };
 // As in Filling.swift. Both together fit into one message to the host.
 const NAME_MAX = 256;
 const PASSWORD_MAX = 512;
@@ -45,6 +45,9 @@ export function typedAt(message, sender, extensionId) {
 }
 
 export const saveRequest = ({ origin, user, password }) => ({ op: 'save', origin, user, password, talk: TALK });
+
+// One that we made, in case it is never saved. Gluon asks nobody, and tells nothing but whether it has it.
+export const madeRequest = ({ origin, user, password }) => ({ op: 'made', origin, user, password, talk: TALK });
 
 // Passes on only the expected fields, so nothing else the host says can reach a page.
 export function pageReply({ op, kind }, reply) {
