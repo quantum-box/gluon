@@ -122,6 +122,19 @@ class VaultTest {
         vault.arrange(copy, copy.shelf.copy(trashed = 1))
         assertEquals(1, vault.emptyTrash())
         assertEquals(setOf("GitHub", "Work"), vault.items().map { it.title }.toSet())
+
+        // A file goes in and comes out as it was.
+        val (from, to) = File(places, "from") to File(places, "to")
+        from.writeBytes(ByteArray(700_000) { (it % 251).toByte() })
+        vault.addFile(vault.items().first { it.title == "GitHub" }, from, "scan.pdf")
+        val holder = vault.items().first { it.title == "GitHub" }
+        val file = vault.files(holder).single()
+        assertEquals(ItemFile(file.id, "scan.pdf", 700_000, true), file)
+        vault.saveFile(holder, file, to)
+        assertTrue(from.readBytes().contentEquals(to.readBytes()))
+        vault.removeFile(holder, file)
+        assertTrue(vault.files(holder).isEmpty())
+        refused(Failure.NOT_FOUND) { vault.saveFile(holder, file, File(places, "again")) }
         vault.keepMade("made-on-the-phone", "example.com")
         val made = vault.made().single()
         assertEquals("example.com", made.site)

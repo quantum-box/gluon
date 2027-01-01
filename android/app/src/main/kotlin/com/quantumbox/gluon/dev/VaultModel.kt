@@ -29,6 +29,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Of this app itself, as Failure.fileTooLarge of the Mac. */
+private const val FILE_TOO_LARGE = 131
+
 /** The vault on this phone, for the screens. Open only while the app is on the screen. As apple/Phone/VaultModel.swift. */
 class VaultModel(private val app: Application, private val vault: PhoneVault, asking: LeakAsking = PwnedPasswords) : AndroidViewModel(app) {
     constructor(app: Application) : this(app, PhoneVault(app))
@@ -407,7 +410,7 @@ class VaultModel(private val app: Application, private val vault: PhoneVault, as
         if (item == null || !canEdit) { dropFiles(); return }
         shown = item
         change(R.string.file_added) {
-            try { vault.addFile(item, copy, a.name) } catch (e: Failure) { if (e.code == Failure.RESOURCE_LIMIT) throw Failure(Failure.FILE_TOO_LARGE) else throw e } finally { dropFiles() }
+            try { vault.addFile(item, copy, a.name) } catch (e: Failure) { if (e.code == Failure.RESOURCE_LIMIT) throw Failure(FILE_TOO_LARGE) else throw e } finally { dropFiles() }
         }
     }
     /** Not encrypted from here on. First among our own files, because the vault locks while the owner chooses the place. */
@@ -564,7 +567,7 @@ class VaultModel(private val app: Application, private val vault: PhoneVault, as
     Failure.UNSUPPORTED_FORMAT -> R.string.vault_newer
     Failure.WEAK_PASSWORD -> R.string.vault_weak
     Failure.RESOURCE_LIMIT -> R.string.vault_too_large
-    Failure.FILE_TOO_LARGE -> R.string.file_too_large
+    FILE_TOO_LARGE -> R.string.file_too_large
     Failure.SESSION_EXPIRED -> R.string.vault_was_locked
     Failure.BUSY -> R.string.vault_busy
     Failure.NOT_FOUND -> R.string.vault_not_found

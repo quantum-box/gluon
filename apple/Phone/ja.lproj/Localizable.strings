@@ -308,4 +308,4 @@
 "From Photos" = "「写真」から";
 "Files" = "ファイル";
 "Delete this file?" = "このファイルを削除しますか？";
-"“%@” is deleted on your other devices too. This can’t be undone." = "「%@」は、ほかの端末からも消えます。元に戻せません。";
+"This deletes “%@” on your other devices too. It can’t be undone." = "「%@」は、ほかの端末からも消えます。元に戻せません。";

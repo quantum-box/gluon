@@ -91,6 +91,7 @@ TEST_RUNNER_GLUON_PICTURES=/tmp/gluon-pictures apple/build.sh test -only-testing
 - The button beside a password shows it in large type, with a number under each character, for typing it into a TV.
 - To skip Touch ID each time you show or copy something, turn off **Ask each time before showing or copying** in Settings under **Locking**. It is on at first. While it is off, anyone who sits down at your Mac with the vault open can read everything in it. Changes, AutoFill and the terminal still ask.
 - Credit cards and addresses have item types of their own, and a 1PUX file of 1Password is imported into them. **Once you add or change any item with this version, an earlier Gluon can no longer open that vault,** so update your other synced devices first.
+- **You can keep files with an item**, such as a certificate or a scan of a passport: choose **Add a File…** on its page. One file can have up to 10 MB, and all files of the vault together up to 50 MB. They are encrypted, synced and backed up with the item, but people you share the item with do not get them. A 1PUX file of 1Password brings its files along. What you save outside the vault is not encrypted there.
 - You can still read an item in the archive, but AutoFill, `vlt` and Git signing no longer use it.
 - The padlock in the menu bar shows whether the vault is open. You can also lock it from there. It never shows item names.
 - Select one item and press ↩ to copy its password. Switch to another app and back, then press ↩ again to copy its one-time code.

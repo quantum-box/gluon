@@ -90,6 +90,23 @@ final class VaultTests: PhoneCase {
         let items = try await next.items()
         XCTAssertEqual(items.count, 4)
 
+        // A file goes in and comes out as it was.
+        let places = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: places, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: places) }
+        let (from, to) = (places.appending(path: "from"), places.appending(path: "to"))
+        try Data((0..<700_000).map { UInt8($0 % 251) }).write(to: from)
+        try await next.add(from, name: "scan.pdf", to: items[0], request: UUID())
+        let found = try await next.items().first { $0.id == items[0].id }
+        let holder = try XCTUnwrap(found)
+        let files = try await next.files(holder), file = try XCTUnwrap(files.first)
+        XCTAssertEqual(files.map(\.name), ["scan.pdf"])
+        try await next.save(file, of: holder, to: to)
+        XCTAssertEqual(try Data(contentsOf: from), try Data(contentsOf: to))
+        try await next.remove(file, of: holder)
+        let none = try await next.files(holder)
+        XCTAssertEqual(none, [])
+
         // A newer backup replaces everything, also what opened the vault before.
         let old = try await latch.open("test")
         _ = try await next.bring(try backup([Entry(title: "Only one", secret: "dummy-5")]), .password(Self.onMac), newPassword: Self.onPhone)

@@ -34,8 +34,6 @@ class Failure(val code: Int) : Exception("$code") {
         const val NOT_COMMITTED = 21
         const val INDETERMINATE = 22
         const val RESOURCE_LIMIT = 23
-        /** Of this app, as Failure.fileTooLarge of the Mac. */
-        const val FILE_TOO_LARGE = 131
         const val SESSION_EXPIRED = 24
         const val NOT_FOUND = 26
         const val BUSY = 28

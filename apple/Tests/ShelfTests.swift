@@ -134,6 +134,44 @@ import XCTest
         XCTAssertEqual(Order.created.sorted(some).map(\.id), [all[2].id, all[1].id, all[0].id], "the latest first, and the unknown last")
     }
 
+    func testFilesGoInAndComeOutAsTheyWere() async throws {
+        let m = try await filled(), folder = root.appending(path: "files", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let (from, to, large) = (folder.appending(path: "証明書.pdf"), folder.appending(path: "to.pdf"), folder.appending(path: "large"))
+        let data = Data((0..<1_300_000).map { UInt8($0 % 251) })
+        try data.write(to: from)
+        m.selection = try item(m, "Alpha").id
+        let asked = rig.touch.texts.count, looks = m.refreshed
+        await m.addFileAsked(try item(m, "Alpha"), from)
+        XCTAssertEqual(rig.touch.texts.count, asked, "what comes in is not asked about")
+        XCTAssertGreaterThan(m.refreshed, looks)
+        let holder = try item(m, "Alpha")
+        let files = try await m.files(holder), file = try XCTUnwrap(files.first)
+        XCTAssertEqual(files.map(\.name), ["証明書.pdf"])
+        XCTAssertEqual(file.size, data.count)
+        XCTAssertTrue(file.whole)
+        XCTAssertEqual(m.items.count, 3)
+
+        await m.saveFileAsked(holder, file, to: to)
+        XCTAssertEqual(rig.touch.texts.last, "Gluonの画面から、「Alpha」のファイルを、暗号化されない形で保管庫の外に保存")
+        XCTAssertEqual(try Data(contentsOf: to), data)
+
+        FileManager.default.createFile(atPath: large.path(percentEncoded: false), contents: nil)
+        try FileHandle(forWritingTo: large).truncate(atOffset: UInt64(ItemFile.most) + 1)
+        await m.addFileAsked(holder, large)
+        XCTAssertEqual(m.asking.outcome, .failed(Failure.fileTooLarge.message))
+
+        await m.removeFileAsked(holder, file)
+        XCTAssertEqual(rig.touch.texts.last, "Gluonの画面から、「Alpha」のファイルを完全に削除")
+        let left = try await m.files(holder)
+        XCTAssertEqual(left, [])
+    }
+
+    func testAFileGetsANameThatIsOnlyAName() {
+        func safe(_ n: String) -> String { ItemFile(id: Data(), name: n, size: 0, whole: true).safeName }
+        XCTAssertEqual([safe("a/b:c.pdf"), safe(".."), safe(".zshrc"), safe("x.pdf")], ["a-b-c.pdf", "file..", "file.zshrc", "x.pdf"])
+    }
+
     func testAPasswordThatWasMadeStaysWithoutBeingSaved() async throws {
         let m = try await filled()
         await m.keepMade("made-1", site: "example.com")

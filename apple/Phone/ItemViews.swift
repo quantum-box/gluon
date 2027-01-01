@@ -284,7 +284,7 @@ struct FilesSection: View {
             .onChange(of: opened) { if opened == nil { VaultModel.dropOpened() } }
             .confirmationDialog("Delete this file?", isPresented: Binding { deleting != nil } set: { if !$0 { deleting = nil } }, titleVisibility: .visible, presenting: deleting) { f in
                 Button("Delete", role: .destructive) { Task { await model.remove(f, of: item) } }
-            } message: { f in Text("“\(f.name.visible)” is deleted on your other devices too. This can’t be undone.") }
+            } message: { f in Text("This deletes “\(f.name.visible)” on your other devices too. It can’t be undone.") }
         }
     }
 

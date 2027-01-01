@@ -374,7 +374,8 @@ import UniformTypeIdentifiers
     func attach(photo: Data, ending: String, to item: Item) async {
         guard let folder = try? Self.newFolder() else { return }
         defer { Self.dropOpened() }
-        let name = String(localized: "Photo \(Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false).timeSeparator(.omitted)))") + "." + ending, file = folder.appending(path: "photo")
+        let now = Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false).timeSeparator(.omitted))
+        let name = String(localized: "Photo \(now)") + "." + ending, file = folder.appending(path: "photo")
         guard (try? photo.write(to: file)) != nil else { return }
         await attach(file, name: name, to: item)
     }

@@ -1272,7 +1272,7 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@のファイルを完全に削除（Gluonの画面からの依頼）"
+            "value": "Gluonの画面から、%@のファイルを完全に削除"
           }
         }
       }
@@ -1880,7 +1880,7 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@のファイルを、暗号化されない形で保管庫の外に保存（Gluonの画面からの依頼）"
+            "value": "Gluonの画面から、%@のファイルを、暗号化されない形で保管庫の外に保存"
           }
         }
       }
