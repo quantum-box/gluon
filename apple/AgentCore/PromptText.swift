@@ -43,6 +43,17 @@ enum PromptText {
         case (true, true): L("give \(self.name(i)) to “\(clean(name))”, who can then see all of it, change it and let programs use it, asked for in Gluon’s window")
         }
     }
+    /// The names, as far as there is room. None is left out without a word.
+    static func shareMany(_ titles: [String], with name: String, _ role: Sharing.Role, programs: Bool) -> String {
+        let some = titles.prefix(3).map { $0.isEmpty ? L("an item") : item($0) }, rest = titles.count - some.count
+        let what = rest > 0 ? L("\(some.joined(separator: ", ")) and \(rest) more") : some.joined(separator: ", ")
+        return switch (role == .changes, programs) {
+        case (false, false): L("give \(titles.count) items to “\(clean(name))”, who can then see all that is in them: \(what). Asked for in Gluon’s window")
+        case (true, false): L("give \(titles.count) items to “\(clean(name))”, who can then see all that is in them and change it: \(what). Asked for in Gluon’s window")
+        case (false, true): L("give \(titles.count) items to “\(clean(name))”, who can then see all that is in them and let programs use it: \(what). Asked for in Gluon’s window")
+        case (true, true): L("give \(titles.count) items to “\(clean(name))”, who can then see all that is in them, change it and let programs use it: \(what). Asked for in Gluon’s window")
+        }
+    }
     static func follow(_ i: Item) -> String {
         L("replace \(name(i)) with the version of the person who shares it, and give up what was changed on this Mac, asked for in Gluon’s window")
     }

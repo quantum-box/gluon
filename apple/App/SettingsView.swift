@@ -80,6 +80,7 @@ struct GeneralSettings: View {
             Text(L("Look for leaked passwords"))
             Text(L("Once a day, Gluon asks the service Have I Been Pwned on the internet whether your passwords are in known leaks. Only the first five digits of a password’s fingerprint leave this Mac, and about a thousand leaked passwords share them. No password, site or user name is sent.")).help()
         } } }
+        SpaceSettings(model: model)
         if let updates { UpdateSettings(updates: updates) }
         if let runout { Section { life(runout) } }
     }

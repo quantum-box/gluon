@@ -289,6 +289,14 @@
     <string name="filter_archive">Archive</string>
     <string name="filter_tag">Tag: %1$s</string>
     <string name="items_other">Other items</string>
+    <string name="filter_space">Space: %1$s</string>
+    <string name="space">Space</string>
+    <string name="space_choose">Move to a space</string>
+    <string name="space_none">None</string>
+    <string name="space_new">New space</string>
+    <string name="space_move">Move</string>
+    <string name="space_text">Spaces keep apart what you look at, such as work and personal. They all open with the same password.</string>
+    <string name="space_long">The name of a space can have up to %1$d characters.</string>
     <string name="tags_of">Tags: %1$s</string>
     <string name="tags">Tags</string>
     <string name="tags_choose">Choose tags</string>

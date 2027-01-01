@@ -224,6 +224,13 @@ public struct VaultClient: Sendable {
         return Dictionary(all.map { ($0.id, Review(isWeak: $0.weak, others: $0.group == 0 ? 0 : sizes[$0.group, default: 1] - 1, lacksCode: $0.code)) }) { $1 }
     }
     /// Whose password is in a known leak.
+    public func quietSpaces(_ s: Session) throws -> Set<String> {
+        var p = try Parts(try call(AgentOp.quietSpaces.rawValue, [.number(s.number)]), 1)
+        return Set(try p.texts())
+    }
+    public func setQuiet(_ s: Session, _ space: String, _ on: Bool) throws {
+        _ = try Parts(try call(AgentOp.setQuietSpace.rawValue, [.number(s.number), .text(space), .flag(on)]), 0)
+    }
     public func leaks(_ s: Session) throws -> [Data] {
         var p = try Parts(try call(AgentOp.leaks.rawValue, [.number(s.number)]), 1)
         var all = try Parts(try p.next()), ids = [Data]()
@@ -355,6 +362,10 @@ public struct VaultClient: Sendable {
     /// `none` takes it back.
     public func share(_ s: Session, _ item: Data, with person: Data, _ role: Sharing.Role, programs: Bool = false) throws {
         _ = try call(.shareItem, s, [.bytes(item), .bytes(person), .number(Sharing.number(role, programs: programs))])
+    }
+    /// All with one question.
+    public func share(_ s: Session, _ items: [Data], with person: Data, _ role: Sharing.Role, programs: Bool = false) throws {
+        _ = try Parts(try call(AgentOp.shareMany.rawValue, [.number(s.number), .bytes(person), .number(Sharing.number(role, programs: programs)), .list(items.map(Value.bytes))]), 0)
     }
     /// Gives up what was changed here in an item of someone else.
     public func follow(_ s: Session, _ item: Data) throws { _ = try call(.shareFollow, s, [.bytes(item)]) }

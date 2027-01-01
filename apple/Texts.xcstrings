@@ -179,6 +179,16 @@
         }
       }
     },
+    "%@ and %@ more": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@、ほか%2$@件"
+          }
+        }
+      }
+    },
     "%@ copy": {
       "localizations": {
         "ja": {
@@ -1367,6 +1377,16 @@
         }
       }
     },
+    "During the trial, one person can get up to %@ items from you. There is room for %@ more.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "お試しの間、1人の相手と共有できる項目は%1$@件までです。あと%2$@件共有できます。"
+          }
+        }
+      }
+    },
     "Email": {
       "localizations": {
         "ja": {
@@ -1483,6 +1503,46 @@
           "stringUnit": {
             "state": "translated",
             "value": "氏名"
+          }
+        }
+      }
+    },
+    "give %@ items to “%@”, who can then see all that is in them and change it: %@. Asked for in Gluon’s window": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonの画面から、%1$@件の項目を「%2$@」と共有（相手は中身をすべて見て、変更もできます）: %3$@"
+          }
+        }
+      }
+    },
+    "give %@ items to “%@”, who can then see all that is in them and let programs use it: %@. Asked for in Gluon’s window": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonの画面から、%1$@件の項目を「%2$@」と共有（相手は中身をすべて見て、プログラムに使わせることもできます）: %3$@"
+          }
+        }
+      }
+    },
+    "give %@ items to “%@”, who can then see all that is in them, change it and let programs use it: %@. Asked for in Gluon’s window": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonの画面から、%1$@件の項目を「%2$@」と共有（相手は中身をすべて見て、変更し、プログラムに使わせることもできます）: %3$@"
+          }
+        }
+      }
+    },
+    "give %@ items to “%@”, who can then see all that is in them: %@. Asked for in Gluon’s window": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonの画面から、%1$@件の項目を「%2$@」と共有（相手は中身をすべて見られます）: %3$@"
           }
         }
       }
@@ -1665,6 +1725,26 @@
         }
       }
     },
+    "Move": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移す"
+          }
+        }
+      }
+    },
+    "Move to a Space…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スペースに移す…"
+          }
+        }
+      }
+    },
     "Move to the Trash": {
       "localizations": {
         "ja": {
@@ -1691,6 +1771,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "カードの名義"
+          }
+        }
+      }
+    },
+    "New Space": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しいスペース"
+          }
+        }
+      }
+    },
+    "New Space, such as “Work”": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しいスペース（例: 仕事）"
           }
         }
       }
@@ -1963,6 +2063,26 @@
         }
       }
     },
+    "Share What Is in “%@”": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」の中身を共有"
+          }
+        }
+      }
+    },
+    "Share What Is in “%@”…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」の中身を共有…"
+          }
+        }
+      }
+    },
     "Show %@ in Large Type": {
       "localizations": {
         "ja": {
@@ -1989,6 +2109,56 @@
           "stringUnit": {
             "state": "translated",
             "value": "並び順"
+          }
+        }
+      }
+    },
+    "Space": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スペース"
+          }
+        }
+      }
+    },
+    "Space of “%@”": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」のスペース"
+          }
+        }
+      }
+    },
+    "Space: %@": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スペース: %@"
+          }
+        }
+      }
+    },
+    "Spaces": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スペース"
+          }
+        }
+      }
+    },
+    "Spaces keep apart what you look at, such as work and personal. They all open with the same password. People you share with see nothing of them.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スペースは、仕事用と個人用のように、見るものを分けます。どれも同じパスワードで開きます。共有している相手には、スペースは見えません。"
           }
         }
       }
@@ -2099,6 +2269,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "漏えいしたパスワードの一覧につながりません。あとでもう一度試します"
+          }
+        }
+      }
+    },
+    "The name of a space can have up to %@ characters": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スペースの名前は%@文字までです"
           }
         }
       }
@@ -6955,6 +7135,34 @@
         }
       }
     },
+    "They get %@ items, with everything in them, also notes and passkeys. Items that you add to this space later are not shared by themselves.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "They get %@ item, with everything in it, also notes and passkeys. Items that you add to this space later are not shared by themselves."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "They get %@ items, with everything in them, also notes and passkeys. Items that you add to this space later are not shared by themselves."
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メモやパスキーも含めて、%@件の項目の中身がすべて相手に届きます。後からこのスペースに入れた項目は、自動では共有されません。"
+          }
+        }
+      }
+    },
     "This cannot be read as a file exported from another app (.1pux or .csv)": {
       "localizations": {
         "ja": {
@@ -7059,6 +7267,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "このパスワードは、漏えいの一覧に載っています。だれでも試せるので、サイトで新しいものに変えて、ここに保存してください。"
+          }
+        }
+      }
+    },
+    "This person already has everything of yours that is in this space.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この相手とは、このスペースにあるあなたの項目を、すべて共有しています。"
           }
         }
       }
@@ -7199,6 +7417,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "同期サーバーから届いたものが、つじつまの合わない内容でした。何も取り込んでいません。保管庫に影響はありません。"
+          }
+        }
+      }
+    },
+    "What is in a space that is turned off is not filled in on this Mac, and the search from any app does not find it. The window, vlt and your automatic rules are as before.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オフにしたスペースの中身は、このMacでは自動入力されず、どのアプリからでも開ける検索にも出ません。この画面、vlt、自動のルールは、これまでどおりです。"
           }
         }
       }

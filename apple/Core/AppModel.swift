@@ -47,6 +47,8 @@ public final class AppModel {
     /// The passwords that could be better. Worked out by the vault when the window asks for it.
     public private(set) var reviews: [Data: Review] = [:] { didSet { if reviews != oldValue, filter == .attention || filter == .codes { look() } } }
     private var leaked: Set<Data> = []
+    /// The spaces whose items this Mac fills in nowhere by itself, and the search from any app leaves out.
+    public private(set) var quiet: Set<String> = []
     /// Whether Gluon may ask on the internet about leaks. Off until the owner says so.
     public var findsLeaks: Bool {
         didSet {
@@ -383,7 +385,7 @@ public final class AppModel {
         (job, writing) = (nil, false)
         locks += 1
         (session, items, activity, search, selection, examined, sync, sharing) = (nil, [], [], "", nil, false, nil, Sharing())
-        (filter, reviews, leaked) = (.all, [:], [])
+        (filter, reviews, leaked, quiet) = (.all, [:], [], [])
         (openedByCode, lacksCode, hasUnsaved, copied) = (false, false, false, nil)
         asking.forget()
         quick.forget()
@@ -497,6 +499,12 @@ public final class AppModel {
         defer { saving -= 1 }
         let id = try await run { try $0.add($1, request: request, kind, patch) }
         try await refresh()
+        // It was added while only this part of the vault was in view, so it belongs there.
+        if case .space(let s) = filter, let new = items.first(where: { $0.id == id }), new.shelf.space != s {
+            var shelf = new.shelf
+            shelf.space = s
+            try? await arrange(new, shelf)
+        }
         show(id)
     }
     public func edit(_ item: Item, _ patch: Patch) async throws {
@@ -574,8 +582,14 @@ public final class AppModel {
     public func reveal(_ m: Made) async throws -> String { try await run(quietly: true) { try $0.reveal($1, m.id, .secret) } }
     public func copy(_ m: Made) async throws { try await run(quietly: true) { try $0.copy($1, m.id, .secret) } }
 
+    public func refreshQuiet() async {
+        guard phase == .open, let now = try? await run(quietly: true, { try $0.quietSpaces($1) }), phase == .open else { return }
+        quiet = now
+    }
+    func keepQuiet(_ space: String, _ on: Bool) async throws { try await run(quietly: true) { try $0.setQuiet($1, space, on) } }
     /// Takes the vault a while when there are many, so the window asks for it after the items are there.
     public func refreshReviews() async {
+        await refreshQuiet()
         guard phase == .open, let new = try? await run(quietly: true, { try $0.review($1) }), phase == .open else { return }
         reviews = new
         merge()
@@ -628,8 +642,11 @@ public final class AppModel {
         let (items, state) = try await run(quietly: quietly) { (try $0.keptItems($1), try $0.state($1)) }
         guard mine > refreshed else { return } // a later one was faster
         refreshed = mine
+        defer { dropEmptySpace() }
         (self.items, status, origin, lacksCode) = (order.sorted(items), state.status, state.origin, state.lacksCode)
     }
+
+    private func dropEmptySpace() { if case .space(let s) = filter, !spaces.contains(s) { filter = .all } }
 
     // MARK: Long jobs
 
@@ -835,6 +852,9 @@ public final class AppModel {
     public func forget(_ p: Sharing.Person) async throws { try await changingSync { try $0.forget($1, p.id) } }
     public func share(_ item: Data, with person: Data, _ role: Sharing.Role, programs: Bool = false) async throws {
         try await changingSync { try $0.share($1, item, with: person, role, programs: programs) }
+    }
+    public func share(_ items: [Data], with person: Data, _ role: Sharing.Role, programs: Bool = false) async throws {
+        try await changingSync { try $0.share($1, items, with: person, role, programs: programs) }
     }
     public func follow(_ item: Data) async throws { try await changingSync { try $0.follow($1, item) } }
 

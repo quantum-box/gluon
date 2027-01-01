@@ -184,6 +184,7 @@ class VaultModel(private val app: Application, private val vault: PhoneVault, as
         items = order.sorted(all)
         looks++
         (filter as? Filter.Tag)?.let { if (it.tag !in all.tags) filter = Filter.All }
+        (filter as? Filter.Space)?.let { if (it.space !in all.spaces) filter = Filter.All }
         val mine = turn
         // Only advice. If it cannot be had now, it comes the next time.
         viewModelScope.launch {
@@ -336,7 +337,12 @@ class VaultModel(private val app: Application, private val vault: PhoneVault, as
         e.problem = null
         viewModelScope.launch {
             try {
-                if (e.item == null) vault.add(e.kind, change, e.request) else if (e.changed) vault.edit(e.item, change)
+                if (e.item == null) {
+                    val id = vault.add(e.kind, change, e.request)
+                    // It was added while only this part of the vault was in view, so it belongs there.
+                    val space = (filter as? Filter.Space)?.space
+                    if (space != null && mine == turn) try { vault.items().find { it.id == id }?.let { vault.arrange(it, it.shelf.copy(space = space)) } } catch (_: Failure) {}
+                } else if (e.changed) vault.edit(e.item, change)
                 // Also if it was locked meanwhile: the vault finishes what it has begun.
                 if (editing === e) editing = null
                 changed(mine)

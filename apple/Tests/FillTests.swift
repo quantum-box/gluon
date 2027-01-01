@@ -56,6 +56,21 @@ import XCTest
         XCTAssertNil(rig.clipboard.text)
     }
 
+    func testASpaceThatIsTurnedOffIsFilledInNowhere() async throws {
+        let m = try await ready(), c = fill(.chromeHost)
+        try await m.arrange(try item(m, "Example"), { var s = try item(m, "Example").shelf; s.space = "Work"; return s }())
+        var got = try await find(c)
+        XCTAssertEqual(got.ready, .yes)
+        await m.setQuiet("Work", true)
+        got = try await find(c)
+        XCTAssertEqual(got.ready, .nothing)
+        await assertThrows(.notFound) { _ = try await filled(c) }
+        assertNothingFilled()
+        await m.setQuiet("Work", false)
+        let now = try await filled(c)
+        XCTAssertEqual(now, ["me", "secret of Example"])
+    }
+
     /// Made after the yes, however long the question was open.
     func testACodeIsFreshWhenItIsHandedOver() async throws {
         let now = Mutex(Date(timeIntervalSince1970: 1_800_000_000))

@@ -5,6 +5,19 @@ extension AppModel {
 
     func isListed(_ i: Item) -> Bool { filter.lists(i, lacksCode: { reviews[$0.id]?.lacksCode == true }, needsAttention: needsAttention) }
     public var tags: [String] { items.tags }
+    public var spaces: [String] { items.spaces }
+    /// Those of the owner's own in a space that the person does not have yet.
+    public func shareable(in space: String, with person: Data) -> [Data] {
+        let all = sharing
+        return items.filter { i in
+            i.shelf.space == space && !i.shelf.isAway && !i.damaged && all.received(i.id) == nil && !all.given.contains { $0.item == i.id && $0.person == person }
+        }.map(\.id)
+    }
+    /// Changes only what this Mac offers by itself, so nothing is asked.
+    public func setQuiet(_ space: String, _ on: Bool) async {
+        await asking.quietly { [self] in try await keepQuiet(space, on) }
+        await refreshQuiet()
+    }
 
     /// Changes nothing that anybody else sees or that the item holds, so nothing is asked.
     public func arrangeAsked(_ item: Item, said: String? = nil, _ change: (inout Shelf) -> Void) async {

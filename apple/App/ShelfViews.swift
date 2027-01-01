@@ -4,6 +4,8 @@ import SwiftUI
 /// Which items the list shows. In the place of a sidebar, which would take a third column.
 struct FilterMenu: View {
     @Bindable var model: AppModel
+    /// Nil only for pictures.
+    var desk: Desk?
 
     var body: some View {
         let live = model.items.filter { !$0.shelf.isAway }
@@ -13,6 +15,11 @@ struct FilterMenu: View {
             Picker(L("Show"), selection: $model.filter) {
                 row(.all, "tray.full")
                 row(.favorites, "star")
+                if !model.spaces.isEmpty {
+                    Divider()
+                    ForEach(model.spaces, id: \.self) { row(.space($0), "square.stack") }
+                    Divider()
+                }
                 if attention > 0 || model.filter == .attention { Label(L("Needs Attention (\(attention))"), systemImage: "exclamationmark.shield").tag(Filter.attention) }
                 if live.contains(where: { model.reviews[$0.id]?.lacksCode == true }) || model.filter == .codes { row(.codes, "clock.badge.checkmark") }
                 Divider()
@@ -27,6 +34,9 @@ struct FilterMenu: View {
             }
             .pickerStyle(.inline).labelsHidden()
             Divider()
+            if case .space(let s) = model.filter, model.sync?.possible == true {
+                Button(L("Share What Is in “\(s.visible.short(24))”…")) { desk?.shareSpace() }.disabled(desk?.canSave != true)
+            }
             Picker(L("Sort By"), selection: $model.order) { ForEach(Order.allCases) { Text(verbatim: $0.name).tag($0) } }.pickerStyle(.menu)
         } label: {
             HStack(spacing: 4) {
@@ -215,6 +225,73 @@ struct TagSheet: View {
             let done = await asking.quietly { [shelf] in try await model.arrange(item, shelf) }
             saving = false
             if done { dismiss() }
+        }
+    }
+}
+
+/// Moves one item into a part of the vault, or out of all of them.
+struct SpaceSheet: View {
+    let model: AppModel
+    let item: Item
+    @State private var draft: SpaceDraft
+    @State private var asking: Asking
+    @State private var saving = false
+    @Environment(\.dismiss) private var dismiss
+
+    init(model: AppModel, item: Item) {
+        (self.model, self.item) = (model, item)
+        _draft = State(initialValue: SpaceDraft(item, among: model.spaces))
+        _asking = State(initialValue: model.newAsking())
+    }
+
+    private var ready: Bool { draft.isReady && !saving }
+
+    var body: some View {
+        SheetPage(title: L("Space of “\(item.shortName)”"), width: 420) {
+            if !draft.all.isEmpty {
+                Picker(L("Space"), selection: $draft.chosen) {
+                    Text(L("None")).tag("")
+                    ForEach(draft.all, id: \.self) { Text(verbatim: $0.visible).tag($0) }
+                }
+                .pickerStyle(.radioGroup).labelsHidden().disabled(draft.isTyping)
+            }
+            Plain(L("New Space"), $draft.new, prompt: L("New Space, such as “Work”"))
+            if !draft.isReady { Text(L("The name of a space can have up to \(Shelf.longestTag) characters")).help() }
+            Text(L("Spaces keep apart what you look at, such as work and personal. They all open with the same password. People you share with see nothing of them.")).help()
+        } buttons: {
+            SideButton(L("Cancel"), key: "esc") { dismiss() }.keyboardShortcut(.cancelAction).disabled(saving)
+            MainButton(L("Move"), key: "↩", busy: saving) { save() }.keyboardShortcut(.defaultAction).disabled(!ready)
+        } told: {
+            if asking.outcome != .none { OutcomeLine(outcome: asking.outcome) { asking.stop() } }
+        }
+    }
+
+    private func save() {
+        guard ready else { return }
+        var shelf = item.shelf
+        shelf.space = draft.result
+        guard shelf != item.shelf else { return dismiss() }
+        saving = true
+        Task {
+            let done = await asking.quietly { [shelf] in try await model.arrange(item, shelf) }
+            saving = false
+            if done { dismiss() }
+        }
+    }
+}
+
+/// From which spaces this Mac offers something by itself. Nothing is shown while there are none.
+struct SpaceSettings: View {
+    let model: AppModel
+
+    var body: some View {
+        if model.phase == .open, !model.spaces.isEmpty {
+            Section(L("Spaces")) {
+                ForEach(model.spaces, id: \.self) { s in
+                    Toggle(isOn: Binding { !model.quiet.contains(s) } set: { on in Task { await model.setQuiet(s, !on) } }) { Text(verbatim: s.visible) }
+                }
+                Text(L("What is in a space that is turned off is not filled in on this Mac, and the search from any app does not find it. The window, vlt and your automatic rules are as before.")).help()
+            }
         }
     }
 }

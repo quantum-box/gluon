@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -17,6 +18,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -105,6 +107,7 @@ sealed interface Filter {
     data object Trash : Filter
     data class Kind(val kind: Int) : Filter
     data class Tag(val tag: String) : Filter
+    data class Space(val space: String) : Filter
 
     fun lists(i: Item, review: Review?) = if (this == Trash) i.shelf.trashed != null else if (this == Archive) i.shelf.archived && i.shelf.trashed == null else !i.shelf.isAway && when (this) {
         All, Archive, Trash -> true
@@ -113,6 +116,7 @@ sealed interface Filter {
         Codes -> review?.lacksCode == true
         is Kind -> i.kind == kind
         is Tag -> tag in i.shelf.tags
+        is Space -> i.shelf.space == space
     }
 }
 
@@ -126,6 +130,8 @@ fun Item.needsAttention(review: Review?) = !shelf.isAway && (review?.needsAttent
 
 /** The tags in use, in the order of the alphabet. */
 val List<Item>.tags get() = filter { !it.shelf.isAway }.flatMap { it.shelf.tags }.distinct().sortedWith(Collator.getInstance())
+/** The same of the parts of the vault. One whose items are all away is no longer there. */
+val List<Item>.spaces get() = filter { !it.shelf.isAway && it.shelf.space.isNotEmpty() }.map { it.shelf.space }.distinct().sortedWith(Collator.getInstance())
 
 /** What the vault takes: no line break or the like, and not too long. */
 fun isTag(typed: String) = typed.isNotBlank() && typed.visible == typed && typed.codePointCount(0, typed.length) <= LONGEST_TAG
@@ -142,6 +148,7 @@ fun Filter.name(): String = when (this) {
     Filter.Trash -> stringResource(R.string.filter_trash)
     is Filter.Kind -> kindName(kind)
     is Filter.Tag -> stringResource(R.string.filter_tag, tag.visible)
+    is Filter.Space -> stringResource(R.string.filter_space, space.visible)
 }
 
 @Composable
@@ -154,7 +161,7 @@ fun FilterMenu(model: VaultModel) {
     Row(Modifier.padding(horizontal = 8.dp)) { Column(Modifier.weight(1f)) {
         TextButton({ open = true }) { Text(stringResource(R.string.filter_shown, model.filter.name()), maxLines = 1, overflow = TextOverflow.Ellipsis) }
         DropdownMenu(open, { open = false }) {
-            listOf(first + codes, kinds, live.tags.map { Filter.Tag(it) }, listOf(Filter.Archive, Filter.Trash)).filter { it.isNotEmpty() }.forEachIndexed { i, group ->
+            listOf(first + codes, live.spaces.map { Filter.Space(it) }, kinds, live.tags.map { Filter.Tag(it) }, listOf(Filter.Archive, Filter.Trash)).filter { it.isNotEmpty() }.forEachIndexed { i, group ->
                 if (i > 0) HorizontalDivider()
                 for (f in group) DropdownMenuItem({ Text(f.name()) }, { open = false; model.touched(); model.filter = f })
             }
@@ -184,6 +191,7 @@ fun FilterMenu(model: VaultModel) {
 @Composable
 fun ShelfLines(item: Item, review: Review?) {
     val lines = listOfNotNull(
+        if (item.shelf.space.isEmpty()) null else stringResource(R.string.filter_space, item.shelf.space.visible),
         if (item.shelf.tags.isEmpty()) null else stringResource(R.string.tags_of, item.shelf.tags.joinToString(", ") { it.visible }),
         item.daysLeftInTrash()?.let { stringResource(R.string.trash_text, it) } ?: if (item.shelf.archived) stringResource(R.string.archive_text) else null,
         if (!item.shelf.isAway && review?.isLeaked == true) stringResource(R.string.advice_leaked) else null,
@@ -199,13 +207,41 @@ fun ShelfButtons(model: VaultModel, item: Item) {
     if (!model.canEdit) return
     if (item.shelf.trashed != null) return TextButton({ model.trash(item) }) { Text(stringResource(R.string.trash_out)) }
     var tagging by remember(item.id) { mutableStateOf(false) }
+    var moving by remember(item.id) { mutableStateOf(false) }
     Column {
         TextButton({ model.arrange(item, item.shelf.copy(favorite = !item.shelf.favorite)) }) { Text(stringResource(if (item.shelf.favorite) R.string.favorite_remove else R.string.favorite_add)) }
         TextButton({ tagging = true }) { Text(stringResource(R.string.tags_choose)) }
+        TextButton({ moving = true }) { Text(stringResource(R.string.space_choose)) }
         TextButton({ model.arrange(item, item.shelf.copy(archived = !item.shelf.archived)) }) { Text(stringResource(if (item.shelf.archived) R.string.archive_out else R.string.archive_in)) }
         TextButton({ model.duplicate(item) }) { Text(stringResource(R.string.duplicate)) }
     }
     if (tagging) TagDialog(model, item) { tagging = false }
+    if (moving) SpaceDialog(model, item) { moving = false }
+}
+
+/** Moves one item into a part of the vault, or out of all of them. */
+@Composable
+private fun SpaceDialog(model: VaultModel, item: Item, close: () -> Unit) {
+    val all = remember { (model.items.spaces + item.shelf.space).filter { it.isNotEmpty() }.distinct() }
+    var chosen by remember { mutableStateOf(item.shelf.space) }
+    var new by remember { mutableStateOf("") }
+    val typed = new.trim()
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(stringResource(R.string.space)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (all.isNotEmpty()) for (s in listOf("") + all) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(s == chosen && typed.isEmpty(), role = Role.RadioButton) { model.touched(); chosen = s; new = "" }, verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(s == chosen && typed.isEmpty(), null, Modifier.padding(end = 12.dp))
+                    Text(if (s.isEmpty()) stringResource(R.string.space_none) else s.visible)
+                }
+                OutlinedTextField(new, { model.touched(); new = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(stringResource(R.string.space_new)) }, keyboardOptions = KeyboardOptions(autoCorrectEnabled = false))
+                Quiet(if (typed.isEmpty() || isTag(typed)) stringResource(R.string.space_text) else stringResource(R.string.space_long, LONGEST_TAG))
+            }
+        },
+        confirmButton = { TextButton({ close(); model.arrange(item, item.shelf.copy(space = typed.ifEmpty { chosen })) }, enabled = typed.isEmpty() || isTag(typed)) { Text(stringResource(R.string.space_move)) } },
+        dismissButton = { TextButton(close) { Text(stringResource(R.string.cancel)) } },
+    )
 }
 
 /** Chooses among the tags in use, or makes a new one. */

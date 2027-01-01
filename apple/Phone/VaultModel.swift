@@ -161,6 +161,7 @@ import UniformTypeIdentifiers
         items = order.sorted(all)
         taken += 1
         if case .tag(let t) = filter, !all.tags.contains(t) { filter = .all }
+        if case .space(let s) = filter, !all.spaces.contains(s) { filter = .all }
         let mine = turn
         Task {
             if let vault, let new = try? await vault.review(), mine == turn {
@@ -316,7 +317,15 @@ import UniformTypeIdentifiers
         do {
             if let item = e.item {
                 if patch != Patch() { try await vault.edit(item, patch) }
-            } else { _ = try await vault.add(e.draft.kind, patch, request: e.request) }
+            } else {
+                let id = try await vault.add(e.draft.kind, patch, request: e.request)
+                // It was added while only this part of the vault was in view, so it belongs there.
+                if case .space(let s) = filter, mine == turn, let new = try? await vault.items().first(where: { $0.id == id }) {
+                    var shelf = new.shelf
+                    shelf.space = s
+                    try? await vault.arrange(new, shelf)
+                }
+            }
             // Also if it was locked meanwhile: the vault finishes what it has begun.
             if editing === e { editing = nil }
             if mine == turn {

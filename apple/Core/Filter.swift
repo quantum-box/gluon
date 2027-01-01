@@ -6,7 +6,7 @@ import Foundation
 public enum Filter: Hashable, Sendable {
     case all, favorites, attention, codes, archive, trash
     case kind(Kind)
-    case tag(String)
+    case tag(String), space(String)
 
     public var name: String {
         switch self {
@@ -17,7 +17,7 @@ public enum Filter: Hashable, Sendable {
         case .archive: L("Archive")
         case .trash: L("Trash")
         case .kind(let k): k.name
-        case .tag(let t): t.visible
+        case .tag(let t), .space(let t): t.visible
         }
     }
 }
@@ -46,6 +46,7 @@ public extension Filter {
         case .codes: lacksCode(i)
         case .kind(let k): i.kind == k && !i.damaged
         case .tag(let t): i.shelf.tags.contains(t)
+        case .space(let s): i.shelf.space == s
         }
     }
 }
@@ -54,6 +55,10 @@ public extension [Item] {
     /// Those in use, in the order of the alphabet.
     var tags: [String] {
         Set(filter { !$0.shelf.isAway }.flatMap(\.shelf.tags)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+    /// The same of the parts of the vault. One whose items are all away is no longer there.
+    var spaces: [String] {
+        Set(filter { !$0.shelf.isAway && !$0.shelf.space.isEmpty }.map(\.shelf.space)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 }
 
@@ -114,8 +119,7 @@ public struct TagDraft: Equatable, Sendable {
 
     private var typed: String { new.trimmingCharacters(in: .whitespacesAndNewlines) }
     public var isTyping: Bool { !typed.isEmpty }
-    /// What the vault takes: no line break or the like, and not too long.
-    public var isUsable: Bool { !typed.isBlank && typed.visible == typed && typed.unicodeScalars.count <= Shelf.longestTag }
+    public var isUsable: Bool { Shelf.takes(typed) }
     /// With the one that was typed and not added yet.
     public var result: [String] { isUsable && !chosen.contains(typed) ? chosen + [typed] : chosen }
     public var isReady: Bool { (!isTyping || isUsable) && result.count <= Shelf.mostTags }
@@ -126,4 +130,28 @@ public struct TagDraft: Equatable, Sendable {
         if !all.contains(typed) { all.append(typed) }
         (chosen, new) = (result, "")
     }
+}
+
+/// Where an item goes while the owner chooses the part of the vault for it.
+public struct SpaceDraft: Equatable, Sendable {
+    /// Those in use. An empty vault has none, and the first one gets its name here.
+    public let all: [String]
+    /// Empty is none of them. Typing a name wins over what is chosen.
+    public var chosen: String
+    public var new = ""
+
+    public init(_ item: Item, among spaces: [String]) {
+        chosen = item.shelf.space
+        all = spaces + (chosen.isEmpty || spaces.contains(chosen) ? [] : [chosen])
+    }
+
+    private var typed: String { new.trimmingCharacters(in: .whitespacesAndNewlines) }
+    public var isTyping: Bool { !typed.isEmpty }
+    public var isReady: Bool { !isTyping || Shelf.takes(typed) }
+    public var result: String { isTyping ? typed : chosen }
+}
+
+extension Shelf {
+    /// What the vault takes as the name of a tag or a space: no line break or the like, and not too long.
+    package static func takes(_ name: String) -> Bool { !name.isBlank && name.visible == name && name.unicodeScalars.count <= longestTag }
 }

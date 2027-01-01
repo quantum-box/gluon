@@ -118,6 +118,52 @@ import XCTest
         XCTAssertEqual(m.items.map(\.title), ["Alpha", "Gamma"])
     }
 
+    func testASpaceKeepsItsItemsApart() async throws {
+        let m = try await filled(), asked = rig.touch.texts.count
+        await m.arrangeAsked(try item(m, "Alpha")) { $0.space = "Work" }
+        XCTAssertEqual(m.spaces, ["Work"])
+        m.filter = .space("Work")
+        XCTAssertEqual(m.shown.map(\.title), ["Alpha"])
+        try await m.add(.login, login("Delta"), request: UUID())
+        XCTAssertEqual(m.shown.map(\.title), ["Alpha", "Delta"], "what is added there belongs there")
+        await m.setQuiet("Work", true)
+        XCTAssertEqual(m.quiet, ["Work"])
+        m.quick.begin()
+        XCTAssertEqual(m.quick.found.map(\.title), ["Beta", "Gamma"])
+        let suggested = try await m.suggestions()
+        XCTAssertFalse(suggested.contains { s in [try? item(m, "Alpha").id, try? item(m, "Delta").id].contains(s.item) })
+        await m.setQuiet("Work", false)
+        XCTAssertEqual(m.quiet, [])
+        for t in ["Alpha", "Delta"] { await m.arrangeAsked(try item(m, t)) { $0.space = "" } }
+        XCTAssertEqual(m.filter, .all, "an empty one is gone")
+        XCTAssertEqual(rig.touch.texts.count, asked)
+    }
+
+    func testWhatIsKeptOfAQuietSpaceDoesNotNameIt() {
+        var rules = Rules()
+        XCTAssertNil(rules.stored["quietSpaces"])
+        rules.quiet.set("Work", true)
+        let kept = Rules(stored: rules.stored)
+        XCTAssertEqual(kept, rules)
+        XCTAssertTrue(kept.quiet.contains("Work") && !kept.quiet.contains("Home") && !kept.quiet.contains(""))
+        XCTAssertFalse("\(rules.stored)".contains("Work"))
+        XCTAssertFalse(rules.quiet.stored.contains { $0.range(of: Data("Work".utf8)) != nil })
+        XCTAssertTrue(Rules(stored: ["quietSpaces": [Data([1])]]).quiet.isEmpty)
+    }
+
+    func testTheNameOfASpace() throws {
+        var d = SpaceDraft(Item(id: Data(), revision: Data(), kind: .login, title: "t", username: "", sites: [], hasSecret: true, hasNotes: false, hasCode: false, fields: [], passkeys: []), among: ["Home"])
+        XCTAssertEqual([d.result, d.isReady ? "ready" : ""], ["", "ready"])
+        d.chosen = "Home"
+        XCTAssertEqual(d.result, "Home")
+        d.new = " Work "
+        XCTAssertEqual(d.result, "Work")
+        for bad in ["a\nb", String(repeating: "a", count: 61)] {
+            d.new = bad
+            XCTAssertFalse(d.isReady, bad)
+        }
+    }
+
     func testAnotherOneLikeItAndTheOrder() async throws {
         let m = try await filled()
         await m.duplicateAsked(try item(m, "Alpha"))

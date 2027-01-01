@@ -10,7 +10,8 @@ final class Desk {
         case delete(Item), openPlain(URL), restore
         case rule(Item, Rule?), makeKey(name: String), git(Item), terminal
         case backup, verify
-        case share(Item), tags(Item)
+        case share(Item), tags(Item), space(Item)
+        case shareSpace(String)
         /// Something that is shown already, in letters that can be read from afar.
         case large(SecretPart)
         case made, emptyTrash
@@ -30,6 +31,8 @@ final class Desk {
             case .verify: "verify"
             case .share: "share"
             case .tags: "tags"
+            case .space: "space"
+            case .shareSpace: "shareSpace"
             case .large: "large"
             case .made: "made"
             case .emptyTrash: "emptyTrash"
@@ -110,6 +113,9 @@ final class Desk {
     func toggleFavorite() { if canSave, let item { Task { await model.arrangeAsked(item) { $0.favorite.toggle() } } } }
     func toggleArchive() { if canSave, let item { Task { await model.archiveAsked(item) } } }
     func editTags() { if canSave, let item { sheet = .tags(item) } }
+    func chooseSpace() { if canSave, let item { sheet = .space(item) } }
+    /// All that is in the part of the vault that is in view.
+    func shareSpace() { if canSave, case .space(let s) = model.filter { sheet = .shareSpace(s) } }
     func forgetEarlier() { if canSave, let item { Task { await model.forgetEarlierAsked(item) } } }
     func share() { if canSave, let item { sheet = .share(item) } }
     /// Asks nothing, but what they have seen they have seen.
@@ -231,6 +237,7 @@ struct ShelfItems: View {
         Group {
             Button(shelf.favorite ? L("Remove from Favorites") : L("Add to Favorites")) { desk?.toggleFavorite() }
             Button(L("Tags…")) { desk?.editTags() }
+            Button(L("Move to a Space…")) { desk?.chooseSpace() }
             Button(shelf.archived ? L("Take Out of the Archive") : L("Move to the Archive")) { desk?.toggleArchive() }
         }
         .disabled(desk?.canSave != true || desk?.item == nil || shelf.trashed != nil)

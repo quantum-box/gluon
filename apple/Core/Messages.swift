@@ -357,6 +357,12 @@ package enum AgentOp: UInt32, CaseIterable, Sendable {
     /// `[session]` → `[[item...]]`: whose password is in a known leak. Asks a service on the internet about those that
     /// were not asked about today, so the window wants it only if the owner does.
     case leaks = 1042
+    /// `[session]` → `[[name...]]`: the spaces whose items this Mac fills in nowhere by itself.
+    case quietSpaces = 1043
+    /// `[session, name, 1 | 0]` → `[]`.
+    case setQuietSpace = 1044
+    /// `[session, person, role, [item...]]` → `[]`. Asks the owner once for all of them.
+    case shareMany = 1045
 }
 
 /// Asked by the programs that fill in pages, which can ask nothing else but `hello`. `wanted` is a `Wanted`.

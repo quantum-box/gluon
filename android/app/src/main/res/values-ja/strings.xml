@@ -288,6 +288,14 @@
     <string name="filter_archive">アーカイブ</string>
     <string name="filter_tag">タグ: %1$s</string>
     <string name="items_other">ほかの項目</string>
+    <string name="filter_space">スペース: %1$s</string>
+    <string name="space">スペース</string>
+    <string name="space_choose">スペースに移す</string>
+    <string name="space_none">なし</string>
+    <string name="space_new">新しいスペース</string>
+    <string name="space_move">移す</string>
+    <string name="space_text">スペースは、仕事用と個人用のように、見るものを分けます。どれも同じパスワードで開きます。</string>
+    <string name="space_long">スペースの名前は%1$d文字までです。</string>
     <string name="tags_of">タグ: %1$s</string>
     <string name="tags">タグ</string>
     <string name="tags_choose">タグを選ぶ</string>

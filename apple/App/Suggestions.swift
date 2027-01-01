@@ -73,7 +73,7 @@ final class Suggestions {
         update()
     }
     private func watch() {
-        withObservationTracking { _ = (model.phase, model.items) } onChange: { [weak self] in
+        withObservationTracking { _ = (model.phase, model.items, model.quiet) } onChange: { [weak self] in
             Task { @MainActor in
                 self?.watch()
                 self?.update()

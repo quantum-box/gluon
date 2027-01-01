@@ -189,7 +189,7 @@ class PhoneVault(private val folder: File) {
         }
     }
     /** [change] is from [Editing]. With the same [request] again, it is added only once. */
-    suspend fun add(kind: Int, change: List<Any>, request: ByteArray): Unit = alone { ask(ADD, session, request, kind, change) }
+    suspend fun add(kind: Int, change: List<Any>, request: ByteArray): Bytes = alone { Bytes(Parts(ask(ADD, session, request, kind, change), 3).bytes()) }
     /** Refused if the item is no longer the one that was looked at. */
     suspend fun edit(item: Item, change: List<Any>): Unit = alone { ask(EDIT, session, number(), item.id.b, item.revision.b, change) }
     /** The rules and the earlier passwords stay. */

@@ -127,6 +127,8 @@ struct VaultView: View {
         case .backup: BackupSheet(model: model)
         case .verify: VerifySheet(model: model)
         case .tags(let item): TagSheet(model: model, item: item)
+        case .space(let item): SpaceSheet(model: model, item: item)
+        case .shareSpace(let name): ShareSpaceSheet(model: model, space: name) { openSettings(.devices) }
         case .large(let part): LargeSheet(model: model, part: part)
         case .made: MadeSheet(model: model)
         case .emptyTrash:
@@ -191,7 +193,7 @@ private struct ItemList: View {
         VStack(spacing: 0) {
             search.padding(.horizontal, 12).padding(.top, 10)
             HStack(spacing: 8) {
-                FilterMenu(model: model)
+                FilterMenu(model: model, desk: desk)
                 Spacer(minLength: 0)
                 if model.filter == .trash, !model.trash.isEmpty { TextButton(L("Empty…")) { desk.emptyTrash() }.disabled(!desk.canSave).accessibilityLabel(L("Empty the Trash")) }
                 Text(model.search.isEmpty ? L("\(model.listed) items") : L("\(shown.count) of \(model.listed) found")).monospacedDigit().foregroundStyle(Color.soft).fixedSize()

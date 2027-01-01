@@ -225,11 +225,14 @@ fn run() -> Result<(), Failure> {
             println!("{}", if saved.anchored { "保存しました" } else { "保存しましたが、控えの更新が残っています" });
         }
         ["import", _] => {
-            let Import { items, left, archived, rows } = import.ok_or(Failure::Input)?;
+            let Import { items, left, archived, rows, files } = import.ok_or(Failure::Input)?;
             v.add_all(&s, RequestId(random(&OsEntropy)?), &items)?;
             println!("{}件を取り込みました（うちアーカイブ済み {archived}件）", items.len());
             for (what, n) in left {
                 println!("- {}: {n}件", describe_left(what));
+            }
+            if !files.is_empty() {
+                println!("- 添付ファイルは、このコマンドでは取り込みません: {}件", files.len());
             }
             if !rows.is_empty() {
                 println!("- 取り込めなかった行: {}", rows.iter().map(usize::to_string).collect::<Vec<_>>().join(", "));

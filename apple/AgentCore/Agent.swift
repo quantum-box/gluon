@@ -294,12 +294,26 @@ extension Listening {
                 return Data(wiping: out)
             case .suggestions:
                 try m.expect(1)
-                return try await opened(m) { Self.reply(.list(try $0.suggestions(try m.number(0)).map(\.value))) }
+                return try await opened(m) { [quiet = rules.quiet] in Self.reply(.list(try $0.suggestions(try m.number(0), without: quiet).map(\.value))) }
             case .leaks:
                 try m.expect(1)
                 guard let leaks else { throw Failure.notAllowed }
                 let found = try await leaks.find(toVault(try m.number(0)))
                 return Self.reply(.list(found.map(Value.bytes)))
+            case .quietSpaces:
+                try m.expect(1)
+                return try await opened(m) { [quiet = rules.quiet] in
+                    Self.reply(.list(Set(try VaultClient($0).shelves(.init(number: try m.number(0))).values.map(\.space)).filter(quiet.contains).map(Value.text)))
+                }
+            case .setQuietSpace:
+                try m.expect(3)
+                guard let open, try m.number(0) == open.session else { throw Failure.sessionExpired }
+                let name = try m.text(1)
+                guard Shelf.takes(name) else { throw Failure.badRequest }
+                rules.quiet.set(name, try m.number(2) == 1)
+                return Self.reply()
+            case .shareMany:
+                return try await shareMany(op, m, client)
             case .withdraw:
                 try m.expect(0)
                 gate.withdraw(for: client)
@@ -315,7 +329,8 @@ extension Listening {
                 return Self.reply(.number(UInt64(rules.idleMinutes)), .flag(rules.touch), .flag(rules.menuBar), .number(UInt64(rules.quick.rawValue)), .flag(rules.asks), .flag(touch.fingers?.isEmpty == false))
             case .setRules:
                 try m.expect(5)
-                let new = try Rules(minutes: try m.number(0), touch: try m.number(1) == 1, menuBar: try m.number(2) == 1, quick: try m.number(3), asks: try m.number(4) == 1)
+                var new = try Rules(minutes: try m.number(0), touch: try m.number(1) == 1, menuBar: try m.number(2) == 1, quick: try m.number(3), asks: try m.number(4) == 1)
+                new.quiet = rules.quiet // chosen elsewhere
                 return try await set(new, client)
             case .backups:
                 try m.expect(0)
@@ -535,6 +550,28 @@ extension Listening {
     private func sharing(_ session: UInt64) async throws -> Sharing {
         var p = try Parts(try await toVault(session)(.shareState, []).withUnsafeBytes { try Value(reading: $0) }, 4)
         return try Sharing(&p)
+    }
+
+    /// Several items to one person. What the owner says yes to are exactly these, as many as were named.
+    private func shareMany(_ op: AgentOp, _ m: Message, _ client: UUID) async throws -> Data {
+        try m.expect(4)
+        guard let (role, programs) = Sharing.read(try m.number(2)), role != .none else { throw Failure.badRequest }
+        let ids = try Self.ids(try m.list(3))
+        guard 1...Sharing.mostItems ~= ids.count, Set(ids).count == ids.count else { throw Failure.badRequest }
+        guard let open, try m.number(0) == open.session else { throw Failure.sessionExpired }
+        let to = try m.data(1)
+        guard let person = try await sharing(open.session).person(to) else { throw Failure.notFound }
+        let names = try await opened(m) { direct in Self.reply(.list(try ids.map { .text(try direct.item(open.session, $0).title) })) }
+        let list = try Message(names).list(0), titles = try (0..<list.count).map(list.text)
+        let reply = try await approved(op.rawValue, m, client, PromptText.shareMany(titles, with: person.name, role, programs: programs)) { direct in
+            // What arrived meanwhile may have turned one into something else.
+            guard try ids.map({ try direct.item(open.session, $0).title }) == titles else { throw Failure.revisionConflict }
+            for id in ids { _ = try direct.call(.shareItem, .of(.number(open.session), .bytes(id), .bytes(to), .number(Sharing.number(role, programs: programs)))) }
+            return Self.reply()
+        }
+        tellWindows()
+        hurrySync()
+        return reply
     }
 
     /// Sync, and how another device is added, or another person. Both sides show six digits. Only after a yes to
@@ -914,7 +951,8 @@ extension Listening {
     private func save(_ s: Saving, _ client: any Listening) async throws -> Data {
         let page = try s.filling.origin()
         let (session, _) = try await session(for: client.id, PromptText.unlock(toSaveFor: page, in: client.program))
-        let meant = s.meant(try await candidates(s.filling, session))
+        // Also where nothing is filled in from, or there would be a second one.
+        let meant = s.meant(try await candidates(s.filling, session, all: true))
         // Also if the answer is withheld in the end: the window must show what was saved.
         defer { for c in clients.values where c.program == .app { c.changed() } }
         guard !meant.isEmpty else {
@@ -933,9 +971,19 @@ extension Listening {
         return Self.reply()
     }
 
-    private func candidates(_ f: Filling, _ session: UInt64) async throws -> [Candidate] {
-        try Candidate.read(try await opened(.of(.number(session))) { try $0.call(.match, f.request(session)) })
+    private func candidates(_ f: Filling, _ session: UInt64, all: Bool = false) async throws -> [Candidate] {
+        let found = try Candidate.read(try await opened(.of(.number(session))) { try $0.call(.match, f.request(session)) })
+        if all || found.isEmpty { return found }
+        let quiet = try await quietItems(session)
+        return found.filter { !quiet.contains($0.id) }
     }
+    private func quietItems(_ session: UInt64) async throws -> Set<Data> {
+        let quiet = rules.quiet
+        if quiet.isEmpty { return [] }
+        let ids = try await opened(.of(.number(session))) { Self.reply(.list(try $0.quietItems(session, quiet).map(Value.bytes))) }
+        return Set(try Self.ids(try Message(ids).list(0)))
+    }
+    private static func ids(_ m: Message) throws -> [Data] { try (0..<m.count).map(m.data) }
 
     /// The choice is only a hint. What follows names the item, and the vault compares it with the page.
     private func pick(_ found: [Candidate], _ f: Filling, _ page: Page, _ client: any Listening, _ session: UInt64) async throws -> Candidate {
@@ -1010,7 +1058,9 @@ extension Listening {
     }
 
     private func passkeys(_ l: PasskeyLogin, _ session: UInt64) async throws -> [PasskeyFound] {
-        try PasskeyFound.read(try await opened(.of(.number(session))) { try $0.call(.passkeyMatch, l.match(session)) })
+        let found = try PasskeyFound.read(try await opened(.of(.number(session))) { try $0.call(.passkeyMatch, l.match(session)) })
+        let quiet = found.isEmpty ? [] : try await quietItems(session)
+        return found.filter { !quiet.contains($0.id) }
     }
 
     // MARK: Signing for git

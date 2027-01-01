@@ -146,7 +146,7 @@ class VaultPartsTest {
     @Test fun `the list shows what was asked for`() {
         fun item(title: String, kind: Int = Item.LOGIN, site: String = "https://example.com", shelf: Shelf = Shelf()) = Item(Bytes(title.toByteArray()), kind, title, "", listOf(site), true, false, false, shelf = shelf)
         val all = listOf(
-            item("GitHub", shelf = Shelf(favorite = true, tags = listOf("Work"))), item("Old", site = "http://example.com", shelf = Shelf(favorite = true, archived = true, tags = listOf("Past"))),
+            item("GitHub", shelf = Shelf(favorite = true, tags = listOf("Work"), space = "Home")), item("Old", site = "http://example.com", shelf = Shelf(favorite = true, archived = true, tags = listOf("Past"), space = "Old job")),
             item("Shop", site = "http://shop.example.com"), item("Router", site = "http://localhost:8080"), item("Token", Item.TOKEN), item("Bank"),
             item("Gone", shelf = Shelf(favorite = true, archived = true, trashed = 1)))
         val reviews = mapOf(all[5].id to Review(true, 0), all[0].id to Review(false, 0, lacksCode = true))
@@ -154,6 +154,8 @@ class VaultPartsTest {
         assertEquals(listOf("GitHub", "Shop", "Router", "Token", "Bank"), names(Filter.All))
         assertEquals(listOf("GitHub"), names(Filter.Favorites))
         assertEquals(listOf("GitHub"), names(Filter.Tag("Work")))
+        assertEquals(listOf("GitHub"), names(Filter.Space("Home")))
+        assertEquals("not those of the archive", listOf("Home"), all.spaces)
         assertEquals(listOf("Token"), names(Filter.Kind(Item.TOKEN)))
         assertEquals(listOf("Shop", "Bank"), names(Filter.Attention))
         assertEquals(listOf("Old"), names(Filter.Archive))
