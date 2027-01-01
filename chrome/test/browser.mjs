@@ -127,10 +127,23 @@ export function launch(profile, extension, extraArgs) {
       if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
       return result.value;
     }));
+    // In the frame of another site whose address ends so. The focus there has to be real.
+    const sessionOf = async (end) => {
+      for (const { session, contextId } of scripts.values()) {
+        const { result } = await send('Runtime.evaluate', { expression: 'location.pathname', contextId, returnByValue: true }, session);
+        if (result.value === end) return session;
+      }
+      throw new Error(`no frame ${end}`);
+    };
+    const keyIn = async (frame, name, modifiers = 0) => {
+      const session = await sessionOf(frame);
+      for (const type of ['rawKeyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: name, code: name, modifiers }, session);
+    };
+    const textIn = async (frame, text) => send('Input.insertText', { text }, await sessionOf(frame));
     const logs = () => events.filter((e) => e.sessionId === sessionId && /consoleAPICalled|exceptionThrown/.test(e.method));
     await go(url);
     const close = () => { listeners.delete(listener); return send('Target.closeTarget', { targetId }); };
-    return { run, go, click, key, hint, beside, logs, call, close };
+    return { run, go, click, key, keyIn, textIn, hint, beside, logs, call, close };
   };
   // Runs in the background part of the extension. Being watched, it is not ended for having nothing to do.
   const worker = async (url) => {

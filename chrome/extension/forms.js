@@ -2,10 +2,54 @@
 // page. The names are those of HTML's autocomplete, which the app uses too.
 globalThis.gluonForms = (() => {
   const plain = (text) => text.normalize('NFKC').replace(/\s+/g, ' ').trim();
-  // "cardExpMonth_1" becomes "card Exp Month 1".
-  const words = (el) => plain([el.name, el.id, el.placeholder, el.ariaLabel].join(' ')
-    .replace(/([a-z0-9])(?=[A-Z])|([A-Z])(?=[A-Z][a-z])/g, '$& ').replaceAll(/[_-]/g, ' '));
   const FIELDS = 'input, select, textarea';
+
+  // ---- The page together with what its components keep inside them (shadow DOM)
+
+  // That of a component can be closed to the page. Only an extension can open it, and not in every browser.
+  const shadowOf = (el) => el.shadowRoot
+    ?? (el instanceof HTMLElement && el.localName.includes('-') ? globalThis.chrome?.dom?.openOrClosedShadowRoot?.(el) : null) ?? null;
+  const CONTROLS = new Set(['input', 'select', 'textarea', 'button']);
+  let seen = null; // for as long as one piece of our code runs, because looking through a long page takes a while
+  const look = () => {
+    if (seen) return seen;
+    const now = seen = { controls: [], roots: [] };
+    const walk = (root) => {
+      now.roots.push(root);
+      for (const el of root.querySelectorAll('*')) {
+        if (CONTROLS.has(el.localName)) now.controls.push(el);
+        const inside = shadowOf(el);
+        if (inside) walk(inside);
+      }
+    };
+    walk(document);
+    queueMicrotask(() => { seen = null; });
+    return now;
+  };
+  const roots = () => look().roots;
+  const all = (selector) => look().controls.filter((el) => el.matches(selector));
+  const hostOf = (el) => el.getRootNode().host ?? null;
+  const closest = (el, selector) => el.closest(selector) ?? (hostOf(el) && closest(hostOf(el), selector));
+  // The form that a component stands in is that of the fields inside it.
+  const formOf = (el) => el.form ?? (hostOf(el) && closest(hostOf(el), 'form'));
+  // What an element is drawn in.
+  const up = (el) => el.assignedSlot ?? el.parentElement ?? hostOf(el);
+  const holds = (outer, el) => { for (let e = el; e; e = up(e)) if (e === outer) return true; return false; };
+  const active = () => {
+    let el = document.activeElement;
+    for (let next; el && (next = shadowOf(el)?.activeElement);) el = next;
+    return el;
+  };
+  // A component that is only a field: what it says of itself counts for the field.
+  const shell = (el) => { const root = el.getRootNode(); return root.host && root.querySelectorAll(FIELDS).length === 1 ? root.host : null; };
+  const names = (el) => [el.name, el.id, el.placeholder, el.ariaLabel, ...shell(el) ? ['name', 'id', 'label', 'placeholder', 'aria-label'].map((a) => shell(el).getAttribute(a)) : []].join(' ');
+  const autocomplete = (el) => el.autocomplete || shell(el)?.getAttribute('autocomplete') || '';
+
+  // ---- What each field is for
+
+  // "cardExpMonth_1" becomes "card Exp Month 1".
+  const words = (el) => plain(names(el)
+    .replace(/([a-z0-9])(?=[A-Z])|([A-Z])(?=[A-Z][a-z])/g, '$& ').replaceAll(/[_-]/g, ' '));
   const said = (node) => (node.nodeType === 3 ? node.data
     : node.nodeType !== 1 || node.matches('select, textarea, script, style') ? '' : [...node.childNodes].map(said).join(' '));
   // A label of its own, or the heading of its row, which may stand for several fields.
@@ -57,7 +101,7 @@ globalThis.gluonForms = (() => {
   };
   const addressByName = (text) => ADDRESS.find(([, pattern]) => pattern.test(text))?.[0] ?? nameByName(text);
 
-  const hints = (el) => (el.autocomplete ?? '').toLowerCase().split(/\s+/).filter((h) => h && h !== 'webauthn');
+  const hints = (el) => autocomplete(el).toLowerCase().split(/\s+/).filter((h) => h && h !== 'webauthn');
   const isField = (el) => el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement
     || el instanceof HTMLInputElement && ['text', 'email', 'tel', 'number', 'search', 'password', 'month'].includes(el.type);
   const options = (el) => [...el.options].filter((o) => !o.disabled && plain(o.text));
@@ -85,12 +129,15 @@ globalThis.gluonForms = (() => {
   };
 
   // Of a form that asks for the same twice, such as where to send it and where to send the bill, only the part around `el`.
-  const sectionOf = (el, kind) => {
-    const all = [...document.querySelectorAll(FIELDS)].filter((f) => f.form === el.form && f.checkVisibility({ visibilityProperty: true }))
+  // `split`: this page is a frame of a payment service, which may hold one field of the card, and others the rest.
+  const sectionOf = (el, kind, split = false) => {
+    const form = formOf(el);
+    const there = all(FIELDS).filter((f) => formOf(f) === form && f.checkVisibility({ visibilityProperty: true }));
+    const meant = there
       .map((f) => ({ el: f, part: partOf(f, kind), scope: hints(f).filter((h) => !Object.hasOwn(HINTS, h) && !['on', 'off'].includes(h)).join(' ') })).filter((f) => f.part);
     const sections = [];
     let last = null;
-    for (const f of all) {
+    for (const f of meant) {
       const current = sections.at(-1);
       if (!current || f.scope !== last.scope || f.part !== last.part && current.some((g) => g.part === f.part)) sections.push([f]);
       else current.push(f);
@@ -103,7 +150,9 @@ globalThis.gluonForms = (() => {
     // A "card number" may be that of a library or a bank, whose card is no credit card. A store's list of prefectures or a
     // newsletter is no address.
     const fits = kind === 'card'
-      ? hinted || parts.has('cc-number') && ['cc-exp', 'cc-exp-month', 'cc-exp-year'].some((p) => parts.has(p))
+      ? hinted || split && (section.some((f) => hints(f.el).some((h) => h.startsWith('cc-')))
+        || ['cc-exp', 'cc-csc'].includes(section[0].part) && there.filter((f) => f.getBoundingClientRect().width >= 20).length === 1)
+        || parts.has('cc-number') && ['cc-exp', 'cc-exp-month', 'cc-exp-year'].some((p) => parts.has(p))
       : ['postal-code', 'address-level1', 'address-level2', 'address-line1', 'address-line2'].filter((p) => parts.has(p)).length >= 2;
     if (!fits) return null;
     // Fields of the same part that stand beside each other share it.
@@ -244,5 +293,5 @@ globalThis.gluonForms = (() => {
     return v && (field.el instanceof HTMLSelectElement || v.length <= room(field.el)) ? v : null;
   };
 
-  return { sectionOf, value };
+  return { sectionOf, value, all, roots, shadowOf, formOf, closest, up, holds, active, names, autocomplete };
 })();

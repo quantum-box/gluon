@@ -69,6 +69,10 @@ test('the site is that of the browser, also where Safari gives only the address'
 // What Chromium has and Safari does not, taken away, and an app that is only played.
 const LOGIN = '<form action="/welcome"><input id=user autocomplete=username><input id=pass type=password><button id=go>Go</button></form>';
 const PAGES = {
+  '/pay': '<form><input id=num autocomplete=cc-number><input id=exp autocomplete=cc-exp><input id=csc autocomplete=cc-csc></form>',
+  '/shop': '<iframe id=one src="http://127.0.0.1:PORT/num" width=200 height=22></iframe><iframe id=two src="http://127.0.0.1:PORT/csc" width=200 height=22></iframe>',
+  '/num': '<style>*{margin:0;border:0}</style><input id=num autocomplete=cc-number>',
+  '/csc': '<style>*{margin:0;border:0}</style><input id=csc autocomplete=cc-csc>',
   '/login': LOGIN,
   '/sign-up': '<form action="/welcome"><input id=email type=email><input id=pass type=password><input id=again type=password><button id=go>Go</button></form>',
 };
@@ -77,14 +81,14 @@ before(async () => {
   server = http.createServer((request, response) => {
     response.setHeader('content-type', 'text/html; charset=utf-8');
     if (request.url === '/sandboxed') response.setHeader('content-security-policy', 'sandbox allow-scripts allow-forms');
-    response.end(`<!doctype html><body>${PAGES[request.url === '/sandboxed' ? '/sign-up' : request.url] ?? ''}`);
+    response.end(`<!doctype html><body>${PAGES[request.url === '/sandboxed' ? '/sign-up' : request.url] ?? ''}`.replaceAll('PORT', server.address().port));
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   base = `http://localhost:${server.address().port}`;
   const change = (name, to) => writeFileSync(join(made, name), to(readFileSync(join(made, name), 'utf8')));
   // Not a global one: some versions of Chromium have a `browser` of their own, which would come back in its place.
   change('host.js', (text) => `globalThis.asked = []; globalThis.state = 'yes';
-    const browser = { runtime: { id: chrome.runtime.id, sendNativeMessage: async (to, m) => { asked.push(m); return m.op === 'save' ? { saved: 'yes' } : { state }; } } };\n${text}`);
+    const browser = { runtime: { id: chrome.runtime.id, sendNativeMessage: async (to, m) => { asked.push(m); return m.op === 'save' ? { saved: 'yes' } : m.op === 'fill' ? { 'cc-number': '4111111111111111', 'cc-exp-month': '09', 'cc-exp-year': '2031', 'cc-csc': '123' } : { state }; } } };\n${text}`);
   change('safari.js', (text) => `delete IntersectionObserverEntry.prototype.isVisible;\n${text}`);
   // The same ID as in Chrome, so that its background part can be found.
   const { key } = JSON.parse(readFileSync(path('../extension/manifest.json'), 'utf8'));
@@ -138,6 +142,31 @@ test('nothing is offered for a login: macOS does that', async () => {
   assert.deepEqual(await worker('asked'), []);
 });
 
+test('a card is filled in after one click, as in Chrome', async () => {
+  await visit('/pay');
+  await page.run('num.focus()');
+  await hint();
+  assert.deepEqual((await worker('asked')).map((m) => [m.op, m.kind]), [['available', 'card']]);
+  await click();
+  await until(() => page.run("csc.value === '123'"), 'the card');
+  assert.deepEqual(await page.run('[num.value, exp.value]'), ['4111111111111111', '09/31']);
+  const [{ call, ...fill }] = await asked('fill');
+  assert.ok(call);
+  assert.deepEqual(fill, { op: 'fill', origin: base, kind: 'card', talk: '7' });
+});
+
+test('a card goes into the frames of a payment service', async () => {
+  await visit('/shop');
+  await until(async () => (await page.beside('1')).length === 3, 'our script in every document');
+  const [x, y] = await page.run('(({ x, y }) => [x + 20, y + 10])(one.getBoundingClientRect())');
+  await page.click(x, y);
+  await hint();
+  await click();
+  await until(async () => (await page.beside("document.querySelector('input')?.value")).filter(Boolean).sort().join() === '123,4111111111111111', 'the card');
+  const [fill] = await asked('fill');
+  assert.deepEqual([fill.origin, fill.outer], [base.replace('localhost', '127.0.0.1'), base]);
+});
+
 test('what was typed is offered on the next page, and saved after the click', async () => {
   await visit('/login');
   await type('user', 'me');
@@ -148,7 +177,7 @@ test('what was typed is offered on the next page, and saved after the click', as
   assert.deepEqual(await asked('save'), []);
   await click();
   const [{ call, ...saved }] = await until(async () => { const all = await asked('save'); return all.length && all; }, 'the question');
-  assert.deepEqual(saved, { op: 'save', origin: base, user: 'me', password: 'typed', talk: '5' });
+  assert.deepEqual(saved, { op: 'save', origin: base, user: 'me', password: 'typed', talk: '7' });
   assert.ok(call);
   assert.deepEqual(await asked('fill'), []);
 });
