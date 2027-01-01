@@ -56,7 +56,7 @@ actor PhoneVault {
         /// There is one already that the site excludes.
         case excluded
     }
-    enum Page: Sendable {
+    enum Page: Sendable, Equatable {
         case address(String), host(String)
         fileprivate var values: [Value] {
             switch self {
