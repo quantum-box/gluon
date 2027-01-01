@@ -16,10 +16,30 @@ import UniformTypeIdentifiers
 
     private(set) var step = Step.looking
     private(set) var items: [Item] = []
+    /// Goes up with each look at the vault.
+    private(set) var taken = 0
     /// Which of them the list shows.
     var filter = Filter.all
+    /// How the list is sorted. Kept for the next time.
+    var order = UserDefaults.standard.string(forKey: VaultModel.orderKey).flatMap(Order.init) ?? .name {
+        didSet {
+            UserDefaults.standard.set(order.rawValue, forKey: Self.orderKey)
+            items = order.sorted(items)
+        }
+    }
+    private static let orderKey = "itemOrder"
     /// The passwords that could be better. Worked out by the vault after each opening and change.
     private(set) var reviews: [Data: Review] = [:]
+    /// Whether Gluon may ask on the internet about leaks. Off until the owner says so.
+    var findsLeaks = UserDefaults.standard.bool(forKey: VaultModel.leaksKey) {
+        didSet {
+            UserDefaults.standard.set(findsLeaks, forKey: Self.leaksKey)
+            if !findsLeaks { UserDefaults.standard.removeObject(forKey: Self.leaksKnownKey) }
+            take(items)
+        }
+    }
+    private static let leaksKey = "findsLeaks", leaksKnownKey = "leaksKnown"
+    @ObservationIgnored private let leaks: Leaks
     private(set) var hasLatch = false
     private(set) var working = false
     private(set) var problem: String?
@@ -42,7 +62,9 @@ import UniformTypeIdentifiers
     /// Nil if this build knows no sync server.
     let sync: PhoneSync?
 
-    init(_ home: Home? = .shared, sync: PhoneSync? = .built()) {
+    init(_ home: Home? = .shared, sync: PhoneSync? = .built(), leaks: (any LeakAsking)? = nil) {
+        // An app on a phone does not stay, so what is known is written down. Else every start would ask again about all.
+        self.leaks = Leaks(leaks ?? PwnedPasswords(), stored: UserDefaults.standard.data(forKey: Self.leaksKnownKey)) { UserDefaults.standard.set($0, forKey: Self.leaksKnownKey) }
         (self.home, vault, self.sync) = (home, home.map(PhoneVault.init), sync)
         sync?.arrived = { [weak self] in await self?.reload() }
         sync?.prove = { [weak self] in try await self?.prove($0) ?? { throw Failure.sessionExpired }() }
@@ -135,14 +157,30 @@ import UniformTypeIdentifiers
         (step, used, declined) = (.open, Date(), false)
         sync?.begin(vault, session)
     }
-    private static func sorted(_ all: [Item]) -> [Item] { all.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending } }
     private func take(_ all: [Item]) {
-        items = Self.sorted(all)
+        items = order.sorted(all)
+        taken += 1
         if case .tag(let t) = filter, !all.tags.contains(t) { filter = .all }
+        if case .space(let s) = filter, !all.spaces.contains(s) { filter = .all }
         let mine = turn
         Task {
-            if let vault, let new = try? await vault.review(), mine == turn { reviews = new }
+            if let vault, let new = try? await vault.review(), mine == turn {
+                reviews = new
+                await findLeaks(mine)
+            }
+            // What was put there so long ago that nobody will want it back.
+            let end = Date().addingTimeInterval(-Double(Shelf.daysInTrash) * 86400)
+            if canEdit, mine == turn, items.contains(where: { $0.shelf.trashed.map { $0 < end } == true }), let vault {
+                if (try? await vault.emptyTrash(before: end)) != nil { await changed() }
+            }
         }
+    }
+    /// Only advice. Without a connection it comes the next time.
+    private func findLeaks(_ mine: Int) async {
+        guard findsLeaks, let vault else { return }
+        let session = await vault.current
+        guard let found = try? await leaks.find({ op, values in try await vault.pass(session, op, values) }), mine == turn, findsLeaks else { return }
+        for id in found { reviews[id, default: Review()].isLeaked = true }
     }
     /// Another device has changed something.
     private func reload() async {
@@ -157,6 +195,7 @@ import UniformTypeIdentifiers
         turn += 1
         sync?.stop()
         (items, reviews, note) = ([], [:], nil)
+        Self.dropOpened()
         if editing?.left == nil { editing?.left = Date() }
         if step == .open || step == .locked { step = .looking }
         let app = UIApplication.shared
@@ -278,7 +317,15 @@ import UniformTypeIdentifiers
         do {
             if let item = e.item {
                 if patch != Patch() { try await vault.edit(item, patch) }
-            } else { _ = try await vault.add(e.draft.kind, patch, request: e.request) }
+            } else {
+                let id = try await vault.add(e.draft.kind, patch, request: e.request)
+                // It was added while only this part of the vault was in view, so it belongs there.
+                if case .space(let s) = filter, mine == turn, let new = try? await vault.items().first(where: { $0.id == id }) {
+                    var shelf = new.shelf
+                    shelf.space = s
+                    try? await vault.arrange(new, shelf)
+                }
+            }
             // Also if it was locked meanwhile: the vault finishes what it has begun.
             if editing === e { editing = nil }
             if mine == turn {
@@ -306,6 +353,82 @@ import UniformTypeIdentifiers
         await changed()
         if let said { tell(said) }
     }
+    /// It can be taken out again, so nothing is asked.
+    func trash(_ item: Item) async {
+        let away = item.shelf.trashed == nil
+        await arrange(item, said: away ? String(localized: "Moved to the trash") : String(localized: "It’s back among your items")) { $0.trashed = away ? .now : nil }
+    }
+    func emptyTrash() async {
+        touched()
+        guard canEdit, await value({ try await $0.emptyTrash() }) != nil else { return }
+        await changed()
+        tell(String(localized: "The trash is empty"))
+    }
+    func files(_ item: Item) async -> [ItemFile] { await value { try await $0.files(item) } ?? [] }
+    /// What the owner picked in Files. It stays there as well.
+    func attach(_ file: URL, name: String? = nil, to item: Item) async {
+        touched()
+        let rights = file.startAccessingSecurityScopedResource()
+        defer { if rights { file.stopAccessingSecurityScopedResource() } }
+        let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        let request = UUID()
+        guard canEdit, await value({ (vault: PhoneVault) async throws -> Void in
+            guard size <= ItemFile.most else { throw Failure.fileTooLarge }
+            do { try await vault.add(file, name: name ?? file.lastPathComponent, to: item, request: request) } catch Failure.resourceLimit { throw Failure.fileTooLarge }
+        }) != nil else { return }
+        await changed()
+        tell(String(localized: "The file is in the vault now"))
+    }
+    /// A photo arrives as its contents, so it passes through a file of ours.
+    func attach(photo: Data, ending: String, to item: Item) async {
+        guard let folder = try? Self.newFolder() else { return }
+        defer { Self.dropOpened() }
+        let now = Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false).timeSeparator(.omitted))
+        let name = String(localized: "Photo \(now)") + "." + ending, file = folder.appending(path: "photo")
+        guard (try? photo.write(to: file)) != nil else { return }
+        await attach(file, name: name, to: item)
+    }
+    func remove(_ file: ItemFile, of item: Item) async {
+        touched()
+        guard canEdit, await value({ try await $0.remove(file, of: item) }) != nil else { return }
+        await changed()
+        tell(String(localized: "The file is deleted"))
+    }
+    /// To be looked at, or handed on from there. Not encrypted while it is open.
+    func open(_ file: ItemFile, of item: Item) async -> URL? {
+        touched()
+        guard let folder = try? Self.newFolder() else { return nil }
+        let place = folder.appending(path: file.safeName)
+        return await value { try await $0.save(file, of: item, to: place) } == nil ? nil : place
+    }
+    private static let openFiles = URL.temporaryDirectory.appending(path: "open-files", directoryHint: .isDirectory)
+    private static func newFolder() throws -> URL {
+        dropOpened()
+        try FileManager.default.createDirectory(at: openFiles, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete])
+        return openFiles
+    }
+    static func dropOpened() { try? FileManager.default.removeItem(at: openFiles) }
+    func duplicate(_ item: Item) async {
+        touched()
+        let title = String(localized: "Copy of \(item.title)")
+        guard canEdit, await value({ try await $0.duplicate(item, title: title.utf8.count > 200 ? item.title : title) }) != nil else { return }
+        await changed()
+        tell(String(localized: "There’s a copy of it now"))
+    }
+
+    // MARK: Passwords that were made
+
+    func keepMade(_ password: String, site: String) async {
+        guard let vault, canEdit, (try? await vault.keepMade(password, site: site)) != nil else { return }
+        sync?.hurry()
+    }
+    func made() async -> [Made]? { await value { try await $0.made() } }
+    func words() async -> [String]? { await value { try await $0.words() } }
+    func reveal(_ m: Made) async -> String? {
+        touched()
+        return await value { try await $0.reveal(m.id, .secret) }
+    }
+
     /// The other devices should have it before the owner leaves the app.
     private func changed() async {
         await reload()
@@ -316,7 +439,7 @@ import UniformTypeIdentifiers
     // MARK: One item
 
     func advice(_ item: Item) -> [String] { item.advice(reviews[item.id]) }
-    func isListed(_ item: Item) -> Bool { filter.lists(item) { !advice($0).isEmpty } }
+    func isListed(_ item: Item) -> Bool { filter.lists(item, lacksCode: { reviews[$0.id]?.lacksCode == true }) { !advice($0).isEmpty } }
 
     func reveal(_ item: Item, _ part: SecretPart) async -> String? {
         touched()

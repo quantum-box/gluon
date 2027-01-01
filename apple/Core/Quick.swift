@@ -112,7 +112,7 @@ public final class Quick {
     public func use(_ item: Item) { used = Array(([item.id] + used.filter { $0 != item.id }).prefix(Self.most)) }
 
     func look() {
-        let kept = model.found(search).filter { !$0.shelf.archived }, here = page?.items ?? []
+        let kept = model.found(search).filter { !$0.shelf.isAway && !model.quiet.contains($0.shelf.space) }, here = page?.items ?? []
         let fitting = kept.filter { here.contains($0.id) }, all = kept.filter { !here.contains($0.id) }
         guard search.isEmpty else { return found = fitting + all }
         let first = used.compactMap { id in all.first { $0.id == id } }

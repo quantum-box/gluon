@@ -468,6 +468,44 @@ fn changing_the_same_again_and_again_does_not_fill_the_server() {
     whole_again(&mut mac, &mut s, 3);
 }
 
+/// A file is put away in pieces, each an item of its own that only ever comes and goes (docs/adr/0014-files.md).
+#[test]
+fn replacing_a_file_again_and_again_does_not_fill_the_server() {
+    let piece = |round: u8, n: u8| ItemId([100 + n, round, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3]);
+    // The old one goes before the new one comes, after it, or between the same two looks at the server.
+    for way in 0..3 {
+        let (mut s, mut mac, mut other) = pair();
+        mac.set(B, Some("never changed"));
+        mac.sync(&mut s).unwrap();
+        let (mut most, mut sizes) = (0, vec![]);
+        for round in 0..24 {
+            let gone = |mac: &mut Mac| (0..3).for_each(|n| if round > 0 { mac.set(piece(round - 1, n), None) });
+            if way != 1 {
+                gone(&mut mac);
+            }
+            if way == 0 {
+                mac.sync(&mut s).unwrap();
+            }
+            for n in 0..3 {
+                mac.set(piece(round, n), Some(&format!("{round}{n}{}", "-".repeat(100_000))));
+            }
+            if way == 1 {
+                mac.sync(&mut s).unwrap();
+                gone(&mut mac);
+            }
+            mac.sync(&mut s).unwrap();
+            other.sync(&mut s).unwrap();
+            let used = mac.client.room().unwrap().used;
+            most = most.max(used);
+            sizes.push(used);
+            assert!((0..3).all(|n| other.get(piece(round, n)) == mac.get(piece(round, n)) && mac.get(piece(round, n)).is_some()));
+        }
+        assert!(most < 2_500_000, "way {way}: {sizes:?}");
+        let new = mac.add(&mut s, 3, Role::Read);
+        assert_eq!(new.vault.2, mac.vault.2);
+    }
+}
+
 #[test]
 fn a_device_that_was_away_catches_up_over_what_is_gone() {
     let (mut s, mut mac, mut other) = pair();

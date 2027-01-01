@@ -16,6 +16,17 @@ pub enum ItemKind {
     Card = 5,
     /// A person's name, address and telephone number. The full name is the user name.
     Address = 6,
+    /// One piece of a file that belongs to the items with the same `Shelf::binder`. Since schema 5, like the next one.
+    File = 7,
+    /// A password that was made and may have been lost before it was saved. The site is the title.
+    Made = 8,
+}
+
+impl ItemKind {
+    /// Kept for another item or for a while, and not an item that the owner would see in the list.
+    pub fn is_hidden(self) -> bool {
+        matches!(self, Self::File | Self::Made)
+    }
 }
 
 /// What the fields of a card or an address are called. The names are stored, so they never change. Those that
@@ -265,6 +276,30 @@ pub struct Earlier {
     pub until: u64,
 }
 
+/// Which part of an item another one took the place of.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u64)]
+pub enum Part {
+    Username = 1,
+    Notes = 2,
+    /// The field of this name.
+    Field = 3,
+}
+
+/// What was in the item before, other than its secret.
+#[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
+pub struct Replaced {
+    #[zeroize(skip)]
+    pub part: Part,
+    /// Only for a field.
+    pub name: String,
+    pub value: String,
+    /// Whether it was hidden on screen.
+    pub hidden: bool,
+    /// When it was replaced, in Unix seconds.
+    pub until: u64,
+}
+
 /// How the owner keeps the item, and what was in it before. Nobody whom it is shared with gets any of this.
 #[derive(Clone, Default, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct Shelf {
@@ -274,16 +309,52 @@ pub struct Shelf {
     pub tags: Vec<String>,
     /// The latest first.
     pub earlier: Vec<Earlier>,
+    /// When it was put in the trash, in Unix seconds. As far out of the way as an archived one. Since schema 5,
+    /// like everything below.
+    pub trashed: Option<u64>,
+    /// The name of the space it is in, or nothing for the one that every vault has.
+    pub place: String,
+    /// In Unix seconds, or 0 where nobody knows.
+    pub created: u64,
+    pub changed: u64,
+    /// The latest first.
+    pub replaced: Vec<Replaced>,
+    /// Found again in the files that belong to the item.
+    pub binder: Option<[u8; 16]>,
 }
 
 impl Shelf {
     pub fn is_valid(&self) -> bool {
         let tag = |t: &String| (1..=limits::TAG_NAME).contains(&t.chars().count()) && t.trim() == t && !t.contains(char::is_control);
+        let was = |x: &Replaced| !x.value.is_empty() && x.name.len() <= limits::SHORT_FIELD && (x.part == Part::Field || x.name.is_empty());
         self.tags.len() <= limits::TAGS
             && self.tags.iter().all(tag)
             && self.tags.iter().enumerate().all(|(i, t)| !self.tags[..i].contains(t))
             && self.earlier.len() <= limits::EARLIER
             && self.earlier.iter().all(|e| !e.secret.is_empty())
+            && (self.place.is_empty() || tag(&self.place))
+            && self.replaced.len() <= limits::REPLACED
+            && self.replaced.iter().all(was)
+    }
+
+    /// Whether programs, browsers and searches are to pass it by.
+    pub fn is_away(&self) -> bool {
+        self.archived || self.trashed.is_some()
+    }
+
+    /// What only schema 5 has a place for.
+    fn needs_5(&self) -> bool {
+        self.trashed.is_some() || !self.place.is_empty() || self.created != 0 || self.changed != 0 || !self.replaced.is_empty() || self.binder.is_some()
+    }
+
+    /// What is about to go, unless there was nothing.
+    pub fn keep(&mut self, part: Part, name: &str, value: &str, hidden: bool, until: u64) {
+        if value.is_empty() {
+            return;
+        }
+        self.replaced.retain(|x| (x.part, &*x.name, &*x.value) != (part, name, value));
+        self.replaced.insert(0, Replaced { part, name: name.into(), value: value.into(), hidden, until });
+        self.replaced.truncate(limits::REPLACED);
     }
 
     /// The secret that is about to go, unless there was none.
@@ -294,6 +365,24 @@ impl Shelf {
         self.earlier.retain(|e| e.secret != secret);
         self.earlier.insert(0, Earlier { secret: secret.into(), until });
         self.earlier.truncate(limits::EARLIER);
+    }
+}
+
+/// One piece of a file, in an item of its own: a whole file in one item would not fit, and would be sent again
+/// with every change to its item.
+#[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
+pub struct Piece {
+    /// The same for all pieces of one file.
+    pub file: [u8; 16],
+    /// From 0.
+    pub index: u64,
+    pub total: u64,
+    pub data: Vec<u8>,
+}
+
+impl Piece {
+    fn is_valid(&self) -> bool {
+        (1..=limits::FILE_PIECES as u64).contains(&self.total) && self.index < self.total && self.data.len() <= limits::FILE_PIECE
     }
 }
 
@@ -312,6 +401,8 @@ pub struct ItemPayload {
     pub rules: Vec<Rule>,
     /// Since schema 2.
     pub shelf: Shelf,
+    /// There if and only if the kind is `File`. Since schema 5.
+    pub piece: Option<Piece>,
     /// Stands in for the first field that a later version adds.
     #[cfg(feature = "rehearsal")]
     pub later: String,
@@ -336,6 +427,7 @@ impl ItemPayload {
             passkeys: Vec::new(),
             rules: Vec::new(),
             shelf: Shelf::default(),
+            piece: None,
             #[cfg(feature = "rehearsal")]
             later: String::new(),
         }
@@ -348,7 +440,9 @@ impl ItemPayload {
         if !self.later.is_empty() {
             return format::SCHEMA + 1;
         }
-        if matches!(self.kind, ItemKind::Card | ItemKind::Address) {
+        if self.kind.is_hidden() || self.piece.is_some() || self.shelf.needs_5() {
+            5
+        } else if matches!(self.kind, ItemKind::Card | ItemKind::Address) {
             4
         } else if self.rules.iter().any(|x| x.until.is_some()) {
             3
@@ -359,15 +453,15 @@ impl ItemPayload {
         }
     }
 
-    /// How many fields an item has. 3 only added one to a rule, and 4 only kinds.
+    /// How many fields an item has. 3 only added one to a rule, and 4 only kinds. 5 added two.
     fn fields(schema: u64) -> u64 {
-        10 + u64::from(schema >= 2) + u64::from(schema > format::SCHEMA)
+        10 + u64::from(schema >= 2) + 2 * u64::from(schema >= 5) + u64::from(schema > format::SCHEMA)
     }
 
-    pub fn encode(&self) -> Result<Zeroizing<Vec<u8>>> {
-        let short = |s: &str| s.len() <= limits::SHORT_FIELD;
-        // Sized up front: a growing buffer would leave unwiped copies behind.
-        let size = 128
+    /// At least as many bytes as it takes when encoded.
+    fn size(&self) -> usize {
+        // What fitted before schema 5 still has to.
+        128 * if self.schema() >= 5 { 2 } else { 1 }
             + [&self.title, &self.username, &self.secret, &self.notes].iter().map(|s| s.len()).sum::<usize>()
             + self.totp.iter().map(|t| t.seed.len() + 32).sum::<usize>()
             + self.urls.iter().map(|u| u.url.len() + 8).sum::<usize>()
@@ -375,7 +469,21 @@ impl ItemPayload {
             + self.passkeys.iter().map(|k| k.rp_id.len() + k.credential_id.len() + k.user_handle.len() + k.user_name.len() + 96).sum::<usize>()
             + self.rules.iter().map(|x| x.name.len() + 48 + 10 * x.until.iter().len() + x.allows.room()).sum::<usize>()
             + self.shelf.tags.iter().map(|t| t.len() + 8).sum::<usize>()
-            + self.shelf.earlier.iter().map(|e| e.secret.len() + 24).sum::<usize>();
+            + self.shelf.earlier.iter().map(|e| e.secret.len() + 24).sum::<usize>()
+            + self.shelf.place.len()
+            + self.shelf.replaced.iter().map(|x| x.name.len() + x.value.len() + 40).sum::<usize>()
+            + self.piece.iter().map(|x| x.data.len() + 64).sum::<usize>()
+    }
+
+    /// Forgets the oldest of what was replaced until the rest fits: it must never be in the way of a change.
+    pub fn make_room(&mut self) {
+        while self.size() > limits::ITEM_PLAIN && self.shelf.replaced.pop().is_some() {}
+    }
+
+    pub fn encode(&self) -> Result<Zeroizing<Vec<u8>>> {
+        let short = |s: &str| s.len() <= limits::SHORT_FIELD;
+        // Sized up front: a growing buffer would leave unwiped copies behind.
+        let size = self.size();
         if !short(&self.title)
             || !short(&self.username)
             || !self.totp.iter().all(Totp::is_valid)
@@ -388,6 +496,8 @@ impl ItemPayload {
             || self.rules.len() > limits::RULES
             || !self.rules.iter().all(Rule::is_valid)
             || !self.shelf.is_valid()
+            || (self.kind == ItemKind::File) != self.piece.is_some()
+            || !self.piece.iter().all(Piece::is_valid)
             || size > limits::ITEM_PLAIN
         {
             return Err(VaultError::ResourceLimit);
@@ -430,9 +540,28 @@ impl ItemPayload {
                 w.map(2).f(0).text(&e.secret).f(1).u64(e.until);
             }
         }
+        if self.schema() >= 5 {
+            let s = &self.shelf;
+            w.f(11).map(6).f(0).array(s.trashed.iter().len());
+            if let Some(t) = s.trashed {
+                w.u64(t);
+            }
+            w.f(1).text(&s.place).f(2).u64(s.created).f(3).u64(s.changed).f(4).array(s.replaced.len());
+            for x in &s.replaced {
+                w.map(5).f(0).u64(x.part as u64).f(1).text(&x.name).f(2).text(&x.value).f(3).u64(x.hidden.into()).f(4).u64(x.until);
+            }
+            w.f(5).array(s.binder.iter().len());
+            if let Some(b) = &s.binder {
+                w.bytes(b);
+            }
+            w.f(12).array(self.piece.iter().len());
+            if let Some(x) = &self.piece {
+                w.map(4).f(0).bytes(&x.file).f(1).u64(x.index).f(2).u64(x.total).f(3).bytes(&x.data);
+            }
+        }
         #[cfg(feature = "rehearsal")]
         if !self.later.is_empty() {
-            w.f(11).text(&self.later);
+            w.f(13).text(&self.later);
         }
         Ok(w.finish())
     }
@@ -448,6 +577,8 @@ impl ItemPayload {
             4 => ItemKind::SshKey,
             5 if schema >= 4 => ItemKind::Card,
             6 if schema >= 4 => ItemKind::Address,
+            7 if schema >= 5 => ItemKind::File,
+            8 if schema >= 5 => ItemKind::Made,
             _ => return Err(VaultError::UnsupportedFormat),
         };
         let mut p = Self::new(kind, r.f(1)?.text(limits::SHORT_FIELD)?);
@@ -529,9 +660,37 @@ impl ItemPayload {
                 r.map(2)?;
                 p.shelf.earlier.push(Earlier { secret: r.f(0)?.text(limits::ITEM_PLAIN)?.into(), until: r.f(1)?.u64()? });
             }
-            if !p.shelf.is_valid() {
-                return Err(VaultError::IntegrityFailure);
+        }
+        if schema >= 5 {
+            r.f(11)?.map(6)?;
+            if r.f(0)?.array(1)? == 1 {
+                p.shelf.trashed = Some(r.u64()?);
             }
+            p.shelf.place = r.f(1)?.text(4 * limits::TAG_NAME)?.into();
+            (p.shelf.created, p.shelf.changed) = (r.f(2)?.u64()?, r.f(3)?.u64()?);
+            let count = r.f(4)?.array(limits::REPLACED)?;
+            p.shelf.replaced.reserve_exact(count);
+            for _ in 0..count {
+                r.map(5)?;
+                let part = match r.f(0)?.u64()? {
+                    1 => Part::Username,
+                    2 => Part::Notes,
+                    3 => Part::Field,
+                    _ => return Err(VaultError::UnsupportedFormat),
+                };
+                let (name, value) = (r.f(1)?.text(limits::SHORT_FIELD)?.into(), r.f(2)?.text(limits::ITEM_PLAIN)?.into());
+                p.shelf.replaced.push(Replaced { part, name, value, hidden: flag(r.f(3)?.u64()?)?, until: r.f(4)?.u64()? });
+            }
+            if r.f(5)?.array(1)? == 1 {
+                p.shelf.binder = Some(r.fixed()?);
+            }
+            if r.f(12)?.array(1)? == 1 {
+                r.map(4)?;
+                p.piece = Some(Piece { file: r.f(0)?.fixed()?, index: r.f(1)?.u64()?, total: r.f(2)?.u64()?, data: r.f(3)?.bytes(limits::FILE_PIECE)?.into() });
+            }
+        }
+        if !p.shelf.is_valid() || (kind == ItemKind::File) != p.piece.is_some() || !p.piece.iter().all(Piece::is_valid) {
+            return Err(VaultError::IntegrityFailure);
         }
         // Whatever needs less is written with a lower number.
         if schema <= format::SCHEMA && p.schema() != schema {
@@ -539,7 +698,7 @@ impl ItemPayload {
         }
         #[cfg(feature = "rehearsal")]
         if schema > format::SCHEMA {
-            p.later = r.f(11)?.text(limits::ITEM_PLAIN)?.into();
+            p.later = r.f(13)?.text(limits::ITEM_PLAIN)?.into();
         }
         r.end()?;
         Ok(p)

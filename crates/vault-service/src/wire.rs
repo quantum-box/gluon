@@ -1,7 +1,7 @@
 //! Reading requests and writing replies.
 
 use super::*;
-use vault_format::{Auth, Http, Rule, Shelf};
+use vault_format::{Auth, Http, Part as Was, Rule, Shelf};
 use vault_use::http::Wanted as WantedRequest;
 use vault_use::site::fitting;
 use vault_use::reference::{self, Part};
@@ -236,17 +236,23 @@ pub(crate) fn kind(n: u64) -> Outcome<ItemKind> {
 /// Kind 0 is a damaged item. It must not keep the owner from all the others. One that a later version wrote
 /// is not damaged: it could be deleted by mistake, so nothing is listed then.
 pub(crate) fn list(vault: &Vault<Store, Checkpoints>, s: &Session) -> Outcome<Reply> {
-    let ids = vault.items(s)?;
-    let mut w = Writer::with_capacity(16 + ids.len() * 512);
-    w.array(ids.len());
-    for id in ids {
-        let (revision, p) = match vault.read(s, id) {
-            Err(VaultError::IntegrityFailure | VaultError::ResourceLimit) => {
-                w.array(13).bytes(&id.0).bytes(&vault.revision(s, id)?.0).u64(0).text("").text("").array(0);
-                w.u64(0).u64(0).u64(0).array(0).array(0).array(0).array(0);
-                continue;
-            }
-            other => other?,
+    let mut all = Vec::new();
+    for id in vault.items(s)? {
+        match vault.look(s, id) {
+            Err(VaultError::IntegrityFailure | VaultError::ResourceLimit) => all.push((id, vault.revision(s, id)?, None)),
+            other => match other? {
+                (revision, Stored::Item(p)) if !p.kind.is_hidden() => all.push((id, revision, Some(p))),
+                _ => {}
+            },
+        }
+    }
+    let mut w = Writer::with_capacity(16 + all.len() * 512);
+    w.array(all.len());
+    for (id, revision, p) in all {
+        let Some(p) = p else {
+            w.array(13).bytes(&id.0).bytes(&revision.0).u64(0).text("").text("").array(0);
+            w.u64(0).u64(0).u64(0).array(0).array(0).array(0).array(0);
+            continue;
         };
         w.array(13).bytes(&id.0).bytes(&revision.0).u64(p.kind as u64).text(&p.title).text(&p.username).array(p.urls.len());
         for u in &p.urls {
@@ -296,7 +302,7 @@ pub(crate) enum Wanted {
 
 impl Wanted {
     pub fn is_in(self, p: &ItemPayload) -> bool {
-        !p.shelf.archived
+        !p.shelf.is_away()
             && match self {
                 Self::Password => p.kind == ItemKind::Login && !p.secret.is_empty(),
                 Self::Code => p.kind == ItemKind::Login && p.totp.is_some(),
@@ -316,23 +322,92 @@ impl Wanted {
 }
 
 /// Shows every item that may be used, one after the other: not one that cannot be read, nor one that the owner
-/// has put into the archive.
+/// has put into the archive or the trash.
 pub(crate) fn each_item(vault: &Vault<Store, Checkpoints>, s: &Session, mut show: impl FnMut(ItemId, RevisionId, ItemPayload)) -> Outcome<()> {
     each_stored(vault, s, |id, revision, p| {
-        if !p.shelf.archived {
+        if !p.shelf.is_away() {
             show(id, revision, p);
         }
     })
 }
 
-/// Also those in the archive.
+/// Also those in the archive and the trash.
 pub(crate) fn each_stored(vault: &Vault<Store, Checkpoints>, s: &Session, mut show: impl FnMut(ItemId, RevisionId, ItemPayload)) -> Outcome<()> {
+    each_of_all(vault, s, |id, revision, p| {
+        if !p.kind.is_hidden() {
+            show(id, revision, p);
+        }
+    })
+}
+
+/// The passwords that `KeepMade` holds, with their times, the latest first.
+pub(crate) fn made(vault: &Vault<Store, Checkpoints>, s: &Session) -> Outcome<Vec<(ItemId, RevisionId, u64, ItemPayload)>> {
+    let mut all = Vec::new();
+    each_of_all(vault, s, |id, revision, p| {
+        if p.kind == ItemKind::Made {
+            all.push((id, revision, p.shelf.created, p));
+        }
+    })?;
+    all.sort_by_key(|m| (std::cmp::Reverse(m.2), m.0));
+    Ok(all)
+}
+
+/// The times of a new item. One that the same request made already keeps them, so that the request still says the same.
+pub(crate) fn stamp(vault: &Vault<Store, Checkpoints>, s: &Session, item: ItemId, p: &mut ItemPayload) -> Outcome<()> {
+    let created = match vault.read(s, item) {
+        Ok((_, there)) => there.shelf.created,
+        Err(VaultError::NotFound) => unix_time(),
+        Err(e) => return Err(e.into()),
+    };
+    (p.shelf.created, p.shelf.changed) = (created, created);
+    Ok(())
+}
+
+/// What an item said before a change.
+pub(crate) struct Before {
+    secret: Zeroizing<String>,
+    username: Zeroizing<String>,
+    notes: Zeroizing<String>,
+    fields: Vec<Field>,
+}
+
+impl Before {
+    pub fn of(p: &ItemPayload) -> Self {
+        let field = |f: &Field| Field { name: f.name.clone(), value: f.value.clone(), hidden: f.hidden };
+        Self {
+            secret: Zeroizing::new(p.secret.clone()),
+            username: Zeroizing::new(p.username.clone()),
+            notes: Zeroizing::new(p.notes.clone()),
+            fields: p.fields.iter().map(field).collect(),
+        }
+    }
+
+    /// Puts what is gone on the shelf. A field that only has another name or place is not gone.
+    pub fn keep(&self, p: &mut ItemPayload, now: u64) {
+        if p.secret != *self.secret {
+            p.shelf.remember(&self.secret, now);
+        }
+        for f in self.fields.iter().rev().filter(|f| !p.fields.iter().any(|new| new.value == f.value)).collect::<Vec<_>>() {
+            p.shelf.keep(Was::Field, &f.name, &f.value, f.hidden, now);
+        }
+        if p.notes != *self.notes {
+            p.shelf.keep(Was::Notes, "", &self.notes, false, now);
+        }
+        if p.username != *self.username {
+            p.shelf.keep(Was::Username, "", &self.username, false, now);
+        }
+    }
+}
+
+/// Everything but the pieces of files.
+fn each_of_all(vault: &Vault<Store, Checkpoints>, s: &Session, mut show: impl FnMut(ItemId, RevisionId, ItemPayload)) -> Outcome<()> {
     for id in vault.items(s)? {
-        match vault.read(s, id) {
+        match vault.look(s, id) {
             Err(VaultError::IntegrityFailure | VaultError::ResourceLimit) => {}
             other => {
-                let (revision, p) = other?;
-                show(id, revision, p);
+                if let (revision, Stored::Item(p)) = other? {
+                    show(id, revision, p);
+                }
             }
         }
     }
@@ -456,7 +531,8 @@ pub(crate) fn plan(vault: &Vault<Store, Checkpoints>, s: &Session, asked: &Regis
         k.rp_id == asked.rp_id && k.user_handle == asked.user_handle && k.user_name == asked.user_name && fresh.has(&k.credential_id, now)
     };
     each_stored(vault, s, |id, revision, p| {
-        if matches!(plan, Plan::Excluded(..)) {
+        if matches!(plan, Plan::Excluded(..)) || p.shelf.trashed.is_some() {
+            // As good as deleted, so it is no reason to refuse a new one.
         } else if p.passkeys.iter().any(|k| is_excluded(asked, k)) {
             plan = Plan::Excluded(id, revision, p);
         } else if let Some(at) = p.passkeys.iter().position(same).filter(|_| !p.shelf.archived) {
@@ -485,19 +561,26 @@ pub(crate) fn shelves(vault: &Vault<Store, Checkpoints>, s: &Session) -> Outcome
     let mut found = Vec::new();
     each_stored(vault, s, |id, _, p| {
         if p.shelf != Shelf::default() {
-            let times: Vec<_> = p.shelf.earlier.iter().map(|e| e.until).collect();
-            found.push((id, p.shelf.favorite, p.shelf.archived, p.shelf.tags.clone(), times));
+            found.push((id, p.shelf.clone()));
         }
     })?;
     reply(found.len(), found.len() * 512, |w| {
-        for (id, favorite, archived, tags, times) in &found {
-            w.array(5).bytes(&id.0).u64((*favorite).into()).u64((*archived).into()).array(tags.len());
-            for t in tags {
+        for (id, s) in &found {
+            w.array(10).bytes(&id.0).u64(s.favorite.into()).u64(s.archived.into()).array(s.tags.len());
+            for t in &s.tags {
                 w.text(t);
             }
-            w.array(times.len());
-            for t in times {
-                w.u64(*t);
+            w.array(s.earlier.len());
+            for e in &s.earlier {
+                w.u64(e.until);
+            }
+            w.array(s.trashed.iter().len());
+            if let Some(t) = s.trashed {
+                w.u64(t);
+            }
+            w.text(&s.place).u64(s.created).u64(s.changed).array(s.replaced.len());
+            for x in &s.replaced {
+                w.array(4).u64(x.part as u64).text(&x.name).u64(x.hidden.into()).u64(x.until);
             }
         }
     })
@@ -510,7 +593,7 @@ pub(crate) fn review(vault: &Vault<Store, Checkpoints>, s: &Session) -> Outcome<
     each_item(vault, s, |id, _, p| {
         if p.kind == ItemKind::Login && !p.secret.is_empty() {
             groups.entry(vault_crypto::intent_digest(p.secret.as_bytes())).or_default().push(all.len());
-            all.push((id, !password::is_strong(&p.secret, &[&p.username, &p.title]), 0));
+            all.push((id, !password::is_strong(&p.secret, &[&p.username, &p.title]), 0, health::could_have_code(&p)));
         }
     })?;
     let mut same: Vec<_> = groups.into_values().filter(|g| g.len() > 1).collect();
@@ -520,10 +603,10 @@ pub(crate) fn review(vault: &Vault<Store, Checkpoints>, s: &Session) -> Outcome<
             all[*at].2 = n as u64 + 1;
         }
     }
-    all.retain(|(_, weak, group)| *weak || *group > 0);
+    all.retain(|(_, weak, group, code)| *weak || *group > 0 || *code);
     reply(all.len(), all.len() * 32, |w| {
-        for (id, weak, group) in &all {
-            w.array(3).bytes(&id.0).u64((*weak).into()).u64(*group);
+        for (id, weak, group, code) in &all {
+            w.array(4).bytes(&id.0).u64((*weak).into()).u64(*group).u64((*code).into());
         }
     })
 }

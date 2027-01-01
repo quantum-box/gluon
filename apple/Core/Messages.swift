@@ -89,6 +89,16 @@ package enum Op: UInt32, CaseIterable, Sendable {
     case spareEnter = 85
     case spareRequest = 86
     case spareAnswered = 87
+    case duplicate = 88
+    case emptyTrash = 89
+    case keepMade = 90
+    case listMade = 91
+    case leakPrefixes = 92
+    case leakCount = 93
+    case files = 94
+    case addFile = 95
+    case saveFile = 96
+    case removeFile = 97
 }
 
 public enum Failure: Int32, Error, CaseIterable, Sendable {
@@ -159,6 +169,8 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
     case badSecretKey = 127
     case oldSecretKey = 128
     case tooManyTries = 129
+    case leaksUnreachable = 130
+    case fileTooLarge = 131
 
     public var message: String {
         switch self {
@@ -223,6 +235,8 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
         case .badSecretKey: L("The Secret Key or the password is wrong. Use the master password that your other devices had when you made the Secret Key")
         case .oldSecretKey: L("This Secret Key is no longer in use. Look for the newest one, or add this device from another one")
         case .tooManyTries: L("There were too many tries. Wait an hour, and then try again")
+        case .leaksUnreachable: L("The list of leaked passwords cannot be reached. Gluon will try again")
+        case .fileTooLarge: L("This is too large. A file can have up to 10 MB, and all files of the vault together up to 50 MB. Nothing was changed")
         case .unsigned: L("This Gluon is not signed, so it cannot open the vault")
         }
     }
@@ -340,6 +354,15 @@ package enum AgentOp: UInt32, CaseIterable, Sendable {
     case syncKeyShow = 1040
     /// `[session, code, password]` → `[]`, on the new device. Asks the owner, and joins the others.
     case syncKeyEnter = 1041
+    /// `[session]` → `[[item...]]`: whose password is in a known leak. Asks a service on the internet about those that
+    /// were not asked about today, so the window wants it only if the owner does.
+    case leaks = 1042
+    /// `[session]` → `[[name...]]`: the spaces whose items this Mac fills in nowhere by itself.
+    case quietSpaces = 1043
+    /// `[session, name, 1 | 0]` → `[]`.
+    case setQuietSpace = 1044
+    /// `[session, person, role, [item...]]` → `[]`. Asks the owner once for all of them.
+    case shareMany = 1045
 }
 
 /// Asked by the programs that fill in pages, which can ask nothing else but `hello`. `wanted` is a `Wanted`.
@@ -378,6 +401,9 @@ package enum FillOp: UInt32, CaseIterable, Sendable {
     /// for `fill`. Opens the search in Gluon's own window and waits for it. Only an item that fits the page can be filled
     /// in, after the owner said yes to it once more. With 0 there is nothing to fill in, and the page is empty.
     case search = 2007
+    /// Only for the browser. As for `save`, for a password that was made there. Nobody is asked, and nothing that is
+    /// saved changes: it only goes to those that were made. Not while the vault is locked.
+    case made = 2008
 }
 
 /// Asked by `vlt`, which can ask nothing else but `hello`. There is no way to ask what there is. Everything
@@ -458,7 +484,64 @@ public struct Shelf: Equatable, Sendable {
     public var tags: [String] = []
     /// When each earlier password was replaced, the latest first.
     public var earlier: [Date] = []
+    /// When it was put in the trash. It is deleted for good after `daysInTrash`.
+    public var trashed: Date?
+    /// Which part of the vault it belongs to. Empty is none of them.
+    public var space = ""
+    /// Nil where it is not known, as for what is from an earlier version.
+    public package(set) var created: Date?
+    public package(set) var changed: Date?
+    /// What else was there before, the latest first.
+    public package(set) var replaced: [Replaced] = []
+    public static let daysInTrash = 30
     public init() {}
+
+    /// Something other than the password that was changed or deleted.
+    public struct Replaced: Equatable, Sendable {
+        public enum What: UInt64, Sendable { case username = 1, notes = 2, field = 3 }
+        public let what: What
+        /// Of the field.
+        public let name: String
+        public let hidden: Bool
+        public let until: Date
+    }
+    /// Filled in nowhere, and not among the others.
+    public var isAway: Bool { archived || trashed != nil }
+    public var hasEarlier: Bool { !earlier.isEmpty || !replaced.isEmpty }
+}
+
+/// One that belongs to an item.
+public struct ItemFile: Identifiable, Equatable, Sendable {
+    public let id: Data
+    public let name: String
+    /// In bytes.
+    public let size: Int
+    /// Not while another device is still sending it.
+    public let whole: Bool
+
+    /// What may have a place in a folder: whoever shares a vault with this one chose the name.
+    public var safeName: String {
+        let plain = String(name.visible.map { "/:".contains($0) ? "-" : $0 })
+        return plain.allSatisfy { $0 == "." } || plain.hasPrefix(".") ? "file" + plain : plain
+    }
+    public var sizeText: String { ByteCountFormatStyle(style: .file, allowedUnits: .all, spellsOutZero: false, includesActualByteCount: false, locale: Texts.now.locale).format(Int64(size)) }
+
+    /// As in the vault.
+    public static let most = 10 << 20
+}
+
+/// A password that was made, whether or not it was ever saved.
+public struct Made: Identifiable, Equatable, Sendable {
+    public let id: Data
+    /// What it was made for. May be empty.
+    public let site: String
+    public let date: Date
+    /// For the questions of the agent.
+    package var item: Item {
+        Item(
+            id: id, revision: Data(), kind: .login, title: site.isEmpty ? L("made in Gluon") : site, username: "", sites: [],
+            hasSecret: true, hasNotes: false, hasCode: false, fields: [], passkeys: [])
+    }
 }
 
 /// What the owner may want to change about a password. Told by the vault, which says nothing else of it.
@@ -467,7 +550,13 @@ public struct Review: Equatable, Sendable {
     public var isWeak = false
     /// How many other items have the same one.
     public var others = 0
-    public init(isWeak: Bool = false, others: Int = 0) { (self.isWeak, self.others) = (isWeak, others) }
+    /// Its site takes one-time codes, and there is neither one nor a passkey here.
+    public var lacksCode = false
+    /// It is in a known leak. Only if the owner lets Gluon ask.
+    public var isLeaked = false
+    public init(isWeak: Bool = false, others: Int = 0, lacksCode: Bool = false, isLeaked: Bool = false) { (self.isWeak, self.others, self.lacksCode, self.isLeaked) = (isWeak, others, lacksCode, isLeaked) }
+    /// A code is an offer, and nothing is wrong without it.
+    public var needsAttention: Bool { isWeak || others > 0 || isLeaked }
 }
 
 /// Lets an item be used without a question. Only the owner's yes makes one, and every edit of the item ends it.
@@ -669,6 +758,8 @@ public enum SecretPart: Hashable, Sendable {
     case field(Int)
     /// A password from before, the latest first.
     case earlier(Int)
+    /// Something else from before, the latest first.
+    case replaced(Int)
 
     var values: [Value] {
         switch self {
@@ -676,6 +767,7 @@ public enum SecretPart: Hashable, Sendable {
         case .notes: [.number(2), .number(0)]
         case .field(let i): [.number(3), .number(UInt64(i))]
         case .earlier(let i): [.number(6), .number(UInt64(i))]
+        case .replaced(let i): [.number(7), .number(UInt64(i))]
         }
     }
 }
@@ -813,7 +905,7 @@ public struct ImportPreview: Equatable, Sendable {
         public var isWhole: Bool { reason == 7 || reason == 8 }
         public var name: String {
             switch reason {
-            case 1: L("Files and attachments")
+            case 1: L("Files that are too large, or too many, or missing in the export")
             case 2: L("Old passwords beyond the latest 20")
             case 3: L("One-time code setups that could not be read")
             case 4: L("Second and further one-time codes")

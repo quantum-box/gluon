@@ -21,6 +21,11 @@ struct ItemPage: View {
                         Text(verbatim: item.name).styled(.title, .semibold).lineLimit(3).fixedSize(horizontal: false, vertical: true)
                             .help(Text(verbatim: item.name)).accessibilityAddTraits(.isHeader)
                         Text(item.onlyPasskey ? L("Login (only a passkey)") : item.kind.name).foregroundStyle(Color.soft)
+                        if !item.shelf.space.isEmpty {
+                            Label { Text(verbatim: item.shelf.space.visible).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: "square.stack") }
+                                .styled(.callout).foregroundStyle(Color.soft).accessibilityElement(children: .ignore)
+                                .accessibilityLabel(L("Space: \(item.shelf.space.visible)"))
+                        }
                         if !item.shelf.tags.isEmpty {
                             Label { Text(verbatim: item.shelf.tags.map(\.visible).joined(separator: ", ")).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: "tag") }
                                 .styled(.callout).foregroundStyle(Color.soft).accessibilityElement(children: .ignore)
@@ -30,7 +35,12 @@ struct ItemPage: View {
                     Spacer(minLength: 0)
                     IconButton(item.shelf.favorite ? "star.fill" : "star", item.shelf.favorite ? L("Remove from Favorites") : L("Add to Favorites")) { desk.toggleFavorite() }.disabled(!desk.canSave)
                 }
-                if item.shelf.archived {
+                if let left = item.daysLeftInTrash() {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(L("In the trash. It is not filled in, and it is deleted for good in \(left) days.")).help()
+                        TextButton(L("Put Back")) { desk.putBack() }.disabled(!desk.canSave)
+                    }.padding(.top, 10)
+                } else if item.shelf.archived {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         Text(L("In the archive. It is not filled in, and no program gets it.")).help()
                         TextButton(L("Take Out of the Archive")) { desk.toggleArchive() }.disabled(!desk.canSave)
@@ -47,10 +57,12 @@ struct ItemPage: View {
                     } action: { told = $0 }
                 AdviceLines(model: model, item: item)
                 VStack(spacing: 0) { rows }.disabled(waiting)
-                if !item.shelf.earlier.isEmpty { EarlierSection(model: model, desk: desk, item: item).disabled(waiting) }
-                if model.sync?.situation == .on { ShareSection(model: model, desk: desk, item: item).disabled(waiting) }
+                FilesSection(model: model, desk: desk, item: item).disabled(waiting)
+                if item.shelf.hasEarlier { EarlierSection(model: model, desk: desk, item: item).disabled(waiting) }
+                if model.sync?.situation == .on, item.shelf.trashed == nil { ShareSection(model: model, desk: desk, item: item).disabled(waiting) }
                 // The vault refuses it for what came from someone else, unless they allow it.
-                if !model.sharing.barred.contains(item.id) { UseSection(model: model, desk: desk, item: item).disabled(waiting) }
+                if !model.sharing.barred.contains(item.id), item.shelf.trashed == nil { UseSection(model: model, desk: desk, item: item).disabled(waiting) }
+                if let dates = item.dates { Text(verbatim: dates).help().padding(.top, 14) }
             }
             .padding(24).frame(maxWidth: 640, alignment: .leading).frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -134,7 +146,7 @@ struct ItemPage: View {
                     value(.secret)
                     if item.kind == .sshKey { Text(item.whoHoldsTheKey).help() }
                 }
-            } action: { eye(.secret, key: "⌘R") }
+            } action: { eye(.secret, key: "⌘R"); if item.kind != .sshKey { large(.secret) } }
         case .code: CodeRow(model: model, desk: desk, last: last)
         case .site(let i):
             let site = item.sites[i], parts = site.parts
@@ -166,6 +178,7 @@ struct ItemPage: View {
         let name = item.name(of: part), does = shown ? L("Hide \(name)") : L("Show \(name)")
         return IconButton(shown ? "eye.slash" : "eye", key.isEmpty ? does : L("\(does) (\(key))")) { desk.show(part) }
     }
+    private func large(_ part: SecretPart) -> some View { IconButton("textformat.size.larger", L("Show \(item.name(of: part)) in Large Type")) { desk.enlarge(part) } }
     private func copy(_ part: SecretPart) -> some View { IconButton("doc.on.doc", L("Copy \(item.name(of: part))")) { desk.copy(part) } }
 }
 

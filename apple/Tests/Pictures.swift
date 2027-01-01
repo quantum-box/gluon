@@ -271,6 +271,16 @@ struct AlwaysThere: Registration { // stands in for macOS
         }
         try await shot("84-nothing-with-that", 760, 480, of: v) { _ in m.filter = .kind(.note) }
         let mail = try item("Example Mail")
+        await m.trashAsked(try item("図書館カード"))
+        try await shot("86-trash", of: v) { _ in
+            m.filter = .trash
+            select(m, "図書館カード")
+        }
+        await m.keepMade("kT9_vLq2-xWzRmA4pNcd", site: "example.com")
+        for look in [Look.light, .dark] {
+            try await shot("87-made", 580, 300, look, tools: false, of: MadeSheet(model: m).tint(nil as Color?).background(Color(nsColor: .windowBackgroundColor)))
+            try await shot("88-large-type", 640, 320, look, tools: false, of: VStack(alignment: .leading, spacing: 14) { Large(text: "kT9_vLq2-xWzRmA4pNcd") }.padding(24).background(Color(nsColor: .windowBackgroundColor)))
+        }
         try await shot("85-tags", 420, 380, tools: false, of: TagSheet(model: m, item: mail).tint(nil as Color?).background(Color(nsColor: .windowBackgroundColor)))
     }
 
@@ -313,7 +323,7 @@ struct AlwaysThere: Registration { // stands in for macOS
         for title in ["Example Mail", "自宅サーバー", "旅行の予約番号", "新しいノートPC"] {
             let item = m.items.first { $0.title == title }!
             try await sheet("22-edit-\(item.kind)\(item.onlyPasskey ? "-passkey" : "")", h: 576, EditorSheet(model: m, item: item))
-            try await sheet("25-delete-\(item.kind)\(item.onlyPasskey ? "-passkey" : "")", h: 300, AskPage(title: L("Delete “\(item.title)”?"), text: item.lostByDeleting, danger: L("Delete Item"), safe: L("Cancel")) {})
+            try await sheet("25-delete-\(item.kind)\(item.onlyPasskey ? "-passkey" : "")", h: 300, AskPage(title: L("Delete “\(item.title)”?"), text: item.lostByDeleting, danger: L("Delete for Good"), safe: L("Cancel")) {})
         }
         let mail = m.items.first { $0.title == "Example Mail" }!
         try await sheet("22-edit-removing", h: 576, EditorSheet(model: m, item: mail)) { w in
@@ -449,7 +459,7 @@ struct AlwaysThere: Registration { // stands in for macOS
         }
         await eventually { m.items.contains { $0.title == "example.com 2" } }
         try await page("15-passkey-twins", "example.com 2", 960, 620)
-        try await sheet("25-delete-twin", h: 340, AskPage(title: L("Delete “\("example.com 2")”?"), text: item("example.com 2").lostByDeleting, danger: L("Delete Item"), safe: L("Cancel")) {})
+        try await sheet("25-delete-twin", h: 340, AskPage(title: L("Delete “\("example.com 2")”?"), text: item("example.com 2").lostByDeleting, danger: L("Delete for Good"), safe: L("Cancel")) {})
 
         func activity(_ name: String, _ look: Look = .light, size: TextSize = .normal) async throws {
             try await shot(name, 560 * size.zoom, 480 * size.zoom, look, size: size, tools: false, of: SettingsPage(height: 480) { ActivitySettings(model: m) }.tint(nil as Color?).background(Color(nsColor: .windowBackgroundColor)))
@@ -800,7 +810,7 @@ struct AlwaysThere: Registration { // stands in for macOS
         func alone(_ name: String, _ w: CGFloat, _ h: CGFloat, size: TextSize = .normal, _ v: some View) async throws {
             try await shot(name, w, h, .light, size: size, tools: false, of: v)
         }
-        try await alone("95-long-name-delete", 340, 260, AskPage(title: L("Delete “\(long.shortName)”?"), text: long.lostByDeleting, danger: L("Delete Item"), safe: L("Cancel")) {})
+        try await alone("95-long-name-delete", 340, 260, AskPage(title: L("Delete “\(long.shortName)”?"), text: long.lostByDeleting, danger: L("Delete for Good"), safe: L("Cancel")) {})
         try await alone("95-long-name-edit", 580, 560, EditorSheet(model: m, item: long))
         try await alone("95-add-largest", 780, 700, size: .largest, EditorSheet(model: m))
         m.selection = m.items.first { $0.name == L("No Name") }?.id

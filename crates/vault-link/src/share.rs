@@ -820,7 +820,7 @@ impl Sharing {
             return Err(SyncError::Conflicting);
         };
         let (base, rules, shelf) = here(vault, s, item).map_err(SyncError::Vault)?;
-        let mut payload = version.content.as_ref().map(|c| incoming(c)).transpose().map_err(SyncError::Vault)?;
+        let mut payload = version.content.as_ref().map(|c| incoming_shared(c)).transpose().map_err(SyncError::Vault)?;
         if let Some(p) = &mut payload {
             (p.rules, p.shelf) = (rules, shelf);
         }
@@ -918,7 +918,7 @@ impl Link {
             let mut report = Report::default();
             // Nothing else belongs here, whatever they send.
             for (_, content) in std::mem::take(&mut plan.bring).into_iter().filter(|(i, _)| *i == there) {
-                match content.map(|c| incoming(&c)).transpose() {
+                match content.map(|c| incoming_shared(&c)).transpose() {
                     // Nobody else deletes an item of its owner.
                     Ok(None) if ours => {}
                     Ok(payload) => {

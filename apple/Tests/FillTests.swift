@@ -56,6 +56,21 @@ import XCTest
         XCTAssertNil(rig.clipboard.text)
     }
 
+    func testASpaceThatIsTurnedOffIsFilledInNowhere() async throws {
+        let m = try await ready(), c = fill(.chromeHost)
+        try await m.arrange(try item(m, "Example"), { var s = try item(m, "Example").shelf; s.space = "Work"; return s }())
+        var got = try await find(c)
+        XCTAssertEqual(got.ready, .yes)
+        await m.setQuiet("Work", true)
+        got = try await find(c)
+        XCTAssertEqual(got.ready, .nothing)
+        await assertThrows(.notFound) { _ = try await filled(c) }
+        assertNothingFilled()
+        await m.setQuiet("Work", false)
+        let now = try await filled(c)
+        XCTAssertEqual(now, ["me", "secret of Example"])
+    }
+
     /// Made after the yes, however long the question was open.
     func testACodeIsFreshWhenItIsHandedOver() async throws {
         let now = Mutex(Date(timeIntervalSince1970: 1_800_000_000))
@@ -382,6 +397,23 @@ import XCTest
         XCTAssertEqual(rig.engine.count(.fill), 0)
     }
 
+    func testAPasswordMadeInABrowserIsKeptWithoutAQuestionButNotWhileLocked() async throws {
+        let m = try await ready()
+        for p in [Program.chromeHost, .safari] {
+            let c = fill(p)
+            try await background { try c.keepMade(Self.page, password: "made in \(p)") }
+        }
+        let all = try await m.made()
+        XCTAssertEqual(all.map(\.site), ["https://example.test", "https://example.test"])
+        XCTAssertEqual(rig.touch.texts, [])
+        let other = fill(.autofill)
+        await assertThrows(.notAllowed) { try await background { try other.keepMade(Self.page, password: "x") } }
+        await m.locked()
+        let c = fill(.chromeHost)
+        await assertThrows(.openGluon) { try await background { try c.keepMade(Self.page, password: "x") } }
+        XCTAssertEqual(rig.touch.texts, [], "nothing is opened for it")
+    }
+
     func testSafariFillsInACardAfterAYesThatNamesIt() async throws {
         let m = try await ready()
         try await addCard(m)
@@ -428,7 +460,7 @@ import XCTest
         let transport = rig.transport(as: .safari), made = Mutex(0)
         let s = SafariSaver { made.withLock { $0 += 1 }; return FillClient(transport) }
         func ask(_ more: [String: String]) async throws -> [String: String] {
-            try await background { s.answer(["origin": "https://example.test", "talk": "6", "call": "1"].merging(more) { $1 }) }
+            try await background { s.answer(["origin": "https://example.test", "talk": "7", "call": "1"].merging(more) { $1 }) }
         }
         let refused = ["error": "refused"]
         for wrong in [
@@ -442,7 +474,7 @@ import XCTest
         XCTAssertEqual(s.answer([:]), refused)
         var got = try await ask(["op": "available", "kind": "password", "talk": "1"])
         XCTAssertEqual(got["state"], "reload")
-        got = try await ask(["op": "available", "kind": "password", "talk": "7"])
+        got = try await ask(["op": "available", "kind": "password", "talk": "8"])
         XCTAssertEqual(got["state"], "update")
         XCTAssertEqual(made.withLock { $0 }, 0, "the agent has heard nothing")
         got = try await ask(["op": "available", "kind": "password"])
@@ -460,7 +492,7 @@ import XCTest
         let m = try await ready()
         let transport = rig.transport(as: .safari), s = SafariSaver { FillClient(transport) }
         rig.touch.owner = .silent
-        let question = Task { try await background { s.answer(["op": "save", "origin": "https://example.test", "user": "you", "password": "typed", "talk": "6", "call": "7"]) } }
+        let question = Task { try await background { s.answer(["op": "save", "origin": "https://example.test", "user": "you", "password": "typed", "talk": "7", "call": "7"]) } }
         await eventually { self.rig.touch.texts.count == 1 }
         XCTAssertEqual(s.answer(["op": "cancel", "call": "8"]), [:], "another question")
         XCTAssertEqual(rig.touch.cancelled, 0)
@@ -927,7 +959,7 @@ import XCTest
         // Even with everything that only a window can know.
         let s = Value.number(try XCTUnwrap(look.open).number)
         rig.engine.ops.withLock { $0 = [] }
-        let numbers = Op.allCases.map(\.rawValue) + AgentOp.allCases.filter { $0 != .hello }.map(\.rawValue) + [0, 2000, 2008, .max]
+        let numbers = Op.allCases.map(\.rawValue) + AgentOp.allCases.filter { $0 != .hello }.map(\.rawValue) + [0, 2000, 2009, .max]
         for p in [Program.chromeHost, .autofill] {
             let t = rig.transport(as: p)
             for n in numbers {

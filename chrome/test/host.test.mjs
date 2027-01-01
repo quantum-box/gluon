@@ -15,8 +15,8 @@ const caller = `chrome-extension://${id}/`;
 const PASSWORD = 'dummy-password-not-secret';
 const dir = mkdtempSync(join(tmpdir(), 'gluon-host-'));
 const refused = { error: 'refused' };
-const ask = { op: 'fill', origin: 'https://example.com', kind: 'password', talk: '6' };
-const save = { op: 'save', origin: 'https://example.com', user: 'me', password: PASSWORD, talk: '6' };
+const ask = { op: 'fill', origin: 'https://example.com', kind: 'password', talk: '7' };
+const save = { op: 'save', origin: 'https://example.com', user: 'me', password: PASSWORD, talk: '7' };
 let host, standIn;
 
 const packed = (body, length) => {
@@ -96,8 +96,8 @@ for (const [name, args] of Object.entries(wrongArguments)) {
 
 const wrongMessages = {
   'broken JSON': ['{'], 'no JSON': ['hello'], 'a list': [['fill']], 'text after the message': [`${JSON.stringify(ask)}{}`], nothing: ['', 0],
-  'an unknown operation': [{ ...ask, op: 'list' }], 'an unknown kind': [{ ...ask, kind: 'all' }], 'no kind': [{ op: 'fill', origin: 'x', talk: '6' }],
-  'no origin': [{ op: 'fill', kind: 'otp', talk: '6' }], 'no number of the talk': [{ op: 'fill', kind: 'otp', origin: 'x' }],
+  'an unknown operation': [{ ...ask, op: 'list' }], 'an unknown kind': [{ ...ask, kind: 'all' }], 'no kind': [{ op: 'fill', origin: 'x', talk: '7' }],
+  'no origin': [{ op: 'fill', kind: 'otp', talk: '7' }], 'no number of the talk': [{ op: 'fill', kind: 'otp', origin: 'x' }],
   'a number that is no text': [{ ...ask, talk: 1 }], 'a text that is no number': [{ ...ask, talk: 'x' }], 'an extra field': [{ ...ask, item: 'x' }], 'an origin that is no text': [{ ...ask, origin: { a: 1 } }],
   'a site around that is no text': [{ ...ask, outer: 1 }], 'a site around, only to ask': [{ ...ask, op: 'available', outer: 'https://shop.example' }],
   'a save without a name': [(({ user, ...rest }) => rest)(save)], 'a save of a kind': [{ ...save, kind: 'password' }], 'a fill with a password': [{ ...ask, password: 'x' }], 'a fill of nothing': [{ ...ask, kind: 'none' }], 'a search of nothing for a page': [{ ...ask, op: 'search', kind: 'none' }],
@@ -124,16 +124,16 @@ test('refuses a message that is cut off, and says nothing', async () => {
 });
 
 test('talks as the extension in the same app does', () => {
-  assert.ok(read('../../apple/Core/PageRequest.swift').includes('static let talk = 6\n'));
-  assert.ok(read('../extension/policy.js').includes("const TALK = '6';"));
+  assert.ok(read('../../apple/Core/PageRequest.swift').includes('static let talk = 7\n'));
+  assert.ok(read('../extension/policy.js').includes("const TALK = '7';"));
 });
 
 test('has the older one of the two renewed, whatever is asked', async () => {
   const reload = { state: 'reload', error: 'reload' }, update = { state: 'update', error: 'update' };
   const { talk, ...before } = ask;
   for (const body of [{ ...before, version: '0.4.0' }, { ...ask, talk: '1' }, { version: '0.1.9', op: 'something old' }]) assert.deepEqual(await call(body), reload);
-  for (const body of [{ ...ask, talk: '7' }, { ...ask, op: 'available', talk: '99' }, { talk: '7', op: 'something new', more: 'x' }]) assert.deepEqual(await call(body), update);
-  assert.deepEqual(await call({ ...ask, talk: '6' }, { program: host }), refused, 'only Chrome is told');
+  for (const body of [{ ...ask, talk: '8' }, { ...ask, op: 'available', talk: '99' }, { talk: '8', op: 'something new', more: 'x' }]) assert.deepEqual(await call(body), update);
+  assert.deepEqual(await call({ ...ask, talk: '7' }, { program: host }), refused, 'only Chrome is told');
   assert.deepEqual(asked(), []);
 });
 

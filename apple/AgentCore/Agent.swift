@@ -72,6 +72,7 @@ extension Listening {
     private let phoneLimit: Duration
     /// Nil if this build knows no sync server.
     private let syncer: Syncer?
+    private let leaks: Leaks?
     private var phoneHalf: PhoneHalf?
     /// After opening, locking and a change of the rules.
     package var changed: @MainActor () -> Void = {}
@@ -125,8 +126,10 @@ extension Listening {
         keeper: Keeper? = nil,
         // Shorter than the two minutes that programs like to wait for a command.
         phone: PhoneLine? = nil, phoneLimit: Duration = .seconds(100),
-        syncer: Syncer? = nil
+        syncer: Syncer? = nil,
+        leaks: Leaks? = nil
     ) {
+        self.leaks = leaks
         var rules = rules
         rules.asks = trust?.load() != true
         self.trust = trust
@@ -233,7 +236,7 @@ extension Listening {
     }
 
     /// What others may want to have. Rules stay on this Mac.
-    private static let changes: Set<UInt32> = Set([Op.add, .edit, .arrange, .delete, .makeSshKey, .commitImport, .syncFound, .syncRemove, .syncChoose, .syncSettle, .shareItem, .shareFollow, .shareForget].map(\.rawValue) + [FillOp.createPasskey, .save].map(\.rawValue))
+    private static let changes: Set<UInt32> = Set([Op.add, .edit, .arrange, .addFile, .removeFile, .duplicate, .emptyTrash, .keepMade, .delete, .makeSshKey, .commitImport, .syncFound, .syncRemove, .syncChoose, .syncSettle, .shareItem, .shareFollow, .shareForget].map(\.rawValue) + [FillOp.createPasskey, .save, .made].map(\.rawValue))
 
     private func run(_ number: UInt32, _ m: Message, _ file: FileHandle?, _ client: any Listening) async throws -> Data {
         if number == AgentOp.hello.rawValue {
@@ -291,7 +294,26 @@ extension Listening {
                 return Data(wiping: out)
             case .suggestions:
                 try m.expect(1)
-                return try await opened(m) { Self.reply(.list(try $0.suggestions(try m.number(0)).map(\.value))) }
+                return try await opened(m) { [quiet = rules.quiet] in Self.reply(.list(try $0.suggestions(try m.number(0), without: quiet).map(\.value))) }
+            case .leaks:
+                try m.expect(1)
+                guard let leaks else { throw Failure.notAllowed }
+                let found = try await leaks.find(toVault(try m.number(0)))
+                return Self.reply(.list(found.map(Value.bytes)))
+            case .quietSpaces:
+                try m.expect(1)
+                return try await opened(m) { [quiet = rules.quiet] in
+                    Self.reply(.list(Set(try VaultClient($0).shelves(.init(number: try m.number(0))).values.map(\.space)).filter(quiet.contains).map(Value.text)))
+                }
+            case .setQuietSpace:
+                try m.expect(3)
+                guard let open, try m.number(0) == open.session else { throw Failure.sessionExpired }
+                let name = try m.text(1)
+                guard Shelf.takes(name) else { throw Failure.badRequest }
+                rules.quiet.set(name, try m.number(2) == 1)
+                return Self.reply()
+            case .shareMany:
+                return try await shareMany(op, m, client)
             case .withdraw:
                 try m.expect(0)
                 gate.withdraw(for: client)
@@ -307,7 +329,8 @@ extension Listening {
                 return Self.reply(.number(UInt64(rules.idleMinutes)), .flag(rules.touch), .flag(rules.menuBar), .number(UInt64(rules.quick.rawValue)), .flag(rules.asks), .flag(touch.fingers?.isEmpty == false))
             case .setRules:
                 try m.expect(5)
-                let new = try Rules(minutes: try m.number(0), touch: try m.number(1) == 1, menuBar: try m.number(2) == 1, quick: try m.number(3), asks: try m.number(4) == 1)
+                var new = try Rules(minutes: try m.number(0), touch: try m.number(1) == 1, menuBar: try m.number(2) == 1, quick: try m.number(3), asks: try m.number(4) == 1)
+                new.quiet = rules.quiet // chosen elsewhere
                 return try await set(new, client)
             case .backups:
                 try m.expect(0)
@@ -373,7 +396,8 @@ extension Listening {
              .passkeyCheck, .passkeyMatch, .passkeySign, .passkeyPlan, .passkeyCreate, .sshAnswer, .ruleCheck, .httpPrepare, .httpCheck, .locate, .keepBackup, .unlockKeeping, .unlockKept,
              .syncState, .syncRequest, .syncAnswered, .syncStep, .syncInvite, .syncApplicant, .syncAdmit, .syncJoin, .syncJoined, .syncConfirm,
              .shareState, .shareGreet, .shareGreeted, .shareAnswer, .shareAnswered, .shareKeep, .passwordHint, .passwordFits,
-             .spareState, .spareNew, .spareMake, .spareShow, .spareEnter, .spareRequest, .spareAnswered:
+             .spareState, .spareNew, .spareMake, .spareShow, .spareEnter, .spareRequest, .spareAnswered,
+             .leakPrefixes, .leakCount: // the agent asks these itself, as `leaks`
             throw Failure.notAllowed
         case .checkPassword, .suggestPassword:
             return try await vault(op, m)
@@ -411,7 +435,7 @@ extension Listening {
             examined = true
             return found
         // Taking a rule away asks nothing: stopping must be easy.
-        case .state, .list, .shelves, .review, .add, .makeSshKey, .removeRule, .prepareRecovery, .prepareRotation:
+        case .state, .list, .shelves, .review, .files, .add, .duplicate, .keepMade, .listMade, .makeSshKey, .removeRule, .prepareRecovery, .prepareRotation:
             return try await opened(m) { try $0.call(op, m) }
         case .confirmRecovery, .rotate:
             return try await changeKeys(op, m, client)
@@ -420,6 +444,17 @@ extension Listening {
             return try await opened(m) { [exchange] direct in
                 try exchange.with(new: file) { try direct.call(op, try m.with([1: $0])) }
             }
+        case .addFile:
+            try m.expect(6)
+            return try await opened(m) { direct in try Exchange.inPlace(file) { try direct.call(op, try m.with([5: $0])) } }
+        case .saveFile:
+            try m.expect(4)
+            return try await shown(op.rawValue, m, client, PromptText.saveFile) { [exchange] direct in
+                try exchange.with(new: file) { try direct.call(op, try m.with([3: $0])) }
+            }
+        case .removeFile:
+            try m.expect(4)
+            return try await approved(op.rawValue, m, item: 1, base: 2, client, PromptText.removeFile) { try $0.call(op, m) }
         case .previewImport:
             try m.expect(2)
             importing = (importing.number + 1, 0)
@@ -443,8 +478,10 @@ extension Listening {
             try patch.expect(8)
             // Names too: the owner knows an item in every later question by nothing else.
             return try await approved(op.rawValue, m, item: 2, base: 3, client, { try PromptText.edit($0, patch) }) { try $0.call(op, m) }
+        case .emptyTrash:
+            return try await approved(op.rawValue, m, client, PromptText.emptyTrash) { try $0.call(op, m) }
         case .arrange:
-            try m.expect(8)
+            try m.expect(10)
             // How it is kept is no secret, and can be put back. What is deleted cannot.
             if try m.number(7) == 1 { return try await opened(m) { try $0.call(op, m) } }
             return try await approved(op.rawValue, m, item: 2, base: 3, client, PromptText.forgetEarlier) { try $0.call(op, m) }
@@ -513,6 +550,28 @@ extension Listening {
     private func sharing(_ session: UInt64) async throws -> Sharing {
         var p = try Parts(try await toVault(session)(.shareState, []).withUnsafeBytes { try Value(reading: $0) }, 4)
         return try Sharing(&p)
+    }
+
+    /// Several items to one person. What the owner says yes to are exactly these, as many as were named.
+    private func shareMany(_ op: AgentOp, _ m: Message, _ client: UUID) async throws -> Data {
+        try m.expect(4)
+        guard let (role, programs) = Sharing.read(try m.number(2)), role != .none else { throw Failure.badRequest }
+        let ids = try Self.ids(try m.list(3))
+        guard 1...Sharing.mostItems ~= ids.count, Set(ids).count == ids.count else { throw Failure.badRequest }
+        guard let open, try m.number(0) == open.session else { throw Failure.sessionExpired }
+        let to = try m.data(1)
+        guard let person = try await sharing(open.session).person(to) else { throw Failure.notFound }
+        let names = try await opened(m) { direct in Self.reply(.list(try ids.map { .text(try direct.item(open.session, $0).title) })) }
+        let list = try Message(names).list(0), titles = try (0..<list.count).map(list.text)
+        let reply = try await approved(op.rawValue, m, client, PromptText.shareMany(titles, with: person.name, role, programs: programs)) { direct in
+            // What arrived meanwhile may have turned one into something else.
+            guard try ids.map({ try direct.item(open.session, $0).title }) == titles else { throw Failure.revisionConflict }
+            for id in ids { _ = try direct.call(.shareItem, .of(.number(open.session), .bytes(id), .bytes(to), .number(Sharing.number(role, programs: programs)))) }
+            return Self.reply()
+        }
+        tellWindows()
+        hurrySync()
+        return reply
     }
 
     /// Sync, and how another device is added, or another person. Both sides show six digits. Only after a yes to
@@ -764,7 +823,22 @@ extension Listening {
         (open, examined, news) = (Open(session: try r.number(0), byPassword: byPassword, since: clock()), false, nil)
         (lastPresence, lastCheck) = (clock(), clock())
         for c in clients.values where c.program == .app && c.id != client { c.opened() }
+        emptyOldTrash()
         return (reply, before)
+    }
+
+    /// What was put there so long ago that nobody will want it back. If it cannot be done now, the next time will do.
+    private func emptyOldTrash() {
+        guard let open else { return }
+        // A Mac that has lost the time begins in 1970, and then nothing is that old.
+        let (before, tooEarly) = Self.unixTime(time()).subtractingReportingOverflow(UInt64(Shelf.daysInTrash) * 86400)
+        guard !tooEarly else { return }
+        Task {
+            guard let reply = try? await opened(.of(.number(open.session), .number(before)), { try $0.call(.emptyTrash, .of(.number(open.session), .number(before))) }),
+                  let n = try? Message(reply).number(0), n > 0 else { return }
+            tellWindows()
+            hurrySync()
+        }
     }
 
     private func endEnrolment() {
@@ -790,6 +864,12 @@ extension Listening {
         case .save:
             guard [.chromeHost, .safari].contains(client.program) else { throw Failure.notAllowed }
             return try await save(try Saving(m), client)
+        case .made:
+            guard [.chromeHost, .safari].contains(client.program) else { throw Failure.notAllowed }
+            let s = try Saving(m), page = try s.filling.origin()
+            guard let open else { throw Failure.openGluon }
+            _ = try await opened(.of(.number(open.session))) { try $0.call(.keepMade, .of(.number(open.session), .text(page.origin), .text(s.password))) }
+            return Self.reply()
         case .search:
             guard client.program == .chromeHost else { throw Failure.notAllowed }
             return try await search(m, client)
@@ -869,7 +949,8 @@ extension Listening {
     private func save(_ s: Saving, _ client: any Listening) async throws -> Data {
         let page = try s.filling.origin()
         let (session, _) = try await session(for: client.id, PromptText.unlock(toSaveFor: page, in: client.program))
-        let meant = s.meant(try await candidates(s.filling, session))
+        // Also where nothing is filled in from, or there would be a second one.
+        let meant = s.meant(try await candidates(s.filling, session, all: true))
         // Also if the answer is withheld in the end: the window must show what was saved.
         defer { for c in clients.values where c.program == .app { c.changed() } }
         guard !meant.isEmpty else {
@@ -888,9 +969,19 @@ extension Listening {
         return Self.reply()
     }
 
-    private func candidates(_ f: Filling, _ session: UInt64) async throws -> [Candidate] {
-        try Candidate.read(try await opened(.of(.number(session))) { try $0.call(.match, f.request(session)) })
+    private func candidates(_ f: Filling, _ session: UInt64, all: Bool = false) async throws -> [Candidate] {
+        let found = try Candidate.read(try await opened(.of(.number(session))) { try $0.call(.match, f.request(session)) })
+        if all || found.isEmpty { return found }
+        let quiet = try await quietItems(session)
+        return found.filter { !quiet.contains($0.id) }
     }
+    private func quietItems(_ session: UInt64) async throws -> Set<Data> {
+        let quiet = rules.quiet
+        if quiet.isEmpty { return [] }
+        let ids = try await opened(.of(.number(session))) { Self.reply(.list(try $0.quietItems(session, quiet).map(Value.bytes))) }
+        return Set(try Self.ids(try Message(ids).list(0)))
+    }
+    private static func ids(_ m: Message) throws -> [Data] { try (0..<m.count).map(m.data) }
 
     /// The choice is only a hint. What follows names the item, and the vault compares it with the page.
     private func pick(_ found: [Candidate], _ f: Filling, _ page: Page, _ client: any Listening, _ session: UInt64) async throws -> Candidate {
@@ -959,13 +1050,15 @@ extension Listening {
             defer { if plan == .new { for c in clients.values where c.program == .app { c.changed() } } }
             guard let c = plan.item else { return try await approved(op.rawValue, .of(.number(session)), client, text, work) }
             return try await approved(op.rawValue, .of(.number(session), .bytes(c.id), .bytes(c.revision)), item: 1, base: 2, client, { _ in text }, work)
-        case .find, .fill, .save, .search:
+        case .find, .fill, .save, .search, .made:
             throw Failure.badRequest // answered elsewhere
         }
     }
 
     private func passkeys(_ l: PasskeyLogin, _ session: UInt64) async throws -> [PasskeyFound] {
-        try PasskeyFound.read(try await opened(.of(.number(session))) { try $0.call(.passkeyMatch, l.match(session)) })
+        let found = try PasskeyFound.read(try await opened(.of(.number(session))) { try $0.call(.passkeyMatch, l.match(session)) })
+        let quiet = found.isEmpty ? [] : try await quietItems(session)
+        return found.filter { !quiet.contains($0.id) }
     }
 
     // MARK: Signing for git

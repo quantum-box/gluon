@@ -162,10 +162,10 @@ final class Caller: Listening {
     private let listeners: [Program: NSXPCListener]
 
     /// The empty group selects notes in files, which only the library linked into the tests can do.
-    init(_ folder: URL, promptLimit: Duration = .seconds(30), team: String? = nil, courier: Courier = Courier(), time: @escaping @Sendable () -> Date = { Date() }, keeper: Keeper? = nil, phone: PhoneLine? = nil, syncer: Syncer? = nil) {
+    init(_ folder: URL, promptLimit: Duration = .seconds(30), team: String? = nil, courier: Courier = Courier(), time: @escaping @Sendable () -> Date = { Date() }, keeper: Keeper? = nil, phone: PhoneLine? = nil, syncer: Syncer? = nil, leaks: Leaks? = nil) {
         agent = Agent(
             folder: folder, group: "", build: Self.build, engine: engine, touch: touch, around: around, clipboard: clipboard,
-            courier: courier, promptLimit: promptLimit, clock: { [clock] in clock.now }, time: time, keep: { [kept] in kept.all.append($0) }, keeper: keeper, phone: phone, syncer: syncer)
+            courier: courier, promptLimit: promptLimit, clock: { [clock] in clock.now }, time: time, keep: { [kept] in kept.all.append($0) }, keeper: keeper, phone: phone, syncer: syncer, leaks: leaks)
         var (doors, listeners) = ([Program: Remembering](), [Program: NSXPCListener]())
         for p in [Program.app, .autofill, .chromeHost, .safari, .cli] {
             let door = Door(agent, for: p)

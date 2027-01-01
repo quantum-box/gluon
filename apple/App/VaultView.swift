@@ -57,7 +57,8 @@ struct VaultView: View {
                 Divider()
                 ShelfItems(desk: desk)
                 Divider()
-                Button(L("Delete This Item…"), role: .destructive) { desk.delete() }.disabled(!desk.canSave || model.selected == nil)
+                Button(L("Duplicate")) { desk.duplicate() }.disabled(!desk.canSave || desk.item == nil || desk.item?.shelf.trashed != nil)
+                Button(VaultCommands.delete(model.selected), role: .destructive) { desk.delete() }.disabled(!desk.canSave || model.selected == nil)
                 Divider()
                 CareItems(desk: desk)
             }
@@ -114,7 +115,7 @@ struct VaultView: View {
         case .add(let name): EditorSheet(model: model, name: name) { desk.makeKey($0) }
         case .edit(let item): EditorSheet(model: model, item: item)
         case .delete(let item):
-            AskPage(title: item.damaged ? L("Delete the item that cannot be read?") : L("Delete “\(item.shortName)”?"), text: sentences(item.lostByDeleting, model.sharing.given(item.id).isEmpty ? "" : L("It also disappears for the people you share it with."), model.sharing.received(item.id) == nil ? "" : L("The person who shares it keeps it.")), danger: L("Delete Item"), safe: L("Cancel")) { Task { await model.deleteAsked(item) } }
+            AskPage(title: item.damaged ? L("Delete the item that cannot be read?") : L("Delete “\(item.shortName)”?"), text: sentences(item.lostByDeleting, model.sharing.given(item.id).isEmpty ? "" : L("It also disappears for the people you share it with."), model.sharing.received(item.id) == nil ? "" : L("The person who shares it keeps it.")), danger: L("Delete for Good"), safe: L("Cancel")) { Task { await model.deleteAsked(item) } }
         case .openPlain(let link):
             AskPage(title: L("This site is not encrypted. Open it?"), text: link.absoluteString, danger: L("Open Anyway"), dangerous: false, safe: L("Cancel")) { NSWorkspace.shared.open(link) }
         case .restore:
@@ -126,6 +127,12 @@ struct VaultView: View {
         case .backup: BackupSheet(model: model)
         case .verify: VerifySheet(model: model)
         case .tags(let item): TagSheet(model: model, item: item)
+        case .space(let item): SpaceSheet(model: model, item: item)
+        case .shareSpace(let name): ShareSpaceSheet(model: model, space: name) { openSettings(.devices) }
+        case .large(let part): LargeSheet(model: model, part: part)
+        case .made: MadeSheet(model: model)
+        case .emptyTrash:
+            AskPage(title: L("Delete everything in the trash?"), text: L("This deletes \(model.trash.count) items for good, with everything that is in them. This cannot be undone. Your accounts at the sites are not deleted."), danger: L("Empty the Trash"), safe: L("Cancel")) { Task { await model.emptyTrashAsked() } }
         case .share(let item): ShareSheet(model: model, item: item) { openSettings(.devices) }
         }
     }
@@ -186,8 +193,9 @@ private struct ItemList: View {
         VStack(spacing: 0) {
             search.padding(.horizontal, 12).padding(.top, 10)
             HStack(spacing: 8) {
-                FilterMenu(model: model)
+                FilterMenu(model: model, desk: desk)
                 Spacer(minLength: 0)
+                if model.filter == .trash, !model.trash.isEmpty { TextButton(L("Empty…")) { desk.emptyTrash() }.disabled(!desk.canSave).accessibilityLabel(L("Empty the Trash")) }
                 Text(model.search.isEmpty ? L("\(model.listed) items") : L("\(shown.count) of \(model.listed) found")).monospacedDigit().foregroundStyle(Color.soft).fixedSize()
             }
             .styled(.callout).padding(.horizontal, 14).frame(height: 30 * zoom)

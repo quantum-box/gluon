@@ -31,10 +31,13 @@ final class VaultTests: PhoneCase {
     @MainActor func testItemsAreKeptAsOnTheMac() async throws {
         var (work, old) = (Shelf(), Shelf())
         (work.favorite, work.tags, old.archived) = (true, ["Work"], true)
+        var gone = Shelf()
+        gone.trashed = .now
         var entries = Self.usual
         entries[0].shelf = work
         entries += [
             Entry(title: "Old GitHub", secret: "dummy-old-5", site: "https://github.com", shelf: old),
+            Entry(title: "Deleted GitHub", secret: "dummy-gone-6", site: "https://github.com", shelf: gone),
             Entry(title: "Shop", secret: "dummy-Bank-2", site: "https://shop.example.com"),
         ]
         let model = VaultModel(home)
@@ -50,6 +53,7 @@ final class VaultTests: PhoneCase {
         XCTAssertEqual(names(.tag("Work")), ["GitHub"])
         XCTAssertEqual(names(.kind(.token)), ["Deploy Token"])
         XCTAssertEqual(names(.archive), ["Old GitHub"])
+        XCTAssertEqual(names(.trash), ["Deleted GitHub"])
         try await wait("the advice") { !model.reviews.isEmpty }
         XCTAssertTrue(Set(names(.attention)).isSuperset(of: ["Example Bank", "Shop"]), "the same password twice")
         XCTAssertFalse(names(.attention).contains("Old GitHub"))
@@ -62,6 +66,7 @@ final class VaultTests: PhoneCase {
         model.lock()
         await model.closing?.value
 
+        XCTAssertEqual(model.order, .name)
         // Filled in nowhere.
         let vault = PhoneVault(home)
         _ = try await vault.look()
@@ -84,6 +89,23 @@ final class VaultTests: PhoneCase {
         try await next.unlock(try await latch.open("test"))
         let items = try await next.items()
         XCTAssertEqual(items.count, 4)
+
+        // A file goes in and comes out as it was.
+        let places = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: places, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: places) }
+        let (from, to) = (places.appending(path: "from"), places.appending(path: "to"))
+        try Data((0..<700_000).map { UInt8($0 % 251) }).write(to: from)
+        try await next.add(from, name: "scan.pdf", to: items[0], request: UUID())
+        let found = try await next.items().first { $0.id == items[0].id }
+        let holder = try XCTUnwrap(found)
+        let files = try await next.files(holder), file = try XCTUnwrap(files.first)
+        XCTAssertEqual(files.map(\.name), ["scan.pdf"])
+        try await next.save(file, of: holder, to: to)
+        XCTAssertEqual(try Data(contentsOf: from), try Data(contentsOf: to))
+        try await next.remove(file, of: holder)
+        let none = try await next.files(holder)
+        XCTAssertEqual(none, [])
 
         // A newer backup replaces everything, also what opened the vault before.
         let old = try await latch.open("test")

@@ -82,6 +82,8 @@ data class Part(val kind: Int, val index: Int = 0) {
         fun field(i: Int) = Part(3, i)
         /** A password from before. */
         fun earlier(i: Int) = Part(6, i)
+        /** See [Shelf.replaced]. */
+        fun replaced(i: Int) = Part(7, i)
     }
 }
 enum class Wanted(val number: Int) { Password(1), Code(2) }
@@ -167,8 +169,10 @@ class PhoneVault(private val folder: File) {
 
     suspend fun items(): List<Item> = alone {
         val shelves = (ask(SHELVES, session) as List<*>).associate { one ->
-            val i = Parts(one!!, 5)
-            Bytes(i.bytes()) to Shelf(i.flag(), i.flag(), Parts(i.next()).rest { it.text() }, Parts(i.next()).rest { it.number() })
+            val i = Parts(one!!, 10)
+            Bytes(i.bytes()) to Shelf(
+                i.flag(), i.flag(), Parts(i.next()).rest { it.text() }, Parts(i.next()).rest { it.number() }, Parts(i.next()).rest { it.number() }.firstOrNull(),
+                i.text(), i.number(), i.number(), i.each(4) { Shelf.Replaced(it.number().toInt(), it.text(), it.flag(), it.number()) })
         }
         (ask(LIST, session) as List<*>).map { one ->
             val i = Parts(one!!, 13)
@@ -185,15 +189,30 @@ class PhoneVault(private val folder: File) {
         }
     }
     /** [change] is from [Editing]. With the same [request] again, it is added only once. */
-    suspend fun add(kind: Int, change: List<Any>, request: ByteArray): Unit = alone { ask(ADD, session, request, kind, change) }
+    suspend fun add(kind: Int, change: List<Any>, request: ByteArray): Bytes = alone { Bytes(Parts(ask(ADD, session, request, kind, change), 3).bytes()) }
     /** Refused if the item is no longer the one that was looked at. */
     suspend fun edit(item: Item, change: List<Any>): Unit = alone { ask(EDIT, session, number(), item.id.b, item.revision.b, change) }
     /** The rules and the earlier passwords stay. */
-    suspend fun arrange(item: Item, s: Shelf): Unit = alone { ask(ARRANGE, session, number(), item.id.b, item.revision.b, s.favorite, s.archived, s.tags, true) }
+    suspend fun arrange(item: Item, s: Shelf): Unit = alone { ask(ARRANGE, session, number(), item.id.b, item.revision.b, s.favorite, s.archived, s.tags, true, s.trashed != null, s.space) }
+    /** Without its passkeys, its rules and what was there before. */
+    suspend fun duplicate(item: Item, title: String): Unit = alone { ask(DUPLICATE, session, number(), item.id.b, item.revision.b, title) }
+    /** For good, what was put there before that time. */
+    suspend fun emptyTrash(before: Long = Long.MAX_VALUE): Int = alone { Parts(ask(EMPTY_TRASH, session, before), 1).number().toInt() }
+    suspend fun files(item: Item): List<ItemFile> = alone { (ask(FILES, session, item.id.b) as List<*>).map { one -> Parts(one!!, 4).let { ItemFile(Bytes(it.bytes()), it.text(), it.number(), it.flag()) } } }
+    /** With the same [request] again, it is added only once. */
+    suspend fun addFile(item: Item, from: File, name: String, request: ByteArray = number()): Unit = alone { ask(ADD_FILE, session, request, item.id.b, item.revision.b, name, from.path) }
+    /** Nothing may be at [to] yet. What is written is not encrypted. */
+    suspend fun saveFile(item: Item, file: ItemFile, to: File): Unit = alone { ask(SAVE_FILE, session, item.id.b, file.id.b, to.path) }
+    suspend fun removeFile(item: Item, file: ItemFile): Unit = alone { ask(REMOVE_FILE, session, item.id.b, item.revision.b, file.id.b) }
+    /** In case it is never saved. */
+    suspend fun keepMade(password: String, site: String): Unit = alone { ask(KEEP_MADE, session, site, password) }
+    /** The latest first. */
+    suspend fun made(): List<Made> = alone { (ask(LIST_MADE, session) as List<*>).map { one -> Parts(one!!, 4).let { val id = Bytes(it.bytes()); it.bytes(); Made(id, it.text(), it.number()) } } }
+    suspend fun words(): List<String> = alone { Parts(ask(SUGGEST_PASSWORD), 6).rest { it.text() } }
     /** Only of those that need something. */
     suspend fun review(): Map<Bytes, Review> = alone {
-        val all = (ask(REVIEW, session) as List<*>).map { one -> Parts(one!!, 3).let { Triple(Bytes(it.bytes()), it.flag(), it.number()) } }
-        all.associate { (id, weak, group) -> id to Review(weak, if (group == 0L) 0 else all.count { it.third == group } - 1) }
+        val all = (ask(REVIEW, session) as List<*>).map { one -> Parts(one!!, 4).let { Triple(Bytes(it.bytes()), it.flag(), it.number()) to it.flag() } }
+        all.associate { (r, code) -> r.first to Review(r.second, if (r.third == 0L) 0 else all.count { it.first.third == r.third } - 1, code) }
     }
     suspend fun delete(item: Item): Unit = alone { ask(DELETE, session, number(), item.id.b, item.revision.b) }
     suspend fun reveal(item: Bytes, part: Part): String = alone { Parts(ask(REVEAL, session, item.b, part.kind, part.index), 1).text() }
@@ -245,6 +264,7 @@ class PhoneVault(private val folder: File) {
         const val EDIT = 11
         const val DELETE = 12
         const val RESTORE = 20
+        const val SUGGEST_PASSWORD = 24
         const val LIST_RESCUABLE = 25
         const val MATCH = 33
         const val FILL = 34
@@ -256,6 +276,16 @@ class PhoneVault(private val folder: File) {
         const val ARRANGE = 77
         const val REVIEW = 78
         const val PASSWORD_FITS = 80
+        const val DUPLICATE = 88
+        const val EMPTY_TRASH = 89
+        const val KEEP_MADE = 90
+        const val LIST_MADE = 91
+        const val LEAK_PREFIXES = 92
+        const val LEAK_COUNT = 93
+        const val FILES = 94
+        const val ADD_FILE = 95
+        const val SAVE_FILE = 96
+        const val REMOVE_FILE = 97
 
         /** Another one for each thing that is asked for. */
         fun number() = ByteArray(16).also { SecureRandom().nextBytes(it) }

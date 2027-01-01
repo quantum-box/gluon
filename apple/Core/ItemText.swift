@@ -16,6 +16,7 @@ public extension Item {
         case .notes: hasNotes
         case .field(let i): fields.indices.contains(i)
         case .earlier(let i): shelf.earlier.indices.contains(i)
+        case .replaced(let i): shelf.replaced.indices.contains(i)
         }
     }
 
@@ -25,7 +26,29 @@ public extension Item {
         case .notes: L("Notes")
         case .field(let i): fields.indices.contains(i) && !fields[i].name.isBlank ? kind.part(named: fields[i].name)?.label ?? fields[i].name.visible : L("Extra Field")
         case .earlier: L("Earlier Password")
+        case .replaced(let i): shelf.replaced.indices.contains(i) ? name(of: shelf.replaced[i]) : L("Extra Field")
         }
+    }
+    private func name(of r: Shelf.Replaced) -> String {
+        switch r.what {
+        case .username: kind.usernameName
+        case .notes: L("Notes")
+        case .field: r.name.isBlank ? L("Extra Field") : kind.part(named: r.name)?.label ?? r.name.visible
+        }
+    }
+    /// When it was made and last changed here, as far as it is known.
+    var dates: String? {
+        func day(_ d: Date) -> String { d.formatted(date: .abbreviated, time: .shortened) }
+        return switch (shelf.created, shelf.changed) {
+        case (nil, nil): nil
+        case (let c?, let n?) where c != n: L("Added \(day(c)), changed \(day(n))")
+        case (let c?, _): L("Added \(day(c))")
+        case (nil, let n?): L("Changed \(day(n))")
+        }
+    }
+    /// How long it is still in the trash. At least one, because the vault empties it only when it opens.
+    func daysLeftInTrash(_ now: Date = .now) -> Int? {
+        shelf.trashed.map { max(1, Int(($0.addingTimeInterval(Double(Shelf.daysInTrash) * 86400).timeIntervalSince(now) / 86400).rounded(.up))) }
     }
 
     /// One sentence for a whole row.

@@ -10,7 +10,11 @@ final class Desk {
         case delete(Item), openPlain(URL), restore
         case rule(Item, Rule?), makeKey(name: String), git(Item), terminal
         case backup, verify
-        case share(Item), tags(Item)
+        case share(Item), tags(Item), space(Item)
+        case shareSpace(String)
+        /// Something that is shown already, in letters that can be read from afar.
+        case large(SecretPart)
+        case made, emptyTrash
 
         var id: String {
             switch self {
@@ -27,6 +31,11 @@ final class Desk {
             case .verify: "verify"
             case .share: "share"
             case .tags: "tags"
+            case .space: "space"
+            case .shareSpace: "shareSpace"
+            case .large: "large"
+            case .made: "made"
+            case .emptyTrash: "emptyTrash"
             }
         }
     }
@@ -49,7 +58,24 @@ final class Desk {
     func begin(_ job: Job.Kind) { if !busy { model.begin(job) } }
     func add(_ name: String = "") { if canSave { sheet = .add(name: name) } }
     func edit() { if canSave, let item { sheet = .edit(item) } }
-    func delete() { if canSave, let item = model.selected { sheet = .delete(item) } }
+    /// First into the trash. What is there already, or cannot be read, goes for good.
+    func delete() {
+        guard canSave, let item = model.selected else { return }
+        if item.damaged || item.shelf.trashed != nil { sheet = .delete(item) } else { Task { await model.trashAsked(item) } }
+    }
+    func putBack() { if canSave, let item, item.shelf.trashed != nil { Task { await model.trashAsked(item) } } }
+    func emptyTrash() { if canSave, !model.trash.isEmpty { sheet = .emptyTrash } }
+    func duplicate() { if canSave, let item, item.shelf.trashed == nil { Task { await model.duplicateAsked(item) } } }
+    /// Asks first, if it is not shown yet.
+    func enlarge(_ part: SecretPart) {
+        guard !busy else { return }
+        Task {
+            if model.revealed[part] == nil { await model.showAsked(part) }
+            if model.revealed[part] != nil, sheet == nil { sheet = .large(part) }
+        }
+    }
+    func enlargeMainSecret() { if let part = model.mainSecret { enlarge(part) } }
+    func showMade() { if !busy { sheet = .made } }
 
     func doMain() {
         if model.main == .copyPublicKey { copyPublicKey() } else if !busy { Task { await model.doMain() } }
@@ -87,6 +113,9 @@ final class Desk {
     func toggleFavorite() { if canSave, let item { Task { await model.arrangeAsked(item) { $0.favorite.toggle() } } } }
     func toggleArchive() { if canSave, let item { Task { await model.archiveAsked(item) } } }
     func editTags() { if canSave, let item { sheet = .tags(item) } }
+    func chooseSpace() { if canSave, let item { sheet = .space(item) } }
+    /// All that is in the part of the vault that is in view.
+    func shareSpace() { if canSave, case .space(let s) = model.filter { sheet = .shareSpace(s) } }
     func forgetEarlier() { if canSave, let item { Task { await model.forgetEarlierAsked(item) } } }
     func share() { if canSave, let item { sheet = .share(item) } }
     /// Asks nothing, but what they have seen they have seen.
@@ -155,10 +184,12 @@ struct VaultCommands: Commands {
             Button(L("Copy User Name")) { desk?.copyUsername() }.keyboardShortcut("u", modifiers: [.command, .shift]).disabled(item?.username.isEmpty != false)
             Button(L("Copy Public Key")) { desk?.copyPublicKey() }.disabled(item?.publicKey == nil)
             Button(shown ? L("Hide \(mainName)") : L("Show \(mainName)")) { desk?.toggleMainSecret() }.keyboardShortcut("r").disabled(item == nil || model.mainSecret == nil)
+            Button(L("Show \(mainName) in Large Type")) { desk?.enlargeMainSecret() }.keyboardShortcut("l", modifiers: [.command, .option]).disabled(item == nil || model.mainSecret == nil)
             Button(L("Open Site")) { desk?.open(item?.sites.first) }.keyboardShortcut("o").disabled(item?.sites.first?.link == nil)
             Divider()
             Button(L("Add Item…")) { desk?.add() }.keyboardShortcut("n").disabled(desk?.canSave != true)
             Button(L("Edit…")) { desk?.edit() }.keyboardShortcut("e").disabled(desk?.canSave != true || item == nil)
+            Button(L("Duplicate")) { desk?.duplicate() }.keyboardShortcut("d").disabled(desk?.canSave != true || item == nil || item?.shelf.trashed != nil)
             Divider()
             ShelfItems(desk: desk)
             Divider()
@@ -166,7 +197,7 @@ struct VaultCommands: Commands {
             Button(L("Make an Automatic Rule…")) { desk?.addRule() }.disabled(desk?.canSave != true || item.map { desk?.mayAddRule(to: $0) } != true)
             Button(L("How to Set Up Git…")) { desk?.explainGit() }.disabled(item?.publicKey == nil)
             Divider()
-            Button(L("Delete This Item…")) { desk?.delete() }.keyboardShortcut(.delete).disabled(desk?.canSave != true || model.selected == nil || desk?.typing == true)
+            Button(Self.delete(model.selected)) { desk?.delete() }.keyboardShortcut(.delete).disabled(desk?.canSave != true || model.selected == nil || desk?.typing == true)
         }
         CommandMenu(L("Vault")) {
             Button(L("Lock Now")) { model.lock() }
@@ -183,6 +214,9 @@ struct VaultCommands: Commands {
             Button(L("Activity…")) { openSettings(.activity) }
         }
     }
+
+    /// The dots say that it asks first.
+    static func delete(_ item: Item?) -> String { item.map { $0.damaged || $0.shelf.trashed != nil } == true ? L("Delete for Good…") : L("Move to the Trash") }
 
     private func showFirstSteps() {
         list.isHidden = false
@@ -203,9 +237,11 @@ struct ShelfItems: View {
         Group {
             Button(shelf.favorite ? L("Remove from Favorites") : L("Add to Favorites")) { desk?.toggleFavorite() }
             Button(L("Tags…")) { desk?.editTags() }
+            Button(L("Move to a Space…")) { desk?.chooseSpace() }
             Button(shelf.archived ? L("Take Out of the Archive") : L("Move to the Archive")) { desk?.toggleArchive() }
         }
-        .disabled(desk?.canSave != true || desk?.item == nil)
+        .disabled(desk?.canSave != true || desk?.item == nil || shelf.trashed != nil)
+        Button(L("Put Back")) { desk?.putBack() }.disabled(desk?.canSave != true || shelf.trashed == nil)
     }
 }
 
@@ -215,6 +251,8 @@ struct CareItems: View {
     var body: some View {
         Group {
             Button(L("Import from Another App…")) { desk?.begin(.importing) }
+            Button(L("Passwords That Were Made…")) { desk?.showMade() }
+            Divider()
             Button(L("Make a Backup…")) { desk?.sheet = .backup }
             Button(L("Check a Backup…")) { desk?.sheet = .verify }
             Button(L("Restore from a Backup…")) { desk?.sheet = .restore }

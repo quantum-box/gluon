@@ -135,6 +135,19 @@ actor PhoneVault {
     /// Refused if the item is no longer the one that was looked at.
     func edit(_ item: Item, _ patch: Patch) throws { try VaultClient(Direct(handle: try opened())).edit(.init(number: session), item, patch) }
     func arrange(_ item: Item, _ shelf: Shelf) throws { try VaultClient(Direct(handle: try opened())).arrange(.init(number: session), item, shelf) }
+    func duplicate(_ item: Item, title: String) throws { _ = try VaultClient(Direct(handle: try opened())).duplicate(.init(number: session), item, title: title) }
+    func emptyTrash(before: Date = .distantFuture) throws { try VaultClient(Direct(handle: try opened())).emptyTrash(.init(number: session), before: before) }
+    func files(_ item: Item) throws -> [ItemFile] { try VaultClient(Direct(handle: try opened())).files(.init(number: session), of: item.id) }
+    func add(_ file: URL, name: String, to item: Item, request: UUID) throws {
+        try VaultClient(Direct(handle: try opened())).addFile(.init(number: session), item, file, name: name, request: request, at: file.path(percentEncoded: false))
+    }
+    /// Nothing may be there yet.
+    func save(_ file: ItemFile, of item: Item, to place: URL) throws { try VaultClient(Direct(handle: try opened())).saveFile(.init(number: session), item, file, at: place.path(percentEncoded: false)) }
+    func remove(_ file: ItemFile, of item: Item) throws { try VaultClient(Direct(handle: try opened())).removeFile(.init(number: session), item, file) }
+    /// A password that was made, in case it is never saved.
+    func keepMade(_ password: String, site: String) throws { try VaultClient(Direct(handle: try opened())).keepMade(.init(number: session), password, site: site) }
+    func made() throws -> [Made] { try VaultClient(Direct(handle: try opened())).made(.init(number: session)) }
+    func words() throws -> [String] { try VaultClient(Direct(handle: try opened())).suggestWords() }
     func delete(_ item: Item) throws { try VaultClient(Direct(handle: try opened())).delete(.init(number: session), item) }
 
     func reveal(_ item: Data, _ part: SecretPart) throws -> String {

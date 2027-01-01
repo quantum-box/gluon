@@ -141,7 +141,7 @@ import XCTest
             ("copy", AgentOp.copy.rawValue, [s, id, .number(1), .number(0)], "\(on)のパスワードをコピー"),
             ("copy code", AgentOp.copy.rawValue, [s, id, .number(4), .number(0)], "\(on)のワンタイムコードをコピー"),
             ("delete", Op.delete.rawValue, [s, request, id, rev], "\(on)を削除"),
-            ("forget earlier", Op.arrange.rawValue, [s, request, id, rev, .flag(false), .flag(false), .list([]), .flag(false)], "\(on)の前のパスワードを削除"),
+            ("forget earlier", Op.arrange.rawValue, [s, request, id, rev, .flag(false), .flag(false), .list([]), .flag(false), .flag(false), .text("")], "\(on)の前の中身を削除"),
             ("edit secret", Op.edit.rawValue, edit { $0.secret = "x" }, "\(on)を変更（パスワード）"),
             ("edit code", Op.edit.rawValue, edit { $0.oneTimeCode = "" }, "\(on)を変更（ワンタイムコードの設定）"),
             ("edit notes", Op.edit.rawValue, edit { ($0.title, $0.notes) = ("T", "x") }, "\(on)を変更（名前を「T」に、メモ）"),

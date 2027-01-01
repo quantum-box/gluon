@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// What opens the search from any app. The usual one is not that of 1Password, because both may be there.
@@ -19,6 +20,8 @@ public struct Rules: Equatable, Sendable {
     /// Whether Gluon's own window asks each time before it shows or copies something of the open vault. Not
     /// in `stored`: any program could then turn it off.
     public var asks = true
+    /// The spaces whose items are filled in nowhere by themselves. The agent keeps them, so they are not in `values`.
+    package var quiet = Quiet()
 
     public init() {}
 
@@ -37,8 +40,34 @@ public struct Rules: Equatable, Sendable {
         if let t = stored["touch"] as? Bool { touch = t }
         if let b = stored["menuBar"] as? Bool { menuBar = b }
         if let q = (stored["quick"] as? Int).flatMap(QuickKey.init) { quick = q }
+        quiet = Quiet(stored: stored["quietSpaces"] as? [Data] ?? [])
     }
-    package var stored: [String: Any] { ["idleMinutes": idleMinutes, "touch": touch, "menuBar": menuBar, "quick": quick.rawValue] }
+    package var stored: [String: Any] {
+        var all: [String: Any] = ["idleMinutes": idleMinutes, "touch": touch, "menuBar": menuBar, "quick": quick.rawValue]
+        if !quiet.isEmpty { all["quietSpaces"] = quiet.stored }
+        return all
+    }
+}
+
+/// Spaces of the vault, by a digest of their names: what stands in the vault is not written down beside it. It is no
+/// secret to whoever guesses a name.
+package struct Quiet: Equatable, Sendable {
+    private var salt = Data((0..<16).map { _ in UInt8.random(in: 0...255) })
+    private var all: Set<Data> = []
+
+    package init() {}
+    /// The salt first. What makes no sense is ignored.
+    package init(stored: [Data]) {
+        guard let first = stored.first, first.count == salt.count else { return }
+        (salt, all) = (first, Set(stored.dropFirst().filter { $0.count == SHA256.byteCount }))
+    }
+    package var stored: [Data] { [salt] + all.sorted { $0.lexicographicallyPrecedes($1) } }
+    package var isEmpty: Bool { all.isEmpty }
+    package func contains(_ space: String) -> Bool { !space.isEmpty && all.contains(digest(space)) }
+    package mutating func set(_ space: String, _ on: Bool) { if on { all.insert(digest(space)) } else { all.remove(digest(space)) } }
+    private func digest(_ space: String) -> Data { Data(SHA256.hash(data: salt + Data(space.utf8))) }
+    /// Without any, the salt says nothing.
+    package static func == (a: Quiet, b: Quiet) -> Bool { a.all == b.all && (a.all.isEmpty || a.salt == b.salt) }
 }
 
 /// The phone that may say yes to `vlt read`.

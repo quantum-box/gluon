@@ -167,3 +167,67 @@ struct ShareSheet: View {
         }
     }
 }
+
+/// What is in one part of the vault now, to one person. What comes into it later is not shared by itself.
+struct ShareSpaceSheet: View {
+    let model: AppModel
+    let space: String
+    let openSettings: () -> Void
+    private let people: [Sharing.Person]
+    @State private var person: Data?
+    @State private var role = Sharing.Role.reads
+    @State private var programs = false
+    @State private var asking: Asking
+    @Environment(\.dismiss) private var dismiss
+
+    init(model: AppModel, space: String, openSettings: @escaping () -> Void) {
+        (self.model, self.space, self.openSettings) = (model, space, openSettings)
+        people = model.sharing.people.filter(\.isIn)
+        _asking = State(initialValue: model.newAsking())
+        _person = State(initialValue: people.first?.id)
+    }
+
+    private var items: [Data] { person.map { model.shareable(in: space, with: $0) } ?? [] }
+    private var room: Int { person.map { p in Sharing.mostItems - model.sharing.given.count { $0.person == p } } ?? 0 }
+    private var ready: Bool { 1...max(1, room) ~= items.count && room > 0 && !asking.waiting }
+
+    var body: some View {
+        SheetPage(title: L("Share What Is in “\(space.visible.short(24))”"), width: 520) {
+            if people.isEmpty {
+                Text(L("There is nobody yet whom you can share this with. In the settings, under “Devices”, you and the other person first make sure that you have found each other.")).fixedSize(horizontal: false, vertical: true)
+            } else {
+                EditRow(L("Person")) {
+                    Picker(L("Person"), selection: $person) { ForEach(people) { Text(verbatim: $0.name.visible).tag(Optional($0.id)) } }.labelsHidden()
+                }
+                EditRow(L("They can")) { Segments(name: L("They can"), all: [(.reads, L("Read")), (.changes, L("Read and Change"))], value: $role) }
+                EditRow(L("Programs")) { Toggle(L("vlt and automatic rules may use it there"), isOn: $programs).toggleStyle(.checkbox) }
+                if items.isEmpty { Text(L("This person already has everything of yours that is in this space.")).fixedSize(horizontal: false, vertical: true) } else {
+                    Text(L("They get \(items.count) items, with everything in them, also notes and passkeys. Items that you add to this space later are not shared by themselves.")).fixedSize(horizontal: false, vertical: true)
+                }
+                if items.count > room { Text(L("During the trial, one person can get up to \(Sharing.mostItems) items from you. There is room for \(max(0, room)) more.")).foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true) }
+                Text(L("This is a trial. Until experts have checked the encryption, share only made-up passwords.")).foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true)
+            }
+        } buttons: {
+            SideButton(L("Cancel"), key: "esc") { dismiss() }.keyboardShortcut(.cancelAction)
+            if people.isEmpty {
+                MainButton(L("Open Settings…"), key: "↩") {
+                    dismiss()
+                    openSettings()
+                }.keyboardShortcut(.defaultAction)
+            } else { MainButton(L("Share"), key: "↩", busy: asking.waiting, action: share).keyboardShortcut(.defaultAction).disabled(!ready) }
+        } told: { if asking.outcome != .none { OutcomeLine(outcome: asking.outcome) { asking.stop() } } }
+        .onChange(of: model.phase) { if model.phase != .open { dismiss() } }
+    }
+
+    private func share() {
+        guard let person, ready else { return }
+        Task {
+            await asking(refused: L("Not shared")) { [items, role, programs] in
+                try await model.share(items, with: person, role, programs: programs)
+                dismiss()
+                model.asking.say(L("Shared. It arrives when Gluon is open on the other side"))
+                return nil
+            }
+        }
+    }
+}

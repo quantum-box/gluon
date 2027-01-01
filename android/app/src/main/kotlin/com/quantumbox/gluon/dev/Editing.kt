@@ -115,11 +115,13 @@ class Editing(val item: Item? = null) {
         val t = typed.trim()
         return if (t.isEmpty() || "://" in t || ':' in t && '.' !in t) t else "https://$t"
     }
+    /** Of the first site. */
+    fun siteHost(): String? = try { sites.firstOrNull()?.let { URI(complete(it.url)).host } } catch (_: URISyntaxException) { null }
     /** Until the owner types a name, a new item is called like its site. */
     fun nameAfterSite() {
         if (item != null || title != siteName) return
-        val host = try { URI(complete(sites.firstOrNull()?.url ?: return)).host } catch (_: URISyntaxException) { null }
-        siteName = host ?: return
+        val host = siteHost() ?: return
+        siteName = host
         title = host
     }
 

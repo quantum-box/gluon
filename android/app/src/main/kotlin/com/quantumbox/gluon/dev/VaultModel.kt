@@ -21,7 +21,6 @@ import androidx.lifecycle.viewModelScope
 import java.io.File
 import java.io.IOException
 import java.security.GeneralSecurityException
-import java.text.Collator
 import java.text.Normalizer
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -30,8 +29,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Of this app itself, as Failure.fileTooLarge of the Mac. */
+private const val FILE_TOO_LARGE = 131
+
 /** The vault on this phone, for the screens. Open only while the app is on the screen. As apple/Phone/VaultModel.swift. */
-class VaultModel(private val app: Application, private val vault: PhoneVault) : AndroidViewModel(app) {
+class VaultModel(private val app: Application, private val vault: PhoneVault, asking: LeakAsking = PwnedPasswords) : AndroidViewModel(app) {
     constructor(app: Application) : this(app, PhoneVault(app))
 
     /** Null if this build knows no sync server. */
@@ -45,6 +47,23 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
     var items by mutableStateOf(emptyList<Item>()); private set
     /** Which of them the list shows. */
     var filter by mutableStateOf<Filter>(Filter.All)
+    private val list = app.getSharedPreferences("list", Context.MODE_PRIVATE)
+    /** How the list is sorted. Kept for the next time. */
+    var order by mutableStateOf(list.getString("order", null).let { s -> Order.entries.find { it.name == s } } ?: Order.Name); private set
+    fun sortBy(o: Order) {
+        order = o
+        list.edit().putString("order", o.name).apply()
+        items = o.sorted(items)
+    }
+    private val leaks = Leaks(asking, list.getStringSet("leaksKnown", null).orEmpty()) { list.edit().putStringSet("leaksKnown", it).apply() }
+    /** Whether Gluon may ask on the internet about leaks. Off until the owner says so. */
+    var findsLeaks by mutableStateOf(list.getBoolean("findsLeaks", false)); private set
+    fun findLeaks(on: Boolean) {
+        touched()
+        findsLeaks = on
+        list.edit().putBoolean("findsLeaks", on).also { if (!on) it.remove("leaksKnown") }.apply()
+        if (step == Step.Open && !example) take(items)
+    }
     /** The passwords that could be better. Worked out by the vault after each opening and change. */
     var reviews by mutableStateOf(emptyMap<Bytes, Review>()); private set
     var hasLatch by mutableStateOf(false); private set
@@ -57,6 +76,8 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
     var editing by mutableStateOf<Editing?>(null); private set
     /** Counts what was saved, to say so each time. */
     var saves by mutableIntStateOf(0); private set
+    /** What to say then. */
+    @get:StringRes var done by mutableIntStateOf(R.string.edit_saved); private set
     /** A backup that the owner chose, copied here because the place it came from may go away. */
     var backup by mutableStateOf<File?>(null); private set
     /** Counts copies, to say so each time. */
@@ -157,14 +178,29 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
         declined = false
         touched()
         sync?.begin(vault, session)
+        finishAttaching()
     }
-    private fun sorted(all: List<Item>) = all.sortedWith(compareBy(Collator.getInstance()) { it.title })
     private fun take(all: List<Item>) {
-        items = sorted(all)
+        items = order.sorted(all)
+        looks++
         (filter as? Filter.Tag)?.let { if (it.tag !in all.tags) filter = Filter.All }
+        (filter as? Filter.Space)?.let { if (it.space !in all.spaces) filter = Filter.All }
         val mine = turn
         // Only advice. If it cannot be had now, it comes the next time.
-        viewModelScope.launch { try { vault.review().let { if (mine == turn) reviews = it } } catch (_: Failure) {} }
+        viewModelScope.launch {
+            try { vault.review().let { if (mine == turn) reviews = it } } catch (_: Failure) {}
+            if (findsLeaks) try {
+                val session = vault.current()
+                val found = leaks.find { op, values -> vault.pass(session, op, *values) }
+                if (mine == turn && findsLeaks) reviews = reviews + found.associateWith { (reviews[it] ?: Review(false, 0)).copy(isLeaked = true) }
+            } catch (_: Failure) {} catch (_: IOException) {} catch (_: BadMessage) {}
+            // What was put there so long ago that nobody will want it back.
+            val end = System.currentTimeMillis() / 1000 - Shelf.DAYS_IN_TRASH * Shelf.DAY
+            if (canEdit && mine == turn && items.any { i -> i.shelf.trashed?.let { it < end } == true }) try {
+                vault.emptyTrash(end)
+                if (mine == turn) { reload(); sync?.hurry() }
+            } catch (_: Failure) {}
+        }
     }
     /** Another device has changed something. */
     private suspend fun reload() {
@@ -301,7 +337,12 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
         e.problem = null
         viewModelScope.launch {
             try {
-                if (e.item == null) vault.add(e.kind, change, e.request) else if (e.changed) vault.edit(e.item, change)
+                if (e.item == null) {
+                    val id = vault.add(e.kind, change, e.request)
+                    // It was added while only this part of the vault was in view, so it belongs there.
+                    val space = (filter as? Filter.Space)?.space
+                    if (space != null && mine == turn) try { vault.items().find { it.id == id }?.let { vault.arrange(it, it.shelf.copy(space = space)) } } catch (_: Failure) {}
+                } else if (e.changed) vault.edit(e.item, change)
                 // Also if it was locked meanwhile: the vault finishes what it has begun.
                 if (editing === e) editing = null
                 changed(mine)
@@ -319,18 +360,118 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
         viewModelScope.launch { if (value { vault.delete(item) } != null) changed(mine) }
     }
     /** Changes only how the owner keeps it, so a tap is enough. */
-    fun arrange(item: Item, shelf: Shelf) {
-        if (!canEdit || shelf == item.shelf) return
+    fun arrange(item: Item, shelf: Shelf) { if (shelf != item.shelf) change { vault.arrange(item, shelf) } }
+    /** Into the trash or out of it. It can be taken out again, so nothing is asked. */
+    fun trash(item: Item) {
+        val away = item.shelf.trashed == null
+        change(if (away) R.string.trash_done else R.string.trash_back) { vault.arrange(item, item.shelf.copy(trashed = if (away) System.currentTimeMillis() / 1000 else null)) }
+    }
+    /** Goes up with each look at the vault. */
+    var looks by mutableStateOf(0); private set
+    suspend fun files(item: Item): List<ItemFile> = if (example || item.damaged) emptyList() else value { vault.files(item) }.orEmpty()
+    fun removeFile(item: Item, file: ItemFile) = change(R.string.file_deleted) { vault.removeFile(item, file) }
+
+    /** For which item a file is being chosen, and our copy of it once it is there. */
+    data class Attaching(val item: Bytes, val chosen: Boolean = false, val name: String = "", val copy: File? = null)
+    var attaching by mutableStateOf<Attaching?>(null); private set
+    /** The name for a file that waits to be put where the owner wants it. */
+    var takenOut by mutableStateOf<String?>(null); private set
+
+    fun startAttaching(item: Item) { if (canEdit) { touched(); problem = null; dropFiles(); attaching = Attaching(item.id) } }
+    /** The vault is locked by now, so the file waits for it. */
+    fun attach(from: Uri?) {
+        val now = attaching?.copy(chosen = true)
+        attaching = null
+        if (now == null || from == null) return
+        viewModelScope.launch {
+            try {
+                val copy = withContext(Dispatchers.IO) {
+                    newFile().also { to ->
+                        (app.contentResolver.openInputStream(from) ?: throw IOException()).use { i ->
+                            to.outputStream().use { o ->
+                                val piece = ByteArray(1 shl 16)
+                                var size = 0
+                                while (true) {
+                                    val n = i.read(piece)
+                                    if (n < 0) break
+                                    size += n
+                                    if (size > ItemFile.MOST) throw Trouble(R.string.file_too_large)
+                                    o.write(piece, 0, n)
+                                }
+                            }
+                        }
+                    }
+                }
+                attaching = now.copy(name = withContext(Dispatchers.IO) { nameOf(app, from) }?.ifBlank { null }?.take(200) ?: "file", copy = copy)
+                finishAttaching()
+            } catch (e: Trouble) { dropFiles(); problem = e.text } catch (_: IOException) { dropFiles(); problem = R.string.vault_no_file } catch (_: SecurityException) { dropFiles(); problem = R.string.vault_no_file }
+        }
+    }
+    private fun finishAttaching() {
+        val a = attaching ?: return
+        val copy = a.copy ?: return
+        if (step != Step.Open) return
+        attaching = null
+        val item = items.find { it.id == a.item }
+        if (item == null || !canEdit) { dropFiles(); return }
+        shown = item
+        change(R.string.file_added) {
+            try { vault.addFile(item, copy, a.name) } catch (e: Failure) { if (e.code == Failure.RESOURCE_LIMIT) throw Failure(FILE_TOO_LARGE) else throw e } finally { dropFiles() }
+        }
+    }
+    /** Not encrypted from here on. First among our own files, because the vault locks while the owner chooses the place. */
+    fun takeOut(item: Item, file: ItemFile) {
+        touched()
+        problem = null
+        viewModelScope.launch {
+            val to = withContext(Dispatchers.IO) { dropFiles(); newFile() }
+            if (value { vault.saveFile(item, file, to) } != null) takenOut = file.safeName else dropFiles()
+        }
+    }
+    fun putOut(to: Uri?) {
+        takenOut = null
+        viewModelScope.launch {
+            try {
+                if (to != null) withContext(Dispatchers.IO) { (app.contentResolver.openOutputStream(to) ?: throw IOException()).use { o -> files().single().inputStream().use { it.copyTo(o) } } }
+            } catch (_: IOException) { problem = R.string.file_not_saved } catch (_: SecurityException) { problem = R.string.file_not_saved } catch (_: NoSuchElementException) { problem = R.string.file_not_saved } finally { dropFiles() }
+        }
+    }
+    private fun newFile() = File(app.noBackupFilesDir, "${UUID.randomUUID()}.open")
+    private fun files() = app.noBackupFilesDir.listFiles { f -> f.extension == "open" }.orEmpty()
+    private fun dropFiles() { files().forEach { it.delete() } }
+    /** What the last run may have left, if Android ended it while the owner chose a place. */
+    init { dropFiles() }
+
+    fun emptyTrash() = change(R.string.trash_emptied) { vault.emptyTrash() }
+    fun duplicate(item: Item) {
+        val title = app.getString(R.string.duplicate_name, item.title)
+        change(R.string.duplicate_done) { vault.duplicate(item, if (title.toByteArray().size > 200) item.title else title) }
+    }
+    private fun change(@StringRes said: Int = R.string.edit_saved, act: suspend () -> Unit) {
+        if (!canEdit) return
         touched()
         problem = null
         val mine = turn
-        viewModelScope.launch { if (value { vault.arrange(item, shelf) } != null) changed(mine) }
+        viewModelScope.launch { if (value(act) != null) changed(mine, said) }
+    }
+
+    /** In case it is never saved. Nobody waits for it. */
+    suspend fun keepMade(password: String, site: String) {
+        if (!canEdit || example) return
+        try { vault.keepMade(password, site); sync?.hurry() } catch (_: Failure) {}
+    }
+    suspend fun made(): List<Made>? = if (example) listOf(Made(Bytes(byteArrayOf(9)), "shop.example.com", 1798700000), Made(Bytes(byteArrayOf(8)), "", 1798600000)) else value { vault.made() }
+    suspend fun words(): List<String>? = value { vault.words() }
+    suspend fun reveal(m: Made): String? {
+        touched()
+        return value { vault.reveal(m.id, Part.secret) }
     }
     /** The other devices should have it before the owner leaves the app. */
-    private suspend fun changed(mine: Int) {
+    private suspend fun changed(mine: Int, @StringRes said: Int = R.string.edit_saved) {
         if (mine != turn) return
         value { reload() }
         sync?.hurry()
+        done = said
         saves++
     }
     /** The QR code that a site shows for its one-time codes. The camera is another app, so the vault may be locked now. */
@@ -432,6 +573,7 @@ class VaultModel(private val app: Application, private val vault: PhoneVault) : 
     Failure.UNSUPPORTED_FORMAT -> R.string.vault_newer
     Failure.WEAK_PASSWORD -> R.string.vault_weak
     Failure.RESOURCE_LIMIT -> R.string.vault_too_large
+    FILE_TOO_LARGE -> R.string.file_too_large
     Failure.SESSION_EXPIRED -> R.string.vault_was_locked
     Failure.BUSY -> R.string.vault_busy
     Failure.NOT_FOUND -> R.string.vault_not_found

@@ -158,8 +158,91 @@ fn full_item() -> ItemPayload {
 
 fn shelved() -> ItemPayload {
     let mut p = full_item();
-    p.shelf = Shelf { favorite: true, archived: false, tags: vec!["札".into(), "b".into()], earlier: vec![Earlier { secret: "old".into(), until: 300 }] };
+    (p.shelf.favorite, p.shelf.tags) = (true, vec!["札".into(), "b".into()]);
+    p.shelf.earlier = vec![Earlier { secret: "old".into(), until: 300 }];
     p
+}
+
+/// Everything of schema 5 that an item which the owner sees can have.
+fn placed() -> ItemPayload {
+    let mut p = shelved();
+    (p.shelf.trashed, p.shelf.place, p.shelf.created, p.shelf.changed, p.shelf.binder) = (Some(400), "仕事".into(), 100, 300, Some([6; 16]));
+    p.shelf.keep(Part::Username, "", "was", false, 200);
+    p.shelf.keep(Part::Field, "f", "v0", true, 300);
+    p
+}
+
+fn piece() -> ItemPayload {
+    let mut p = ItemPayload::new(ItemKind::File, "a.pdf");
+    p.shelf.binder = Some([6; 16]);
+    p.piece = Some(Piece { file: [7; 16], index: 1, total: 2, data: vec![1, 2, 3] });
+    p
+}
+
+/// An older program would fill in what is in the trash, and drop the rest.
+#[test]
+fn each_part_of_schema_5_needs_its_number() {
+    let changes: [fn(&mut ItemPayload); 8] = [
+        |p| p.shelf.trashed = Some(0),
+        |p| p.shelf.place = "a".into(),
+        |p| p.shelf.created = 1,
+        |p| p.shelf.changed = 1,
+        |p| p.shelf.keep(Part::Notes, "", "n", false, 0),
+        |p| p.shelf.binder = Some([0; 16]),
+        |p| p.kind = ItemKind::Made,
+        |p| (p.kind, p.piece) = (ItemKind::File, piece().piece.clone()),
+    ];
+    for f in changes {
+        for mut p in [full_item(), shelved(), ending()] {
+            f(&mut p);
+            let b = p.encode().unwrap();
+            assert_eq!(p.schema(), 5);
+            let back = ItemPayload::decode(5, &b).unwrap();
+            assert!(back.shelf == p.shelf && back.piece == p.piece && back.kind == p.kind && *back.encode().unwrap() == *b);
+            for schema in 1..5 {
+                assert!(ItemPayload::decode(schema, &b).is_err());
+            }
+        }
+    }
+    assert!(ItemPayload::decode(5, &shelved().encode().unwrap()).is_err(), "that is schema 2");
+}
+
+#[test]
+fn unusable_places_and_pieces_are_never_stored() {
+    let broken: [fn(&mut ItemPayload); 9] = [
+        |p| p.shelf.place = " a".into(),
+        |p| p.shelf.place = "札".repeat(limits::TAG_NAME + 1),
+        |p| p.shelf.replaced[0].value.clear(),
+        |p| p.shelf.replaced[1].name = "x".into(),
+        |p| p.shelf.replaced = vec![p.shelf.replaced[0].clone(); limits::REPLACED + 1],
+        |p| p.kind = ItemKind::File,
+        |p| p.piece = piece().piece.clone(),
+        |p| (p.kind, p.piece) = (ItemKind::File, Some(Piece { file: [0; 16], index: 2, total: 2, data: vec![] })),
+        |p| (p.kind, p.piece) = (ItemKind::File, Some(Piece { file: [0; 16], index: 0, total: 1, data: vec![0; limits::FILE_PIECE + 1] })),
+    ];
+    for f in broken {
+        let mut p = placed();
+        f(&mut p);
+        assert!(p.encode().is_err());
+    }
+}
+
+/// What was there before must never keep the owner from a change.
+#[test]
+fn the_oldest_parts_give_way_when_an_item_is_full() {
+    let mut p = ItemPayload::new(ItemKind::Note, "n");
+    let text = |n: u8| String::from_utf8(vec![b'a' + n; 400 << 10]).unwrap();
+    p.notes = text(0);
+    for n in 1..4 {
+        p.shelf.keep(Part::Notes, "", &text(n), false, n.into());
+    }
+    assert!(p.encode().is_err());
+    p.make_room();
+    assert!(p.encode().is_ok() && p.shelf.replaced.len() == 1 && p.shelf.replaced[0].until == 3);
+    for n in 0..30 {
+        p.shelf.keep(Part::Field, "f", &format!("{}", n % 25), false, n);
+    }
+    assert!(p.shelf.replaced.len() == limits::REPLACED && p.shelf.replaced[0].value == "4");
 }
 
 /// One rule with an end among others without, and nothing on the shelf.
@@ -250,7 +333,7 @@ fn http(auth: Auth) -> Http {
 
 #[test]
 fn items_have_one_encoding() {
-    for p in [full_item(), shelved(), ending()] {
+    for p in [full_item(), shelved(), ending(), placed(), piece()] {
         let (schema, good) = (p.schema(), p.encode().unwrap());
         assert!(*ItemPayload::decode(schema, &good).unwrap().encode().unwrap() == *good);
         for i in 0..good.len() * 8 {

@@ -1,4 +1,6 @@
 import GluonCore
+import PhotosUI
+import QuickLook
 import SwiftUI
 
 struct ItemList: View {
@@ -33,19 +35,27 @@ struct ItemList: View {
 /// Which items the list shows.
 struct FilterMenu: View {
     @Bindable var model: VaultModel
+    let empty: () -> Void
 
     var body: some View {
-        let live = model.items.filter { !$0.shelf.archived }
-        let tags = model.items.tags
+        let live = model.items.filter { !$0.shelf.isAway }
+        let tags = model.items.tags, spaces = model.items.spaces
         Menu {
             Picker("Show items", selection: $model.filter) {
                 row(.all, "tray.full")
                 row(.favorites, "star")
+                if !spaces.isEmpty { Section { ForEach(spaces, id: \.self) { row(.space($0), "square.stack") } } }
                 if model.filter == .attention || live.contains(where: { !model.advice($0).isEmpty }) { row(.attention, "exclamationmark.shield") }
+                if model.filter == .codes || live.contains(where: { model.reviews[$0.id]?.lacksCode == true }) { row(.codes, "clock.badge.checkmark") }
                 Section { ForEach(Kind.allCases.filter { k in live.contains { $0.kind == k && !$0.damaged } }, id: \.self) { row(.kind($0), $0.picture) } }
                 if !tags.isEmpty { Section { ForEach(tags, id: \.self) { row(.tag($0), "tag") } } }
-                Section { row(.archive, "archivebox") }
+                Section {
+                    row(.archive, "archivebox")
+                    row(.trash, "trash")
+                }
             }
+            Picker("Sort by", selection: $model.order) { ForEach(Order.allCases) { Text(verbatim: $0.name).tag($0) } }.pickerStyle(.menu)
+            if model.filter == .trash, model.canEdit, model.items.contains(where: { $0.shelf.trashed != nil }) { Button("Empty the trash", systemImage: "trash", role: .destructive, action: empty) }
         } label: {
             Label("Show items", systemImage: model.filter == .all ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
         }
@@ -97,6 +107,10 @@ struct ItemPage: View {
     @State private var shown: [SecretPart: String] = [:]
     @State private var deleting = false
     @State private var tagging = false
+    @State private var moving = false
+    @State private var files: [ItemFile] = []
+    /// Shown in letters that can be read from afar.
+    @State private var large: Large?
     /// The Mac may have changed it meanwhile.
     private var item: Item { model.items.first { $0.id == given.id } ?? given }
 
@@ -110,16 +124,21 @@ struct ItemPage: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: item.name).font(.title3.bold())
                         if !item.damaged { Text(verbatim: item.kind.name).font(.subheadline).foregroundStyle(.secondary) }
+                        if !item.shelf.space.isEmpty { HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Image(systemName: "square.stack").accessibilityLabel("Space")
+                            Text(verbatim: item.shelf.space.visible)
+                        }.font(.subheadline).foregroundStyle(.secondary).padding(.top, 4) }
                         if !item.shelf.tags.isEmpty { HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Image(systemName: "tag").accessibilityLabel("Tags")
                             Text(verbatim: item.shelf.tags.map(\.visible).joined(separator: ", "))
                         }.font(.subheadline).foregroundStyle(.secondary).padding(.top, 4) }
                     }
                 }
-                if item.shelf.archived { Label("In the archive. It isn’t filled in anywhere.", systemImage: "archivebox").font(.subheadline) }
+                if let left = item.daysLeftInTrash() { Label("In the trash. It’s deleted for good in \(String(left)) days.", systemImage: "trash").font(.subheadline) } else if item.shelf.archived { Label("In the archive. It isn’t filled in anywhere.", systemImage: "archivebox").font(.subheadline) }
                 ForEach(model.advice(item), id: \.self) { text in
                     Label { Text(verbatim: text) } icon: { Image(systemName: "exclamationmark.shield").foregroundStyle(.orange) }.font(.subheadline)
                 }
+                if let offer = item.offer(model.reviews[item.id]) { Label { Text(verbatim: offer) } icon: { Image(systemName: "clock.badge.checkmark") }.font(.subheadline).foregroundStyle(.secondary) }
             }
             if item.damaged {
                 Section { Text("This item can’t be read. Look at it on your Mac.") }
@@ -143,20 +162,28 @@ struct ItemPage: View {
                 }
                 if !item.fields.isEmpty { Section("More") { ForEach(item.fields.indices, id: \.self) { secret(.field($0)) } } }
                 if item.hasNotes { Section { secret(.notes) } }
-                if !item.shelf.earlier.isEmpty {
+                FilesSection(model: model, item: item, files: files)
+                if item.shelf.hasEarlier {
                     Section {
-                        DisclosureGroup("Earlier passwords") {
+                        DisclosureGroup("What was there before") {
                             ForEach(Array(item.shelf.earlier.enumerated()), id: \.offset) { i, until in
                                 secret(.earlier(i), Text("Until \(until.formatted(date: .abbreviated, time: .omitted))"))
+                            }
+                            ForEach(Array(item.shelf.replaced.enumerated()), id: \.offset) { i, r in
+                                secret(.replaced(i), Text(verbatim: item.name(of: .replaced(i)) + " · ") + Text("Until \(r.until.formatted(date: .abbreviated, time: .omitted))"))
                             }
                         }
                     }
                 }
-                if let sync = model.sync, let s = sync.sharing { SharingSection(model: model, sync: sync, item: item, sharing: s) }
+                if item.shelf.trashed == nil, let sync = model.sync, let s = sync.sharing { SharingSection(model: model, sync: sync, item: item, sharing: s) }
             }
-            if model.canEdit, !item.damaged {
+            if model.canEdit, item.shelf.trashed != nil {
+                Section { Button("Put back", systemImage: "arrow.uturn.backward") { Task { await model.trash(item) } } }
+            } else if model.canEdit, !item.damaged {
                 Section {
                     Button("Tags", systemImage: "tag") { tagging = true }
+                    Button("Move to a space", systemImage: "square.stack") { moving = true }
+                    Button("Duplicate", systemImage: "plus.square.on.square") { Task { await model.duplicate(item) } }
                     if item.shelf.archived {
                         Button("Take out of the archive", systemImage: "tray.and.arrow.up") { Task { await model.arrange(item, said: String(localized: "It’s back among your items")) { $0.archived = false } } }
                     } else {
@@ -165,12 +192,19 @@ struct ItemPage: View {
                 }
             }
             if model.canEdit {
-                Section {
-                    Button("Delete item", role: .destructive) { deleting = true }
+                if item.damaged || item.shelf.trashed != nil { Section {
+                    Button("Delete for good", role: .destructive) { deleting = true }
                         .confirmationDialog("Delete “\(item.name)”?", isPresented: $deleting, titleVisibility: .visible) {
                             Button("Delete", role: .destructive) { Task { await model.delete(item) } }
                         } message: { Text(verbatim: item.lostByDeleting) }
-                } footer: { Text("It’s deleted on your other devices too.") }
+                } footer: { Text("It’s deleted on your other devices too.") } } else {
+                    Section { Button("Move to the trash", role: .destructive) { Task { await model.trash(item) } } } footer: {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("You can put it back for \(String(Shelf.daysInTrash)) days.")
+                            if let dates = item.dates { Text(verbatim: dates) }
+                        }
+                    }
+                }
             }
         }
         .navigationBarTitleDisplayMode(.inline)
@@ -182,7 +216,11 @@ struct ItemPage: View {
         }
         // While the vault is locked it is out of sight.
         .sheet(isPresented: Binding(get: { tagging && model.step == .open }, set: { tagging = $0 })) { TagPage(model: model, item: item).tint(Color.mark) }
+        .sheet(isPresented: Binding(get: { moving && model.step == .open }, set: { moving = $0 })) { SpacePage(model: model, item: item).tint(Color.mark) }
+        .sheet(item: Binding(get: { model.step == .open ? large : nil }, set: { large = $0 })) { LargePage(large: $0).tint(Color.mark) }
         .onAppear { model.touched() }
+        // Also when another device brought one.
+        .task(id: model.taken) { if !item.damaged { files = await model.files(item) } }
         .onDisappear { shown = [:] }
         .onChange(of: item.revision) { shown = [:] }
     }
@@ -203,8 +241,111 @@ struct ItemPage: View {
                     }
                 }
             }
+            if part == .secret, item.kind != .sshKey {
+                Button("Large type", systemImage: "textformat.size.larger") {
+                    Task { if let value = await model.reveal(item, part) { large = Large(name: item.name(of: part), text: value) } }
+                }
+            }
             copyButton { Task { await model.copy(item, part) } }
         }
+    }
+}
+
+/// The files that belong to the item.
+struct FilesSection: View {
+    let model: VaultModel
+    let item: Item
+    let files: [ItemFile]
+    @State private var choosing = false
+    @State private var choosingPhoto = false
+    @State private var photo: PhotosPickerItem?
+    @State private var opened: URL?
+    @State private var deleting: ItemFile?
+
+    var body: some View {
+        // Nothing of it while there is nothing to show or to do: a section that is empty takes room.
+        if !files.isEmpty || model.canEdit && item.shelf.trashed == nil {
+            Section {
+                ForEach(files) { f in
+                    Button { Task { opened = await model.open(f, of: item) } } label: {
+                        Label {
+                            VStack(alignment: .leading) {
+                                Text(verbatim: f.name.visible)
+                                (f.whole ? Text(verbatim: f.sizeText) : Text("Still on its way from another device")).font(.caption).foregroundStyle(.secondary)
+                            }
+                        } icon: { Image(systemName: "doc") }
+                    }
+                    .disabled(!f.whole)
+                    .swipeActions(allowsFullSwipe: false) { if model.canEdit { Button("Delete", systemImage: "trash", role: .destructive) { deleting = f } } }
+                }
+                if model.canEdit, item.shelf.trashed == nil {
+                    Menu("Add a file", systemImage: "paperclip") {
+                        Button("From Files", systemImage: "folder") { choosing = true }
+                        Button("From Photos", systemImage: "photo") { choosingPhoto = true }
+                    }
+                }
+            } header: { if !files.isEmpty { Text("Files") } }
+            .fileImporter(isPresented: $choosing, allowedContentTypes: [.item]) { if case .success(let file) = $0 { Task { await model.attach(file, to: item) } } }
+            .photosPicker(isPresented: $choosingPhoto, selection: $photo, matching: .images)
+            .onChange(of: photo) { add(photo) }
+            .quickLookPreview(Binding { model.step == .open ? opened : nil } set: { opened = $0 })
+            .onChange(of: opened) { if opened == nil { VaultModel.dropOpened() } }
+            .confirmationDialog("Delete this file?", isPresented: Binding { deleting != nil } set: { if !$0 { deleting = nil } }, titleVisibility: .visible, presenting: deleting) { f in
+                Button("Delete", role: .destructive) { Task { await model.remove(f, of: item) } }
+            } message: { f in Text("This deletes “\(f.name.visible)” on your other devices too. It can’t be undone.") }
+        }
+    }
+
+    private func add(_ p: PhotosPickerItem?) {
+        guard let p else { return }
+        photo = nil
+        Task {
+            guard let data = try? await p.loadTransferable(type: Data.self) else { return model.tell(String(localized: "Couldn’t read that file.")) }
+            await model.attach(photo: data, ending: p.supportedContentTypes.first?.preferredFilenameExtension ?? "jpg", to: item)
+        }
+    }
+}
+
+/// Moves one item into a part of the vault, or out of all of them.
+struct SpacePage: View {
+    let model: VaultModel
+    let item: Item
+    @State private var draft: SpaceDraft
+    @Environment(\.dismiss) private var dismiss
+
+    init(model: VaultModel, item: Item) {
+        (self.model, self.item) = (model, item)
+        _draft = State(initialValue: SpaceDraft(item, among: model.items.spaces))
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if !draft.all.isEmpty {
+                    Section {
+                        Picker("Space", selection: $draft.chosen) {
+                            Text("None").tag("")
+                            ForEach(draft.all, id: \.self) { Text(verbatim: $0.visible).tag($0) }
+                        }.pickerStyle(.inline).labelsHidden().disabled(draft.isTyping)
+                    }
+                }
+                Section { TextField("New space", text: $draft.new).autocorrectionDisabled() } footer: {
+                    if draft.isReady { Text("Spaces keep apart what you look at, such as work and personal. They all open with the same password.") } else { Text("The name of a space can have up to \(String(Shelf.longestTag)) characters.") }
+                }
+            }
+            .navigationTitle("Space").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Move") {
+                        let space = draft.result
+                        dismiss()
+                        Task { await model.arrange(item) { $0.space = space } }
+                    }.disabled(!draft.isReady)
+                }
+            }
+        }
+        .onChange(of: draft) { model.touched() }
     }
 }
 

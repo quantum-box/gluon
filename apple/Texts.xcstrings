@@ -189,6 +189,26 @@
         }
       }
     },
+    "%@ and %@ more": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@、ほか%2$@件"
+          }
+        }
+      }
+    },
+    "%@ copy": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@のコピー"
+          }
+        }
+      }
+    },
     "%@ items could be read": {
       "localizations": {
         "en": {
@@ -633,6 +653,16 @@
         }
       }
     },
+    "%@ of “%@”": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%2$@」の%1$@"
+          }
+        }
+      }
+    },
     "%@ passkeys": {
       "localizations": {
         "en": {
@@ -1017,6 +1047,36 @@
         }
       }
     },
+    "Add a File…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイルを追加…"
+          }
+        }
+      }
+    },
+    "Added %@": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "追加: %@"
+          }
+        }
+      }
+    },
+    "Added %@, changed %@": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "追加: %@、変更: %@"
+          }
+        }
+      }
+    },
     "address": {
       "localizations": {
         "ja": {
@@ -1067,6 +1127,26 @@
         }
       }
     },
+    "Canceled. Nothing was deleted": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取り消しました。何も削除していません"
+          }
+        }
+      }
+    },
+    "Canceled. Nothing was saved": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キャンセルしました。何も保存していません"
+          }
+        }
+      }
+    },
     "card": {
       "localizations": {
         "ja": {
@@ -1083,6 +1163,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "カード番号"
+          }
+        }
+      }
+    },
+    "Changed %@": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "変更: %@"
+          }
+        }
+      }
+    },
+    "Characters": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文字"
           }
         }
       }
@@ -1137,6 +1237,16 @@
         }
       }
     },
+    "Could Use One-Time Codes": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ワンタイムコードを使えるもの"
+          }
+        }
+      }
+    },
     "Country": {
       "localizations": {
         "ja": {
@@ -1157,12 +1267,162 @@
         }
       }
     },
+    "Date Added": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "追加した日"
+          }
+        }
+      }
+    },
+    "Date Changed": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "変更した日"
+          }
+        }
+      }
+    },
+    "delete a file of %@ for good, asked for in Gluon’s window": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonの画面から、%@のファイルを完全に削除"
+          }
+        }
+      }
+    },
+    "Delete All of This…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべて削除…"
+          }
+        }
+      }
+    },
+    "delete everything in the trash for good, asked for in Gluon’s window": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonの画面から、ごみ箱の中身をすべて完全に削除"
+          }
+        }
+      }
+    },
+    "Delete everything in the trash?": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ごみ箱の中身をすべて削除しますか？"
+          }
+        }
+      }
+    },
+    "Delete for Good": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完全に削除"
+          }
+        }
+      }
+    },
+    "Delete for Good…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完全に削除…"
+          }
+        }
+      }
+    },
+    "delete what was there before in %@, asked for in Gluon’s window": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonの画面から、%@の前の中身を削除"
+          }
+        }
+      }
+    },
+    "Delete “%@”": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」を削除"
+          }
+        }
+      }
+    },
+    "Digit": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "数字"
+          }
+        }
+      }
+    },
+    "Duplicate": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "複製"
+          }
+        }
+      }
+    },
+    "During the trial, one person can get up to %@ items from you. There is room for %@ more.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "お試しの間、1人の相手と共有できる項目は%1$@件までです。あと%2$@件共有できます。"
+          }
+        }
+      }
+    },
     "Email": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "メール"
+          }
+        }
+      }
+    },
+    "Empty the Trash": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ごみ箱を空にする"
+          }
+        }
+      }
+    },
+    "Empty…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "空にする…"
           }
         }
       }
@@ -1217,6 +1477,16 @@
         }
       }
     },
+    "Files that are too large, or too many, or missing in the export": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "大きすぎるか、多すぎるか、書き出しに入っていないファイル"
+          }
+        }
+      }
+    },
     "Fill In": {
       "localizations": {
         "ja": {
@@ -1243,6 +1513,46 @@
           "stringUnit": {
             "state": "translated",
             "value": "氏名"
+          }
+        }
+      }
+    },
+    "give %@ items to “%@”, who can then see all that is in them and change it: %@. Asked for in Gluon’s window": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonの画面から、%1$@件の項目を「%2$@」と共有（相手は中身をすべて見て、変更もできます）: %3$@"
+          }
+        }
+      }
+    },
+    "give %@ items to “%@”, who can then see all that is in them and let programs use it: %@. Asked for in Gluon’s window": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonの画面から、%1$@件の項目を「%2$@」と共有（相手は中身をすべて見て、プログラムに使わせることもできます）: %3$@"
+          }
+        }
+      }
+    },
+    "give %@ items to “%@”, who can then see all that is in them, change it and let programs use it: %@. Asked for in Gluon’s window": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonの画面から、%1$@件の項目を「%2$@」と共有（相手は中身をすべて見て、変更し、プログラムに使わせることもできます）: %3$@"
+          }
+        }
+      }
+    },
+    "give %@ items to “%@”, who can then see all that is in them: %@. Asked for in Gluon’s window": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonの画面から、%1$@件の項目を「%2$@」と共有（相手は中身をすべて見られます）: %3$@"
           }
         }
       }
@@ -1307,6 +1617,34 @@
         }
       }
     },
+    "In the trash. It is not filled in, and it is deleted for good in %@ days.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "In the trash. It is not filled in, and it is deleted for good in %@ day."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "In the trash. It is not filled in, and it is deleted for good in %@ days."
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ごみ箱に入っています。入力には使われず、あと%@日で完全に削除されます。"
+          }
+        }
+      }
+    },
     "It could not be opened. Please go to Safari → Settings → Extensions": {
       "localizations": {
         "ja": {
@@ -1323,6 +1661,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "「はい」のたびに、そこから%@日間使えます。"
+          }
+        }
+      }
+    },
+    "Kind of Password": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "パスワードの種類"
           }
         }
       }
@@ -1347,12 +1695,72 @@
         }
       }
     },
+    "Letter": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文字"
+          }
+        }
+      }
+    },
     "Line %@ of “%@” cannot be read as NAME=value. Nothing was started": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "「%2$@」の%1$@行目を「名前=値」として読めません。何も動かしていません"
+          }
+        }
+      }
+    },
+    "Look for leaked passwords": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "漏えいしたパスワードを調べる"
+          }
+        }
+      }
+    },
+    "made in Gluon": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonで作ったもの"
+          }
+        }
+      }
+    },
+    "Move": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移す"
+          }
+        }
+      }
+    },
+    "Move to a Space…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スペースに移す…"
+          }
+        }
+      }
+    },
+    "Move to the Trash": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ごみ箱に入れる"
           }
         }
       }
@@ -1377,6 +1785,26 @@
         }
       }
     },
+    "New Space": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しいスペース"
+          }
+        }
+      }
+    },
+    "New Space, such as “Work”": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しいスペース（例: 仕事）"
+          }
+        }
+      }
+    },
     "No end, because it was allowed before rules had one": {
       "localizations": {
         "ja": {
@@ -1387,12 +1815,42 @@
         }
       }
     },
+    "No site": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サイトなし"
+          }
+        }
+      }
+    },
+    "None yet. A password that you let Gluon make appears here, even if you never save it.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "まだありません。Gluonに作らせたパスワードは、保存しなくてもここに残ります。"
+          }
+        }
+      }
+    },
     "Nothing here fits the page %@ in Chrome, but you can copy": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "Chromeの%@のページに合う項目はありません。コピーはできます"
+          }
+        }
+      }
+    },
+    "Once a day, Gluon asks the service Have I Been Pwned on the internet whether your passwords are in known leaks. Only the first five digits of a password’s fingerprint leave this Mac, and about a thousand leaked passwords share them. No password, site or user name is sent.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1日に1回、インターネットのHave I Been Pwnedに、パスワードが漏えいの一覧にあるかを尋ねます。このMacから出るのは、パスワードの指紋の先頭5桁だけで、漏えいした約1000個のパスワードに共通です。パスワード、サイト、ユーザー名は送りません。"
           }
         }
       }
@@ -1413,6 +1871,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "Safariの設定を開く"
+          }
+        }
+      }
+    },
+    "Outside the vault the file is not encrypted.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保管庫の外では、ファイルは暗号化されません。"
+          }
+        }
+      }
+    },
+    "Passwords That Were Made": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "作ったパスワード"
+          }
+        }
+      }
+    },
+    "Passwords That Were Made…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "作ったパスワード…"
           }
         }
       }
@@ -1443,6 +1931,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "都道府県"
+          }
+        }
+      }
+    },
+    "Put Back": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "元に戻す"
           }
         }
       }
@@ -1483,6 +1981,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "%1$@のパスワードを、%3$@の%2$@のページで入力したものに変更（%4$@）"
+          }
+        }
+      }
+    },
+    "save a file of %@ outside the vault, where it is not encrypted, asked for in Gluon’s window": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonの画面から、%@のファイルを、暗号化されない形で保管庫の外に保存"
           }
         }
       }
@@ -1535,12 +2043,132 @@
         }
       }
     },
+    "Save “%@” Outside the Vault…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」を保管庫の外に保存…"
+          }
+        }
+      }
+    },
+    "Saved. That copy is not encrypted": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存しました。保存したファイルは暗号化されていません"
+          }
+        }
+      }
+    },
     "Security Code": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "セキュリティコード"
+          }
+        }
+      }
+    },
+    "Share What Is in “%@”": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」の中身を共有"
+          }
+        }
+      }
+    },
+    "Share What Is in “%@”…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」の中身を共有…"
+          }
+        }
+      }
+    },
+    "Show %@ in Large Type": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@を大きな文字で表示"
+          }
+        }
+      }
+    },
+    "Six words are easier to read and to type.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "6つの単語です。読むのも打つのも楽です。"
+          }
+        }
+      }
+    },
+    "Sort By": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "並び順"
+          }
+        }
+      }
+    },
+    "Space": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スペース"
+          }
+        }
+      }
+    },
+    "Space of “%@”": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」のスペース"
+          }
+        }
+      }
+    },
+    "Space: %@": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スペース: %@"
+          }
+        }
+      }
+    },
+    "Spaces": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スペース"
+          }
+        }
+      }
+    },
+    "Spaces keep apart what you look at, such as work and personal. They all open with the same password. People you share with see nothing of them.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スペースは、仕事用と個人用のように、見るものを分けます。どれも同じパスワードで開きます。共有している相手には、スペースは見えません。"
           }
         }
       }
@@ -1555,12 +2183,32 @@
         }
       }
     },
+    "Still on its way from another device": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほかの端末から届いている途中です"
+          }
+        }
+      }
+    },
     "Street Address": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "町名と番地"
+          }
+        }
+      }
+    },
+    "Symbol": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "記号"
           }
         }
       }
@@ -1585,6 +2233,16 @@
         }
       }
     },
+    "The file is deleted": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイルを削除しました"
+          }
+        }
+      }
+    },
     "The file “%@” cannot be read. Nothing was started": {
       "localizations": {
         "ja": {
@@ -1601,6 +2259,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "氏名"
+          }
+        }
+      }
+    },
+    "The latest 50 stay here, for 30 days": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しいものから50件まで、30日間残ります"
+          }
+        }
+      }
+    },
+    "The list of leaked passwords cannot be reached. Gluon will try again": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "漏えいしたパスワードの一覧につながりません。あとでもう一度試します"
+          }
+        }
+      }
+    },
+    "The name of a space can have up to %@ characters": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スペースの名前は%@文字までです"
           }
         }
       }
@@ -1641,6 +2329,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "ページがなくなったため、何も入力していません"
+          }
+        }
+      }
+    },
+    "The people you share it with no longer see it.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有している相手からは見えなくなりました。"
           }
         }
       }
@@ -1699,6 +2397,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "ルール「%1$@」を、今から%2$@日間に延ばしました"
+          }
+        }
+      }
+    },
+    "The trash is empty": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ごみ箱を空にしました"
           }
         }
       }
@@ -3141,16 +3849,6 @@
         }
       }
     },
-    "Copy Earlier Password": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "前のパスワードをコピー"
-          }
-        }
-      }
-    },
     "Copy It from the Screen by Hand": {
       "localizations": {
         "ja": {
@@ -3321,42 +4019,12 @@
         }
       }
     },
-    "Delete Item": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "削除"
-          }
-        }
-      }
-    },
     "Delete Site": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "サイトを消す"
-          }
-        }
-      }
-    },
-    "delete the earlier passwords of %@, asked for in Gluon’s window": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gluonの画面から、%@の前のパスワードを削除"
-          }
-        }
-      }
-    },
-    "Delete the Earlier Passwords…": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "前のパスワードを削除…"
           }
         }
       }
@@ -3591,16 +4259,6 @@
         }
       }
     },
-    "Earlier Passwords (%@)": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "前のパスワード（%@件）"
-          }
-        }
-      }
-    },
     "Earlier recovery code": {
       "localizations": {
         "ja": {
@@ -3787,16 +4445,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "ファイル"
-          }
-        }
-      }
-    },
-    "Files and attachments": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ファイル・添付"
           }
         }
       }
@@ -4507,16 +5155,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "コードを隠す"
-          }
-        }
-      }
-    },
-    "Hide Earlier Password": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "前のパスワードを隠す"
           }
         }
       }
@@ -6277,16 +6915,6 @@
         }
       }
     },
-    "Show Earlier Password": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "前のパスワードを表示"
-          }
-        }
-      }
-    },
     "Shown: %@": {
       "localizations": {
         "ja": {
@@ -6383,16 +7011,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "保管庫を共有している端末の記録が、互いに食い違っています。端末の一覧を確かめて、知らない端末を外してください。"
-          }
-        }
-      }
-    },
-    "The earlier passwords were deleted": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "前のパスワードを削除しました"
           }
         }
       }
@@ -6537,12 +7155,68 @@
         }
       }
     },
+    "They get %@ items, with everything in them, also notes and passkeys. Items that you add to this space later are not shared by themselves.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "They get %@ item, with everything in it, also notes and passkeys. Items that you add to this space later are not shared by themselves."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "They get %@ items, with everything in them, also notes and passkeys. Items that you add to this space later are not shared by themselves."
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メモやパスキーも含めて、%@件の項目の中身がすべて相手に届きます。後からこのスペースに入れた項目は、自動では共有されません。"
+          }
+        }
+      }
+    },
     "This cannot be read as a file exported from another app (.1pux or .csv)": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "ほかのアプリの書き出しファイル（.1pux か .csv）として読めません"
+          }
+        }
+      }
+    },
+    "This deletes %@ items for good, with everything that is in them. This cannot be undone. Your accounts at the sites are not deleted.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This deletes %@ item for good, with everything that is in it. This cannot be undone. Your account at the site is not deleted."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This deletes %@ items for good, with everything that is in them. This cannot be undone. Your accounts at the sites are not deleted."
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@件を、中身ごと完全に削除します。元に戻せません。サイトのアカウントは消えません。"
           }
         }
       }
@@ -6577,6 +7251,16 @@
         }
       }
     },
+    "This is too large. A file can have up to 10 MB, and all files of the vault together up to 50 MB. Nothing was changed": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "大きすぎます。1つのファイルは10 MBまで、保管庫全体では50 MBまでです。何も変わっていません"
+          }
+        }
+      }
+    },
     "This Mac": {
       "localizations": {
         "ja": {
@@ -6593,6 +7277,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "このパスワードは当てられやすいものです。サイトで新しいものに変えて、ここに保存してください。"
+          }
+        }
+      }
+    },
+    "This password is in a known leak, so anybody can try it. Make a new one at the site, and save it here.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このパスワードは、漏えいの一覧に載っています。だれでも試せるので、サイトで新しいものに変えて、ここに保存してください。"
+          }
+        }
+      }
+    },
+    "This person already has everything of yours that is in this space.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この相手とは、このスペースにあるあなたの項目を、すべて共有しています。"
+          }
+        }
+      }
+    },
+    "This site also takes one-time codes. Turn on two-step sign-in there, and save the setup key here.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このサイトでは、ワンタイムコードも使えます。サイトで2段階認証をオンにして、セットアップキーをここに保存してください。"
           }
         }
       }
@@ -6633,6 +7347,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "端末を見るには、先に保管庫を開いてください。"
+          }
+        }
+      }
+    },
+    "Trash": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ごみ箱"
           }
         }
       }
@@ -6717,6 +7441,46 @@
         }
       }
     },
+    "What is in a space that is turned off is not filled in on this Mac, and the search from any app does not find it. The window, vlt and your automatic rules are as before.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オフにしたスペースの中身は、このMacでは自動入力されず、どのアプリからでも開ける検索にも出ません。この画面、vlt、自動のルールは、これまでどおりです。"
+          }
+        }
+      }
+    },
+    "what was there before": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前の中身"
+          }
+        }
+      }
+    },
+    "What Was There Before (%@)": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前の中身（%@件）"
+          }
+        }
+      }
+    },
+    "What was there before is deleted": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前の中身を削除しました"
+          }
+        }
+      }
+    },
     "When this is off, Gluon’s window and its small search show and copy without asking while the vault is open. Changes, AutoFill and the terminal still ask.": {
       "localizations": {
         "ja": {
@@ -6733,6 +7497,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "どの版を残しますか？"
+          }
+        }
+      }
+    },
+    "Words": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "単語"
           }
         }
       }
@@ -13301,6 +14075,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "「%@」を動かせませんでした"
+          }
+        }
+      }
+    },
+    "“%@” is in the trash. It is deleted for good after %@ days.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」をごみ箱に入れました。%@日後に完全に削除されます。"
+          }
+        }
+      }
+    },
+    "“%@” is in the vault now. The original is still where it was, not encrypted": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」を保管庫に入れました。元のファイルは、暗号化されないまま元の場所に残っています"
           }
         }
       }

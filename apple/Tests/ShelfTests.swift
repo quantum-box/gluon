@@ -71,9 +71,166 @@ import XCTest
         rig.touch.owner = .yes
         rig.clock.advance(Gate.cancelWindow)
         await m.forgetEarlierAsked(try item(m, "Alpha"))
-        XCTAssertEqual(rig.touch.texts.last?.hasSuffix("の前のパスワードを削除"), true)
+        XCTAssertEqual(rig.touch.texts.last?.hasSuffix("の前の中身を削除"), true)
         XCTAssertEqual(try item(m, "Alpha").shelf.earlier, [])
         XCTAssertTrue(m.revealed.isEmpty)
+    }
+
+    func testWhatElseWasThereBeforeCanBeSeen() async throws {
+        let m = try await filled()
+        m.selection = try item(m, "Alpha").id
+        let before = try item(m, "Alpha").username
+        var p = Patch()
+        p.username = "another name"
+        try await m.edit(try item(m, "Alpha"), p)
+        let now = try item(m, "Alpha")
+        XCTAssertEqual(now.shelf.replaced.map(\.what), [.username])
+        XCTAssertEqual(now.name(of: .replaced(0)), "ユーザー名")
+        await m.showAsked(.replaced(0))
+        XCTAssertEqual(m.revealed[.replaced(0)], before)
+        XCTAssertEqual(rig.touch.texts.last?.contains("前の中身"), true)
+        XCTAssertNotNil(now.dates)
+    }
+
+    func testTheTrashGivesBackUntilItIsEmptied() async throws {
+        let m = try await filled(), asked = rig.touch.texts.count
+        m.selection = try item(m, "Beta").id
+        await m.trashAsked(try item(m, "Beta"))
+        XCTAssertEqual(rig.touch.texts.count, asked, "it can be taken out again")
+        XCTAssertEqual(m.shown.map(\.title), ["Alpha", "Gamma"])
+        XCTAssertEqual(try item(m, "Beta").daysLeftInTrash(), 30)
+        m.quick.begin()
+        XCTAssertEqual(m.quick.found.map(\.title), ["Alpha", "Gamma"])
+        let suggested = try await m.suggestions()
+        XCTAssertEqual(suggested.count, 2)
+        m.filter = .trash
+        XCTAssertEqual(m.shown.map(\.title), ["Beta"])
+        await m.trashAsked(try item(m, "Beta"))
+        XCTAssertEqual(m.trash, [])
+        await m.trashAsked(try item(m, "Beta"))
+        rig.touch.owner = .no
+        await m.emptyTrashAsked()
+        XCTAssertEqual(m.trash.count, 1)
+        rig.touch.owner = .yes
+        rig.clock.advance(Gate.cancelWindow)
+        await m.emptyTrashAsked()
+        XCTAssertEqual(rig.touch.texts.last, "Gluonの画面から、ごみ箱の中身をすべて完全に削除")
+        XCTAssertEqual(m.items.map(\.title), ["Alpha", "Gamma"])
+    }
+
+    func testASpaceKeepsItsItemsApart() async throws {
+        let m = try await filled(), asked = rig.touch.texts.count
+        await m.arrangeAsked(try item(m, "Alpha")) { $0.space = "Work" }
+        XCTAssertEqual(m.spaces, ["Work"])
+        m.filter = .space("Work")
+        XCTAssertEqual(m.shown.map(\.title), ["Alpha"])
+        try await m.add(.login, login("Delta"), request: UUID())
+        XCTAssertEqual(m.shown.map(\.title), ["Alpha", "Delta"], "what is added there belongs there")
+        await m.setQuiet("Work", true)
+        XCTAssertEqual(m.quiet, ["Work"])
+        m.quick.begin()
+        XCTAssertEqual(m.quick.found.map(\.title), ["Beta", "Gamma"])
+        let suggested = try await m.suggestions()
+        XCTAssertFalse(suggested.contains { s in [try? item(m, "Alpha").id, try? item(m, "Delta").id].contains(s.item) })
+        await m.setQuiet("Work", false)
+        XCTAssertEqual(m.quiet, [])
+        for t in ["Alpha", "Delta"] { await m.arrangeAsked(try item(m, t)) { $0.space = "" } }
+        XCTAssertEqual(m.filter, .all, "an empty one is gone")
+        XCTAssertEqual(rig.touch.texts.count, asked)
+    }
+
+    func testWhatIsKeptOfAQuietSpaceDoesNotNameIt() {
+        var rules = Rules()
+        XCTAssertNil(rules.stored["quietSpaces"])
+        rules.quiet.set("Work", true)
+        let kept = Rules(stored: rules.stored)
+        XCTAssertEqual(kept, rules)
+        XCTAssertTrue(kept.quiet.contains("Work") && !kept.quiet.contains("Home") && !kept.quiet.contains(""))
+        XCTAssertFalse("\(rules.stored)".contains("Work"))
+        XCTAssertFalse(rules.quiet.stored.contains { $0.range(of: Data("Work".utf8)) != nil })
+        XCTAssertTrue(Rules(stored: ["quietSpaces": [Data([1])]]).quiet.isEmpty)
+    }
+
+    func testTheNameOfASpace() throws {
+        var d = SpaceDraft(Item(id: Data(), revision: Data(), kind: .login, title: "t", username: "", sites: [], hasSecret: true, hasNotes: false, hasCode: false, fields: [], passkeys: []), among: ["Home"])
+        XCTAssertEqual([d.result, d.isReady ? "ready" : ""], ["", "ready"])
+        d.chosen = "Home"
+        XCTAssertEqual(d.result, "Home")
+        d.new = " Work "
+        XCTAssertEqual(d.result, "Work")
+        for bad in ["a\nb", String(repeating: "a", count: 61)] {
+            d.new = bad
+            XCTAssertFalse(d.isReady, bad)
+        }
+    }
+
+    func testAnotherOneLikeItAndTheOrder() async throws {
+        let m = try await filled()
+        await m.duplicateAsked(try item(m, "Alpha"))
+        XCTAssertEqual(m.selected?.title, "Alphaのコピー")
+        XCTAssertEqual(m.items.count, 4)
+        XCTAssertEqual(m.order, .name)
+        let all = m.items
+        func dated(_ i: Item, _ seconds: Double?) -> Item {
+            var i = i
+            i.shelf.created = seconds.map { Date(timeIntervalSince1970: $0) }
+            return i
+        }
+        let some = [dated(all[0], nil), dated(all[1], 10), dated(all[2], 20)]
+        XCTAssertEqual(Order.created.sorted(some).map(\.id), [all[2].id, all[1].id, all[0].id], "the latest first, and the unknown last")
+    }
+
+    func testFilesGoInAndComeOutAsTheyWere() async throws {
+        let m = try await filled(), folder = root.appending(path: "files", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let (from, to, large) = (folder.appending(path: "証明書.pdf"), folder.appending(path: "to.pdf"), folder.appending(path: "large"))
+        let data = Data((0..<1_300_000).map { UInt8($0 % 251) })
+        try data.write(to: from)
+        m.selection = try item(m, "Alpha").id
+        let asked = rig.touch.texts.count, looks = m.refreshed
+        await m.addFileAsked(try item(m, "Alpha"), from)
+        XCTAssertEqual(rig.touch.texts.count, asked, "what comes in is not asked about")
+        XCTAssertGreaterThan(m.refreshed, looks)
+        let holder = try item(m, "Alpha")
+        let files = try await m.files(holder), file = try XCTUnwrap(files.first)
+        XCTAssertEqual(files.map(\.name), ["証明書.pdf"])
+        XCTAssertEqual(file.size, data.count)
+        XCTAssertTrue(file.whole)
+        XCTAssertEqual(m.items.count, 3)
+
+        await m.saveFileAsked(holder, file, to: to)
+        XCTAssertEqual(rig.touch.texts.last, "Gluonの画面から、example.comの「Alpha」（ユーザー名「me」）のファイルを、暗号化されない形で保管庫の外に保存")
+        XCTAssertEqual(try Data(contentsOf: to), data)
+
+        FileManager.default.createFile(atPath: large.path(percentEncoded: false), contents: nil)
+        try FileHandle(forWritingTo: large).truncate(atOffset: UInt64(ItemFile.most) + 1)
+        await m.addFileAsked(holder, large)
+        XCTAssertEqual(m.asking.outcome, .failed(Failure.fileTooLarge.message))
+
+        await m.removeFileAsked(holder, file)
+        XCTAssertEqual(rig.touch.texts.last, "Gluonの画面から、example.comの「Alpha」（ユーザー名「me」）のファイルを完全に削除")
+        let left = try await m.files(holder)
+        XCTAssertEqual(left, [])
+    }
+
+    func testAFileGetsANameThatIsOnlyAName() {
+        func safe(_ n: String) -> String { ItemFile(id: Data(), name: n, size: 0, whole: true).safeName }
+        XCTAssertEqual([safe("a/b:c.pdf"), safe(".."), safe(".zshrc"), safe("x.pdf")], ["a-b-c.pdf", "file..", "file.zshrc", "x.pdf"])
+    }
+
+    func testAPasswordThatWasMadeStaysWithoutBeingSaved() async throws {
+        let m = try await filled()
+        await m.keepMade("made-1", site: "example.com")
+        await m.keepMade("made-2", site: "")
+        let all = try await m.made()
+        XCTAssertEqual(all.map(\.site).sorted(), ["", "example.com"])
+        XCTAssertEqual(m.items.count, 3, "it is no item")
+        let one = try XCTUnwrap(all.first { !$0.site.isEmpty })
+        let text = try await m.reveal(one)
+        XCTAssertEqual(text, "made-1")
+        XCTAssertEqual(rig.touch.texts.last, "Gluonの画面から、「example.com」のパスワードを表示")
+        try await m.copy(one)
+        XCTAssertEqual(rig.clipboard.text, "made-1")
     }
 
     func testWeakAndRepeatedPasswordsNeedAttention() async throws {

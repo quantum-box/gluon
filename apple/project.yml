@@ -77,7 +77,7 @@ targets:
   GluonPhone:
     type: application
     platform: iOS
-    sources: [{path: Phone, excludes: [words.py]}, PhoneVault, App/AppIcon.icon, &syncer {path: AgentCore, includes: [Message.swift, SyncServer.swift, Syncer.swift]}]
+    sources: [{path: Phone, excludes: [words.py]}, PhoneVault, App/AppIcon.icon, &syncer {path: AgentCore, includes: [Leaks.swift, Message.swift, SyncServer.swift, Syncer.swift]}]
     dependencies: [{target: GluonPhoneCore}, {target: GluonPhoneLink}, {target: GluonPhoneFill}]
     settings:
       base: &phone

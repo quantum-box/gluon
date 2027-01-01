@@ -22,6 +22,7 @@ pub struct Report {
     pub vault: VaultId,
     pub commit: CommitId,
     pub head: Digest,
+    /// Those that the owner sees in the list, so without the pieces of files.
     pub items: usize,
     /// The way in that was actually tried. Says nothing about the other one.
     pub route: Route,
@@ -90,9 +91,12 @@ fn read_all(path: &Path, credential: Credential<'_>, known: Option<&Checkpoint>,
     if s.manifest.items.len() as u64 != header.items {
         return Err(VaultError::IntegrityFailure);
     }
+    let mut items = 0;
     for (id, e) in &s.manifest.items {
         let key = open_item_key(&s.keys.items, b.identity, *id, e, &r.frame(ITEM_KEY_MAX)?)?;
-        each(open_version(&key, e, &r.frame(limits::ITEM_ENVELOPE)?)?)?;
+        let p = open_version(&key, e, &r.frame(limits::ITEM_ENVELOPE)?)?;
+        items += usize::from(!p.kind.is_hidden());
+        each(p)?;
     }
     r.end()?;
     let freshness = match known {
@@ -104,7 +108,7 @@ fn read_all(path: &Path, credential: Credential<'_>, known: Option<&Checkpoint>,
         vault: b.identity.vault,
         commit: s.context.commit,
         head: s.head,
-        items: s.manifest.items.len(),
+        items,
         route: credential.route(),
         freshness,
     })

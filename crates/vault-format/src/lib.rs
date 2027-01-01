@@ -9,7 +9,7 @@ mod proofs;
 
 use cbor::{Reader, Writer};
 pub use padding::{pad, pad_within, unpad, unpad_within};
-pub use payload::{part, Allows, Auth, Entry, Field, Freshness, Http, ItemKind, ItemPayload, Manifest, Earlier, Origin, Passkey, Receipt, Rule, Shelf, Site, Totp, TotpHash};
+pub use payload::{part, Allows, Auth, Entry, Field, Freshness, Http, ItemKind, ItemPayload, Manifest, Earlier, Origin, Part, Passkey, Piece, Receipt, Replaced, Rule, Shelf, Site, Totp, TotpHash};
 use sha2::{Digest as _, Sha256};
 use vault_types::format::{FORMAT_VERSION, KDF_ARGON2ID, SUITE_ID, check_version, label};
 use vault_types::*;

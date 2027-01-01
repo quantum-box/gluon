@@ -152,14 +152,13 @@ test('a card is filled in after one click, as in Chrome', async () => {
   assert.deepEqual(await page.run('[num.value, exp.value]'), ['4111111111111111', '09/31']);
   const [{ call, ...fill }] = await asked('fill');
   assert.ok(call);
-  assert.deepEqual(fill, { op: 'fill', origin: base, kind: 'card', talk: '6' });
+  assert.deepEqual(fill, { op: 'fill', origin: base, kind: 'card', talk: '7' });
 });
 
 test('a card goes into the frames of a payment service', async () => {
   await visit('/shop');
   await until(async () => (await page.beside('1')).length === 3, 'our script in every document');
-  const [x, y] = await page.run('(({ x, y }) => [x + 20, y + 10])(one.getBoundingClientRect())');
-  await page.click(x, y);
+  await page.clickIn('one');
   await hint();
   await click();
   await until(async () => (await page.beside("document.querySelector('input')?.value")).filter(Boolean).sort().join() === '123,4111111111111111', 'the card');
@@ -177,7 +176,7 @@ test('what was typed is offered on the next page, and saved after the click', as
   assert.deepEqual(await asked('save'), []);
   await click();
   const [{ call, ...saved }] = await until(async () => { const all = await asked('save'); return all.length && all; }, 'the question');
-  assert.deepEqual(saved, { op: 'save', origin: base, user: 'me', password: 'typed', talk: '6' });
+  assert.deepEqual(saved, { op: 'save', origin: base, user: 'me', password: 'typed', talk: '7' });
   assert.ok(call);
   assert.deepEqual(await asked('fill'), []);
 });

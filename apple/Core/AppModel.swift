@@ -36,8 +36,28 @@ public final class AppModel {
             if selection == nil || !shown.contains(where: { $0.id == selection }) { selection = search.isEmpty ? nil : shown.first?.id }
         }
     }
+    /// How the list is sorted. Kept for the next time.
+    public var order: Order {
+        didSet {
+            guard order != oldValue else { return }
+            store?.set(order.rawValue, forKey: Self.orderKey)
+            items = order.sorted(items)
+        }
+    }
     /// The passwords that could be better. Worked out by the vault when the window asks for it.
-    public private(set) var reviews: [Data: Review] = [:] { didSet { if reviews != oldValue, filter == .attention { look() } } }
+    public private(set) var reviews: [Data: Review] = [:] { didSet { if reviews != oldValue, filter == .attention || filter == .codes { look() } } }
+    private var leaked: Set<Data> = []
+    /// The spaces whose items this Mac fills in nowhere by itself, and the search from any app leaves out.
+    public private(set) var quiet: Set<String> = []
+    /// Whether Gluon may ask on the internet about leaks. Off until the owner says so.
+    public var findsLeaks: Bool {
+        didSet {
+            guard findsLeaks != oldValue else { return }
+            store?.set(findsLeaks, forKey: Self.leaksKey)
+            if !findsLeaks { leaked = []; for id in reviews.keys { reviews[id]?.isLeaked = false } }
+        }
+    }
+    private static let leaksKey = "findsLeaks"
     private func look() {
         listed = items.filter(isListed).count
         shown = index.found(search).filter(isListed)
@@ -94,7 +114,7 @@ public final class AppModel {
     @ObservationIgnored private var leftOver: Unfinished?
     /// For these two, which hold only a place and what a file must look like.
     private let store: UserDefaults?
-    private static let savedKey = "recoveryCodeFile", unfinishedKey = "unfinishedRecoveryCode", strangersKey = "devicesByKey"
+    private static let savedKey = "recoveryCodeFile", unfinishedKey = "unfinishedRecoveryCode", strangersKey = "devicesByKey", orderKey = "itemOrder"
     /// The long job that has the whole window.
     public internal(set) var job: Job?
     /// Something typed in the editor is not saved. A lock drops it, and says so.
@@ -158,7 +178,8 @@ public final class AppModel {
     public internal(set) var settling = false
     /// Counts looks at the items, and tells which one is shown: two may be on their way at once.
     @ObservationIgnored private var refreshes = 0
-    @ObservationIgnored private var refreshed = 0
+    /// Goes up with each look at the vault.
+    public private(set) var refreshed = 0
     /// Counts how often everything on the screen was hidden. What was asked for before that is not shown.
     private var covers = 0
     /// How long the last page of a job is there before its button works.
@@ -175,6 +196,8 @@ public final class AppModel {
 
     public init(_ transport: any VaultTransport, store: UserDefaults? = nil, now: @escaping @MainActor () -> Date = { Date() }) {
         (client, self.store, self.now) = (VaultClient(transport), store, now)
+        findsLeaks = store?.bool(forKey: Self.leaksKey) ?? false
+        order = store?.string(forKey: Self.orderKey).flatMap(Order.init) ?? .name
         savedCode = store?.string(forKey: Self.savedKey).map { URL(filePath: $0) }
         unfinished = store?.data(forKey: Self.unfinishedKey).flatMap { try? JSONDecoder().decode(Unfinished.self, from: $0) }
         leftOver = unfinished
@@ -325,7 +348,7 @@ public final class AppModel {
         let client = client
         let (items, state) = try await background { (try client.keptItems(session), try client.state(session)) }
         guard before == locks, ended != session.number else { throw Failure.sessionExpired }
-        (self.session, status, origin, lacksCode, self.items) = (session, state.status, state.origin, state.lacksCode, Self.sorted(items))
+        (self.session, status, origin, lacksCode, self.items) = (session, state.status, state.origin, state.lacksCode, order.sorted(items))
         phase = .open
         Task {
             await refreshBackups()
@@ -362,7 +385,7 @@ public final class AppModel {
         (job, writing) = (nil, false)
         locks += 1
         (session, items, activity, search, selection, examined, sync, sharing) = (nil, [], [], "", nil, false, nil, Sharing())
-        (filter, reviews) = (.all, [:])
+        (filter, reviews, leaked, quiet) = (.all, [:], [], [])
         (openedByCode, lacksCode, hasUnsaved, copied) = (false, false, false, nil)
         asking.forget()
         quick.forget()
@@ -476,6 +499,12 @@ public final class AppModel {
         defer { saving -= 1 }
         let id = try await run { try $0.add($1, request: request, kind, patch) }
         try await refresh()
+        // It was added while only this part of the vault was in view, so it belongs there.
+        if case .space(let s) = filter, let new = items.first(where: { $0.id == id }), new.shelf.space != s {
+            var shelf = new.shelf
+            shelf.space = s
+            try? await arrange(new, shelf)
+        }
         show(id)
     }
     public func edit(_ item: Item, _ patch: Patch) async throws {
@@ -514,11 +543,70 @@ public final class AppModel {
         try await refresh()
         if !shown.contains(where: { $0.id == item.id }) { goOn(from: item, at) }
     }
+    func emptyTrash() async throws {
+        saving += 1
+        defer { saving -= 1 }
+        _ = try await run { try $0.emptyTrash($1) }
+        try await refresh()
+        if !shown.contains(where: { $0.id == selection }) { selection = nil }
+    }
+    public func files(_ item: Item) async throws -> [ItemFile] { try await run(quietly: true) { try $0.files($1, of: item.id) } }
+    func addFile(_ item: Item, _ file: URL) async throws {
+        saving += 1
+        defer { saving -= 1 }
+        try await run { try $0.addFile($1, item, file, name: file.lastPathComponent, request: UUID()) }
+        try await refresh()
+    }
+    func saveFile(_ item: Item, _ file: ItemFile, to place: URL) async throws { try await run { try $0.saveFile($1, item, file, to: place) } }
+    func removeFile(_ item: Item, _ file: ItemFile) async throws {
+        saving += 1
+        defer { saving -= 1 }
+        try await run { try $0.removeFile($1, item, file) }
+        try await refresh()
+    }
+    func duplicate(_ item: Item, title: String) async throws {
+        saving += 1
+        defer { saving -= 1 }
+        let id = try await run { try $0.duplicate($1, item, title: title) }
+        try await refresh()
+        show(id)
+    }
+
+    // MARK: Passwords that were made
+
+    /// Nothing is said if it fails: the password is still where it was made.
+    public func keepMade(_ password: String, site: String) async {
+        _ = try? await run(quietly: true) { try $0.keepMade($1, password, site: site) }
+    }
+    public func made() async throws -> [Made] { try await run(quietly: true) { try $0.made($1) } }
+    public func reveal(_ m: Made) async throws -> String { try await run(quietly: true) { try $0.reveal($1, m.id, .secret) } }
+    public func copy(_ m: Made) async throws { try await run(quietly: true) { try $0.copy($1, m.id, .secret) } }
+
+    public func refreshQuiet() async {
+        guard phase == .open, let now = try? await run(quietly: true, { try $0.quietSpaces($1) }), phase == .open else { return }
+        quiet = now
+    }
+    func keepQuiet(_ space: String, _ on: Bool) async throws { try await run(quietly: true) { try $0.setQuiet($1, space, on) } }
     /// Takes the vault a while when there are many, so the window asks for it after the items are there.
     public func refreshReviews() async {
+        await refreshQuiet()
         guard phase == .open, let new = try? await run(quietly: true, { try $0.review($1) }), phase == .open else { return }
         reviews = new
+        merge()
+        // Only advice. Without a connection it comes the next time.
+        if findsLeaks { _ = try? await findLeaks() }
     }
+    /// Returns how many there are.
+    @discardableResult public func findLeaks() async throws -> Int {
+        guard findsLeaks else { return 0 }
+        let found = Set(try await run(quietly: true) { try $0.leaks($1) })
+        guard phase == .open, findsLeaks else { return 0 }
+        leaked = found
+        for id in reviews.keys { reviews[id]?.isLeaked = false }
+        merge()
+        return found.count
+    }
+    private func merge() { for id in leaked { reviews[id, default: Review()].isLeaked = true } }
 
     // MARK: Signing for git
 
@@ -554,16 +642,11 @@ public final class AppModel {
         let (items, state) = try await run(quietly: quietly) { (try $0.keptItems($1), try $0.state($1)) }
         guard mine > refreshed else { return } // a later one was faster
         refreshed = mine
-        (self.items, status, origin, lacksCode) = (Self.sorted(items), state.status, state.origin, state.lacksCode)
+        defer { dropEmptySpace() }
+        (self.items, status, origin, lacksCode) = (order.sorted(items), state.status, state.origin, state.lacksCode)
     }
 
-    private static func sorted(_ items: [Item]) -> [Item] {
-        items.sorted {
-            if $0.damaged != $1.damaged { return $1.damaged }
-            let order = $0.title.localizedStandardCompare($1.title)
-            return order == .orderedSame ? $0.id.lexicographicallyPrecedes($1.id) : order == .orderedAscending
-        }
-    }
+    private func dropEmptySpace() { if case .space(let s) = filter, !spaces.contains(s) { filter = .all } }
 
     // MARK: Long jobs
 
@@ -769,6 +852,9 @@ public final class AppModel {
     public func forget(_ p: Sharing.Person) async throws { try await changingSync { try $0.forget($1, p.id) } }
     public func share(_ item: Data, with person: Data, _ role: Sharing.Role, programs: Bool = false) async throws {
         try await changingSync { try $0.share($1, item, with: person, role, programs: programs) }
+    }
+    public func share(_ items: [Data], with person: Data, _ role: Sharing.Role, programs: Bool = false) async throws {
+        try await changingSync { try $0.share($1, items, with: person, role, programs: programs) }
     }
     public func follow(_ item: Data) async throws { try await changingSync { try $0.follow($1, item) } }
 

@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Adds an item, or changes one. Shows no saved secret: what is not touched stays as it is. */
@@ -69,7 +70,7 @@ fun EditorPage(model: VaultModel, e: Editing, scan: () -> Unit) = Page {
         if (item?.hasSecret == true && (!e.opensSecret || e.removesSecret)) Kept(e.removesSecret, { e.opensSecret = true }, { e.removesSecret = true; e.secret.clearText() }) { e.removesSecret = false }
         else {
             Secret(stringResource(if (item != null) R.string.edit_new_value else if (e.kind == Item.LOGIN) R.string.password else R.string.edit_contents), e.secret)
-            if (e.kind == Item.LOGIN) Maker(e)
+            if (e.kind == Item.LOGIN) Maker(model, e)
         }
     }
 
@@ -130,15 +131,30 @@ fun EditorPage(model: VaultModel, e: Editing, scan: () -> Unit) = Page {
 
 /** Makes a password only when asked: the site may already know another one. */
 @Composable
-private fun Maker(e: Editing) {
+private fun Maker(model: VaultModel, e: Editing) {
+    val scope = rememberCoroutineScope()
+    var words by remember { mutableStateOf(false) }
     var length by remember { mutableFloatStateOf(20f) }
     var symbols by remember { mutableStateOf(true) }
-    val make = { Editing.password(length.toInt(), symbols).let { e.made = it; e.secret.setTextAndPlaceCursorAtEnd(it) } }
+    val take = { new: String -> e.made = new; e.secret.setTextAndPlaceCursorAtEnd(new) }
+    val make: () -> Unit = { if (words) scope.launch { model.words()?.let { if (words) take(it.joinToString("-")) } } else take(Editing.password(length.toInt(), symbols)) }
+    // It may be copied from here and never saved. Not each one on the way to the right length.
+    LaunchedEffect(e.made) {
+        val made = e.made ?: return@LaunchedEffect
+        delay(1500)
+        model.keepMade(made, e.siteHost() ?: e.title)
+    }
     if (e.made != null && e.secret.text.contentEquals(e.made)) {
         SelectionContainer { Text(e.made!!, fontFamily = FontFamily.Monospace) }
-        Text(stringResource(R.string.edit_length, length.toInt()))
-        Slider(length, { if (it.toInt() != length.toInt()) { length = it; make() } }, valueRange = 12f..40f)
-        Check(R.string.edit_symbols, symbols) { symbols = it; make() }
+        Row {
+            for (w in listOf(false, true)) Row(Modifier.selectable(words == w, role = Role.RadioButton) { if (words != w) { words = w; make() } }, verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(words == w, null, Modifier.padding(12.dp))
+                Text(stringResource(if (w) R.string.edit_words else R.string.edit_characters), Modifier.padding(end = 12.dp))
+            }
+        }
+        if (!words) Text(stringResource(R.string.edit_length, length.toInt()))
+        if (!words) Slider(length, { if (it.toInt() != length.toInt()) { length = it; make() } }, valueRange = 12f..40f)
+        if (!words) Check(R.string.edit_symbols, symbols) { symbols = it; make() }
         Quiet(stringResource(R.string.edit_made))
     }
     TextButton(make) { Text(stringResource(R.string.edit_make)) }

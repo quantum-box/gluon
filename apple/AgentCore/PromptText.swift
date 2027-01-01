@@ -43,6 +43,17 @@ enum PromptText {
         case (true, true): L("give \(self.name(i)) to “\(clean(name))”, who can then see all of it, change it and let programs use it, asked for in Gluon’s window")
         }
     }
+    /// The names, as far as there is room. None is left out without a word.
+    static func shareMany(_ titles: [String], with name: String, _ role: Sharing.Role, programs: Bool) -> String {
+        let some = titles.prefix(3).map { $0.isEmpty ? L("an item") : item($0) }, rest = titles.count - some.count
+        let what = rest > 0 ? L("\(some.joined(separator: ", ")) and \(rest) more") : some.joined(separator: ", ")
+        return switch (role == .changes, programs) {
+        case (false, false): L("give \(titles.count) items to “\(clean(name))”, who can then see all that is in them: \(what). Asked for in Gluon’s window")
+        case (true, false): L("give \(titles.count) items to “\(clean(name))”, who can then see all that is in them and change it: \(what). Asked for in Gluon’s window")
+        case (false, true): L("give \(titles.count) items to “\(clean(name))”, who can then see all that is in them and let programs use it: \(what). Asked for in Gluon’s window")
+        case (true, true): L("give \(titles.count) items to “\(clean(name))”, who can then see all that is in them, change it and let programs use it: \(what). Asked for in Gluon’s window")
+        }
+    }
     static func follow(_ i: Item) -> String {
         L("replace \(name(i)) with the version of the person who shares it, and give up what was changed on this Mac, asked for in Gluon’s window")
     }
@@ -61,7 +72,10 @@ enum PromptText {
         let lost = [(i.passkeys.count, L("\(i.passkeys.count) passkeys")), (i.rules.count, L("\(i.rules.count) automatic rules"))].filter { $0.0 > 0 }.map { $0.1 }
         return lost.isEmpty ? L("delete \(name(i)), asked for in Gluon’s window") : L("delete \(name(i)) together with \(lost.joined(separator: L(" and "))), asked for in Gluon’s window")
     }
-    static func forgetEarlier(_ i: Item) -> String { L("delete the earlier passwords of \(name(i)), asked for in Gluon’s window") }
+    static func saveFile(_ i: Item) -> String { L("save a file of \(name(i)) outside the vault, where it is not encrypted, asked for in Gluon’s window") }
+    static func removeFile(_ i: Item) -> String { L("delete a file of \(name(i)) for good, asked for in Gluon’s window") }
+    static var emptyTrash: String { L("delete everything in the trash for good, asked for in Gluon’s window") }
+    static func forgetEarlier(_ i: Item) -> String { L("delete what was there before in \(name(i)), asked for in Gluon’s window") }
     /// All of the rule, because nobody is asked again until it ends. The days as text: only the times decide
     /// between one and many.
     static func allow(_ i: Item, _ r: Rule) throws -> String {
@@ -265,6 +279,7 @@ enum PromptText {
             } else { throw Failure.notFound }
         case 4: L("the one-time code")
         case 6: L("an earlier password")
+        case 7: L("what was there before")
         default: throw BadMessage()
         }
     }

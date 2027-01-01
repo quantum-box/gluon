@@ -121,10 +121,13 @@ fun VaultScreen(model: VaultModel, scanSync: (Boolean) -> Unit, scanCode: () -> 
     var menu by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
     val choose = rememberLauncherForActivityResult(OpenDocument()) { model.choose(it) }
+    FileChoosers(model)
     val pick = { model.startChoosing(); choose.launch(arrayOf("*/*")) }
     val copied = stringResource(R.string.copied)
     LaunchedEffect(model.copies) { if (model.copies > 0) said.showSnackbar(copied) }
-    val saved = stringResource(R.string.edit_saved)
+    val saved = stringResource(model.done)
+    var allowing by remember(model.step) { mutableStateOf(false) }
+    var listing by remember(model.step) { mutableStateOf(false) }
     LaunchedEffect(model.saves) { if (model.saves > 0) said.showSnackbar(saved) }
     // Not over the lock: the camera is another app, so the vault may have to be opened again after it.
     val sync = model.sync?.takeIf { model.connecting && model.backup == null && model.step in listOf(VaultModel.Step.Open, VaultModel.Step.Empty) }
@@ -156,6 +159,8 @@ fun VaultScreen(model: VaultModel, scanSync: (Boolean) -> Unit, scanCode: () -> 
                         DropdownMenu(menu, { menu = false }) {
                             if (model.step == VaultModel.Step.Open) DropdownMenuItem({ Text(stringResource(R.string.lock)) }, { menu = false; model.lockHere() })
                             if (model.sync != null && model.step == VaultModel.Step.Open) DropdownMenuItem({ Text(stringResource(R.string.sync_title)) }, { menu = false; model.connecting = true })
+                            if (model.step == VaultModel.Step.Open) DropdownMenuItem({ Text(stringResource(R.string.made_title)) }, { menu = false; listing = true })
+                            if (model.step == VaultModel.Step.Open) DropdownMenuItem({ Text(stringResource(if (model.findsLeaks) R.string.leaks_off else R.string.leaks_on)) }, { menu = false; if (model.findsLeaks) model.findLeaks(false) else allowing = true })
                             // It would replace what is kept in step with the Mac.
                             if (model.sync?.isOn != true) DropdownMenuItem({ Text(stringResource(R.string.update)) }, { menu = false; pick() })
                             DropdownMenuItem({ Text(stringResource(R.string.autofill_on)) }, {
@@ -205,6 +210,14 @@ fun VaultScreen(model: VaultModel, scanSync: (Boolean) -> Unit, scanCode: () -> 
             }
         }
     }
+    if (listing && model.step == VaultModel.Step.Open) MadeDialog(model) { listing = false }
+    if (allowing) AlertDialog(
+        onDismissRequest = { allowing = false },
+        title = { Text(stringResource(R.string.leaks_title)) },
+        text = { Text(stringResource(R.string.leaks_text)) },
+        confirmButton = { TextButton({ allowing = false; model.findLeaks(true) }) { Text(stringResource(R.string.leaks_yes)) } },
+        dismissButton = { TextButton({ allowing = false }) { Text(stringResource(R.string.cancel)) } },
+    )
     if (discarding) AlertDialog(
         onDismissRequest = { discarding = false },
         title = { Text(stringResource(R.string.edit_discard_title)) },
@@ -337,20 +350,37 @@ private fun ItemPage(model: VaultModel, item: Item) {
         for (k in item.passkeys) Line(stringResource(R.string.passkey), { Text(k.visible) }) {}
         item.fields.forEachIndexed { i, name -> SecretLine(model, item, Part.field(i), KnownPart.of(item.kind, name)?.let { stringResource(it.label) } ?: name.visible.ifBlank { stringResource(R.string.extra) }) }
         if (item.hasNotes) SecretLine(model, item, Part.notes, stringResource(R.string.notes))
-        if (item.shelf.earlier.isNotEmpty()) {
+        FileLines(model, item)
+        val before = item.shelf.earlier.size + item.shelf.replaced.size
+        if (before > 0) {
             var open by remember(item.id) { mutableStateOf(false) }
-            TextButton({ open = !open }, Modifier.padding(horizontal = 4.dp)) { Text(stringResource(if (open) R.string.earlier_hide else R.string.earlier_show, item.shelf.earlier.size)) }
+            TextButton({ open = !open }, Modifier.padding(horizontal = 4.dp)) { Text(stringResource(if (open) R.string.earlier_hide else R.string.earlier_show, before)) }
             if (open) item.shelf.earlier.forEachIndexed { i, at -> SecretLine(model, item, Part.earlier(i), stringResource(R.string.earlier_until, until.format(Date(at * 1000)))) }
+            if (open) item.shelf.replaced.forEachIndexed { i, r ->
+                val name = when (r.what) {
+                    Shelf.Replaced.USER -> stringResource(KnownPart.user(item.kind))
+                    Shelf.Replaced.NOTES -> stringResource(R.string.notes)
+                    else -> KnownPart.of(item.kind, r.name)?.let { stringResource(it.label) } ?: r.name.visible.ifBlank { stringResource(R.string.extra) }
+                }
+                SecretLine(model, item, Part.replaced(i), name + " · " + stringResource(R.string.earlier_until, until.format(Date(r.until * 1000))))
+            }
         }
-        model.sync?.let { s -> s.people?.let { SharingPart(model, s, it, item) } }
+        if (item.shelf.trashed == null) model.sync?.let { s -> s.people?.let { SharingPart(model, s, it, item) } }
         Column(Modifier.padding(horizontal = 4.dp, vertical = 16.dp)) { ShelfButtons(model, item); Deleting(model, item) }
+        if (item.shelf.created > 0) Quiet(stringResource(R.string.date_created, until.format(Date(item.shelf.created * 1000))), Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        if (item.shelf.changed > item.shelf.created) Quiet(stringResource(R.string.date_changed, until.format(Date(item.shelf.changed * 1000))), Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
     }
 }
 
 @Composable
 private fun Deleting(model: VaultModel, item: Item) {
     var asked by remember(item.id) { mutableStateOf(false) }
-    if (model.canEdit) TextButton({ asked = true }) { Text(stringResource(R.string.edit_delete_item), color = MaterialTheme.colorScheme.error) }
+    if (!model.canEdit) return
+    if (!item.damaged && item.shelf.trashed == null) return Column {
+        TextButton({ model.trash(item) }) { Text(stringResource(R.string.trash_in), color = MaterialTheme.colorScheme.error) }
+        Quiet(stringResource(R.string.trash_days, Shelf.DAYS_IN_TRASH), Modifier.padding(horizontal = 12.dp))
+    }
+    TextButton({ asked = true }) { Text(stringResource(R.string.edit_delete_item), color = MaterialTheme.colorScheme.error) }
     if (asked) AlertDialog(
         onDismissRequest = { asked = false },
         title = { Text(stringResource(R.string.edit_delete_title, item.name())) },
@@ -361,7 +391,7 @@ private fun Deleting(model: VaultModel, item: Item) {
 }
 
 @Composable
-private fun Line(name: String, value: @Composable () -> Unit, actions: @Composable () -> Unit) {
+internal fun Line(name: String, value: @Composable () -> Unit, actions: @Composable () -> Unit) {
     ListItem(overlineContent = { Text(name) }, trailingContent = { Row { actions() } }, content = value)
     HorizontalDivider()
 }
@@ -370,7 +400,14 @@ private fun Line(name: String, value: @Composable () -> Unit, actions: @Composab
 private fun SecretLine(model: VaultModel, item: Item, part: Part, name: String) {
     val scope = rememberCoroutineScope()
     var shown by remember(item) { mutableStateOf<String?>(null) }
-    Line(name, { Text(shown ?: "••••••••••", fontFamily = if (part == Part.notes) null else FontFamily.Monospace) }) {
+    var large by remember(item) { mutableStateOf<String?>(null) }
+    large?.let { LargeDialog(name, it) { large = null } }
+    Line(name, {
+        Column {
+            Text(shown ?: "••••••••••", fontFamily = if (part == Part.notes) null else FontFamily.Monospace)
+            if (part == Part.secret && item.kind != Item.SSH_KEY) TextButton({ model.touched(); scope.launch { large = model.reveal(item, part) } }, contentPadding = PaddingValues(0.dp)) { Text(stringResource(R.string.large)) }
+        }
+    }) {
         TextButton({ model.touched(); if (shown != null) shown = null else scope.launch { shown = model.reveal(item, part) } }) { Text(stringResource(if (shown == null) R.string.show else R.string.hide)) }
         TextButton({ scope.launch { model.reveal(item, part)?.let(model::put) } }) { Text(stringResource(R.string.copy)) }
     }

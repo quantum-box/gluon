@@ -4,7 +4,7 @@ mod common;
 
 use common::*;
 use std::collections::HashMap;
-use vault_format::{Earlier, Shelf};
+use vault_format::{Earlier, ItemKind, ItemPayload, Shelf};
 use vault_link::*;
 use vault_sync::*;
 use vault_types::*;
@@ -187,7 +187,13 @@ fn a_writer_changes_it_for_both_and_a_reader_only_at_home() {
 fn how_it_is_kept_stays_with_each_owner() {
     let (mut servers, mut a, mut b, ..) = sharing(Role::Write);
     let item = b.received()[0].item;
-    let shelf = |tag: &str, favorite| Shelf { favorite, archived: false, tags: vec![tag.into()], earlier: vec![Earlier { secret: format!("before {tag}"), until: 7 }] };
+    let shelf = |tag: &str, favorite| {
+        let mut s = Shelf::default();
+        (s.favorite, s.tags, s.place, s.changed) = (favorite, vec![tag.into()], tag.into(), 9);
+        s.earlier = vec![Earlier { secret: format!("before {tag}"), until: 7 }];
+        s.keep(vault_format::Part::Notes, "", tag, false, 8);
+        s
+    };
     let keep = |d: &mut Desk, item, s: Shelf| {
         let mut p = d.mac.vault.read(&d.mac.s, item).unwrap().1;
         p.shelf = s;
@@ -219,7 +225,8 @@ fn how_it_is_kept_reaches_the_owners_other_devices() {
     a.mac.set(A, &login("mine"));
     let mut other = a.add(&mut servers);
     let mut p = login("mine");
-    p.shelf = Shelf { favorite: true, archived: true, tags: vec!["t".into()], earlier: vec![Earlier { secret: "old".into(), until: 7 }] };
+    (p.shelf.favorite, p.shelf.archived, p.shelf.tags, p.shelf.place) = (true, true, vec!["t".into()], "p".into());
+    p.shelf.earlier = vec![Earlier { secret: "old".into(), until: 7 }];
     a.mac.set(A, &p);
     settle(&mut servers, &mut [&mut a, &mut other]);
     assert!(other.mac.vault.read(&other.mac.s, A).unwrap().1.shelf == p.shelf);
@@ -314,6 +321,42 @@ fn deleting_ends_it_only_from_the_side_of_its_owner() {
     settle(&mut servers, &mut [&mut a, &mut b]);
     assert_eq!(b.mac.vault.items(&b.mac.s).unwrap(), [B]);
     assert!(a.sharing.shared(a.own()).unwrap().is_empty() && b.received().is_empty());
+}
+
+/// For everybody else it is as if it were deleted, and it comes back to them as well.
+#[test]
+fn what_its_owner_puts_in_the_trash_is_gone_until_it_comes_back() {
+    let (mut servers, mut a, mut b, ..) = sharing(Role::Write);
+    let trash = |d: &mut Desk, item, at| {
+        let mut p = d.mac.vault.read(&d.mac.s, item).unwrap().1;
+        p.shelf.trashed = at;
+        d.mac.set(item, &p);
+    };
+    trash(&mut a, A, Some(7));
+    settle(&mut servers, &mut [&mut a, &mut b]);
+    assert_eq!(b.mac.vault.items(&b.mac.s).unwrap(), [B]);
+    assert_eq!(a.mac.secret(A).as_deref(), Some("shared"));
+    trash(&mut a, A, None);
+    settle(&mut servers, &mut [&mut a, &mut b]);
+    let item = b.received()[0].item;
+    assert_eq!(b.mac.secret(item).as_deref(), Some("shared"));
+    // Who only got it hides it from themselves alone, and still has what comes later.
+    trash(&mut b, item, Some(7));
+    settle(&mut servers, &mut [&mut b, &mut a]);
+    a.mac.set(A, &login("later"));
+    settle(&mut servers, &mut [&mut a, &mut b]);
+    assert_eq!(a.mac.secret(A).as_deref(), Some("later"));
+    let p = b.mac.vault.read(&b.mac.s, item).unwrap().1;
+    assert!(p.secret == "later" && p.shelf.trashed == Some(7));
+}
+
+/// A program that insists could fill another person's vault with what they never see.
+#[test]
+fn nobody_sends_what_its_receiver_would_not_see() {
+    let (mut servers, mut a, mut b, ..) = sharing(Role::Read);
+    a.mac.set(A, &ItemPayload::new(ItemKind::Made, "x"));
+    settle(&mut servers, &mut [&mut a, &mut b]);
+    assert_eq!(b.mac.secret(b.received()[0].item).as_deref(), Some("shared"));
 }
 
 #[test]

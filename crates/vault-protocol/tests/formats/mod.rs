@@ -60,7 +60,10 @@ impl Entropy for Fixed {
 /// Everything that schema 2 added.
 pub fn shelf() -> Shelf {
     let earlier = |secret: &str, until| Earlier { secret: secret.into(), until };
-    Shelf { favorite: true, archived: true, tags: vec!["仕事".into(), "example/a".into()], earlier: vec![earlier("dummy-before-2", 1_800_000_000), earlier("dummy-before-1", 0)] }
+    let mut s = Shelf::default();
+    (s.favorite, s.archived, s.tags) = (true, true, vec!["仕事".into(), "example/a".into()]);
+    s.earlier = vec![earlier("dummy-before-2", 1_800_000_000), earlier("dummy-before-1", 0)];
+    s
 }
 
 /// What schema 3 added: a rule with an end, here beside one from before.
@@ -87,6 +90,27 @@ pub fn address() -> ItemPayload {
     p.username = "例 花子".into();
     p.fields = names.iter().map(|n| Field { name: (*n).into(), value: format!("dummy {n}"), hidden: false }).collect();
     p
+}
+
+/// What schema 5 added: more on the shelf, a piece of a file, and a password that was made.
+pub fn placed() -> Vec<ItemPayload> {
+    let was = |part, name: &str, value: &str, hidden, until| Replaced { part, name: name.into(), value: value.into(), hidden, until };
+    let mut login = ItemPayload::new(ItemKind::Login, "placed");
+    (login.username, login.secret) = ("now@example.test".into(), "dummy-placed".into());
+    login.shelf = shelf();
+    let s = &mut login.shelf;
+    (s.trashed, s.place, s.created, s.changed, s.binder) = (Some(1_800_000_300), "仕事用".into(), 1_800_000_000, 1_800_000_200, Some([5; 16]));
+    s.replaced = vec![
+        was(Part::Field, "PIN", "dummy-0", true, 1_800_000_200),
+        was(Part::Notes, "", "before\n", false, 1_800_000_100),
+        was(Part::Username, "", "before@example.test", false, 0),
+    ];
+    let mut file = ItemPayload::new(ItemKind::File, "dummy 証明書.pdf");
+    file.shelf.binder = Some([5; 16]);
+    file.piece = Some(Piece { file: [6; 16], index: 1, total: 2, data: (0..=255).cycle().take(3000).collect() });
+    let mut made = ItemPayload::new(ItemKind::Made, "https://example.test");
+    (made.secret, made.shelf.created) = ("dummy-made".into(), 1_800_000_000);
+    vec![login, file, made]
 }
 
 /// Everything that version 1 can store.

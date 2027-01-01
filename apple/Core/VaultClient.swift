@@ -128,15 +128,25 @@ public struct VaultClient: Sendable {
     public func shelves(_ s: Session) throws -> [Data: Shelf] {
         var p = try call(.shelves, s, [], nil), all = [Data: Shelf]()
         while !p.isEmpty {
-            var i = try Parts(try p.next(), 5), shelf = Shelf()
+            var i = try Parts(try p.next(), 10), shelf = Shelf()
             let id = try i.bytes()
             (shelf.favorite, shelf.archived, shelf.tags) = (try i.flag(), try i.flag(), try i.texts())
             var times = try Parts(try i.next())
-            while !times.isEmpty { shelf.earlier.append(Date(timeIntervalSince1970: Double(try times.number()))) }
+            while !times.isEmpty { shelf.earlier.append(Self.date(try times.number())) }
+            var trashed = try Parts(try i.next())
+            if !trashed.isEmpty { shelf.trashed = Self.date(try trashed.number()) }
+            shelf.space = try i.text()
+            (shelf.created, shelf.changed) = (Self.known(try i.number()), Self.known(try i.number()))
+            shelf.replaced = try i.each(parts: 4) {
+                guard let what = Shelf.Replaced.What(rawValue: try $0.number()) else { throw BadMessage() }
+                return Shelf.Replaced(what: what, name: try $0.text(), hidden: try $0.flag(), until: Self.date(try $0.number()))
+            }
             all[id] = shelf
         }
         return all
     }
+    private static func date(_ seconds: UInt64) -> Date { Date(timeIntervalSince1970: Double(seconds)) }
+    private static func known(_ seconds: UInt64) -> Date? { seconds == 0 ? nil : date(seconds) }
     /// With how each one is kept.
     public func keptItems(_ s: Session) throws -> [Item] {
         let shelves = try shelves(s)
@@ -146,21 +156,86 @@ public struct VaultClient: Sendable {
             return i
         }
     }
-    /// The times are not sent: the earlier passwords stay, or all of them go, which the agent asks about.
+    /// The times are not sent: what was there before stays, or all of it goes, which the agent asks about.
     public func arrange(_ s: Session, _ item: Item, _ shelf: Shelf, forgetting: Bool = false) throws {
         _ = try call(.arrange, s, [
             .bytes(UUID().data), .bytes(item.id), .bytes(item.revision), .flag(shelf.favorite), .flag(shelf.archived), .list(shelf.tags.map(Value.text)), .flag(!forgetting),
+            .flag(shelf.trashed != nil), .text(shelf.space),
         ], 3)
     }
+    /// Another one like it, without its passkeys, its rules and what was there before.
+    public func duplicate(_ s: Session, _ item: Item, title: String) throws -> Data {
+        var p = try call(.duplicate, s, [.bytes(UUID().data), .bytes(item.id), .bytes(item.revision), .text(title)], 3)
+        return try p.bytes()
+    }
+    /// Deletes what was put there before this time, for good. Returns how many there were.
+    @discardableResult public func emptyTrash(_ s: Session, before: Date = .distantFuture) throws -> Int {
+        var p = try call(.emptyTrash, s, [.number(before == .distantFuture ? .max : UInt64(max(0, before.timeIntervalSince1970)))], 1)
+        return try p.count()
+    }
+    /// In case it is never saved.
+    public func keepMade(_ s: Session, _ password: String, site: String) throws { _ = try call(.keepMade, s, [.text(site), .text(password)]) }
+    /// The latest first.
+    public func made(_ s: Session) throws -> [Made] {
+        var p = try call(.listMade, s, [], nil), all = [Made]()
+        while !p.isEmpty {
+            var m = try Parts(try p.next(), 4)
+            let id = try m.bytes()
+            _ = try m.bytes()
+            all.append(Made(id: id, site: try m.text(), date: Self.date(try m.number())))
+        }
+        return all
+    }
+    public func files(_ s: Session, of item: Data) throws -> [ItemFile] {
+        var p = try call(.files, s, [.bytes(item)], nil), all = [ItemFile]()
+        while !p.isEmpty {
+            var f = try Parts(try p.next(), 4)
+            all.append(ItemFile(id: try f.bytes(), name: try f.text(), size: try f.count(), whole: try f.flag()))
+        }
+        return all
+    }
+    /// With the same number again, it is added only once.
+    public func addFile(_ s: Session, _ item: Item, _ file: URL, name: String, request: UUID, at path: String = "") throws {
+        _ = try call(.addFile, s, [.bytes(request.data), .bytes(item.id), .bytes(item.revision), .text(name), .text(path)], 3, path.isEmpty ? .chosen(file) : nil)
+    }
+    /// Nothing may be there yet. What is written is not encrypted.
+    public func saveFile(_ s: Session, _ item: Item, _ file: ItemFile, to target: URL) throws {
+        let partial = target.appendingPathExtension("\(UUID().uuidString.prefix(8)).partial")
+        let new = try FileHandle.new(at: partial)
+        do {
+            _ = try call(.saveFile, s, [.bytes(item.id), .bytes(file.id), .text("")], 0, new)
+            try place(partial, at: target)
+        } catch {
+            unlink(partial.path(percentEncoded: false))
+            throw error
+        }
+    }
+    /// For a program that holds the vault itself.
+    public func saveFile(_ s: Session, _ item: Item, _ file: ItemFile, at path: String) throws { _ = try call(.saveFile, s, [.bytes(item.id), .bytes(file.id), .text(path)]) }
+    public func removeFile(_ s: Session, _ item: Item, _ file: ItemFile) throws { _ = try call(.removeFile, s, [.bytes(item.id), .bytes(item.revision), .bytes(file.id)], 1) }
     /// Only of those that need something.
     public func review(_ s: Session) throws -> [Data: Review] {
-        var p = try call(.review, s, [], nil), all = [(id: Data, weak: Bool, group: UInt64)]()
+        var p = try call(.review, s, [], nil), all = [(id: Data, weak: Bool, group: UInt64, code: Bool)]()
         while !p.isEmpty {
-            var i = try Parts(try p.next(), 3)
-            all.append((try i.bytes(), try i.flag(), try i.number()))
+            var i = try Parts(try p.next(), 4)
+            all.append((try i.bytes(), try i.flag(), try i.number(), try i.flag()))
         }
         let sizes = Dictionary(all.map { ($0.group, 1) }, uniquingKeysWith: +)
-        return Dictionary(all.map { ($0.id, Review(isWeak: $0.weak, others: $0.group == 0 ? 0 : sizes[$0.group, default: 1] - 1)) }) { $1 }
+        return Dictionary(all.map { ($0.id, Review(isWeak: $0.weak, others: $0.group == 0 ? 0 : sizes[$0.group, default: 1] - 1, lacksCode: $0.code)) }) { $1 }
+    }
+    /// Whose password is in a known leak.
+    public func quietSpaces(_ s: Session) throws -> Set<String> {
+        var p = try Parts(try call(AgentOp.quietSpaces.rawValue, [.number(s.number)]), 1)
+        return Set(try p.texts())
+    }
+    public func setQuiet(_ s: Session, _ space: String, _ on: Bool) throws {
+        _ = try Parts(try call(AgentOp.setQuietSpace.rawValue, [.number(s.number), .text(space), .flag(on)]), 0)
+    }
+    public func leaks(_ s: Session) throws -> [Data] {
+        var p = try Parts(try call(AgentOp.leaks.rawValue, [.number(s.number)]), 1)
+        var all = try Parts(try p.next()), ids = [Data]()
+        while !all.isEmpty { ids.append(try all.bytes()) }
+        return ids
     }
 
     public func reveal(_ s: Session, _ item: Data, _ part: SecretPart) throws -> String {
@@ -287,6 +362,10 @@ public struct VaultClient: Sendable {
     /// `none` takes it back.
     public func share(_ s: Session, _ item: Data, with person: Data, _ role: Sharing.Role, programs: Bool = false) throws {
         _ = try call(.shareItem, s, [.bytes(item), .bytes(person), .number(Sharing.number(role, programs: programs))])
+    }
+    /// All with one question.
+    public func share(_ s: Session, _ items: [Data], with person: Data, _ role: Sharing.Role, programs: Bool = false) throws {
+        _ = try Parts(try call(AgentOp.shareMany.rawValue, [.number(s.number), .bytes(person), .number(Sharing.number(role, programs: programs)), .list(items.map(Value.bytes))]), 0)
     }
     /// Gives up what was changed here in an item of someone else.
     public func follow(_ s: Session, _ item: Data) throws { _ = try call(.shareFollow, s, [.bytes(item)]) }

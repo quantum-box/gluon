@@ -4,16 +4,24 @@ import SwiftUI
 /// Which items the list shows. In the place of a sidebar, which would take a third column.
 struct FilterMenu: View {
     @Bindable var model: AppModel
+    /// Nil only for pictures.
+    var desk: Desk?
 
     var body: some View {
-        let live = model.items.filter { !$0.shelf.archived }
+        let live = model.items.filter { !$0.shelf.isAway }
         let kinds = Kind.allCases.filter { k in live.contains { $0.kind == k && !$0.damaged } }
         let attention = live.count(where: model.needsAttention)
         Menu {
             Picker(L("Show"), selection: $model.filter) {
                 row(.all, "tray.full")
                 row(.favorites, "star")
+                if !model.spaces.isEmpty {
+                    Divider()
+                    ForEach(model.spaces, id: \.self) { row(.space($0), "square.stack") }
+                    Divider()
+                }
                 if attention > 0 || model.filter == .attention { Label(L("Needs Attention (\(attention))"), systemImage: "exclamationmark.shield").tag(Filter.attention) }
+                if live.contains(where: { model.reviews[$0.id]?.lacksCode == true }) || model.filter == .codes { row(.codes, "clock.badge.checkmark") }
                 Divider()
                 ForEach(kinds) { row(.kind($0), nil) }
                 if !model.tags.isEmpty {
@@ -22,8 +30,14 @@ struct FilterMenu: View {
                 }
                 Divider()
                 row(.archive, "archivebox")
+                row(.trash, "trash")
             }
             .pickerStyle(.inline).labelsHidden()
+            Divider()
+            if case .space(let s) = model.filter, model.sync?.possible == true {
+                Button(L("Share What Is in “\(s.visible.short(24))”…")) { desk?.shareSpace() }.disabled(desk?.canSave != true)
+            }
+            Picker(L("Sort By"), selection: $model.order) { ForEach(Order.allCases) { Text(verbatim: $0.name).tag($0) } }.pickerStyle(.menu)
         } label: {
             HStack(spacing: 4) {
                 Text(verbatim: model.filter.name).lineLimit(1).truncationMode(.tail)
@@ -47,8 +61,8 @@ struct AdviceLines: View {
     let item: Item
 
     var body: some View {
-        let all = advice
-        if !all.isEmpty {
+        let all = advice, offer = item.offer(model.reviews[item.id])
+        if !all.isEmpty || offer != nil {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(all, id: \.self) { text in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -56,12 +70,18 @@ struct AdviceLines: View {
                         Text(verbatim: text).styled(.callout).fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                if let offer {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Image(systemName: "clock.badge.checkmark").foregroundStyle(Color.soft).accessibilityHidden(true)
+                        Text(verbatim: offer).styled(.callout).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
             .padding(.vertical, 12).accessibilityElement(children: .contain)
         }
     }
     private var advice: [String] {
-        guard !item.shelf.archived else { return [] }
+        guard !item.shelf.isAway else { return [] }
         return item.advice(model.reviews[item.id])
             + item.rules.filter { $0.isEnding() }.map(ending)
     }
@@ -71,7 +91,48 @@ struct AdviceLines: View {
     }
 }
 
-/// The passwords from before, for a site that did not take the new one.
+/// The files that belong to the item.
+struct FilesSection: View {
+    let model: AppModel
+    let desk: Desk
+    let item: Item
+    @State private var files = [ItemFile]()
+    @State private var chooser = Chooser()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(files) { f in
+                FieldRow(L("File")) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Stored(f.name.visible)
+                        Text(verbatim: f.whole ? f.sizeText : L("Still on its way from another device")).help()
+                    }
+                } action: {
+                    IconButton("square.and.arrow.down", L("Save “\(f.name.visible.short(40))” Outside the Vault…")) { save(f) }.disabled(!f.whole)
+                    IconButton("trash", L("Delete “\(f.name.visible.short(40))”")) { Task { await model.removeFileAsked(item, f) } }.disabled(!desk.canSave)
+                }
+            }
+            if item.shelf.trashed == nil { TextButton(L("Add a File…")) { add() }.disabled(!desk.canSave || chooser.isOpen).padding(.vertical, 10) }
+        }
+        // Also when another device brought one.
+        .task(id: [item.id, Data(String(model.refreshed).utf8)]) { files = (try? await model.files(item)) ?? [] }
+        .onDisappear { chooser.close() }
+    }
+
+    private func add() {
+        Task { if let file = await chooser.file() { await model.addFileAsked(item, file) } }
+    }
+    private func save(_ f: ItemFile) {
+        Task {
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = f.safeName
+            panel.message = L("Outside the vault the file is not encrypted.")
+            if let place = await chooser.ask(panel) { await model.saveFileAsked(item, f, to: place) }
+        }
+    }
+}
+
+/// What was there before: a password for a site that did not take the new one, or something changed by mistake.
 struct EarlierSection: View {
     let model: AppModel
     let desk: Desk
@@ -83,27 +144,36 @@ struct EarlierSection: View {
             Button { open.toggle() } label: {
                 HStack(spacing: 6) {
                     Image(systemName: open ? "chevron.down" : "chevron.right").imageScale(.small)
-                    Text(L("Earlier Passwords (\(item.shelf.earlier.count))"))
+                    Text(L("What Was There Before (\(item.shelf.earlier.count + item.shelf.replaced.count))"))
                 }
                 .foregroundStyle(Color.soft).contentShape(.rect)
             }
             .buttonStyle(.plain).padding(.vertical, 10).accessibilityValue(open ? L("Open") : L("Closed"))
             if open {
                 Hairline()
-                ForEach(Array(item.shelf.earlier.enumerated()), id: \.offset) { i, until in
-                    let part = SecretPart.earlier(i), shown = model.revealed[part]
-                    FieldRow(L("Until \(until.formatted(date: .abbreviated, time: .omitted))")) {
-                        if let shown { Stored(shown, mono: true) } else { Hidden(name: L("Earlier Password")) }
-                    } action: {
-                        IconButton(shown == nil ? "eye" : "eye.slash", shown == nil ? L("Show Earlier Password") : L("Hide Earlier Password")) { desk.show(part) }
-                        IconButton("doc.on.doc", L("Copy Earlier Password")) { desk.copy(part) }
-                    }
-                }
-                TextButton(L("Delete the Earlier Passwords…")) { desk.forgetEarlier() }.disabled(!desk.canSave).padding(.vertical, 10)
+                ForEach(Array(item.shelf.earlier.enumerated()), id: \.offset) { i, until in row(.earlier(i), until) }
+                ForEach(Array(item.shelf.replaced.enumerated()), id: \.offset) { i, r in row(.replaced(i), r.until) }
+                TextButton(L("Delete All of This…")) { desk.forgetEarlier() }.disabled(!desk.canSave).padding(.vertical, 10)
             }
         }
     }
 }
+
+private extension EarlierSection {
+    func row(_ part: SecretPart, _ until: Date) -> some View {
+        let shown = model.revealed[part], name = item.name(of: part)
+        return FieldRow(L("Until \(until.formatted(date: .abbreviated, time: .omitted))")) {
+            VStack(alignment: .leading, spacing: 3) {
+                if case .replaced = part { Text(verbatim: name).help() }
+                if let shown { Stored(shown, mono: part.isPassword) } else { Hidden(name: name) }
+            }
+        } action: {
+            IconButton(shown == nil ? "eye" : "eye.slash", shown == nil ? L("Show \(name)") : L("Hide \(name)")) { desk.show(part) }
+            IconButton("doc.on.doc", L("Copy \(name)")) { desk.copy(part) }
+        }
+    }
+}
+private extension SecretPart { var isPassword: Bool { if case .earlier = self { true } else { false } } }
 
 /// Chooses among the tags in use, or makes a new one.
 struct TagSheet: View {
@@ -155,6 +225,73 @@ struct TagSheet: View {
             let done = await asking.quietly { [shelf] in try await model.arrange(item, shelf) }
             saving = false
             if done { dismiss() }
+        }
+    }
+}
+
+/// Moves one item into a part of the vault, or out of all of them.
+struct SpaceSheet: View {
+    let model: AppModel
+    let item: Item
+    @State private var draft: SpaceDraft
+    @State private var asking: Asking
+    @State private var saving = false
+    @Environment(\.dismiss) private var dismiss
+
+    init(model: AppModel, item: Item) {
+        (self.model, self.item) = (model, item)
+        _draft = State(initialValue: SpaceDraft(item, among: model.spaces))
+        _asking = State(initialValue: model.newAsking())
+    }
+
+    private var ready: Bool { draft.isReady && !saving }
+
+    var body: some View {
+        SheetPage(title: L("Space of “\(item.shortName)”"), width: 420) {
+            if !draft.all.isEmpty {
+                Picker(L("Space"), selection: $draft.chosen) {
+                    Text(L("None")).tag("")
+                    ForEach(draft.all, id: \.self) { Text(verbatim: $0.visible).tag($0) }
+                }
+                .pickerStyle(.radioGroup).labelsHidden().disabled(draft.isTyping)
+            }
+            Plain(L("New Space"), $draft.new, prompt: L("New Space, such as “Work”"))
+            if !draft.isReady { Text(L("The name of a space can have up to \(Shelf.longestTag) characters")).help() }
+            Text(L("Spaces keep apart what you look at, such as work and personal. They all open with the same password. People you share with see nothing of them.")).help()
+        } buttons: {
+            SideButton(L("Cancel"), key: "esc") { dismiss() }.keyboardShortcut(.cancelAction).disabled(saving)
+            MainButton(L("Move"), key: "↩", busy: saving) { save() }.keyboardShortcut(.defaultAction).disabled(!ready)
+        } told: {
+            if asking.outcome != .none { OutcomeLine(outcome: asking.outcome) { asking.stop() } }
+        }
+    }
+
+    private func save() {
+        guard ready else { return }
+        var shelf = item.shelf
+        shelf.space = draft.result
+        guard shelf != item.shelf else { return dismiss() }
+        saving = true
+        Task {
+            let done = await asking.quietly { [shelf] in try await model.arrange(item, shelf) }
+            saving = false
+            if done { dismiss() }
+        }
+    }
+}
+
+/// From which spaces this Mac offers something by itself. Nothing is shown while there are none.
+struct SpaceSettings: View {
+    let model: AppModel
+
+    var body: some View {
+        if model.phase == .open, !model.spaces.isEmpty {
+            Section(L("Spaces")) {
+                ForEach(model.spaces, id: \.self) { s in
+                    Toggle(isOn: Binding { !model.quiet.contains(s) } set: { on in Task { await model.setQuiet(s, !on) } }) { Text(verbatim: s.visible) }
+                }
+                Text(L("What is in a space that is turned off is not filled in on this Mac, and the search from any app does not find it. The window, vlt and your automatic rules are as before.")).help()
+            }
         }
     }
 }

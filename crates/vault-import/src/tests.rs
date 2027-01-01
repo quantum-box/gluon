@@ -15,6 +15,26 @@ fn pack(name: &str, data: &[u8]) -> Vec<u8> {
     z.finish().unwrap().into_inner()
 }
 
+#[test]
+fn files_come_from_beside_the_data() {
+    let file = |document: &str| json!({"fileName": "x.pdf", "documentId": document, "decryptedSize": 3});
+    let item = |files: &[&str]| {
+        let fields: Vec<_> = files.iter().map(|d| json!({"title": "f", "id": d, "value": {"file": file(d)}})).collect();
+        json!({"categoryUuid": "001", "overview": {"title": "t"}, "details": {"sections": [{"title": "", "fields": fields}]}})
+    };
+    let document = json!({"categoryUuid": "006", "overview": {"title": "d"}, "details": {"documentAttributes": file("doc")}});
+    let data = json!({"accounts": [{"vaults": [{"items": [{"overview": {}}, item(&["one", "gone"]), document]}]}]}).to_string();
+    let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, data) in [("export.data", data.as_bytes()), ("files/doc__x.pdf", b"DOC"), ("files/one__x.pdf", b"ONE")] {
+        z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(data).unwrap();
+    }
+    let i = read(Cursor::new(z.finish().unwrap().into_inner())).ok().unwrap();
+    let got: Vec<_> = i.files.iter().map(|f| (f.item, &*f.name, &f.data[..])).collect();
+    assert_eq!(got, [(0, "x.pdf", &b"ONE"[..]), (1, "x.pdf", b"DOC")]);
+    assert_eq!(i.left.into_iter().collect::<Vec<_>>(), [(Left::File, 1), (Left::UnreadableItem, 1)]);
+}
+
 /// Shaped like the example in 1Password's own description of the format.
 #[test]
 fn a_login_keeps_everything_that_has_a_place() {

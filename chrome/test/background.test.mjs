@@ -35,7 +35,7 @@ test('one question goes to the host and one answer comes back', () => {
   const page = connect();
   page.onMessage.fire({ ...fill, origin: 'https://bank.example' });
   assert.equal(hosts[0].name, 'com.quantum_box.gluon_dev');
-  assert.deepEqual(hosts[0].sent, [{ ...fill, origin: 'https://example.com', talk: '6' }]);
+  assert.deepEqual(hosts[0].sent, [{ ...fill, origin: 'https://example.com', talk: '7' }]);
   page.onMessage.fire(fill);
   hosts[0].onMessage.fire(secret);
   hosts[0].onMessage.fire({ ...secret, password: 'second' });
@@ -142,7 +142,7 @@ test('what was typed is offered to the page in the tab every second, without say
 test('it is saved for the site where it was typed, whatever page the tab shows then', () => {
   ask(typed);
   const page = ask({ ...save, password: 'another', origin: 'https://bank.example' }, { origin: 'https://next.example' });
-  assert.deepEqual(hosts[0].sent, [{ op: 'save', origin: 'https://example.com', user: 'me', password: 'typed', talk: '6' }]);
+  assert.deepEqual(hosts[0].sent, [{ op: 'save', origin: 'https://example.com', user: 'me', password: 'typed', talk: '7' }]);
   mock.timers.tick(1000);
   assert.equal(offers.length, 0, 'not while the owner is asked');
   assert.deepEqual(ask(save).sent, [{ error: 'refused' }], 'nor twice');
@@ -208,7 +208,7 @@ test('the button in the toolbar has the page ask, once and at once', async () =>
   page = (_, { op }) => { asking = ask({ op, kind: 'password' }); return true; };
   await pressed(actions, { id: tab });
   assert.deepEqual(offers, [[tab, { op: 'search' }, { frameId: 0 }]]);
-  assert.deepEqual(hosts.map((h) => h.sent), [[{ ...searches, origin: 'https://example.com', talk: '6' }]]);
+  assert.deepEqual(hosts.map((h) => h.sent), [[{ ...searches, origin: 'https://example.com', talk: '7' }]]);
   assert.deepEqual(ask(searches).sent, [{ error: 'refused' }], 'one press, one search');
   hosts[0].onMessage.fire({ ...secret, title: 't' });
   assert.deepEqual(asking.sent, [secret]);
@@ -229,7 +229,7 @@ test('where the page takes nothing, the search opens without a page', async () =
     page = answer;
     hosts = [];
     await pressed(actions, { id: tab });
-    assert.deepEqual(hosts.map((h) => h.sent), [[{ op: 'search', origin: '', kind: 'none', talk: '6' }]]);
+    assert.deepEqual(hosts.map((h) => h.sent), [[{ op: 'search', origin: '', kind: 'none', talk: '7' }]]);
     hosts[0].onMessage.fire({ nothing: 'yes' });
   }
   hosts = [];
@@ -279,6 +279,17 @@ test('on a site that the owner made quiet nothing comes up by itself', async () 
   await soon();
 });
 
+test('a password that we made goes to Gluon at once, in case it is never saved', () => {
+  ask(typed);
+  assert.equal(hosts.length, 0, 'what the owner typed waits for a yes');
+  const other = { ...typed, password: 'made here', made: true };
+  ask(other);
+  ask(other); // as with every button of the page
+  assert.deepEqual(hosts.map((h) => h.sent), [[{ op: 'made', origin: 'https://example.com', user: 'me', password: 'made here', talk: '7' }]]);
+  ask(save);
+  assert.equal(hosts.at(-1).sent[0].op, 'save', 'and it is offered all the same');
+});
+
 // A frame of a payment service at pay.example, in the page of example.com.
 const around = 'https://example.com';
 const service = { frameId: 3, origin: 'https://pay.example' };
@@ -299,7 +310,7 @@ test('a frame of another site is filled only after a press in the page around it
   assert.deepEqual(ask({ op: 'lent', id }, { origin: 'https://shop.example' }).sent, [{}]);
   assert.deepEqual(frame.sent, [{ op: 'pressed' }]);
   const asking = cardIn();
-  assert.deepEqual(hosts[0].sent, [{ op: 'fill', origin: 'https://pay.example', kind: 'card', outer: 'https://shop.example', talk: '6' }], 'the page is the one that the browser names');
+  assert.deepEqual(hosts[0].sent, [{ op: 'fill', origin: 'https://pay.example', kind: 'card', outer: 'https://shop.example', talk: '7' }], 'the page is the one that the browser names');
   assert.deepEqual(cardIn().sent, [{ error: 'refused' }], 'one press, one question');
   hosts[0].onMessage.fire({ ...card, title: 't' });
   assert.deepEqual(asking.sent, [card]);

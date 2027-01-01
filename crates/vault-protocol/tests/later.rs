@@ -1,5 +1,5 @@
 //! A rehearsal of the next change to the format, with this program as its next version might be: items get
-//! one more field. It reads what versions 1 to 4 wrote, and moves a vault on without a moment in which it is lost.
+//! one more field. It reads what schemas 1 to 5 wrote, and moves a vault on without a moment in which it is lost.
 //!
 //! cargo test -p vault-protocol --features rehearsal --test later
 
@@ -246,6 +246,22 @@ fn cards_and_addresses_are_read_the_same_way() {
         p.later.clear();
         let want = if p.kind == ItemKind::Card { card() } else { address() };
         assert!(*p.encode().unwrap() == *want.encode().unwrap());
+    }
+}
+
+#[test]
+fn what_schema_5_added_is_read_the_same_way() {
+    let c = Copied::of("v5");
+    let mut v = load(&c);
+    let s = v.unlock(BY_PASSWORD).unwrap();
+    for item in v.items(&s).unwrap().into_iter().filter(|i| v.read(&s, *i).unwrap().1.schema() == 5).collect::<Vec<_>>() {
+        let (base, mut p) = v.read(&s, item).unwrap();
+        p.later = new_kind().later.clone();
+        v.put(&s, RequestId(item.0.map(|b| !b)), item, Some(base), &p).unwrap();
+        let mut p = v.read(&s, item).unwrap().1;
+        assert!(p.later == new_kind().later);
+        p.later.clear();
+        assert!(placed().iter().any(|want| *p.encode().unwrap() == *want.encode().unwrap()));
     }
 }
 

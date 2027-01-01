@@ -28,7 +28,7 @@ pub fn part(p: &ItemPayload, name: &str) -> Option<Part> {
         ItemKind::ApiToken => "credential",
         ItemKind::SshKey => "private key",
         ItemKind::Card => "number",
-        ItemKind::Note | ItemKind::Address => "",
+        ItemKind::Note | ItemKind::Address | ItemKind::File | ItemKind::Made => "",
     };
     let fixed = [
         (secret, !p.secret.is_empty(), Part::Secret),
