@@ -773,7 +773,9 @@ extension Listening {
     /// What was put there so long ago that nobody will want it back. If it cannot be done now, the next time will do.
     private func emptyOldTrash() {
         guard let open else { return }
-        let before = Self.unixTime(time()) - UInt64(Shelf.daysInTrash) * 86400
+        // A Mac that has lost the time begins in 1970, and then nothing is that old.
+        let (before, tooEarly) = Self.unixTime(time()).subtractingReportingOverflow(UInt64(Shelf.daysInTrash) * 86400)
+        guard !tooEarly else { return }
         Task {
             guard let reply = try? await opened(.of(.number(open.session), .number(before)), { try $0.call(.emptyTrash, .of(.number(open.session), .number(before))) }),
                   let n = try? Message(reply).number(0), n > 0 else { return }
