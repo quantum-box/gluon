@@ -172,6 +172,11 @@ impl Ledger {
         self.alone(replica, |r| r.reissue(rng, items))
     }
 
+    /// See `Replica::tidy`. Nor does this.
+    pub(crate) fn tidy(&mut self, rng: &dyn Entropy, replica: &Replica, again: &[VersionId]) -> Result<Vec<u8>> {
+        self.alone(replica, |r| r.tidy(rng, again))
+    }
+
     fn alone(&mut self, replica: &Replica, make: impl FnOnce(&Replica) -> Result<Vec<u8>>) -> Result<Vec<u8>> {
         self.arrived(replica)?;
         if self.sent.is_some() {
@@ -235,7 +240,9 @@ impl Ledger {
     }
 
     fn read(bytes: &[u8]) -> Result<Self, VaultError> {
-        let exactly = |r: &mut Reader<'_>, n| if r.array(n)? == n { Ok(()) } else { Err(VaultError::IntegrityFailure) };
+        let exactly = |r: &mut Reader<'_>, n| {
+            if r.array(n)? == n { Ok(()) } else { Err(VaultError::IntegrityFailure) }
+        };
         let mut r = Reader::new(bytes, LEDGER)?;
         let fields = r.map_len(usize::MAX)?;
         if r.f(0)?.u64()? != FORMAT {

@@ -729,7 +729,7 @@ struct AlwaysThere: Registration { // stands in for macOS
         let devices = [(1, true), (2, false)].map { SyncState.Device(id: Data(repeating: 0x3A * UInt8($0.0), count: 32), manages: true, isThis: $0.1) }
         for (name, sync) in [
             ("off", SyncState(possible: true)), ("waiting", SyncState(possible: true, situation: .waiting)), ("on", SyncState(possible: true, situation: .on, devices: devices, last: .now)),
-            ("trouble", SyncState(possible: true, situation: .on, devices: devices, trouble: .syncUnreachable, conflicts: m.items.prefix(1).map(\.id), left: 1)),
+            ("trouble", SyncState(possible: true, situation: .on, devices: devices, trouble: .syncUnreachable, conflicts: m.items.prefix(1).map(\.id), left: 1, used: 85)),
         ] { try await alone("75-settings-devices-\(name)", 560, 620, .light, SettingsPage(height: 620) { SyncSettings(model: m, showing: sync) }) }
         let key = "GSK0-ABCDE-FGHJK-MNPQR-STVWX-YZ012-34567-89"
         for (name, state) in [("ready", SyncState.Key.ready), ("waiting", .waiting), ("elsewhere", .elsewhere)] {

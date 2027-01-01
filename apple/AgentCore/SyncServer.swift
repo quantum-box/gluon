@@ -18,7 +18,8 @@ package struct SyncServer: SyncServing {
     }
 
     package func ask(_ q: SyncQuestion) async throws -> (status: Int, body: Data) {
-        var r = URLRequest(url: base.appending(path: "v1/\(q.group)").appending(queryItems: [URLQueryItem(name: "at", value: String(q.at))]))
+        guard let url = URL(string: "/v1/\(q.group)?at=\(q.at)\(q.more)", relativeTo: base) else { throw Failure.syncUnreachable }
+        var r = URLRequest(url: url)
         r.setValue("Bearer \(q.pass)", forHTTPHeaderField: "Authorization")
         if let post = q.send {
             (r.httpMethod, r.httpBody) = ("POST", post.body)

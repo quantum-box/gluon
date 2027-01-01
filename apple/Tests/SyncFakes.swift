@@ -34,7 +34,7 @@ actor FakeServer: SyncServing {
         if down { throw Down() }
         if q.path.hasPrefix("/v1/box/") { return box(String(q.path.dropFirst(8)), q) }
         let parts = q.path.dropFirst(4).split(separator: "?at=")
-        return group(String(parts[0]), UInt64(parts[1])!, q.pass, q.method == "POST" ? (access: q.header?.value, body: q.body) : nil)
+        return group(String(parts[0]), UInt64(parts[1].prefix { $0 != "&" })!, q.pass, q.method == "POST" ? (access: q.header?.value, body: q.body) : nil)
     }
     private func box(_ name: String, _ q: KeyQuestion) -> (status: Int, body: Data) {
         let who = Self.digest(q.pass)

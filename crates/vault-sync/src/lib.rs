@@ -11,9 +11,10 @@ mod ledger;
 mod pair;
 mod replica;
 mod spare;
+mod tidy;
 mod wire;
 
-pub use client::{Client, Outcome, Post, Request};
+pub use client::{Client, Outcome, Placed, Post, Request, Room};
 pub use ledger::{Ledger, Local, Plan};
 pub use pair::{Applicant, Guest, Invitation, Joining, Places};
 pub use replica::{Checkpoint, Edit, History, Received, Replica, Version};

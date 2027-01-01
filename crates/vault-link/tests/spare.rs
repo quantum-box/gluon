@@ -37,9 +37,10 @@ impl Net {
             };
         }
         let (group, at) = w.path.strip_prefix("/v1/").unwrap().split_once("?at=").unwrap();
+        let (at, more) = at.split_at(at.find('&').unwrap_or(at.len()));
         let access = w.header.as_ref().map(|(_, a)| a.clone());
         let send = (w.method == "POST").then(|| Post { access, body: w.body.clone() });
-        self.group.call(&Request { group: group.into(), at: at.parse().unwrap(), pass: w.pass.clone(), send })
+        self.group.call(&Request { group: group.into(), at: at.parse().unwrap(), more: more.into(), pass: w.pass.clone(), send })
     }
 }
 
@@ -282,4 +283,22 @@ fn who_is_in_already_does_not_come_in_again() {
     other.sync(&mut Server::default());
     assert_eq!(enter(&mut other, &mut net, &code, PASSWORD, Role::Manage, ALL), Err(SyncError::Vault(VaultError::AlreadyExists)));
     other.restart();
+}
+
+#[test]
+fn a_new_device_starts_also_when_old_changes_are_gone() {
+    let (mut net, mut mac, code) = first();
+    let mut p = login("dummy");
+    for i in 0..25 {
+        (p.secret, p.notes) = (format!("dummy {i}"), "x".repeat(20_000));
+        mac.set(B, &p);
+        mac.sync(&mut net.group);
+    }
+    assert!(net.group.base > 0);
+    drop(mac);
+    let mut new = Mac::new();
+    assert_eq!(enter(&mut new, &mut net, &code, PASSWORD, Role::Manage, ALL), Ok(Outcome::Quiet));
+    new.sync(&mut net.group);
+    assert_eq!((new.secret(A).as_deref(), new.secret(B).as_deref()), (Some("dummy one"), Some("dummy 24")));
+    assert_eq!(tend(&mut new, &mut net), SpareState::Ready);
 }

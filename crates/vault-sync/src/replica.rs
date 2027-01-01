@@ -54,6 +54,12 @@ pub struct Checkpoint {
 }
 
 impl Checkpoint {
+    pub(crate) fn group(&self) -> Digest {
+        self.group
+    }
+    pub(crate) fn state(&self) -> Digest {
+        self.state
+    }
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
         w.map(4).f(0).u64(FORMAT).f(1).bytes(&self.group.0).f(2).bytes(&self.state.0);
@@ -77,10 +83,21 @@ impl Checkpoint {
 
 /// Everything accepted from one device.
 #[derive(Default)]
-struct Chain {
-    commits: Vec<Digest>,
+pub(crate) struct Chain {
+    pub count: u64,
+    pub last: Option<Digest>,
+    /// By their number. Some are not here if this was made from what was left after tidying.
+    pub known: BTreeMap<u64, Digest>,
     /// The number of the list it last wrote under.
-    state: u64,
+    pub state: u64,
+}
+
+impl Chain {
+    pub fn push(&mut self, commit: Digest, state: u64) {
+        self.count += 1;
+        (self.last, self.state) = (Some(commit), state);
+        self.known.insert(self.count, commit);
+    }
 }
 
 /// A commit from before this device could open anything.
@@ -92,21 +109,28 @@ struct Closed {
 }
 
 pub struct Replica {
-    device: Device,
-    me: Digest,
-    group: Digest,
+    pub(crate) device: Device,
+    pub(crate) me: Digest,
+    pub(crate) group: Digest,
     /// The list that this device was told to trust. Until it has arrived, nothing counts.
     anchor: Option<Digest>,
     /// The list with number n is at n - 1.
-    states: Vec<(Digest, State)>,
+    pub(crate) states: Vec<(Digest, State)>,
     /// Every device that was ever in a list. None comes back under the same keys.
     known: BTreeSet<Digest>,
-    epochs: BTreeMap<u64, Key<EpochKey>>,
-    chains: BTreeMap<Digest, Chain>,
-    commits: BTreeSet<Digest>,
-    heads: BTreeMap<ItemId, Vec<Version>>,
+    pub(crate) epochs: BTreeMap<u64, Key<EpochKey>>,
+    pub(crate) chains: BTreeMap<Digest, Chain>,
+    /// With who wrote it, and its number there.
+    pub(crate) commits: BTreeMap<Digest, (Digest, u64)>,
+    pub(crate) heads: BTreeMap<ItemId, Vec<Version>>,
     closed: Vec<Closed>,
-    conflicting: bool,
+    pub(crate) conflicting: bool,
+    /// Made from what was left after tidying: not every earlier commit is known.
+    pub(crate) gaps: bool,
+    /// The commit with the last note about what still counts, if this device sees it the same way.
+    pub(crate) kept: Option<Digest>,
+    /// What the lists say about commits cannot be compared yet.
+    pub(crate) rebuilding: bool,
 }
 
 impl Replica {
@@ -136,10 +160,13 @@ impl Replica {
             known: BTreeSet::new(),
             epochs: BTreeMap::new(),
             chains: BTreeMap::new(),
-            commits: BTreeSet::new(),
+            commits: BTreeMap::new(),
             heads: BTreeMap::new(),
             closed: vec![],
             conflicting: false,
+            gaps: false,
+            kept: None,
+            rebuilding: false,
         }
     }
 
@@ -204,7 +231,8 @@ impl Replica {
     /// unless all say the same.
     pub fn items(&self) -> Result<impl Iterator<Item = (&ItemId, &[Version])>> {
         self.current()?;
-        Ok(self.heads.iter().map(|(item, v)| (item, &v[..])))
+        let note = tidy::place(&self.group);
+        Ok(self.heads.iter().filter(move |(item, _)| **item != note).map(|(item, v)| (item, &v[..])))
     }
 
     /// The owner has looked, and trusts the devices that are in the list now.
@@ -213,7 +241,12 @@ impl Replica {
     }
 
     pub(crate) fn has(&self, commit: &Digest) -> bool {
-        self.commits.contains(commit)
+        self.commits.contains_key(commit)
+    }
+
+    /// Whether it could open everything from the first list on.
+    pub(crate) fn read_all(&self) -> bool {
+        self.epochs.contains_key(&1) && self.closed.is_empty()
     }
 
     /// Goes on being so after a restart.
@@ -221,15 +254,23 @@ impl Replica {
         self.conflicting |= conflicting;
     }
 
-    fn marks(&self) -> Vec<Mark> {
-        let mark = |(device, c): (&Digest, &Chain)| Some(Mark { device: *device, count: c.commits.len() as u64, last: *c.commits.last()? });
+    pub(crate) fn marks(&self) -> Vec<Mark> {
+        let mark = |(device, c): (&Digest, &Chain)| Some(Mark { device: *device, count: c.count, last: c.last? });
         self.chains.iter().filter_map(mark).collect()
     }
 
+    /// How many commits this device has made, and the last one.
+    pub(crate) fn mine(&self) -> (u64, Option<Digest>) {
+        self.chains.get(&self.me).map_or((0, None), |c| (c.count, c.last))
+    }
+
+    /// Before anything has come, the list to wait for is all there is to know. Later it is the newest.
+    pub(crate) fn awaited(&self) -> Result<Digest> {
+        self.anchor.map_or_else(|| self.current().map(|(d, _)| *d), Ok)
+    }
+
     pub fn checkpoint(&self) -> Result<Checkpoint> {
-        // Before anything has come, the list to wait for is all there is to know.
-        let state = self.anchor.map_or_else(|| self.current().map(|(d, _)| *d), Ok)?;
-        Ok(Checkpoint { group: self.group, state, marks: self.marks() })
+        Ok(Checkpoint { group: self.group, state: self.awaited()?, marks: self.marks() })
     }
 
     /// `Missing` if this is less than was once accepted, `Conflicting` if it is something else.
@@ -244,14 +285,15 @@ impl Replica {
     }
 
     /// Whether all that someone else had accepted is accepted here too.
-    fn include(&self, marks: &[Mark]) -> Result<()> {
+    pub(crate) fn include(&self, marks: &[Mark]) -> Result<()> {
         let mut missing = false;
         for m in marks {
-            let at = usize::try_from(m.count - 1).map_err(|_| SyncError::Refused)?;
-            match self.chains.get(&m.device).and_then(|c| c.commits.get(at)) {
+            match self.chains.get(&m.device).filter(|c| m.count <= c.count).map(|c| c.known.get(&m.count)) {
                 None => missing = true,
-                Some(d) if *d == m.last => {}
-                Some(_) => return Err(SyncError::Conflicting),
+                // Gone when the others were tidied. Who did that had compared it.
+                Some(None) => {}
+                Some(Some(d)) if *d == m.last => {}
+                Some(Some(_)) => return Err(SyncError::Conflicting),
             }
         }
         if missing { Err(SyncError::Missing) } else { Ok(()) }
@@ -269,7 +311,7 @@ impl Replica {
         result
     }
 
-    fn receive_state(&mut self, e: &Envelope<'_>) -> Result<Received> {
+    pub(crate) fn receive_state(&mut self, e: &Envelope<'_>) -> Result<Received> {
         if self.states.iter().any(|(d, _)| *d == e.digest) {
             return Ok(Received::Nothing);
         }
@@ -306,11 +348,13 @@ impl Replica {
             if s.members.iter().any(|(d, m)| b.members.get(d).is_some_and(|old| old.since != m.since)) {
                 return Err(SyncError::Refused);
             }
-            self.include(&s.seen)?;
+            if !self.rebuilding {
+                self.include(&s.seen)?;
+            }
             // What a removed device wrote counts up to here and not beyond, for everybody.
             for (device, chain) in &self.chains {
                 let counted = s.seen.iter().find(|m| m.device == *device).map_or(0, |m| m.count);
-                if s.role(device) < Some(Role::Write) && chain.commits.len() as u64 != counted {
+                if s.role(device) < Some(Role::Write) && chain.count != counted {
                     return Err(SyncError::Conflicting);
                 }
             }
@@ -328,15 +372,15 @@ impl Replica {
     }
 
     /// The number of a list that was accepted.
-    fn number(&self, state: &Digest) -> Result<u64> {
+    pub(crate) fn number(&self, state: &Digest) -> Result<u64> {
         self.states.iter().find(|(d, _)| d == state).map(|(_, s)| s.number).ok_or(SyncError::Missing)
     }
 
-    fn state(&self, number: u64) -> &State {
+    pub(crate) fn state(&self, number: u64) -> &State {
         &self.states[number as usize - 1].1
     }
 
-    fn receive_package(&mut self, e: &Envelope<'_>) -> Result<Received> {
+    pub(crate) fn receive_package(&mut self, e: &Envelope<'_>) -> Result<Received> {
         let p = Package::decode(e.body).map_err(refused)?;
         if p.group != self.group {
             return Err(SyncError::Refused);
@@ -374,7 +418,7 @@ impl Replica {
     }
 
     fn receive_commit(&mut self, e: &Envelope<'_>) -> Result<Received> {
-        if self.commits.contains(&e.digest) {
+        if self.commits.contains_key(&e.digest) {
             return Ok(Received::Nothing);
         }
         let (h, sealed) = Header::decode(e.body).map_err(refused)?;
@@ -391,7 +435,7 @@ impl Replica {
             return Err(SyncError::Refused);
         }
         let chain = self.chains.get(&h.device);
-        let (count, last) = chain.map_or((0, None), |c| (c.commits.len() as u64, c.commits.last()));
+        let (count, last) = chain.map_or((0, None), |c| (c.count, c.last.as_ref()));
         if h.count <= count {
             // Another commit is known under this number.
             return Err(SyncError::Conflicting);
@@ -413,16 +457,19 @@ impl Replica {
             None if self.state(number).role(&self.me).is_some() => return Err(SyncError::Missing),
             None => None,
         };
-        if changes.iter().flatten().flat_map(|c| &c.replaces).any(|v| !self.commits.contains(&v.commit)) {
+        // With gaps, one that is not known was let go of, and then everything in it had been replaced before.
+        if !self.gaps && changes.iter().flatten().flat_map(|c| &c.replaces).any(|v| !self.commits.contains_key(&v.commit)) {
             return Err(SyncError::Refused);
         }
 
-        let chain = self.chains.entry(h.device).or_default();
-        chain.commits.push(e.digest);
-        chain.state = number;
-        self.commits.insert(e.digest);
+        self.chains.entry(h.device).or_default().push(e.digest, number);
+        self.commits.insert(e.digest, (h.device, h.count));
         match changes {
-            Some(changes) => self.apply(e.digest, h.device, number, changes),
+            Some(changes) => {
+                let note = self.note_in(number, &h.device, &changes);
+                self.apply(e.digest, h.device, number, changes);
+                self.noted(e.digest, note);
+            }
             None if self.epochs.is_empty() => self.closed.push(Closed { digest: e.digest, header: h, sealed, state: number }),
             None => {}
         }
@@ -431,7 +478,7 @@ impl Replica {
 
     /// A version counts until something replaces it. What replaces it can only come after it, so everybody ends
     /// with the same, whatever came in between.
-    fn apply(&mut self, commit: Digest, author: Digest, list: u64, changes: Vec<Change>) {
+    pub(crate) fn apply(&mut self, commit: Digest, author: Digest, list: u64, changes: Vec<Change>) {
         for (index, c) in changes.into_iter().enumerate() {
             let id = VersionId { commit, index: index as u64 };
             let heads = self.heads.entry(c.item).or_default();
@@ -452,7 +499,7 @@ impl Replica {
         if edits.len() > limits::CHANGE_COUNT || edits.iter().any(|e| e.replaces.len() > limits::REPLACES) {
             return Err(SyncError::Vault(VaultError::ResourceLimit));
         }
-        if edits.is_empty() || edits.iter().flat_map(|e| &e.replaces).any(|v| !self.commits.contains(&v.commit)) {
+        if edits.is_empty() || edits.iter().flat_map(|e| &e.replaces).any(|v| !self.commits.contains_key(&v.commit)) {
             return Err(SyncError::Refused);
         }
         let key = self.epochs.get(&s.number).ok_or(SyncError::Missing)?;
@@ -463,8 +510,8 @@ impl Replica {
             group: self.group,
             state: *state,
             device: self.me,
-            count: mine.map_or(0, |c| c.commits.len() as u64) + 1,
-            previous: mine.and_then(|c| c.commits.last().copied()),
+            count: mine.map_or(0, |c| c.count) + 1,
+            previous: mine.and_then(|c| c.last),
             seen: self.marks().into_iter().filter(|m| m.device != self.me).collect(),
         };
         let body = header.seal(rng, &commit_key(key, &self.group, s.number), &changes).map_err(SyncError::Vault)?;

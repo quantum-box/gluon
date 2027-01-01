@@ -4,12 +4,12 @@ import GluonPhoneLink
 
 /// One request to the sync server, as the vault made it.
 package struct SyncQuestion: Sendable {
-    package let group: String, at: UInt64, pass: String
+    package let group: String, at: UInt64, more: String, pass: String
     package let send: (access: String?, body: Data)?
 
     init(_ reply: Data) throws {
-        var p = try Parts(try reply.withUnsafeBytes { try Value(reading: $0) }, 4)
-        (group, at, pass) = (try p.text(), try p.number(), try p.text())
+        var p = try Parts(try reply.withUnsafeBytes { try Value(reading: $0) }, 5)
+        (group, at, more, pass) = (try p.text(), try p.number(), try p.text(), try p.text())
         send = try p.each(parts: 2) { (access: try $0.texts().first, body: try $0.bytes()) }.first
     }
 }
@@ -73,6 +73,8 @@ package protocol SyncServing: Sendable {
     /// The owner decided something about sharing. That is no change in the vault, but has to be acted on.
     private var decided = true
     private var last: Date?
+    /// How much of its room on the server is used, in percent.
+    private var used = 0
     /// What the exchange has last found, to tell the windows when it is no longer so.
     private var found: Look?
     private var meeting: Meeting?
@@ -101,7 +103,7 @@ package protocol SyncServing: Sendable {
         running?.cancel()
         part()
         (running, session, seen, due, failures, trouble, conflicts, left, last, found) = (nil, nil, nil, nil, 0, nil, [], 0, nil, nil)
-        (kept, sharing, people, decided, key) = ([], nil, nil, true, .none)
+        (kept, sharing, people, decided, key, used) = ([], nil, nil, true, .none, 0)
     }
 
     // MARK: Exchanging
@@ -198,15 +200,15 @@ package protocol SyncServing: Sendable {
             try still()
             if arrived || decided || change != seen {
                 decided = false
-                var p = try Parts(try await ask(.syncStep, []).withUnsafeBytes { try Value(reading: $0) }, 7)
+                var p = try Parts(try await ask(.syncStep, []).withUnsafeBytes { try Value(reading: $0) }, 8)
                 try still()
                 let (brought, conflicts) = (try p.number(), try p.ids())
                 let left = try p.ids().count + p.ids().count
                 let (kept, sharing) = (try p.ids(), Failure(number: try p.number()))
-                let more = try p.flag()
+                let (more, used) = (try p.flag(), Int(clamping: try p.number()))
                 (seen, arrived) = (change, false) // what it brought is one more change, and is looked at once more
-                let different = conflicts != self.conflicts || left != self.left || kept != self.kept || sharing != self.sharing
-                (self.conflicts, self.left, self.kept, self.sharing) = (conflicts, left, kept, sharing)
+                let different = conflicts != self.conflicts || left != self.left || kept != self.kept || sharing != self.sharing || used != self.used
+                (self.conflicts, self.left, self.kept, self.sharing, self.used) = (conflicts, left, kept, sharing, used)
                 // Someone may have come in without any item having changed.
                 let people = try? await ask(.shareState, [])
                 try still()
@@ -269,7 +271,7 @@ package protocol SyncServing: Sendable {
         let key = now.situation == .on ? try await keyState(ask) : .none
         return SyncState(
             possible: true, situation: now.situation, devices: now.devices, trouble: now.conflicting ? .syncConflicting : now.situation == .off ? nil : trouble,
-            conflicts: conflicts, left: left, last: last, kept: kept, sharing: sharing, key: key)
+            conflicts: conflicts, left: left, last: last, kept: kept, sharing: sharing, key: key, used: used)
     }
 
     // MARK: Adding a device, or getting to know someone

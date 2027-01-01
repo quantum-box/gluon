@@ -61,7 +61,7 @@ class PhoneSyncTest {
         @Synchronized override fun ask(q: KeyQuestion): kotlin.Pair<Int, ByteArray> {
             if (!q.path.startsWith("/v1/box/")) {
                 val (name, at) = q.path.removePrefix("/v1/").split("?at=")
-                return group(name, at.toInt(), q.pass, q.header?.second, q.body.takeIf { q.method == "POST" })
+                return group(name, at.substringBefore('&').toInt(), q.pass, q.header?.second, q.body.takeIf { q.method == "POST" })
             }
             if (down) throw IOException()
             val b = boxes[q.path]

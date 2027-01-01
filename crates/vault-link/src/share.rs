@@ -390,7 +390,9 @@ impl Sharing {
     fn offers(&self, own: &Link, contacts: &BTreeMap<Digest, Contact>) -> Result<Vec<(Incoming, Digest)>> {
         let mut all: BTreeMap<Digest, (Incoming, Digest)> = BTreeMap::new();
         for contact in contacts.keys() {
-            let Some(link) = self.contacts.get(contact).filter(|l| l.replica().joined()) else { continue };
+            let Some(link) = self.contacts.get(contact).filter(|l| l.replica().joined()) else {
+                continue;
+            };
             let theirs = |v: &&Version| !own.replica().knew(&v.author);
             let read = link.replica().items()?.filter_map(|(item, versions)| {
                 // Without permission wins, if there are several.
@@ -502,7 +504,9 @@ impl Sharing {
         // Who has left a group never comes back into it, so they get another one, also while others stay in the first.
         let there = |s: &&Shared| {
             let link = (self.contacts.get(&contact), self.items.get(&s.group));
-            let (Some(them), Some(link)) = link else { return false };
+            let (Some(them), Some(link)) = link else {
+                return false;
+            };
             theirs(own, them).is_ok_and(|t| !t.iter().any(|m| link.replica().knew(&m.0)))
         };
         let here = |s: &&Shared| s.item == item && s.role.is_some();
@@ -563,7 +567,9 @@ impl Sharing {
 
     /// If another device was faster, the owner has not seen its note yet: what that one took back stays so.
     fn still_wanted(&mut self, own: &Link, place: ItemId) -> Result<Option<Zeroizing<Vec<u8>>>> {
-        let Some(w) = self.wanted.get_mut(&place) else { return Ok(None) };
+        let Some(w) = self.wanted.get_mut(&place) else {
+            return Ok(None);
+        };
         let there = heads(own, place)?;
         for v in there.iter().filter(|v| v.author != own.replica().me() && !w.seen.contains(&v.id)) {
             let read = |c: &Option<Zeroizing<Vec<u8>>>| c.as_ref().and_then(|c| Note::read(c).ok());
@@ -608,7 +614,9 @@ impl Sharing {
         // The spare is for the own devices only.
         let mine: Vec<_> = members(own)?.into_iter().filter(|m| m.2 != Role::Spare).collect();
         for (group, c) in &contacts {
-            let Some(link) = self.contacts.get_mut(group) else { continue };
+            let Some(link) = self.contacts.get_mut(group) else {
+                continue;
+            };
             if manages && link.free() {
                 Self::look_after(own, link, vault, s, rng, c, &mine, &shared)?;
             }
@@ -630,7 +638,9 @@ impl Sharing {
             if self.wanted.contains_key(&n.place()) {
                 continue;
             }
-            let Some(link) = self.items.get(&n.group).filter(|l| l.free()) else { continue };
+            let Some(link) = self.items.get(&n.group).filter(|l| l.free()) else {
+                continue;
+            };
             let there = heads(link, inside(&n.group))?;
             let deleted = !there.is_empty() && there.iter().all(|v| v.content.is_none());
             if deleted && here(vault, s, n.item).map_err(SyncError::Vault)?.0.is_none() {
@@ -729,6 +739,9 @@ impl Sharing {
                 return link.put(vault, s, rng, offer_place(&n.group), offer.as_ref().map(|o| &o[..]));
             }
         }
+        if link.client.tidy(rng, &|_| false)? {
+            link.save(vault, s)?;
+        }
         Ok(())
     }
 
@@ -749,7 +762,9 @@ impl Sharing {
                 told.sending.extend(link.client.busy().then_some(*group));
                 continue;
             }
-            let Scope::Item { here: item, ours, .. } = link.scope else { continue };
+            let Scope::Item { here: item, ours, .. } = link.scope else {
+                continue;
+            };
             if ours && manages {
                 let now = members(link)?;
                 let mut wanted = mine.clone();
@@ -798,8 +813,12 @@ impl Sharing {
     /// Gives up what was changed here, for what the group has. For someone who may only read.
     pub fn follow<S: Storage, C: CheckpointStore>(&self, vault: &mut Vault<S, C>, s: &Session, item: ItemId) -> Result<()> {
         let link = self.of(item)?.1;
-        let Scope::Item { here: item, there, ours: false } = link.scope else { return Err(SyncError::NotAllowed) };
-        let [version] = &heads(link, there)?[..] else { return Err(SyncError::Conflicting) };
+        let Scope::Item { here: item, there, ours: false } = link.scope else {
+            return Err(SyncError::NotAllowed);
+        };
+        let [version] = &heads(link, there)?[..] else {
+            return Err(SyncError::Conflicting);
+        };
         let (base, rules, shelf) = here(vault, s, item).map_err(SyncError::Vault)?;
         let mut payload = version.content.as_ref().map(|c| incoming(c)).transpose().map_err(SyncError::Vault)?;
         if let Some(p) = &mut payload {
@@ -851,7 +870,9 @@ impl Link {
 
     /// Whether a reader has changed what they got.
     fn differs<S: Storage, C: CheckpointStore>(&self, vault: &Vault<S, C>, s: &Session) -> Result<bool> {
-        let Scope::Item { there, ours: false, .. } = self.scope else { return Ok(false) };
+        let Scope::Item { there, ours: false, .. } = self.scope else {
+            return Ok(false);
+        };
         if self.replica().role()? != Some(Role::Read) {
             return Ok(false);
         }
@@ -886,8 +907,12 @@ impl Link {
     /// As `step`, for the one item of this group.
     fn step_item<S: Storage, C: CheckpointStore>(&mut self, vault: &mut Vault<S, C>, s: &Session, rng: &dyn Entropy) -> Result<Report> {
         let scope = self.scope;
-        let Scope::Item { here: item, there, ours } = scope else { return Err(SyncError::NotAllowed) };
-        let Some(role) = self.replica().role()? else { return Ok(Report::default()) };
+        let Scope::Item { here: item, there, ours } = scope else {
+            return Err(SyncError::NotAllowed);
+        };
+        let Some(role) = self.replica().role()? else {
+            return Ok(Report::default());
+        };
         self.saving(vault, s, |client, vault| {
             let mut plan = client.look(&View::new(scope, vault, s)?)?;
             let mut report = Report::default();
@@ -917,11 +942,13 @@ impl Link {
             // Who only reads keeps their change to themselves, and who deletes what they got only lets go of it.
             let mine = ours || here(vault, s, item).map_err(SyncError::Vault)?.0.is_some();
             plan.send.retain(|i| *i == there && mine && role >= Role::Write);
-            report.sending = client.send(rng, &View::new(scope, vault, s)?, &plan)?;
+            // Who wrote a version is shown to both, so nothing is written again only to save room.
+            report.sending = client.full() && client.tidy(rng, &|_| false)? || client.send(rng, &View::new(scope, vault, s)?, &plan)?;
             if ours && unread(client, there)? && !report.sending && role >= Role::Write {
                 client.reissue(rng, &[there])?;
                 report.sending = true;
             }
+            report.sending = report.sending || client.tidy(rng, &|_| false)?;
             Ok(report)
         })
     }

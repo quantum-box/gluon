@@ -1,7 +1,7 @@
 //! Real vaults with their files, and a server that behaves like `sync/worker.js`. Every secret is a dummy.
 #![allow(dead_code)] // each test program uses its part
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use vault_crypto::{Entropy, OsEntropy, random};
 use vault_format::{ItemKind, ItemPayload};
@@ -17,10 +17,24 @@ pub type Vault = vault_protocol::Vault<Store, FileCheckpoint>;
 pub const RNG: &dyn Entropy = &OsEntropy;
 pub const PASSWORD: &[u8] = b"dummy master password";
 
-#[derive(Default)]
 pub struct Server {
+    /// Every one that there ever was.
     pub messages: Vec<Vec<u8>>,
+    pub gone: BTreeSet<usize>,
+    pub base: usize,
+    pub able: BTreeSet<String>,
+    pub max: usize,
     pub access: HashMap<String, char>,
+}
+
+impl Default for Server {
+    fn default() -> Self {
+        Self { messages: vec![], gone: BTreeSet::new(), base: 0, able: BTreeSet::new(), max: 256 * 1024 * 1024, access: HashMap::new() }
+    }
+}
+
+fn frame(m: &[u8]) -> Vec<u8> {
+    [&(m.len() as u32).to_be_bytes()[..], m].concat()
 }
 
 pub fn digest(pass: &str) -> String {
@@ -39,6 +53,27 @@ pub fn unframe(mut b: &[u8]) -> Vec<Vec<u8>> {
 }
 
 impl Server {
+    /// The places and the messages that are left from there on, as the real one gives them.
+    fn rest(&self, at: usize, some: usize, more: &str) -> Vec<u8> {
+        let left = (at..self.messages.len()).filter(|i| !self.gone.contains(i)).take(some);
+        if more.is_empty() {
+            return if at < self.base { vec![0, 0, 0, 3, 0xa5, 0, 1] } else { left.flat_map(|i| frame(&self.messages[i])).collect() };
+        }
+        assert_eq!(more, "&v=2");
+        let numbers = |all: &[usize]| all.iter().flat_map(|n| (*n as u32).to_be_bytes()).collect::<Vec<_>>();
+        let hex = |who: &String| (0..32).map(|i| u8::from_str_radix(&who[2 * i..2 * i + 2], 16).unwrap()).collect::<Vec<_>>();
+        let able: Vec<_> = self.able.iter().filter(|who| self.access.contains_key(*who)).collect();
+        let used = self.used();
+        let mut all = [b"GLS2".to_vec(), numbers(&[self.base, self.messages.len(), used, self.max, able.len()])].concat();
+        able.into_iter().for_each(|who| all.extend(hex(who)));
+        left.for_each(|i| all.extend([numbers(&[i]), frame(&self.messages[i])].concat()));
+        all
+    }
+
+    pub fn used(&self) -> usize {
+        (0..self.messages.len()).filter(|i| !self.gone.contains(i)).map(|i| self.messages[i].len()).sum()
+    }
+
     pub fn call(&mut self, r: &Request) -> (u16, Vec<u8>) {
         let may = self.access.get(&digest(&r.pass)).copied();
         let at = r.at as usize;
@@ -49,9 +84,26 @@ impl Server {
             if self.access.is_empty() || at > self.messages.len() {
                 return (404, vec![]);
             }
-            let rest = self.messages.iter().skip(at);
-            return (200, rest.flat_map(|m| [&(m.len() as u32).to_be_bytes()[..], m].concat()).collect());
+            if !r.more.is_empty() {
+                self.able.insert(digest(&r.pass));
+            }
+            return (200, self.rest(at, usize::MAX, &r.more));
         };
+        if let Some(n) = r.more.strip_prefix("&keep=") {
+            let n: usize = n.parse().unwrap();
+            let (places, rest) = post.body.split_at(4 * n);
+            let new = unframe(rest);
+            assert_eq!(new.len(), 1);
+            if at != self.messages.len() {
+                return (if self.messages.get(at) == new.first() { 200 } else { 409 }, vec![]);
+            }
+            let keep: Vec<usize> = places.chunks(4).map(|p| u32::from_be_bytes(p.try_into().unwrap()) as usize).collect();
+            let commit = |m: &[u8]| m.starts_with(&[0xa5, 0, 0, 1, 1, 2, 2]);
+            self.gone.extend((0..at).filter(|i| commit(&self.messages[*i]) && !keep.contains(i)));
+            self.base = at;
+            self.messages.extend(new);
+            return (200, vec![]);
+        }
         if at != self.messages.len() {
             return (409, vec![]);
         }
@@ -92,11 +144,17 @@ impl Mac {
         let Opened::Link(link) = Link::open(&self.folder(), &self.vault, &self.s).unwrap() else { panic!("no link") };
         self.link = Some(*link);
     }
+    /// What has come of a whole new row so far is not stored.
+    fn restart_unless_away(&mut self) {
+        if !self.link.as_ref().unwrap().catching_up() {
+            self.restart();
+        }
+    }
     /// Reads everything from disk again after every step.
     pub fn sync(&mut self, server: &mut Server) -> Report {
         let mut brought = 0;
         loop {
-            self.restart();
+            self.restart_unless_away();
             let link = self.link.as_mut().unwrap();
             let r = link.request().unwrap();
             let (status, body) = server.call(&r);
@@ -105,7 +163,10 @@ impl Mac {
                 Outcome::Quiet => {}
                 other => panic!("{other:?}"),
             }
-            self.restart();
+            // What the server said of the other devices is not stored, so not always.
+            if server.messages.len().is_multiple_of(2) {
+                self.restart();
+            }
             let report = self.link.as_mut().unwrap().step(&mut self.vault, &self.s, RNG).unwrap();
             brought += report.brought;
             if !report.sending {
