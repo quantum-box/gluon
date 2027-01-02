@@ -53,6 +53,7 @@ struct FilterMenu: View {
     /// Nil is a new one.
     let name: (Space?) -> Void
     let drop: (Space) -> Void
+    let share: (Space) -> Void
 
     var body: some View {
         let live = model.items.filter { !$0.shelf.isAway }
@@ -61,7 +62,7 @@ struct FilterMenu: View {
             Picker("Show items", selection: $model.filter) {
                 row(.all, "tray.full")
                 row(.favorites, "star")
-                if model.spaces.count > 1 { Section { ForEach(model.spaces) { row(.space($0), "square.stack") } } }
+                if model.spaces.count > 1 { Section { ForEach(model.spaces) { row(.space($0), model.isShared($0) ? "person.2" : "square.stack") } } }
                 if model.filter == .attention || live.contains(where: { !model.advice($0).isEmpty }) { row(.attention, "exclamationmark.shield") }
                 if model.filter == .codes || live.contains(where: { model.reviews[$0.id]?.lacksCode == true }) { row(.codes, "clock.badge.checkmark") }
                 Section { ForEach(Kind.allCases.filter { k in live.contains { $0.kind == k && !$0.damaged } }, id: \.self) { row(.kind($0), $0.picture) } }
@@ -74,8 +75,9 @@ struct FilterMenu: View {
             if model.canEdit { Section {
                 Button("New vault", systemImage: "plus.square.on.square") { name(nil) }
                 if case .space(let s) = model.filter {
-                    Button("Rename this vault", systemImage: "pencil") { name(s) }
-                    if !s.isFirst { Button("Delete this vault", systemImage: "trash", role: .destructive) { drop(s) } }
+                    if model.canShare(s) { Button("Share this vault", systemImage: "person.badge.plus") { share(s) } }
+                    if !s.isTheirs { Button("Rename this vault", systemImage: "pencil") { name(s) } }
+                    if model.canDrop(s) { Button("Delete this vault", systemImage: "trash", role: .destructive) { drop(s) } }
                 }
             } }
             Picker("Sort by", selection: $model.order) { ForEach(Order.allCases) { Text(verbatim: $0.name).tag($0) } }.pickerStyle(.menu)
@@ -222,12 +224,12 @@ struct ItemPage: View {
                 }
                 if item.shelf.trashed == nil, let sync = model.sync, let s = sync.sharing { SharingSection(model: model, sync: sync, item: item, sharing: s) }
             }
-            if model.canEdit, item.shelf.trashed != nil {
+            if model.canChange(item), item.shelf.trashed != nil {
                 Section { Button("Put back", systemImage: "arrow.uturn.backward") { Task { await model.trash(item) } } }
             } else if model.canEdit, !item.damaged {
                 Section {
                     Button("Tags", systemImage: "tag") { tagging = true }
-                    Button("Move to another vault", systemImage: "square.stack") { moving = true }
+                    if !model.places(for: item).isEmpty { Button("Move to another vault", systemImage: "square.stack") { moving = true } }
                     Button("Duplicate", systemImage: "plus.square.on.square") { Task { await model.duplicate(item) } }
                     if item.shelf.archived {
                         Button("Take out of the archive", systemImage: "tray.and.arrow.up") { Task { await model.arrange(item, said: String(localized: "It’s back among your items")) { $0.archived = false } } }
@@ -236,7 +238,7 @@ struct ItemPage: View {
                     }
                 }
             }
-            if model.canEdit {
+            if model.canChange(item) {
                 if item.damaged || item.shelf.trashed != nil { Section {
                     Button("Delete for good", role: .destructive) { deleting = true }
                         .confirmationDialog("Delete “\(item.name)”?", isPresented: $deleting, titleVisibility: .visible) {
@@ -256,7 +258,7 @@ struct ItemPage: View {
         .toolbar {
             if model.canEdit, !item.damaged {
                 Button(item.shelf.favorite ? "Remove from favorites" : "Add to favorites", systemImage: item.shelf.favorite ? "star.fill" : "star") { Task { await model.arrange(item) { $0.favorite.toggle() } } }
-                Button("Edit") { model.edit(item) }
+                if model.canChange(item) { Button("Edit") { model.edit(item) } }
             }
         }
         // While the vault is locked it is out of sight.
@@ -309,7 +311,7 @@ struct FilesSection: View {
 
     var body: some View {
         // Nothing of it while there is nothing to show or to do: a section that is empty takes room.
-        if !files.isEmpty || model.canEdit && item.shelf.trashed == nil {
+        if !files.isEmpty || model.canChange(item) && item.shelf.trashed == nil {
             Section {
                 ForEach(files) { f in
                     Button { Task { opened = await model.open(f, of: item) } } label: {
@@ -321,9 +323,9 @@ struct FilesSection: View {
                         } icon: { Image(systemName: "doc") }
                     }
                     .disabled(!f.whole)
-                    .swipeActions(allowsFullSwipe: false) { if model.canEdit { Button("Delete", systemImage: "trash", role: .destructive) { deleting = f } } }
+                    .swipeActions(allowsFullSwipe: false) { if model.canChange(item) { Button("Delete", systemImage: "trash", role: .destructive) { deleting = f } } }
                 }
-                if model.canEdit, item.shelf.trashed == nil {
+                if model.canChange(item), item.shelf.trashed == nil {
                     Menu("Add a file", systemImage: "paperclip") {
                         Button("From Files", systemImage: "folder") { choosing = true }
                         Button("From Photos", systemImage: "photo") { choosingPhoto = true }
@@ -360,7 +362,7 @@ struct SpacePage: View {
 
     init(model: VaultModel, item: Item) {
         (self.model, self.item) = (model, item)
-        _draft = State(initialValue: SpaceDraft(item, among: model.spaces))
+        _draft = State(initialValue: SpaceDraft(item, among: model.places(for: item)))
     }
 
     var body: some View {

@@ -39,7 +39,7 @@ struct ItemPage: View {
                 if let left = item.daysLeftInTrash() {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         Text(L("In the trash. It is not filled in, and it is deleted for good in \(left) days.")).help()
-                        TextButton(L("Put Back")) { desk.putBack() }.disabled(!desk.canSave)
+                        TextButton(L("Put Back")) { desk.putBack() }.disabled(!desk.canChange)
                     }.padding(.top, 10)
                 } else if item.shelf.archived {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {

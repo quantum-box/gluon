@@ -207,7 +207,7 @@
     <string name="share_people">People you share with</string>
     <string name="share_not_in">Waiting until they have confirmed the digits too</string>
     <string name="share_forget">Remove</string>
-    <string name="share_how">The other person chooses “Show a code” in Gluon on a Mac or an iPhone, and you read it here. After that you can share single items: open an item, and choose “Share…”. They can’t see anything else in your vault.</string>
+    <string name="share_how">The other person chooses “Show a code” in Gluon on a Mac or an iPhone, and you read it here. After that you can share an item, or a whole vault with all that is in it. They can’t see anything else.</string>
     <string name="share_scan">Scan their code</string>
     <string name="share_paste">Paste a code they sent</string>
     <string name="share_same">Does the other person see the same digits?</string>
@@ -323,6 +323,15 @@
     <string name="space_drop_text">What should become of its items?</string>
     <string name="space_drop_keep">Keep them in “%1$s”</string>
     <string name="space_drop_trash">Put them in the trash</string>
+    <string name="space_share">Share this vault</string>
+    <string name="space_share_title">Share “%1$s”</string>
+    <string name="space_share_has">They have it</string>
+    <string name="space_share_all">They see everything in this vault, also notes, passkeys and what you add to it later. Files aren’t shared.</string>
+    <string name="space_share_change">They can also add items and move yours to the trash, where you can take them out again.</string>
+    <string name="share_in_vault">Also with “%1$s”, in the vault “%2$s”.</string>
+    <string name="share_in_theirs_change">This item is in a vault of “%1$s”. What you change, everybody gets who has the vault.</string>
+    <string name="share_in_theirs_read">This item is in a vault of “%1$s”. You can only read it. To have one of your own, duplicate it.</string>
+    <string name="share_in_ended">This item was in a vault that is no longer shared with you. It stays as it was, and nobody gets what you change.</string>
     <string name="space_dropped">The vault is deleted</string>
     <string name="tags_of">Tags: %1$s</string>
     <string name="tags">Tags</string>

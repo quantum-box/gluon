@@ -16,6 +16,7 @@ use vault_types::Digest;
 /// People, and items in each direction with each of them. A trial, so few.
 const PEOPLE: usize = 8;
 const OFFERS: usize = 10;
+const VAULTS: usize = 10;
 const NAME: usize = 200;
 
 /// Notes and offers begin with this, items with another byte, so an older program takes neither for an item.
@@ -50,6 +51,8 @@ pub struct Shared {
     pub role: Option<Role>,
     /// Their programs may use it too, if they allow it there.
     pub programs: bool,
+    /// If it is a whole vault. Then `item` is the one with its name.
+    vault: Option<String>,
     list: Digest,
 }
 
@@ -64,14 +67,28 @@ pub struct Incoming {
     pub role: Option<Role>,
     /// Its owner lets programs here use it.
     pub programs: bool,
+    /// It is a whole vault. Then `item` is the one with its name.
+    vault: bool,
 }
 
-/// That an item came from someone else. It is in the own group before the item is, so that no device of the owner
+/// A vault of the owner, or of someone else, with all that is in it. As `Shared` and `Incoming`.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SharedVault {
+    /// What `Shelf::place` says here of the items in it.
+    pub place: String,
+    pub group: Digest,
+    pub contact: Digest,
+    pub role: Option<Role>,
+    pub programs: bool,
+}
+
+/// That an item or a vault came from someone else. It is in the own group before the item is, so that no device of the owner
 /// ever takes it for an own one. Stays until that person is forgotten, also if they take the item back.
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct Foreign {
     group: Digest,
     contact: Digest,
+    vault: bool,
 }
 
 enum Note {
@@ -151,7 +168,10 @@ impl Shared {
             _ => 0,
         };
         let programs = if self.programs && role > 0 { PROGRAMS } else { 0 };
-        write_note(2, &self.group, &self.list, &self.contact, role + programs, &self.item.0)
+        match &self.vault {
+            Some(place) => write_note(5, &self.group, &self.list, &self.contact, role + programs, place.as_bytes()),
+            None => write_note(2, &self.group, &self.list, &self.contact, role + programs, &self.item.0),
+        }
     }
 }
 
@@ -160,7 +180,7 @@ impl Foreign {
         foreign_place(&self.group)
     }
     fn write(&self) -> Zeroizing<Vec<u8>> {
-        write_note(4, &self.group, &Digest([0; 32]), &self.contact, 0, &[])
+        write_note(if self.vault { 6 } else { 4 }, &self.group, &Digest([0; 32]), &self.contact, 0, &[])
     }
 }
 
@@ -175,7 +195,7 @@ impl Note {
                 r.end()?;
                 Ok(Self::Contact(Contact { group: p.group, name, list: p.list, first }))
             }
-            2 => {
+            2 | 5 => {
                 let (role, programs) = match p.number {
                     0 => (None, false),
                     1 => (Some(Role::Read), false),
@@ -184,10 +204,15 @@ impl Note {
                     6 => (Some(Role::Write), true),
                     _ => return Err(VaultError::UnsupportedFormat),
                 };
-                let item = ItemId(p.rest.try_into().map_err(|_| VaultError::IntegrityFailure)?);
-                Ok(Self::Shared(Shared { item, group: p.group, contact: p.contact, role, programs, list: p.list }))
+                let (item, vault) = if p.kind == 5 {
+                    let place = std::str::from_utf8(p.rest).map_err(|_| VaultError::IntegrityFailure)?;
+                    (vault_record(place), Some(place.to_owned()))
+                } else {
+                    (ItemId(p.rest.try_into().map_err(|_| VaultError::IntegrityFailure)?), None)
+                };
+                Ok(Self::Shared(Shared { item, group: p.group, contact: p.contact, role, programs, vault, list: p.list }))
             }
-            4 => Ok(Self::Foreign(Foreign { group: p.group, contact: p.contact })),
+            4 | 6 => Ok(Self::Foreign(Foreign { group: p.group, contact: p.contact, vault: p.kind == 6 })),
             _ => Err(VaultError::UnsupportedFormat),
         }
     }
@@ -199,20 +224,26 @@ fn foreign_place(group: &Digest) -> ItemId {
 fn offer_place(group: &Digest) -> ItemId {
     named("gluon-share-offer", &[&group.0])
 }
-fn write_offer(group: &Digest, list: &Digest, programs: bool) -> Zeroizing<Vec<u8>> {
-    write_note(3, group, list, &Digest([0; 32]), programs.into(), &[])
+fn write_offer(group: &Digest, list: &Digest, programs: bool, vault: bool) -> Zeroizing<Vec<u8>> {
+    write_note(if vault { 7 } else { 3 }, group, list, &Digest([0; 32]), programs.into(), &[])
 }
-/// In its group every shared item has the same name for everybody.
-fn inside(group: &Digest) -> ItemId {
+fn scope(own: &Link, item: ItemId, place: Option<&str>, group: &Digest, ours: bool) -> Scope {
+    match place {
+        Some(place) => Scope::Vault { place: place.into(), group: *group, own: own.replica().group(), ours, apart: BTreeSet::new() },
+        None => Scope::Item { here: item, there: inside(group), ours },
+    }
+}
+/// In its group every shared item has the same name for everybody, and so has the name of a shared vault.
+pub(crate) fn inside(group: &Digest) -> ItemId {
     named("gluon-share-inside", &[&group.0])
 }
 /// In the vault of someone who got it. From the whole name of the group, so it cannot be made to be that of
 /// an item that they have.
-fn arrived_as(group: &Digest) -> ItemId {
-    named("gluon-share-arrived", &[&group.0])
+fn arrived_as(group: &Digest, vault: bool) -> ItemId {
+    if vault { vault_record(&vaults::arrives_in(group)) } else { named("gluon-share-arrived", &[&group.0]) }
 }
 
-fn heads(link: &Link, item: ItemId) -> Result<Vec<Version>> {
+pub(crate) fn heads(link: &Link, item: ItemId) -> Result<Vec<Version>> {
     Ok(link.replica().items()?.find(|(i, _)| **i == item).map_or(vec![], |(_, v)| v.to_vec()))
 }
 
@@ -384,7 +415,7 @@ impl Sharing {
         Ok(self.notes(own)?.contacts.into_values().collect())
     }
     pub fn shared(&self, own: &Link) -> Result<Vec<Shared>> {
-        Ok(self.notes(own)?.shared)
+        Ok(self.notes(own)?.shared.into_iter().filter(|s| s.vault.is_none()).collect())
     }
 
     fn offers(&self, own: &Link, contacts: &BTreeMap<Digest, Contact>) -> Result<Vec<(Incoming, Digest)>> {
@@ -397,16 +428,17 @@ impl Sharing {
             let read = link.replica().items()?.filter_map(|(item, versions)| {
                 // Without permission wins, if there are several.
                 let p = versions.iter().filter(theirs).filter_map(|v| read_note(v.content.as_ref()?).ok()).min_by_key(|p| p.number)?;
-                (p.kind == 3 && offer_place(&p.group) == *item).then_some((p.group, p.list, p.number == 1))
+                (matches!(p.kind, 3 | 7) && offer_place(&p.group) == *item).then_some((p.group, p.list, p.number == 1, p.kind == 7))
             });
             // The first ones stay, whatever else they may offer.
             let mut read: Vec<_> = read.collect();
             read.sort_by_key(|(g, ..)| (!self.items.contains_key(g), *g));
-            for (group, list, programs) in read.into_iter().take(OFFERS) {
+            let (vaults, items): (Vec<_>, Vec<_>) = read.into_iter().partition(|r| r.3);
+            for (group, list, programs, vault) in items.into_iter().take(OFFERS).chain(vaults.into_iter().take(VAULTS)) {
                 let known = group == own.replica().group() || contacts.contains_key(&group);
                 if !known {
                     let role = self.items.get(&group).filter(|l| l.replica().joined()).and_then(|l| l.replica().role().ok()?);
-                    all.entry(group).or_insert((Incoming { group, contact: *contact, item: arrived_as(&group), role, programs }, list));
+                    all.entry(group).or_insert((Incoming { group, contact: *contact, item: arrived_as(&group, vault), role, programs, vault }, list));
                 }
             }
         }
@@ -414,21 +446,38 @@ impl Sharing {
     }
 
     pub fn received(&self, own: &Link) -> Result<Vec<Incoming>> {
+        Ok(self.all_received(own)?.into_iter().filter(|r| !r.vault).collect())
+    }
+
+    /// The vaults of the owner that someone else has too, and then those that came from someone else.
+    pub fn vaults(&self, own: &Link) -> Result<(Vec<SharedVault>, Vec<SharedVault>)> {
+        let given = self.notes(own)?.shared.into_iter().filter_map(|s| Some(SharedVault { place: s.vault?, group: s.group, contact: s.contact, role: s.role, programs: s.programs }));
+        let got = self.all_received(own)?.into_iter().filter(|r| r.vault);
+        let got = got.map(|r| SharedVault { place: vaults::arrives_in(&r.group), group: r.group, contact: r.contact, role: r.role, programs: r.programs });
+        Ok((given.collect(), got.collect()))
+    }
+
+    fn all_received(&self, own: &Link) -> Result<Vec<Incoming>> {
         let Notes { contacts, shared, .. } = self.notes(own)?;
         let ours: BTreeSet<_> = shared.iter().map(|s| s.group).collect();
         Ok(self.offers(own, &contacts)?.into_iter().map(|(r, _)| r).filter(|r| !ours.contains(&r.group)).collect())
     }
 
     /// Items here that are, or were, someone else's. Also those of which this device knows only from another one.
+    /// Those in a vault that was shared say it themselves: see `is_foreign`.
     pub fn foreign(&self, own: &Link) -> Result<BTreeSet<ItemId>> {
-        let noted = self.notes(own)?.foreign.into_iter().map(|f| arrived_as(&f.group));
-        Ok(noted.chain(self.received(own)?.into_iter().map(|r| r.item)).collect())
+        let noted = self.notes(own)?.foreign.into_iter().map(|f| arrived_as(&f.group, f.vault));
+        Ok(noted.chain(self.all_received(own)?.into_iter().map(|r| r.item)).collect())
     }
 
     /// Those that no program may use. Only their owner can allow it. What this device cannot tell, it does not allow.
+    /// Not what is in the vaults of others, which says so itself.
     pub fn barred(&self, own: &Link) -> Result<BTreeSet<ItemId>> {
-        let mut all = self.foreign(own)?;
-        for r in self.received(own)?.iter().filter(|r| r.programs && r.role.is_some()) {
+        let noted = self.notes(own)?.foreign.into_iter().filter(|f| !f.vault).map(|f| arrived_as(&f.group, false));
+        let mut all: BTreeSet<_> = noted.collect();
+        let received = self.received(own)?;
+        all.extend(received.iter().map(|r| r.item));
+        for r in received.iter().filter(|r| r.programs && r.role.is_some()) {
             all.remove(&r.item);
         }
         Ok(all)
@@ -492,15 +541,56 @@ impl Sharing {
         programs: bool,
     ) -> Result<Digest> {
         Self::may_manage(own)?;
-        let Notes { contacts, shared, .. } = self.notes(own)?;
-        if role == Role::Manage || !contacts.contains_key(&contact) {
+        if role == Role::Manage || !self.notes(own)?.contacts.contains_key(&contact) {
             return Err(SyncError::NotAllowed);
         }
         // What came from someone else is theirs to pass on.
         if self.foreign(own)?.contains(&item) {
             return Err(SyncError::NotAllowed);
         }
-        vault.revision(s, item).map_err(SyncError::Vault)?;
+        let p = vault.read(s, item).map_err(SyncError::Vault)?.1;
+        if is_foreign(&p.shelf.place) || p.kind.is_hidden() {
+            return Err(SyncError::NotAllowed);
+        }
+        self.give(own, vault, s, rng, item, None, contact, role, programs)
+    }
+
+    /// The same for a vault with all that is in it, also what comes into it later. It must have a name.
+    #[allow(clippy::too_many_arguments)]
+    pub fn share_vault<S: Storage, C: CheckpointStore>(
+        &mut self,
+        own: &Link,
+        vault: &Vault<S, C>,
+        s: &Session,
+        rng: &dyn Entropy,
+        place: &str,
+        contact: Digest,
+        role: Role,
+        programs: bool,
+    ) -> Result<Digest> {
+        Self::may_manage(own)?;
+        // The one that everybody has is where everything goes that nobody has thought about.
+        if role == Role::Manage || place.is_empty() || is_foreign(place) || !self.notes(own)?.contacts.contains_key(&contact) {
+            return Err(SyncError::NotAllowed);
+        }
+        vault.revision(s, vault_record(place)).map_err(SyncError::Vault)?;
+        self.give(own, vault, s, rng, vault_record(place), Some(place), contact, role, programs)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn give<S: Storage, C: CheckpointStore>(
+        &mut self,
+        own: &Link,
+        vault: &Vault<S, C>,
+        s: &Session,
+        rng: &dyn Entropy,
+        item: ItemId,
+        place: Option<&str>,
+        contact: Digest,
+        role: Role,
+        programs: bool,
+    ) -> Result<Digest> {
+        let shared = self.notes(own)?.shared;
         // Who has left a group never comes back into it, so they get another one, also while others stay in the first.
         let there = |s: &&Shared| {
             let link = (self.contacts.get(&contact), self.items.get(&s.group));
@@ -511,8 +601,11 @@ impl Sharing {
         };
         let here = |s: &&Shared| s.item == item && s.role.is_some();
         let known = shared.iter().filter(here).find(|s| s.contact == contact).or_else(|| shared.iter().filter(here).find(there));
-        let before = shared.iter().filter(|s| s.contact == contact && s.item != item).count();
-        if before >= OFFERS {
+        let before = shared.iter().filter(|s| s.contact == contact && s.item != item && s.vault.is_some() == place.is_some()).count();
+        // Every device of everybody is in the group.
+        let with: BTreeSet<_> = shared.iter().filter(here).map(|s| s.contact).chain([contact]).collect();
+        let devices = own.replica().members()?.count() + with.iter().map(|c| self.devices(own, *c)).sum::<usize>();
+        if before >= if place.is_some() { VAULTS } else { OFFERS } || devices > limits::DEVICES {
             return Err(SyncError::Vault(VaultError::ResourceLimit));
         }
         let (group, list) = match known {
@@ -521,12 +614,12 @@ impl Sharing {
                 let id = vault.identity(s).map_err(SyncError::Vault)?.vault;
                 let client = Client::found(rng, own.replica().device().again()?, id)?;
                 let (group, list) = (client.replica().group(), client.replica().start()?);
-                let scope = Scope::Item { here: item, there: inside(&group), ours: true };
+                let scope = scope(own, item, place, &group, true);
                 self.items.insert(group, Link::begin(&self.folder.join(hex(&group)), vault, s, scope, client)?);
                 (group, list)
             }
         };
-        let note = Shared { item, group, contact, role: Some(role), programs, list };
+        let note = Shared { item, group, contact, role: Some(role), programs, vault: place.map(Into::into), list };
         self.want(own, note.place(), Some(note.write()))?;
         Ok(group)
     }
@@ -625,7 +718,7 @@ impl Sharing {
         // The own group has to know first, or another device of the owner could get the item without the note.
         if own.replica().role()? >= Some(Role::Write) {
             for (r, _) in self.offers(own, &contacts)?.into_iter().filter(|(r, _)| shared.iter().all(|s| s.group != r.group)) {
-                let note = Foreign { group: r.group, contact: r.contact };
+                let note = Foreign { group: r.group, contact: r.contact, vault: r.vault };
                 if Self::wants(own, note.place(), Some(&note.write()))? {
                     self.want(own, note.place(), Some(note.write()))?;
                     told.sending.push(own.replica().group());
@@ -673,7 +766,7 @@ impl Sharing {
         let folder = self.folder.clone();
         let open = |group: &Digest, list: &Digest, scope: Scope| {
             let path = folder.join(hex(group));
-            match Link::open_as(&path, vault, s, scope, group)? {
+            match Link::open_as(&path, vault, s, scope.clone(), group)? {
                 Opened::Link(l) => Ok(*l),
                 _ => Link::begin(&path, vault, s, scope, Client::enter(own.replica().device().again()?, *group, *list, id)),
             }
@@ -687,15 +780,16 @@ impl Sharing {
         }
         let mut items: BTreeMap<Digest, (Digest, Scope)> = BTreeMap::new();
         for n in shared {
-            items.insert(n.group, (n.list, Scope::Item { here: n.item, there: inside(&n.group), ours: true }));
+            items.insert(n.group, (n.list, scope(own, n.item, n.vault.as_deref(), &n.group, true)));
         }
         for (r, list) in self.offers(own, contacts)? {
-            items.entry(r.group).or_insert((list, Scope::Item { here: r.item, there: inside(&r.group), ours: false }));
+            let place = r.vault.then(|| vaults::arrives_in(&r.group));
+            items.entry(r.group).or_insert((list, scope(own, r.item, place.as_deref(), &r.group, false)));
         }
         self.items.retain(|g, _| items.contains_key(g));
         for (group, (list, scope)) in &items {
             if !self.items.contains_key(group) {
-                self.items.insert(*group, open(group, list, *scope)?);
+                self.items.insert(*group, open(group, list, scope.clone())?);
                 new.push(*group);
             }
         }
@@ -732,7 +826,7 @@ impl Sharing {
             return Ok(());
         }
         for n in shared.iter().filter(|n| n.contact == contact.group) {
-            let offer = n.role.is_some().then(|| write_offer(&n.group, &n.list, n.programs));
+            let offer = n.role.is_some().then(|| write_offer(&n.group, &n.list, n.programs, n.vault.is_some()));
             // Only the one who made it writes it again for those who came since: from anybody else it means nothing.
             let old = offer.is_some() && link.unread(offer_place(&n.group))?;
             if old || Self::wants(link, offer_place(&n.group), offer.as_ref().map(|o| &o[..]))? {
@@ -757,13 +851,19 @@ impl Sharing {
         shared: &[Shared],
         told: &mut Tended,
     ) -> Result<()> {
+        let foreign = self.foreign(own)?;
         for (group, link) in &mut self.items {
+            if let Scope::Vault { apart, .. } = &mut link.scope {
+                apart.clone_from(&foreign);
+            }
             if !link.free() {
                 told.sending.extend(link.client.busy().then_some(*group));
                 continue;
             }
-            let Scope::Item { here: item, ours, .. } = link.scope else {
-                continue;
+            let (item, ours) = match link.scope {
+                Scope::Item { here, ours, .. } => (Some(here), ours),
+                Scope::Vault { ours, .. } => (None, ours),
+                _ => continue,
             };
             if ours && manages {
                 let now = members(link)?;
@@ -787,6 +887,15 @@ impl Sharing {
             if !ours && self.wanted.contains_key(&foreign_place(group)) {
                 continue;
             }
+            let Some(item) = item else {
+                let r = link.step_vault(own, vault, s, rng)?;
+                told.brought += r.brought;
+                told.sending.extend(r.sending.then_some(*group));
+                told.conflicts.extend(r.conflicts);
+                told.unusable.extend(r.unusable);
+                told.kept.extend(link.differing(vault, s)?);
+                continue;
+            };
             let r = link.step_item(vault, s, rng)?;
             told.brought += r.brought;
             told.sending.extend(r.sending.then_some(*group));
@@ -803,19 +912,19 @@ impl Sharing {
         Ok(())
     }
 
-    /// The group of an item: the one with something to choose, if it was in several.
-    fn of(&self, item: ItemId) -> Result<(Digest, &Link)> {
-        let these = self.items.iter().filter(|(_, l)| matches!(l.scope, Scope::Item { here, .. } if here == item));
-        let versions = |g: &Digest, l: &Link| heads(l, inside(g)).map_or(0, |v| v.len());
-        these.max_by_key(|(g, l)| versions(g, l)).map(|(g, l)| (*g, l)).ok_or(SyncError::Refused)
+    /// The group of an item, and its name there: the one with something to choose, if it was in several.
+    fn of<S: Storage, C: CheckpointStore>(&self, vault: &Vault<S, C>, s: &Session, item: ItemId) -> Result<(Digest, ItemId)> {
+        let these = self.items.iter().filter_map(|(g, l)| Some((g, l, l.called(vault, s, item)?)));
+        these.max_by_key(|(_, l, there)| heads(l, *there).map_or(0, |v| v.len())).map(|(g, _, there)| (*g, there)).ok_or(SyncError::Refused)
     }
 
     /// Gives up what was changed here, for what the group has. For someone who may only read.
     pub fn follow<S: Storage, C: CheckpointStore>(&self, vault: &mut Vault<S, C>, s: &Session, item: ItemId) -> Result<()> {
-        let link = self.of(item)?.1;
-        let Scope::Item { here: item, there, ours: false } = link.scope else {
+        let (group, there) = self.of(vault, s, item)?;
+        let link = self.items.get(&group).ok_or(SyncError::Refused)?;
+        if !matches!(link.scope, Scope::Item { ours: false, .. } | Scope::Vault { ours: false, .. }) {
             return Err(SyncError::NotAllowed);
-        };
+        }
         let [version] = &heads(link, there)?[..] else {
             return Err(SyncError::Conflicting);
         };
@@ -831,9 +940,9 @@ impl Sharing {
     }
 
     /// What the owner can choose from when both sides have changed an item. See `Link::choices`.
-    pub fn choices(&self, item: ItemId) -> Result<Vec<Choice>> {
-        let (group, link) = self.of(item)?;
-        link.choices(inside(&group))
+    pub fn choices<S: Storage, C: CheckpointStore>(&self, vault: &Vault<S, C>, s: &Session, item: ItemId) -> Result<Vec<Choice>> {
+        let (group, there) = self.of(vault, s, item)?;
+        self.items.get(&group).ok_or(SyncError::Refused)?.choices(there)
     }
 
     /// See `Link::choose`.
@@ -847,13 +956,13 @@ impl Sharing {
         seen: &[VersionId],
         wanted: Option<VersionId>,
     ) -> Result<()> {
-        let group = self.of(item)?.0;
-        self.items.get_mut(&group).ok_or(SyncError::Refused)?.choose(vault, s, rng, inside(&group), seen, wanted)
+        let (group, there) = self.of(vault, s, item)?;
+        self.items.get_mut(&group).ok_or(SyncError::Refused)?.choose(vault, s, rng, there, seen, wanted)
     }
 }
 
 /// Whether someone came since this was written, and cannot read it yet.
-fn unread(client: &Client, item: ItemId) -> Result<bool> {
+pub(crate) fn unread(client: &Client, item: ItemId) -> Result<bool> {
     let newest = client.replica().members()?.map(|(_, m)| m.since).max();
     Ok(client.replica().items()?.any(|(i, v)| *i == item && v.iter().any(|v| Some(v.list) < newest)))
 }
@@ -876,7 +985,7 @@ impl Link {
         if self.replica().role()? != Some(Role::Read) {
             return Ok(false);
         }
-        match View::new(self.scope, vault, s)?.read(there) {
+        match View::new(&self.scope, vault, s)?.read(there) {
             Ok(mine) => Ok(!heads(self, there)?.iter().any(|v| v.content.as_ref().is_some_and(|c| **c == *mine))),
             Err(VaultError::NotFound) => Ok(false),
             Err(e) => Err(SyncError::Vault(e)),
@@ -906,7 +1015,7 @@ impl Link {
 
     /// As `step`, for the one item of this group.
     fn step_item<S: Storage, C: CheckpointStore>(&mut self, vault: &mut Vault<S, C>, s: &Session, rng: &dyn Entropy) -> Result<Report> {
-        let scope = self.scope;
+        let scope = self.scope.clone();
         let Scope::Item { here: item, there, ours } = scope else {
             return Err(SyncError::NotAllowed);
         };
@@ -914,7 +1023,7 @@ impl Link {
             return Ok(Report::default());
         };
         self.saving(vault, s, |client, vault| {
-            let mut plan = client.look(&View::new(scope, vault, s)?)?;
+            let mut plan = client.look(&View::new(&scope, vault, s)?)?;
             let mut report = Report::default();
             // Nothing else belongs here, whatever they send.
             for (_, content) in std::mem::take(&mut plan.bring).into_iter().filter(|(i, _)| *i == there) {
@@ -934,7 +1043,7 @@ impl Link {
                 }
             }
             if report.brought > 0 {
-                plan = client.look(&View::new(scope, vault, s)?)?;
+                plan = client.look(&View::new(&scope, vault, s)?)?;
             }
             if plan.conflicts.contains(&there) {
                 report.conflicts.push(item);
@@ -943,7 +1052,7 @@ impl Link {
             let mine = ours || here(vault, s, item).map_err(SyncError::Vault)?.0.is_some();
             plan.send.retain(|i| *i == there && mine && role >= Role::Write);
             // Who wrote a version is shown to both, so nothing is written again only to save room.
-            report.sending = client.full() && client.tidy(rng, &|_| false)? || client.send(rng, &View::new(scope, vault, s)?, &plan)?;
+            report.sending = client.full() && client.tidy(rng, &|_| false)? || client.send(rng, &View::new(&scope, vault, s)?, &plan)?;
             if ours && unread(client, there)? && !report.sending && role >= Role::Write {
                 client.reissue(rng, &[there])?;
                 report.sending = true;

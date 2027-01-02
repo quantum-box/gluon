@@ -33,6 +33,7 @@ use vault_use::form;
 use vault_use::passkey::{self, Registration, is_excluded};
 use vault_use::rule::Uses;
 use vault_use::site::{Origin, from_safari_domain, is_rp_id, is_valid, parse_origin, same_for_owner};
+use sync::Theirs;
 use wire::*;
 use zeroize::Zeroizing;
 
@@ -436,10 +437,18 @@ pub enum Op {
     /// `[session, vault, trash]` → `[how many]`: what is in it goes to the one that everybody has, with `trash` into the trash,
     /// and then it is gone.
     DropVault = 104,
+    /// Sharing a whole vault, with what comes into it later (docs/adr/0018-shared-vaults.md). Here to the next one belong to
+    /// those from `ShareState` on. What came from others keeps the vault that it is in: `Arrange` refuses with
+    /// `SyncNotAllowed` to take it out, and all that changes it where the owner lets others only read.
+    ///
+    /// `[session, vault, person, role]` → `[]`: as for `ShareItem`. Not the one that everybody has.
+    ShareVault = 105,
+    /// `[session]` → `[[[vault, person, role]...], [[vault, person, role]...]]`: what goes to others, and what came from them.
+    ShareVaults = 106,
 }
 
 impl Op {
-    pub const ALL: [Op; 104] = [
+    pub const ALL: [Op; 106] = [
         Op::Open, Op::Close, Op::Create, Op::Unlock, Op::Lock, Op::State, Op::List, Op::Reveal, Op::OneTimeCode, Op::Add, Op::Edit,
         Op::Delete, Op::PrepareRecovery, Op::ConfirmRecovery, Op::PrepareRotation, Op::Rotate, Op::CancelRotation, Op::Backup,
         Op::VerifyBackup, Op::Restore, Op::PreviewImport, Op::CommitImport, Op::CheckPassword, Op::SuggestPassword,
@@ -456,7 +465,7 @@ impl Op {
         Op::Duplicate, Op::EmptyTrash, Op::KeepMade, Op::ListMade, Op::LeakPrefixes, Op::LeakCount,
         Op::Files, Op::AddFile, Op::SaveFile, Op::RemoveFile,
         Op::OwnPasskeyNew, Op::OwnPasskeyKeep, Op::OwnPasskeyWanted, Op::UnlockOwnPasskey,
-        Op::Vaults, Op::NameVault, Op::DropVault,
+        Op::Vaults, Op::NameVault, Op::DropVault, Op::ShareVault, Op::ShareVaults,
     ];
 
     fn from_number(n: u32) -> Option<Self> {
@@ -1090,11 +1099,18 @@ impl Slot {
         if *now != claimed {
             return Err(Code::SessionExpired);
         }
-        if (Op::SyncState as u32..=Op::ShareForget as u32).contains(&(op as u32)) || (Op::SpareState as u32..=Op::SpareAnswered as u32).contains(&(op as u32)) {
+        if (Op::SyncState as u32..=Op::ShareForget as u32).contains(&(op as u32)) || (Op::SpareState as u32..=Op::SpareAnswered as u32).contains(&(op as u32))
+            || matches!(op, Op::ShareVault | Op::ShareVaults)
+        {
             return self.sync(op, count, r);
         }
         // All ways of programs to an item. A rule may be from before its owner took the permission back.
         let others = if matches!(op, Op::SetRule | Op::Locate | Op::HttpPrepare | Op::SshAnswer) { self.barred()? } else { vec![] };
+        // All that changes what is in a vault. An error counts only for what is in one of someone else.
+        let theirs = match op {
+            Op::Edit | Op::Arrange | Op::Delete | Op::AddFile | Op::RemoveFile | Op::DropVault => self.theirs(),
+            _ => Ok(Theirs::default()),
+        };
         let (_, session) = self.session.as_ref().ok_or(Code::SessionExpired)?;
         let vault = self.vault.as_mut().ok_or(Code::NotFound)?;
         match op {
@@ -1277,7 +1293,11 @@ impl Slot {
                 r.end()?;
                 p.passkeys.clear();
                 p.rules.clear();
-                let (tags, place) = (std::mem::take(&mut p.shelf.tags), std::mem::take(&mut p.shelf.place));
+                let (tags, mut place) = (std::mem::take(&mut p.shelf.tags), std::mem::take(&mut p.shelf.place));
+                // The way to have one of someone else as an own one.
+                if vault_link::is_foreign(&place) {
+                    place.clear();
+                }
                 p.shelf = Shelf::default();
                 (p.shelf.tags, p.shelf.place) = (tags, place);
                 let item = ItemId(request.0);
@@ -1375,6 +1395,7 @@ impl Slot {
                 let (file, item, base) = (r.id()?, ItemId(r.id()?), RevisionId(r.id()?));
                 let (name, from) = (r.text(limits::SHORT_FIELD)?, path(&mut r)?);
                 r.end()?;
+                Theirs::may_change(&theirs, &vault.read(session, item)?.1.shelf.place)?;
                 let (revision, anchored) = files::add(vault, session, file, item, base, name, &from)?;
                 saved(item, Saved { revision, anchored })
             }
@@ -1389,9 +1410,11 @@ impl Slot {
                 expects(4)?;
                 let (item, base, file) = (ItemId(r.id()?), RevisionId(r.id()?), r.id()?);
                 r.end()?;
-                if vault.revision(session, item)? != base {
+                let (current, p) = vault.read(session, item)?;
+                if current != base {
                     return Err(Code::RevisionConflict);
                 }
+                Theirs::may_change(&theirs, &p.shelf.place)?;
                 confirmed(files::remove(vault, session, item, file)?)
             }
             Op::Edit => {
@@ -1404,6 +1427,7 @@ impl Slot {
                 if p.kind.is_hidden() {
                     return Err(Code::NotFound);
                 }
+                Theirs::may_change(&theirs, &p.shelf.place)?;
                 let (before, now) = (Before::of(&p), unix_time());
                 change(&mut r, &mut p)?;
                 r.end()?;
@@ -1451,6 +1475,7 @@ impl Slot {
                     p.shelf.replaced.clear();
                 }
                 // The time of the first move counts, or whoever changes a tag there would keep it from ever ending.
+                let (was, place) = (p.shelf.trashed.is_some(), p.shelf.place.clone());
                 p.shelf.trashed = if r.flag()? { p.shelf.trashed.or_else(|| Some(unix_time())) } else { None };
                 p.shelf.place = r.text(limits::SHORT_FIELD)?.into();
                 r.end()?;
@@ -1459,6 +1484,11 @@ impl Slot {
                 }
                 if !p.shelf.is_valid() {
                     return Err(Code::BadRequest);
+                }
+                Theirs::may_move(&theirs, Some(item), &place, &p.shelf.place)?;
+                // For everybody else it is gone while it is in the trash.
+                if was != p.shelf.trashed.is_some() {
+                    Theirs::may_change(&theirs, &place)?;
                 }
                 saved(item, vault.put(session, request, item, Some(base), &p)?)
             }
@@ -1478,6 +1508,7 @@ impl Slot {
                 expects(3)?;
                 let (which, trash) = (r.text(limits::SHORT_FIELD)?, r.flag()?);
                 r.end()?;
+                Theirs::may_drop(&theirs, which)?;
                 let moved = vaults::drop(vault, session, which, trash)?;
                 reply(1, 16, |w| _ = w.u64(moved as u64))
             }
@@ -1540,7 +1571,10 @@ impl Slot {
                 expects(4)?;
                 let (request, item, base) = (RequestId(r.id()?), ItemId(r.id()?), RevisionId(r.id()?));
                 r.end()?;
-                if vault.revision(session, item) == Ok(base) {
+                if let Ok((current, p)) = vault.read(session, item)
+                    && current == base
+                {
+                    Theirs::may_change(&theirs, &p.shelf.place)?;
                     files::leave(vault, session, &BTreeSet::from([item]))?;
                 }
                 confirmed(vault.delete(session, request, item, base)?.anchored)

@@ -467,6 +467,35 @@ import XCTest
         await sync.takeBack(try XCTUnwrap(sync.sharing?.given(item.id).first))
         XCTAssertNil(sync.problem)
         try await eventually("it is taken back", mac, other, sync: sync) { sync.sharing?.given(item.id).isEmpty == true }
+
+        // A vault goes with what comes into it later.
+        var name = SpaceName(nil, among: phone.spaces)
+        name.new = "Work"
+        await phone.name(name)
+        let work = try XCTUnwrap(phone.spaces.last)
+        XCTAssertTrue(phone.canShare(work))
+        let refusedAgain = await sync.share(work, with: person, .reads, programs: false)
+        XCTAssertFalse(refusedAgain)
+        sync.prove = prove
+        let whole = await sync.share(work, with: person, .reads, programs: false)
+        XCTAssertTrue(whole)
+        XCTAssertNil(sync.problem)
+        XCTAssertEqual(sync.sharing?.given(work).map(\.role), [.reads])
+        XCTAssertEqual(sync.sharing?.hasNothing(with: person), false)
+        await phone.arrange(try XCTUnwrap(phone.items.first { $0.name == "GitHub" })) { $0.space = work.id }
+        var arrived = false
+        for _ in 0..<200 where !arrived {
+            await other.exchange()
+            sync.hurry()
+            sync.tend()
+            let (items, spaces) = (try await other.vault.items(), try await other.vault.spaces())
+            arrived = spaces.last.map { s in s.isTheirs && s.name == "Work" && items.contains { $0.name == "GitHub" && $0.shelf.space == s.id } } == true
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertTrue(arrived)
+        await sync.takeBack(try XCTUnwrap(sync.sharing?.given(work).first))
+        XCTAssertNil(sync.problem)
+        try await eventually("the vault is taken back", mac, other, sync: sync) { sync.sharing?.givenSpaces.isEmpty == true }
         await sync.forget(person)
         XCTAssertNil(sync.problem)
         XCTAssertEqual(sync.sharing?.people, [])

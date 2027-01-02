@@ -1,6 +1,7 @@
 "Your Mac has a question for you" = "Macから確認が来ています";
 "This isn’t a Gluon QR code. Scan the one shown under “Add a Phone” on your Mac." = "GluonのQRコードではありません。Macの「スマホを追加」の画面のものを読み取ってください";
 "Allow the camera for this app in the iPhone’s Settings, then try again." = "iPhoneの設定で、このアプリにカメラを許可してから、もう一度押してください";
+"Also with “%@”, in the vault “%@”." = "保管庫「%2$@」で、「%1$@」にも共有しています。";
 "Sent to your Mac. Now approve this phone on your Mac’s screen." = "Macに送りました。Macの画面で、登録を許可してください";
 "Time ran out. Nothing was handed over." = "時間切れです。何も渡していません";
 "Sent your approval. You can see the result on your Mac under “Activity”." = "「許可」を送りました。結果はMacの「使用の記録」で見られます";
@@ -46,6 +47,7 @@
 "Couldn’t read that file." = "ファイルを読めませんでした";
 "Enter your password once. After that, Face ID or Touch ID works again." = "パスワードを1回入れてください。その後は、またFace IDかTouch IDで開けます";
 "Fill in from Gluon" = "Gluonから入力";
+"First you and the other person make sure that you have found each other. After that you can share an item, or a whole vault with all that is in it. They can’t see anything else." = "先に、相手とお互いを確かめ合います。そのあと、項目を1件ずつ、または保管庫を丸ごと共有できます。それ以外の中身は、相手には見えません。";
 "Gluon has nothing for this page. Add the page to the sites of an item in Gluon." = "このページに使える項目はありません。Gluonで、項目のサイトにこのページを足してください。";
 "Gluon has no card and no address yet. Add one in the app." = "カードも住所もまだありません。アプリで足してください。";
 "Gluon can’t make the kind of passkey that this site asks for." = "このサイトが求める種類のパスキーは、Gluonでは作れません。";
@@ -104,6 +106,8 @@
 "This is too large for Gluon." = "大きすぎて扱えません";
 "This isn’t a Gluon backup, or it’s damaged." = "Gluonのバックアップではないか、壊れています";
 "This item can’t be read. Look at it on your Mac." = "この項目は読めません。Macで確かめてください。";
+"This item is in a vault of “%@”. What you change, everybody gets who has the vault." = "この項目は、「%@」の保管庫にあります。変更すると、保管庫を共有している全員に届きます。";
+"This item is in a vault of “%@”. You can only read it. To have one of your own, duplicate it." = "この項目は、「%@」の保管庫にあります。見ることだけができます。自分のものにするには、複製してください。";
 "This was made with a newer Gluon. Update this app first." = "新しい版のGluonで作られています。先にこのアプリを更新してください";
 "Try again" = "もう一度";
 "Update from a Mac backup" = "Macのバックアップで更新";
@@ -161,7 +165,6 @@
 "Can read it, and let programs use it" = "読むことと、プログラムに使わせることができます";
 "Couldn’t confirm it’s you. Nothing was changed." = "本人を確かめられませんでした。何も変えていません";
 "Does the other person see the same digits?" = "相手にも同じ数字が出ていますか？";
-"First you and the other person make sure that you have found each other. After that you can share single items: open an item, and choose “Share…”. They can’t see anything else in your vault." = "先に、相手とお互いを確かめ合います。そのあと、項目を開いて「共有…」を押すと、1件ずつ共有できます。保管庫のほかの中身は、相手には見えません。";
 "If they sent you the code, copy it and paste it here." = "コードが送られてきたときは、コピーしてここに貼り付けてください。";
 "If you aren’t together, call each other and read the digits aloud. Don’t send them the same way as the code. If they’re different, somebody may be in between: cancel, and start again." = "離れているときは、電話で数字を読み上げてください。コードと同じ方法では送らないでください。違うときは、だれかが間に入っているかもしれません。やめて、最初からやり直してください。";
 "Name" = "名前";
@@ -178,6 +181,7 @@
 "Replace “%@” with their version" = "「%@」を相手の版に戻します";
 "Send the code instead" = "コードを送る";
 "Share" = "共有する";
+"Share this vault" = "この保管庫を共有";
 "Share “%@”" = "「%@」を共有";
 "Share “%@” with “%@”" = "「%1$@」を「%2$@」と共有します";
 "Shared. It arrives when Gluon is open on the other side." = "共有しました。相手がGluonを開いているときに届きます。";
@@ -190,9 +194,12 @@
 "Take it back from “%@”" = "「%@」との共有を取り消す";
 "The other person didn’t answer in time. Start again with a new code." = "相手から時間内に返事がありませんでした。新しいコードでやり直してください";
 "There’s nobody yet whom you can share this with. In Settings, choose “Sync with your Mac”, then “Add someone”. The other person has to confirm the digits too." = "共有できる相手がまだいません。設定の「Macと同期する」から「相手を追加」を選んでください。相手も数字を確かめる必要があります。";
+"They can also add items and move yours to the trash, where you can take them out again." = "相手は項目を足すことも、あなたの項目をごみ箱に移すこともできます。ごみ箱からは、あなたが元に戻せます。";
+"They have it" = "共有している相手";
 "They can" = "できること";
 "They decide there for which programs. Whoever can read a password can also hand it to a program by themselves." = "どのプログラムに使わせるかは、相手が決めます。パスワードを読める人は、自分でプログラムに渡すこともできます。";
 "They see everything in this item, the notes too." = "相手には、メモも含めて、この項目の中身がすべて見えます。";
+"They see everything in this vault, also notes, passkeys and what you add to it later. Files aren’t shared." = "相手には、この保管庫の中身がすべて見えます。メモとパスキー、あとから足すものも含みます。添付ファイルは共有されません。";
 "They see everything in this item, the notes too. That includes its passkeys, with which they can sign in as you." = "相手には、メモも含めて、この項目の中身がすべて見えます。パスキーも渡るので、相手はあなたとしてサインインできます。";
 "This isn’t a code for sharing, or it no longer works. Ask the other person for a new one." = "共有のためのコードではないか、期限が切れています。相手に新しいコードを出してもらってください";
 "This item belongs to “%@”. What you change, they get too." = "「%@」の項目です。あなたが変えると、相手にも届きます。";
@@ -247,6 +254,7 @@
 "The user name is empty. Only the password will be filled in." = "ユーザー名が空です。このままだと、パスワードだけが入力されます。";
 "This isn’t a QR code for one-time codes. The site shows it where you turn on two-step sign-in." = "ワンタイムコードのQRコードではありません。サイトで2段階認証を始めるときに出るものを読み取ってください。";
 "This item was changed somewhere else first. Look at it, then try again." = "先にほかの場所で、この項目が変わりました。中身を見てから、もう一度試してください";
+"This item was in a vault that is no longer shared with you. It stays as it was, and nobody gets what you change." = "この項目があった保管庫の共有は終わりました。項目はそのまま残り、変更しても誰にも届きません。";
 "This key can’t be used. Only Ed25519 SSH keys without a passphrase work." = "この鍵は使えません。使えるのは、パスフレーズのないEd25519のSSH鍵だけです";
 "Undo" = "元に戻す";
 "Use AutoFill on the whole site" = "自動入力を、同じサイト全体で使う";

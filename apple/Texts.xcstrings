@@ -199,44 +199,6 @@
         }
       }
     },
-    "They get %@ items, with everything in them, also notes and passkeys. Items that you add to this vault later are not shared by themselves.": {
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "They get %@ item, with everything in it, also notes and passkeys. Items that you add to this vault later are not shared by themselves."
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "They get %@ items, with everything in them, also notes and passkeys. Items that you add to this vault later are not shared by themselves."
-                }
-              }
-            }
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "メモやパスキーも含めて、%@件の項目の中身がすべて相手に届きます。後からこの保管庫に入れた項目は、自動では共有されません。"
-          }
-        }
-      }
-    },
-    "This person already has everything of yours that is in this vault.": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "この相手とは、この保管庫にあるあなたの項目を、すべて共有しています。"
-          }
-        }
-      }
-    },
     "Vault: %@": {
       "localizations": {
         "ja": {
@@ -491,16 +453,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@（httpsかどうかと、ポート番号は不明）"
-          }
-        }
-      }
-    },
-    "%@ and %@ more": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@、ほか%2$@件"
           }
         }
       }
@@ -1693,16 +1645,6 @@
         }
       }
     },
-    "During the trial, one person can get up to %@ items from you. There is room for %@ more.": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "お試しの間、1人の相手と共有できる項目は%1$@件までです。あと%2$@件共有できます。"
-          }
-        }
-      }
-    },
     "Email": {
       "localizations": {
         "ja": {
@@ -1823,42 +1765,42 @@
         }
       }
     },
-    "give %@ items to “%@”, who can then see all that is in them and change it: %@. Asked for in Gluon’s window": {
+    "give the vault “%@” to “%@”, who can then see all that is in it and change it, also what you add later, asked for in Gluon’s window": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Gluonの画面から、%1$@件の項目を「%2$@」と共有（相手は中身をすべて見て、変更もできます）: %3$@"
+            "value": "Gluonの画面から、保管庫「%1$@」を「%2$@」と共有（相手は、あとから足すものも含めて、中身をすべて見て、変更もできます）"
           }
         }
       }
     },
-    "give %@ items to “%@”, who can then see all that is in them and let programs use it: %@. Asked for in Gluon’s window": {
+    "give the vault “%@” to “%@”, who can then see all that is in it and let programs use it, also what you add later, asked for in Gluon’s window": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Gluonの画面から、%1$@件の項目を「%2$@」と共有（相手は中身をすべて見て、プログラムに使わせることもできます）: %3$@"
+            "value": "Gluonの画面から、保管庫「%1$@」を「%2$@」と共有（相手は、あとから足すものも含めて、中身をすべて見て、プログラムにも使わせられます）"
           }
         }
       }
     },
-    "give %@ items to “%@”, who can then see all that is in them, change it and let programs use it: %@. Asked for in Gluon’s window": {
+    "give the vault “%@” to “%@”, who can then see all that is in it, also what you add later, asked for in Gluon’s window": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Gluonの画面から、%1$@件の項目を「%2$@」と共有（相手は中身をすべて見て、変更し、プログラムに使わせることもできます）: %3$@"
+            "value": "Gluonの画面から、保管庫「%1$@」を「%2$@」と共有（相手は、あとから足すものも含めて、中身をすべて見られます）"
           }
         }
       }
     },
-    "give %@ items to “%@”, who can then see all that is in them: %@. Asked for in Gluon’s window": {
+    "give the vault “%@” to “%@”, who can then see all that is in it, change it and let programs use it, also what you add later, asked for in Gluon’s window": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Gluonの画面から、%1$@件の項目を「%2$@」と共有（相手は中身をすべて見られます）: %3$@"
+            "value": "Gluonの画面から、保管庫「%1$@」を「%2$@」と共有（相手は、あとから足すものも含めて、中身をすべて見て、変更し、プログラムにも使わせられます）"
           }
         }
       }
@@ -2345,26 +2287,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "セキュリティコード"
-          }
-        }
-      }
-    },
-    "Share What Is in “%@”": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "「%@」の中身を共有"
-          }
-        }
-      }
-    },
-    "Share What Is in “%@”…": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "「%@」の中身を共有…"
           }
         }
       }
@@ -6561,12 +6483,12 @@
         }
       }
     },
-    "know the person whose device shows the digits %@ as “%@”, so that you can share single items with each other, asked for in Gluon’s window": {
+    "know the person whose device shows the digits %@ as “%@”, so that you can share items and vaults with each other, asked for in Gluon’s window": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Gluonの画面から、「%1$@」と表示している端末の持ち主を「%2$@」として登録（項目を1件ずつ共有できるようになります）"
+            "value": "Gluonの画面から、「%1$@」と表示している端末の持ち主を「%2$@」として登録（項目や保管庫を共有できるようになります）"
           }
         }
       }
@@ -8337,12 +8259,12 @@
         }
       }
     },
-    "One of you shows a code, and the other enters it. After that you can share single items: open an item, and press “Share…”. Nothing else in your vault can be seen by the other person.": {
+    "One of you shows a code, and the other enters it. After that you can share an item, or a whole vault with all that is in it. Nothing else can be seen by the other person.": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "どちらかがコードを表示し、もう一人が入力します。そのあと、項目を開いて「共有…」を押すと、1件ずつ共有できます。保管庫のほかの中身は、相手には見えません。"
+            "value": "どちらかがコードを表示し、もう一人が入力します。そのあと、項目を1件ずつ、または保管庫を丸ごと共有できます。それ以外の中身は、相手には見えません。"
           }
         }
       }
@@ -10121,6 +10043,16 @@
         }
       }
     },
+    "Share “%@”…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」を共有…"
+          }
+        }
+      }
+    },
     "Shared. It arrives when Gluon is open on the other side": {
       "localizations": {
         "ja": {
@@ -10697,6 +10629,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "「%@」との共有を取り消す"
+          }
+        }
+      }
+    },
+    "Take the vault back from “%@”": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」との保管庫の共有を取り消す"
           }
         }
       }
@@ -12131,6 +12073,26 @@
         }
       }
     },
+    "This item is in a vault of “%@”. What you change here, everybody gets who has the vault.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この項目は、「%@」の保管庫にあります。ここで変更すると、保管庫を共有している全員に届きます。"
+          }
+        }
+      }
+    },
+    "This item is in a vault of “%@”. You can only read it. To have one of your own, duplicate it.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この項目は、「%@」の保管庫にあります。見ることだけができます。自分のものにするには、複製してください。"
+          }
+        }
+      }
+    },
     "This item belongs to “%@”. You can only read it. What you change here stays on your devices.": {
       "localizations": {
         "ja": {
@@ -12157,6 +12119,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "この項目は、ほかの場所で先に変更されました。「やめる」を押して、項目を見てから、もう一度作ってください。"
+          }
+        }
+      }
+    },
+    "This item was in a vault that is no longer shared with you. It stays as it was, and nobody gets what you change.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この項目があった保管庫の共有は終わりました。項目はそのまま残り、ここで変更しても誰にも届きません。"
           }
         }
       }
@@ -12307,6 +12279,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "試作版の保管庫です"
+          }
+        }
+      }
+    },
+    "This vault is no longer shared with you. What is still in it goes to the trash for %@ days.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この保管庫の共有は終わりました。残っている中身は、%@日間ゴミ箱に入ります。"
           }
         }
       }
@@ -13017,6 +12999,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "お互いに共有している項目がある間は、この人を外せません。"
+          }
+        }
+      }
+    },
+    "Whoever has the vault “%@” has this item too: %@.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保管庫「%1$@」を共有しているので、この項目は次の人にも見えます: %2$@"
           }
         }
       }
@@ -13959,12 +13951,42 @@
         }
       }
     },
+    "They cannot add, change or delete anything in it.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相手は、項目を足すことも、変更や削除もできません。"
+          }
+        }
+      }
+    },
+    "They can also add items and move yours to the trash, where you can take them out again.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相手は項目を足すことも、あなたの項目をゴミ箱に移すこともできます。ゴミ箱からは、あなたが元に戻せます。"
+          }
+        }
+      }
+    },
     "They see everything in this item, the notes too.": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "相手には、メモも含めて、この項目のすべてが見えます。"
+          }
+        }
+      }
+    },
+    "They see everything in this vault, also notes, passkeys and what you add to it later. Files are not shared.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相手には、この保管庫の中身がすべて見えます。メモとパスキー、あとから足すものも含みます。添付ファイルは共有されません。"
           }
         }
       }

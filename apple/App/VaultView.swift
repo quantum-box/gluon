@@ -48,9 +48,9 @@ struct VaultView: View {
 
     @ToolbarContentBuilder private var tools: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-            Button(L("Add Item"), systemImage: "plus") { desk.add() }.disabled(!desk.canSave).help(model.readOnly ?? L("Add Item (⌘N)"))
+            Button(L("Add Item"), systemImage: "plus") { desk.add() }.disabled(!desk.canAdd).help(model.readOnly ?? L("Add Item (⌘N)"))
             Button(L("Edit"), systemImage: "pencil") { desk.edit() }.labelStyle(.titleAndIcon)
-                .disabled(!desk.canSave || desk.item == nil).help(model.readOnly ?? L("Edit (⌘E)"))
+                .disabled(!desk.canChange || desk.item == nil).help(model.readOnly ?? L("Edit (⌘E)"))
             Menu(L("More Actions"), systemImage: "ellipsis") {
                 Button(L("Make an SSH Key for Git…")) { desk.makeKey() }.disabled(!desk.canSave)
                 Button(L("Use in the Terminal and with AI…")) { desk.explainTerminal() }.disabled(desk.busy)
@@ -58,7 +58,7 @@ struct VaultView: View {
                 ShelfItems(desk: desk)
                 Divider()
                 Button(L("Duplicate")) { desk.duplicate() }.disabled(!desk.canSave || desk.item == nil || desk.item?.shelf.trashed != nil)
-                Button(VaultCommands.delete(model.selected), role: .destructive) { desk.delete() }.disabled(!desk.canSave || model.selected == nil)
+                Button(VaultCommands.delete(model.selected), role: .destructive) { desk.delete() }.disabled(!desk.canChange || model.selected == nil)
                 Divider()
                 CareItems(desk: desk)
             }
@@ -95,7 +95,7 @@ struct VaultView: View {
             FirstStepsPage(model: model, desk: desk, list: $list, openSettings: openSettings)
         } else if model.items.isEmpty {
             Nothing("tray", L("There is nothing here yet"), L("Items that you add appear here")) {
-                MainButton(L("Add Your First Item"), "plus", key: "⌘N") { desk.add() }.disabled(!desk.canSave)
+                MainButton(L("Add Your First Item"), "plus", key: "⌘N") { desk.add() }.disabled(!desk.canAdd)
                 TextButton(L("Import from Another App…")) { desk.begin(.importing) }
             }
         } else if model.shown.isEmpty, model.search.isEmpty {
@@ -103,7 +103,7 @@ struct VaultView: View {
         } else if model.shown.isEmpty {
             Nothing("magnifyingglass", L("“\(model.search.visible.short(20))” was not found"), L("Searched in names, user names, sites and kinds")) {
                 MainButton(L("Clear Search"), key: "esc") { model.search = "" }
-                TextButton(L("Add “\(model.search.visible.short(12))”…")) { desk.add(model.search) }.disabled(!desk.canSave)
+                TextButton(L("Add “\(model.search.visible.short(12))”…")) { desk.add(model.search) }.disabled(!desk.canAdd)
             }
         } else {
             Nothing("key", L("Type the name you are looking for"), L("Choose with ↑↓, copy with ↩"))
@@ -130,7 +130,7 @@ struct VaultView: View {
         case .space(let item): SpaceSheet(model: model, item: item)
         case .nameSpace(let space): SpaceNameSheet(model: model, space: space)
         case .dropSpace(let space): DropSpaceSheet(model: model, space: space)
-        case .shareSpace(let space): ShareSpaceSheet(model: model, space: space) { openSettings(.devices) }
+        case .shareSpace(let space): ShareSpaceSheet(model: model, desk: desk, space: space) { openSettings(.devices) }
         case .large(let part): LargeSheet(model: model, part: part)
         case .made: MadeSheet(model: model)
         case .emptyTrash:

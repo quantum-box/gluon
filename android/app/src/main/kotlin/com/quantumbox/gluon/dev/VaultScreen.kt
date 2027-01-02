@@ -184,8 +184,8 @@ fun VaultScreen(model: VaultModel, scanSync: (Boolean) -> Unit, scanCode: () -> 
                     val item = model.shown
                     if (e != null) TextButton(model::save, enabled = e.isComplete && !e.saving && !e.conflict && model.canEdit) { Text(stringResource(R.string.edit_save)) }
                     else if (sync == null && model.canEdit) {
-                        if (item == null) TextButton({ model.add() }) { Text(stringResource(R.string.edit_add)) }
-                        else if (!item.damaged) TextButton({ model.edit(item) }) { Text(stringResource(R.string.edit_edit)) }
+                        if (item == null) { if (model.canAdd) TextButton({ model.add() }) { Text(stringResource(R.string.edit_add)) } }
+                        else if (!item.damaged && model.canChange(item)) TextButton({ model.edit(item) }) { Text(stringResource(R.string.edit_edit)) }
                     }
                     if (sync == null && e == null && item == null && model.step == VaultModel.Step.Open) TextButton(model::lockHere) { Text(stringResource(R.string.lock)) }
                 })
@@ -402,7 +402,7 @@ private fun ItemPage(model: VaultModel, item: Item) {
 @Composable
 private fun Deleting(model: VaultModel, item: Item) {
     var asked by remember(item.id) { mutableStateOf(false) }
-    if (!model.canEdit) return
+    if (!model.canChange(item)) return
     if (!item.damaged && item.shelf.trashed == null) return Column {
         TextButton({ model.trash(item) }) { Text(stringResource(R.string.trash_in), color = MaterialTheme.colorScheme.error) }
         Quiet(stringResource(R.string.trash_days, Shelf.DAYS_IN_TRASH), Modifier.padding(horizontal = 12.dp))

@@ -8,8 +8,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
@@ -80,25 +82,28 @@ fun SharingPart(model: VaultModel, sync: PhoneSync, all: Sharing, item: Item) = 
     var giving by remember(item.id) { mutableStateOf(false) }
     var following by remember(item.id) { mutableStateOf(false) }
     DisposableEffect(item.id) { onDispose { sync.calm() } }
-    @Composable fun name(s: Sharing.Share) = all.person(s.person)?.name?.visible ?: stringResource(R.string.share_unknown)
+    val space = model.spaces.find { it.id == item.shelf.space } ?: Space(item.shelf.space)
+    val whole = all.received(space)
+    @Composable fun name(s: Sharing.Share) = all.named(s.person)
+    @Composable fun Kept(whose: String) {
+        if (item.id !in sync.kept) return
+        Text(stringResource(R.string.share_kept, whose), color = MaterialTheme.colorScheme.error)
+        Other(R.string.share_follow, !sync.working) { following = true }
+    }
     Heading(R.string.share_title)
     val theirs = all.received(item.id)
-    if (theirs != null) {
+    if (whole != null) {
+        Text(stringResource(if (whole.role == Sharing.Role.Changes) R.string.share_in_theirs_change else R.string.share_in_theirs_read, all.named(whole.person)))
+        Kept(all.named(whole.person))
+    } else if (space.isTheirs) Text(stringResource(R.string.share_in_ended)) else if (theirs != null) {
         Text(stringResource(if (theirs.role == Sharing.Role.Changes) R.string.share_theirs_change else R.string.share_theirs_read, name(theirs)))
-        if (item.id in sync.kept) {
-            Text(stringResource(R.string.share_kept, name(theirs)), color = MaterialTheme.colorScheme.error)
-            Other(R.string.share_follow, !sync.working) { following = true }
-        }
+        Kept(name(theirs))
     } else {
         val given = all.given(item.id)
-        if (given.isEmpty()) Quiet(stringResource(R.string.share_only_you))
-        for (s in given) Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(name(s))
-                Quiet(stringResource(s.says))
-            }
-            if (s.role != Sharing.Role.None) TextButton({ sync.takeBack(s) }, enabled = !sync.working) { Text(stringResource(R.string.share_take_back)) }
-        }
+        val wholes = all.given(space)
+        for (w in wholes) Text(stringResource(R.string.share_in_vault, all.named(w.person), space.name()))
+        if (given.isEmpty() && wholes.isEmpty()) Quiet(stringResource(R.string.share_only_you))
+        for (s in given) Has(name(s), s.role, s.programs, !sync.working) { sync.takeBack(s) }
         if (giving) Give(model, sync, all, item) { giving = false } else Other(R.string.share_give, !sync.working) { giving = true }
     }
     Problem(sync.problem)
@@ -131,13 +136,7 @@ private fun Give(model: VaultModel, sync: PhoneSync, all: Sharing, item: Item, d
     Text(stringResource(R.string.share_can), fontWeight = FontWeight.Bold)
     Choice(stringResource(R.string.share_read), !changes) { changes = false }
     Choice(stringResource(R.string.share_change), changes) { changes = true }
-    if (item.kind != Item.NOTE) {
-        Row(Modifier.fillMaxWidth().toggleable(programs, role = Role.Checkbox) { programs = it }, verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(programs, null, Modifier.padding(12.dp))
-            Text(stringResource(R.string.share_programs))
-        }
-        if (programs) Quiet(stringResource(R.string.share_programs_text))
-    }
+    if (item.kind != Item.NOTE) Programs(programs) { programs = it }
     Text(stringResource(if (item.passkeys.isEmpty()) R.string.share_all else R.string.share_all_passkeys))
     Quiet(stringResource(R.string.share_later))
     Quiet(stringResource(R.string.share_trial))
@@ -147,10 +146,76 @@ private fun Give(model: VaultModel, sync: PhoneSync, all: Sharing, item: Item, d
     Other(R.string.cancel, !sync.working, done)
 }
 
-private val Sharing.Share.says @StringRes get() = when (role) {
-    Sharing.Role.None -> R.string.share_ending
-    Sharing.Role.Reads -> if (programs) R.string.share_reads_programs else R.string.share_reads
-    Sharing.Role.Changes -> if (programs) R.string.share_changes_programs else R.string.share_changes
+/** A vault with all that is in it, also what comes into it later: who has it, and who else is to have it. */
+@Composable
+fun ShareSpaceDialog(model: VaultModel, sync: PhoneSync, space: Space, close: () -> Unit) {
+    val context = LocalContext.current
+    val all = sync.people ?: Sharing()
+    val title = space.name()
+    val (people, given) = all.possible(space) to all.given(space)
+    // Most likely someone who does not have it yet.
+    var chosen by remember { mutableStateOf((people.find { p -> given.none { it.person == p.id } } ?: people.firstOrNull())?.id) }
+    val person = people.find { it.id == chosen }
+    val now = given.find { it.person == chosen && it.role != Sharing.Role.None }
+    var changes by remember(chosen) { mutableStateOf(now?.role == Sharing.Role.Changes) }
+    var programs by remember(chosen) { mutableStateOf(now?.programs == true) }
+    DisposableEffect(space.id) { onDispose { sync.calm() } }
+    AlertDialog(
+        onDismissRequest = { if (!sync.working) close() },
+        title = { Text(stringResource(R.string.space_share_title, title)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (given.isNotEmpty()) Heading(R.string.space_share_has)
+                for (w in given) Has(all.named(w.person), w.role, w.programs, !sync.working) { model.touched(); sync.takeBack(w) }
+                if (person == null) Text(stringResource(R.string.share_nobody)) else {
+                    Heading(R.string.share_with)
+                    for (p in people) Choice(p.name.visible, p.id == person.id) { model.touched(); chosen = p.id }
+                    Heading(R.string.share_can)
+                    Choice(stringResource(R.string.share_read), !changes) { model.touched(); changes = false }
+                    Choice(stringResource(R.string.share_change), changes) { model.touched(); changes = true }
+                    if (changes) Quiet(stringResource(R.string.space_share_change))
+                    Programs(programs) { model.touched(); programs = it }
+                    Text(stringResource(R.string.space_share_all))
+                    Quiet(stringResource(R.string.share_later))
+                    Quiet(stringResource(R.string.share_trial))
+                }
+                Problem(sync.problem)
+            }
+        },
+        confirmButton = {
+            if (person != null) TextButton({
+                model.touched()
+                sync.share(space, person, if (changes) Sharing.Role.Changes else Sharing.Role.Reads, programs, close) { model.prove(context, R.string.share_prove_give, title, person.name.visible) }
+            }, enabled = !sync.working) { Text(stringResource(R.string.share_yes)) }
+        },
+        dismissButton = { TextButton(close, enabled = !sync.working) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+@Composable
+private fun Sharing.named(person: Bytes) = person(person)?.name?.visible ?: stringResource(R.string.share_unknown)
+
+/** Someone who has it, and a way to end that. */
+@Composable
+private fun Has(name: String, role: Sharing.Role, programs: Boolean, ready: Boolean, takeBack: () -> Unit) = Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+    Column(Modifier.weight(1f)) {
+        Text(name)
+        Quiet(stringResource(when (role) {
+            Sharing.Role.None -> R.string.share_ending
+            Sharing.Role.Reads -> if (programs) R.string.share_reads_programs else R.string.share_reads
+            Sharing.Role.Changes -> if (programs) R.string.share_changes_programs else R.string.share_changes
+        }))
+    }
+    if (role != Sharing.Role.None) TextButton(takeBack, enabled = ready) { Text(stringResource(R.string.share_take_back)) }
+}
+
+@Composable
+private fun Programs(on: Boolean, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Checkbox, onValueChange = change), verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(on, null, Modifier.padding(12.dp))
+        Text(stringResource(R.string.share_programs))
+    }
+    if (on) Quiet(stringResource(R.string.share_programs_text))
 }
 
 @Composable

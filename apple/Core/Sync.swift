@@ -93,7 +93,7 @@ extension Failure {
     }
 }
 
-/// The people whom the owner knows, and which single items go to them and came from them.
+/// The people whom the owner knows, and which items and vaults go to them and came from them.
 public struct Sharing: Equatable, Sendable {
     public enum Role: UInt64, Sendable {
         /// Being taken back, or not here yet.
@@ -116,6 +116,15 @@ public struct Sharing: Equatable, Sendable {
         public let programs: Bool
         package init(item: Data, person: Data, role: Role, programs: Bool = false) { (self.item, self.person, self.role, self.programs) = (item, person, role, programs) }
     }
+    /// A vault with all that is in it, also what comes into it later.
+    public struct Whole: Equatable, Hashable, Sendable {
+        /// As in `Space.id`.
+        public let space: String
+        public let person: Data
+        public let role: Role
+        public let programs: Bool
+        package init(space: String, person: Data, role: Role, programs: Bool = false) { (self.space, self.person, self.role, self.programs) = (space, person, role, programs) }
+    }
     package static func number(_ role: Role, programs: Bool) -> UInt64 { role.rawValue + (programs && role != .none ? 4 : 0) }
     package static func read(_ number: UInt64) -> (role: Role, programs: Bool)? {
         guard let role = Role(rawValue: number & ~4) else { return nil }
@@ -125,17 +134,21 @@ public struct Sharing: Equatable, Sendable {
     public static let mostPeople = 8
     /// To each person.
     public static let mostItems = 10
+    public static let mostSpaces = 10
 
     public let people: [Person]
     public let given: [Share]
     public let received: [Share]
     /// Came from others, also earlier, and no program here may use them.
     public let barred: Set<Data>
+    public let givenSpaces: [Whole]
+    public let receivedSpaces: [Whole]
 
-    package init(people: [Person] = [], given: [Share] = [], received: [Share] = [], barred: Set<Data> = []) {
-        (self.people, self.given, self.received, self.barred) = (people, given, received, barred)
+    package init(people: [Person] = [], given: [Share] = [], received: [Share] = [], barred: Set<Data> = [], givenSpaces: [Whole] = [], receivedSpaces: [Whole] = []) {
+        (self.people, self.given, self.received, self.barred, self.givenSpaces, self.receivedSpaces) = (people, given, received, barred, givenSpaces, receivedSpaces)
     }
-    package init(_ p: inout Parts) throws {
+    /// From the replies to `shareState` and `shareVaults`.
+    package init(_ p: inout Parts, spaces: inout Parts) throws {
         people = try p.each(parts: 3) { Person(id: try $0.bytes(), name: try $0.text(), isIn: try $0.number() > 0) }
         func shares(_ p: inout Parts) throws -> [Share] {
             try p.each(parts: 3) {
@@ -146,6 +159,14 @@ public struct Sharing: Equatable, Sendable {
         }
         (given, received) = (try shares(&p), try shares(&p))
         barred = Set(try p.ids())
+        func wholes(_ p: inout Parts) throws -> [Whole] {
+            try p.each(parts: 3) {
+                let (space, person, number) = (try $0.text(), try $0.bytes(), try $0.number())
+                guard let (role, programs) = Self.read(number) else { throw BadMessage() }
+                return Whole(space: space, person: person, role: role, programs: programs)
+            }
+        }
+        (givenSpaces, receivedSpaces) = (try wholes(&spaces), try wholes(&spaces))
     }
 
     public func person(_ id: Data) -> Person? { people.first { $0.id == id } }
@@ -154,7 +175,24 @@ public struct Sharing: Equatable, Sendable {
     /// Whose item it is, if it is not the owner's own.
     public func received(_ item: Data) -> Share? { received.first { $0.item == item } }
     /// Can be forgotten without anything being shared any longer.
-    public func hasNothing(with p: Person) -> Bool { !(given + received).contains { $0.person == p.id } }
+    public func hasNothing(with p: Person) -> Bool { !(given + received).contains { $0.person == p.id } && !(givenSpaces + receivedSpaces).contains { $0.person == p.id } }
+
+    public func given(_ space: Space) -> [Whole] { givenSpaces.filter { $0.space == space.id } }
+    /// Whose vault it is. Nil for an own one, and for one that is no longer shared.
+    public func received(_ space: Space) -> Whole? { receivedSpaces.first { $0.space == space.id } }
+    /// Who has confirmed, and can take one more.
+    public func possible(for space: Space) -> [Person] {
+        people.filter { p in p.isIn && (given(space).contains { $0.person == p.id } || givenSpaces.count { $0.person == p.id } < Self.mostSpaces) }
+    }
+    /// Whether the owner can put something into it.
+    public func takes(_ space: Space) -> Bool { !space.isTheirs || received(space)?.role == .changes }
+    /// Not what is in a vault that its owner lets others only read. How it is kept can still be changed.
+    public func mayChange(_ item: Item) -> Bool { received(Space(id: item.shelf.space)).map { $0.role == .changes } ?? true }
+    /// Where the item can go. What is in a vault of someone else stays there, and what came by itself is not passed on.
+    public func places(for item: Item, among all: [Space]) -> [Space] {
+        if Space(id: item.shelf.space).isTheirs { return [] }
+        return all.filter { !$0.isTheirs || takes($0) && received(item.id) == nil }
+    }
 }
 
 /// One of several versions of an item. Tells what is different without showing any secret.
