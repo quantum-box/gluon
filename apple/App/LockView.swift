@@ -21,7 +21,9 @@ struct LockView: View {
     }
     private static var cancelled: String { L("Canceled. Press again, or enter your password") }
     private var byTouch: Bool { model.touchID && text.isEmpty && !useCode }
-    private var title: String { opening ? L("Opening…") : byTouch ? L("Open with Touch ID") : useCode ? L("Open with Recovery Code") : L("Open with Password") }
+    /// Only where the password would be needed otherwise. The small search would go away under macOS's window for it.
+    private var byPasskey: Bool { !byTouch && openGluon == nil && model.passkeys != nil && model.ownPasskey.asks != nil && text.isEmpty && !useCode }
+    private var title: String { opening ? L("Opening…") : byTouch ? L("Open with Touch ID") : byPasskey ? L("Open with Passkey") : useCode ? L("Open with Recovery Code") : L("Open with Password") }
 
     var body: some View {
         if stuck {
@@ -35,7 +37,7 @@ struct LockView: View {
                 VStack(spacing: 0) {
                     Mark(size: 56)
                     Text(L("Locked")).styled(.title, .semibold).padding(.top, 14).accessibilityAddTraits(.isHeader)
-                    if model.touchLater { Text(L("Please open it with your master password this time. After that, you can also use Touch ID.")).help().multilineTextAlignment(.center).padding(.top, 8) }
+                    if model.touchLater { Text(openGluon == nil && model.ownPasskey.asks != nil ? L("Please open it with your passkey or your master password this time. After that, you can also use Touch ID.") : L("Please open it with your master password this time. After that, you can also use Touch ID.")).help().multilineTextAlignment(.center).padding(.top, 8) }
                     if let notice = model.notice {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Image(systemName: "info.circle").foregroundStyle(Color.mark)
@@ -50,8 +52,8 @@ struct LockView: View {
                     }
                     .padding(.top, 20).disabled(opening)
                     if let hint { Text(hint).help().frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6) }
-                    MainButton(title, byTouch && !opening ? "touchid" : nil, key: opening ? nil : "↩", wide: true, busy: opening, action: open)
-                        .disabled(text.isEmpty && !byTouch).padding(.top, 10)
+                    MainButton(title, opening ? nil : byTouch ? "touchid" : byPasskey ? "person.badge.key" : nil, key: opening ? nil : "↩", wide: true, busy: opening, action: open)
+                        .disabled(text.isEmpty && !byTouch && !byPasskey).padding(.top, 10)
                     switch problem {
                     case .cancelled: Text(Self.cancelled).help().padding(.top, 14).onAppear { announce(Self.cancelled) }
                     case .failed(let title, let detail): Problem(title, detail).padding(.top, 14)
@@ -85,27 +87,29 @@ struct LockView: View {
     }
 
     private func open() {
-        guard !opening, byTouch || !text.isEmpty else { return }
-        let (touch, typed) = (byTouch, text)
+        guard !opening, byTouch || byPasskey || !text.isEmpty else { return }
+        let (touch, passkey, typed) = (byTouch, byPasskey, text)
         let credential = useCode ? Credential.recoveryCode(typed) : .password(typed)
         if !useCode { text = "" }
         (opening, problem) = (true, nil)
         Task {
             do {
-                if touch { try await model.unlockByTouch() } else { try await model.unlock(credential) }
+                if touch { try await model.unlockByTouch() } else if passkey { try await model.unlockByPasskey() } else { try await model.unlock(credential) }
                 text = ""
             } catch {
-                problem = Self.trouble(error, touch: touch, code: useCode, hint: typed.needsEye ? "" : .eyeHint)
+                problem = Self.trouble(error, touch: touch, passkey: passkey, code: useCode, hint: typed.needsEye ? "" : .eyeHint)
                 if error as? Failure != .codeMistyped { text = "" } // 74 characters are not typed again for one slip
             }
             opening = false
         }
     }
 
-    private static func trouble(_ error: any Error, touch: Bool, code: Bool, hint: String) -> Trouble {
+    private static func trouble(_ error: any Error, touch: Bool, passkey: Bool, code: Bool, hint: String) -> Trouble {
         let title = L("It could not be opened")
         switch error as? Failure {
-        case .notConfirmed where touch: return .cancelled
+        case .notConfirmed where touch || passkey: return .cancelled
+        case .unlockFailed where passkey:
+            return .failed(title, L("The passkey does not open it, or the vault is damaged. Open it with your master password. Then remove the passkey in the settings, and add a new one."))
         case .unlockFailed:
             return .failed(title, code ? L("The recovery code is wrong, or the vault is damaged. It is not known here which of the two it is. Your data is not deleted, however often you get it wrong.")
                 : sentences(L("The password is wrong, or the vault is damaged. It is not known here which of the two it is. Your data is not deleted, however often you get it wrong."), hint))

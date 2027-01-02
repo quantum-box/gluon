@@ -153,8 +153,8 @@ struct AlwaysThere: Registration { // stands in for macOS
     }
     private static let long = "東京中央オンライン書店の会員ページと定期購読の管理用アカウント"
 
-    private func vault(long: Bool = false) async throws -> (AppModel, Painted) {
-        let painted = Painted(newRig(promptLimit: .seconds(60)).transport())
+    private func vault(long: Bool = false, own: OwnPasskeys? = nil) async throws -> (AppModel, Painted) {
+        let painted = Painted(newRig(promptLimit: .seconds(60), own: own).transport())
         let m = AppModel(painted)
         m.readingTime = .zero
         await m.start()
@@ -207,6 +207,23 @@ struct AlwaysThere: Registration { // stands in for macOS
         m.notice = AppModel.outcome(.rotate, .success(true))
         try await shot("03-locked-after-replacement", 760, 480, of: v)
         try await shot("03-locked-after-replacement-largest", 900, 660, size: .largest, of: v)
+    }
+
+    func testAPasskeyForGluonItself() async throws {
+        let (m, _) = try await vault(own: OwnPasskeys("gluon.example.com", FakeBox()))
+        m.passkeys = FakePasskeys()
+        for (name, added) in [("none", false), ("added", true)] {
+            if added { try await m.addOwnPasskey(password: password) }
+            for look in [Look.light, .dark] {
+                let v = SettingsPage(height: 600) { LockSettings(model: m) }.tint(nil as Color?).background(Color(nsColor: .windowBackgroundColor))
+                try await shot("71-settings-lock-passkey-\(name)", 560, 600, look, tools: false, of: v)
+            }
+        }
+        try await shot("71-passkey-add", 460, 360, tools: false, of: AddPasskeySheet(model: m).background(Color(nsColor: .windowBackgroundColor)))
+        rig.touch.fingers = Data([2]) // others than before, so Touch ID has to wait
+        await m.locked()
+        try await shot("01-locked-passkey", of: await window(m))
+        try await shot("01-locked-passkey-largest", 900, 660, size: .largest, of: await window(m))
     }
 
     func testItems() async throws {

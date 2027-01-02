@@ -28,7 +28,7 @@ extension Listening {
 
     private struct Open {
         let session: UInt64
-        /// By the password, or by Touch ID, which the password had set up. Not by the recovery code.
+        /// By the password, or by Touch ID or a passkey, which the password had set up. Not by the recovery code.
         let byPassword: Bool
         let since: ContinuousClock.Instant
     }
@@ -73,6 +73,8 @@ extension Listening {
     /// Nil if this build knows no sync server.
     private let syncer: Syncer?
     private let leaks: Leaks?
+    /// Nil if this build has no domain for a passkey.
+    private let own: OwnPasskeys?
     private var phoneHalf: PhoneHalf?
     /// After opening, locking and a change of the rules.
     package var changed: @MainActor () -> Void = {}
@@ -127,9 +129,10 @@ extension Listening {
         // Shorter than the two minutes that programs like to wait for a command.
         phone: PhoneLine? = nil, phoneLimit: Duration = .seconds(100),
         syncer: Syncer? = nil,
-        leaks: Leaks? = nil
+        leaks: Leaks? = nil,
+        own: OwnPasskeys? = nil
     ) {
-        self.leaks = leaks
+        (self.leaks, self.own) = (leaks, own)
         var rules = rules
         rules.asks = trust?.load() != true
         self.trust = trust
@@ -286,6 +289,27 @@ extension Listening {
             case .unlockByTouch:
                 try m.expect(0)
                 return try await openByTouch(client, PromptText.unlock, afresh: true).orThrow().reply
+            case .ownPasskey:
+                try m.expect(0)
+                return Self.reply(.maybe(own.map { .text($0.domain) }), .maybe(try await ownPasskey()))
+            case .ownPasskeyNew:
+                guard own != nil else { throw Failure.notAllowed }
+                return try await opened(m) { try $0.call(.ownPasskeyNew, m) }
+            case .ownPasskeyKeep:
+                guard let own else { throw Failure.notAllowed }
+                // Nothing else is asked: the password was typed for it, and macOS has asked for the passkey.
+                let box = try await opened(m) { try $0.call(.ownPasskeyKeep, m) }
+                try own.store.save(try Message(box).data(0))
+                return Self.reply()
+            case .unlockByPasskey:
+                try m.expect(1)
+                guard let box = own?.store.load() else { throw Failure.passwordNeeded }
+                let request = Message.of(try m.value(0), .bytes(box))
+                return try await openEnrolling(client) { try $0.call(.unlockOwnPasskey, request) }
+            case .ownPasskeyRemove:
+                try m.expect(0)
+                try own?.store.remove()
+                return Self.reply()
             case .activity:
                 try m.expect(1)
                 guard let open, try m.number(0) == open.session else { throw Failure.sessionExpired }
@@ -397,6 +421,7 @@ extension Listening {
              .syncState, .syncRequest, .syncAnswered, .syncStep, .syncInvite, .syncApplicant, .syncAdmit, .syncJoin, .syncJoined, .syncConfirm,
              .shareState, .shareGreet, .shareGreeted, .shareAnswer, .shareAnswered, .shareKeep, .passwordHint, .passwordFits,
              .spareState, .spareNew, .spareMake, .spareShow, .spareEnter, .spareRequest, .spareAnswered,
+             .ownPasskeyNew, .ownPasskeyKeep, .ownPasskeyWanted, .unlockOwnPasskey,
              .leakPrefixes, .leakCount: // the agent asks these itself, as `leaks`
             throw Failure.notAllowed
         case .checkPassword, .suggestPassword:
@@ -726,16 +751,7 @@ extension Listening {
         try m.expect(2)
         switch try m.number(0) {
         case 1:
-            let (reply, before) = try await enter(client) { try $0.call(.unlockEnrolling, try m.with(only: 1..<2)) }
-            let r = try Message(reply)
-            var secret = try r.data(2)
-            defer { secret.resetBytes(in: 0..<secret.count) }
-            // Without Touch ID the password goes on working, so this is no failure.
-            if before == locks {
-                if rules.touch { enrolment = try? Enrolment(secret, touch, now: clock()) }
-                phoneHalf = phone?.phone.flatMap { try? PhoneHalf(secret, $0, now: clock()) }
-            }
-            return Self.reply(.number(try r.number(0)), .number(try r.number(1)))
+            return try await openEnrolling(client) { try $0.call(.unlockEnrolling, try m.with(only: 1..<2)) }
         case 2:
             let (reply, _) = try await enter(client, byPassword: false) { try $0.call(.unlock, m) }
             endEnrolment()
@@ -746,6 +762,33 @@ extension Listening {
             return reply
         default:
             throw Failure.badRequest
+        }
+    }
+
+    /// Opens it, and lets Touch ID and the phone open it from now on. Only the password or the owner's passkey does this.
+    private func openEnrolling(_ client: UUID, _ work: @escaping @Sendable (Direct) throws -> Data) async throws -> Data {
+        let (reply, before) = try await enter(client, work)
+        let r = try Message(reply)
+        var secret = try r.data(2)
+        defer { secret.resetBytes(in: 0..<secret.count) }
+        // Without Touch ID the password goes on working, so this is no failure.
+        if before == locks {
+            if rules.touch { enrolment = try? Enrolment(secret, touch, now: clock()) }
+            phoneHalf = phone?.phone.flatMap { try? PhoneHalf(secret, $0, now: clock()) }
+        }
+        return Self.reply(.number(try r.number(0)), .number(try r.number(1)))
+    }
+
+    /// Which passkey to ask for, and for what. Nil if none opens this vault.
+    private func ownPasskey() async throws -> Value? {
+        guard let own, let box = own.store.load() else { return nil }
+        do {
+            let r = try Message(try await vault(.ownPasskeyWanted, .of(.bytes(box))))
+            return .list([try r.value(0), try r.value(1)])
+        } catch Failure.notFound {
+            // For another vault, or for this one before its keys were replaced. It will never open anything again.
+            if own.store.load() == box { try? own.store.remove() }
+            return nil
         }
     }
 
@@ -1036,6 +1079,8 @@ extension Listening {
         case .createPasskey:
             let n = try PasskeyRegistration(m)
             try n.check()
+            // Inside Gluon it could not be used when it is needed. macOS offers Gluon for it like every other app for passkeys.
+            guard n.site.lowercased() != own?.domain else { throw Failure.passkeyNotPossible }
             let (session, _) = try await session(for: client, PromptText.unlock(for: n))
             // One time for both: a passkey must not grow too old while the owner reads the question.
             let now = seconds

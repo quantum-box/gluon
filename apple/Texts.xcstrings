@@ -14708,6 +14708,176 @@
           }
         }
       }
+    },
+    "This passkey cannot open Gluon, because the app that keeps it does not support that. Save the passkey in Apple’s Passwords instead": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このパスキーではGluonを開けません。保存先のアプリが対応していないためです。Appleの「パスワード」に保存してください"
+          }
+        }
+      }
+    },
+    "macOS could not use the passkey. Check your connection, and that the passkey is still in the Passwords app, and then try again. Your master password still works": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOSがパスキーを使えませんでした。ネットの接続と、「パスワード」アプリにパスキーが残っているかを確かめて、もう一度お試しください。マスターパスワードでは開けます"
+          }
+        }
+      }
+    },
+    "Add a Passkey…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "パスキーを追加…"
+          }
+        }
+      }
+    },
+    "The passkey no longer opens Gluon. You can now delete it in the Passwords app": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このパスキーでは開けなくなりました。「パスワード」アプリに残ったパスキーは消してかまいません"
+          }
+        }
+      }
+    },
+    "Remove the passkey for Gluon": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonを開くパスキーを外す"
+          }
+        }
+      }
+    },
+    "Open with a passkey": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "パスキーで開く"
+          }
+        }
+      }
+    },
+    "The passkey opens Gluon on this Mac without your master password, also after a restart. Your master password keeps working.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacのGluonを、再起動の後もマスターパスワードなしで開けます。マスターパスワードも今までどおり使えます。"
+          }
+        }
+      }
+    },
+    "If you keep the passkey in Apple’s Passwords, whoever knows the login password of this Mac can also open Gluon with it.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Appleの「パスワード」に保存すると、このMacのログインパスワードを知っている人も、パスキーでGluonを開けます。"
+          }
+        }
+      }
+    },
+    "Add a passkey for Gluon": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gluonを開くパスキーを追加"
+          }
+        }
+      }
+    },
+    "Enter your master password. Then macOS asks you twice: where to keep the new passkey, and to use it once.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "マスターパスワードを入力してください。その後、macOSが2回尋ねます。1回目は新しいパスキーの保存、2回目は使えるかの確認です。"
+          }
+        }
+      }
+    },
+    "Keep it in Apple’s Passwords, not in Gluon. What is inside Gluon cannot open Gluon.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存先は、GluonではなくAppleの「パスワード」にしてください。Gluonの中のものでは、Gluonを開けません。"
+          }
+        }
+      }
+    },
+    "You closed the question of macOS. If a new passkey is already in the Passwords app, you can delete it.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOSの質問が閉じられました。「パスワード」アプリに新しいパスキーができていれば、消してかまいません。"
+          }
+        }
+      }
+    },
+    "The passkey was not added": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "パスキーは追加されませんでした"
+          }
+        }
+      }
+    },
+    "Open with Passkey": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "パスキーで開く"
+          }
+        }
+      }
+    },
+    "Please open it with your passkey or your master password this time. After that, you can also use Touch ID.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今回は、パスキーかマスターパスワードで開いてください。その後は、Touch IDでも開けます。"
+          }
+        }
+      }
+    },
+    "The passkey does not open it, or the vault is damaged. Open it with your master password. Then remove the passkey in the settings, and add a new one.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このパスキーでは開けないか、保管庫が壊れています。マスターパスワードで開いてから、設定でパスキーを外し、新しく追加してください。"
+          }
+        }
+      }
+    },
+    "Gluon also always locks when your Mac sleeps, when the screen is locked, and 8 hours after you opened it. After your Mac restarts, you need your passkey or your master password.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スリープ、画面のロック、開いて8時間でも必ずロックします。Macの再起動の後は、パスキーかマスターパスワードが要ります。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

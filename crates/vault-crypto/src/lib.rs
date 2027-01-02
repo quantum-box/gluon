@@ -57,6 +57,9 @@ usages!(
     RecoveryWrap = "recovery-wrap",
     DeviceSecret,
     DeviceWrap = "device-wrap",
+    // What a passkey makes of the salt in its box (the PRF extension of WebAuthn).
+    PasskeySecret,
+    PasskeyWrap = "passkey-wrap",
     RootSeed,
     ItemWrap = "item-wrap",
     ManifestWrap = "manifest-wrap",
@@ -155,6 +158,7 @@ impl<U: Usage> Key<U> {
 /// the password for the server is sent to it.
 pub trait Portable: Usage {}
 impl Portable for DeviceSecret {}
+impl Portable for PasskeySecret {}
 impl Portable for EpochKey {}
 impl Portable for EpochCheck {}
 impl Portable for PairSecret {}

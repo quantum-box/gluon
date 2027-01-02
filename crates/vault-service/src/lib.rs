@@ -16,15 +16,15 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use vault_crypto::{DeviceSecret, Key, OsEntropy, PasswordHint, RecoverySecret, parse_totp, random, totp_code};
+use vault_crypto::{DeviceSecret, Key, OsEntropy, PasskeySecret, PasswordHint, RecoverySecret, parse_totp, random, totp_code};
 use vault_format::cbor::{Reader, Writer};
-use vault_format::{Allows, Field, Freshness, ItemKind, ItemPayload, Passkey, Shelf, Site};
+use vault_format::{Allows, Field, Freshness, ItemKind, ItemPayload, Passkey, PasskeyKeys, Shelf, Site};
 use vault_import::{Import, ImportError};
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use vault_platform::KeychainRegistry;
 use vault_platform::{CheckpointStore, Registry, place_folder};
 use vault_protocol::{
-    Credential, Found, NewRecovery, NewRotation, Report, Saved, Session, Status, Stored, Vault, create, examine, rescue, restore, verify_backup,
+    Credential, Found, NewPasskey, NewRecovery, NewRotation, Report, Saved, Session, Status, Stored, Vault, create, examine, rescue, restore, verify_backup,
 };
 use vault_store::{Store, create_folder, hold};
 use vault_types::*;
@@ -411,10 +411,23 @@ pub enum Op {
     SaveFile = 96,
     /// `[session, item, base, file]` → `[confirmed]`: for good. It does not go to the trash.
     RemoveFile = 97,
+    /// The owner's own passkey, which opens this vault (docs/adr/0016-passkey.md), from here on. Not to be confused
+    /// with the passkeys for sites that the vault holds.
+    ///
+    /// `[session, password]` → `[salt]`. Slow. `UnlockFailed` if this is not the password of the vault.
+    OwnPasskeyNew = 98,
+    /// `[session, credential, secret]` → `[box]`, once after `OwnPasskeyNew`: the secret is what that passkey makes of
+    /// the salt. The box goes on the disk of this device, and opens nothing without the passkey.
+    OwnPasskeyKeep = 99,
+    /// `[box]` → `[credential, salt]`: what to ask the owner's passkey for. `NotFound` if it is not for this vault, or
+    /// not any more.
+    OwnPasskeyWanted = 100,
+    /// `[secret, box]` → `[session, status, device secret]`, like `UnlockEnrolling`.
+    UnlockOwnPasskey = 101,
 }
 
 impl Op {
-    pub const ALL: [Op; 97] = [
+    pub const ALL: [Op; 101] = [
         Op::Open, Op::Close, Op::Create, Op::Unlock, Op::Lock, Op::State, Op::List, Op::Reveal, Op::OneTimeCode, Op::Add, Op::Edit,
         Op::Delete, Op::PrepareRecovery, Op::ConfirmRecovery, Op::PrepareRotation, Op::Rotate, Op::CancelRotation, Op::Backup,
         Op::VerifyBackup, Op::Restore, Op::PreviewImport, Op::CommitImport, Op::CheckPassword, Op::SuggestPassword,
@@ -430,6 +443,7 @@ impl Op {
         Op::SpareState, Op::SpareNew, Op::SpareMake, Op::SpareShow, Op::SpareEnter, Op::SpareRequest, Op::SpareAnswered,
         Op::Duplicate, Op::EmptyTrash, Op::KeepMade, Op::ListMade, Op::LeakPrefixes, Op::LeakCount,
         Op::Files, Op::AddFile, Op::SaveFile, Op::RemoveFile,
+        Op::OwnPasskeyNew, Op::OwnPasskeyKeep, Op::OwnPasskeyWanted, Op::UnlockOwnPasskey,
     ];
 
     fn from_number(n: u32) -> Option<Self> {
@@ -447,6 +461,7 @@ struct Slot {
     session: Option<(u64, Session)>,
     recovery: Option<NewRecovery>,
     rotation: Option<NewRotation>,
+    passkey: Option<NewPasskey>,
     /// Each with the pieces of its files.
     import: Option<Vec<(ItemPayload, Vec<ItemPayload>)>>,
     /// What the owner was shown before a rescue, and where.
@@ -619,7 +634,7 @@ impl Service {
     }
 
     fn start(&self, root: PathBuf, registry: Box<dyn Registry>) -> Outcome<Reply> {
-        let mut slot = Slot { root, registry, vault: None, session: None, recovery: None, rotation: None, import: None, found: None, sync: Default::default(), uses: self.uses.clone(), fresh: self.fresh.clone(), refused: false };
+        let mut slot = Slot { root, registry, vault: None, session: None, recovery: None, rotation: None, passkey: None, import: None, found: None, sync: Default::default(), uses: self.uses.clone(), fresh: self.fresh.clone(), refused: false };
         let situation = slot.load()? as u64;
         let handle = self.last.fetch_add(1, Ordering::Relaxed) + 1;
         guard(&self.slots).insert(handle, Arc::new(Mutex::new(slot)));
@@ -915,6 +930,7 @@ impl Slot {
 
     fn forget(&mut self) {
         (self.session, self.recovery, self.rotation, self.import) = (None, None, None, None);
+        self.passkey = None;
         self.sync = Default::default();
     }
 
@@ -1022,6 +1038,26 @@ impl Slot {
                 let session = self.judge(opened)?;
                 let (n, status) = self.begin(session)?;
                 return reply(2, 16, |w| _ = w.u64(n).u64(status));
+            }
+            Op::OwnPasskeyWanted => {
+                r.tuple(1)?;
+                let kept = r.passkey_box()?;
+                r.end()?;
+                let (credential, salt) = self.ready()?.passkey_wanted(kept)?;
+                return reply(2, 1100, |w| _ = w.bytes(&credential).bytes(&salt));
+            }
+            Op::UnlockOwnPasskey => {
+                r.tuple(2)?;
+                let (secret, kept) = (r.passkey_secret()?, r.passkey_box()?);
+                r.end()?;
+                self.forget();
+                let opened = self.ready()?.open_by_passkey(kept, &secret);
+                let mut result = self.judge(opened)?;
+                let device = result.enroll_device(&OsEntropy)?;
+                let finished = self.ready()?.finish_unlock(result);
+                let session = self.judge(finished)?;
+                let (n, status) = self.begin(session)?;
+                return reply(3, 64, |w| _ = w.u64(n).u64(status).bytes(&*device.expose()));
             }
             Op::ForgetDevice => {
                 r.nothing()?;
@@ -1492,6 +1528,24 @@ impl Slot {
                 let done = vault.confirm_recovery(session, new, &typed)?;
                 self.recovery = None;
                 confirmed(done)
+            }
+            Op::OwnPasskeyNew => {
+                expects(2)?;
+                let password = r.text(limits::PASSWORD)?;
+                r.end()?;
+                self.passkey = None;
+                let new = vault.prepare_passkey(session, password.as_bytes())?;
+                let salt = *new.salt();
+                self.passkey = Some(new);
+                reply(1, 64, |w| _ = w.bytes(&salt))
+            }
+            Op::OwnPasskeyKeep => {
+                expects(3)?;
+                let (credential, secret) = (r.anything()?, r.passkey_secret()?);
+                r.end()?;
+                let new = self.passkey.take().ok_or(Code::NotFound)?;
+                let kept = vault.seal_for_passkey(session, &new, credential, &secret)?;
+                reply(1, kept.len() + 16, |w| _ = w.bytes(&kept))
             }
             Op::PrepareRotation => {
                 expects(3)?;

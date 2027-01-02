@@ -48,6 +48,14 @@ impl<'a> Request<'a> {
     pub fn kept_box(&mut self) -> Outcome<&'a [u8]> {
         self.0.bytes(512).map_err(bad)
     }
+    pub fn passkey_secret(&mut self) -> Outcome<Key<PasskeySecret>> {
+        let b = self.0.bytes(32).map_err(bad)?;
+        // No passkey gives this, but a program that got no answer might.
+        if b.iter().all(|x| *x == 0) { Err(Code::BadRequest) } else { Key::from_bytes(b).map_err(bad) }
+    }
+    pub fn passkey_box(&mut self) -> Outcome<&'a [u8]> {
+        self.0.bytes(PasskeyKeys::MAX).map_err(bad)
+    }
     pub fn id(&mut self) -> Outcome<[u8; 16]> {
         self.0.fixed().map_err(bad)
     }

@@ -99,6 +99,10 @@ package enum Op: UInt32, CaseIterable, Sendable {
     case addFile = 95
     case saveFile = 96
     case removeFile = 97
+    case ownPasskeyNew = 98
+    case ownPasskeyKeep = 99
+    case ownPasskeyWanted = 100
+    case unlockOwnPasskey = 101
 }
 
 public enum Failure: Int32, Error, CaseIterable, Sendable {
@@ -171,6 +175,8 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
     case tooManyTries = 129
     case leaksUnreachable = 130
     case fileTooLarge = 131
+    case passkeyUseless = 132
+    case passkeyUnavailable = 133
 
     public var message: String {
         switch self {
@@ -237,6 +243,8 @@ public enum Failure: Int32, Error, CaseIterable, Sendable {
         case .tooManyTries: L("There were too many tries. Wait an hour, and then try again")
         case .leaksUnreachable: L("The list of leaked passwords cannot be reached. Gluon will try again")
         case .fileTooLarge: L("This is too large. A file can have up to 10 MB, and all files of the vault together up to 50 MB. Nothing was changed")
+        case .passkeyUseless: L("This passkey cannot open Gluon, because the app that keeps it does not support that. Save the passkey in Apple’s Passwords instead")
+        case .passkeyUnavailable: L("macOS could not use the passkey. Check your connection, and that the passkey is still in the Passwords app, and then try again. Your master password still works")
         case .unsigned: L("This Gluon is not signed, so it cannot open the vault")
         }
     }
@@ -363,6 +371,17 @@ package enum AgentOp: UInt32, CaseIterable, Sendable {
     case setQuietSpace = 1044
     /// `[session, person, role, [item...]]` → `[]`. Asks the owner once for all of them.
     case shareMany = 1045
+    /// `[]` → `[domain?, [passkey, salt]?]`. The domain that the owner's passkey for Gluon itself belongs to, if this build
+    /// has one, and what to ask it for, if there is one that opens this vault.
+    case ownPasskey = 1046
+    /// `[session, password]` → `[salt]`. The first step of adding one: what to ask the new passkey for.
+    case ownPasskeyNew = 1047
+    /// `[session, passkey, secret]` → `[]`. What the passkey made of that salt opens this vault from now on, on this Mac.
+    case ownPasskeyKeep = 1048
+    /// `[secret]` → `[session, status]`
+    case unlockByPasskey = 1049
+    /// `[]` → `[]`. The passkey opens nothing here any more. Asks nothing: stopping must be easy.
+    case ownPasskeyRemove = 1050
 }
 
 /// Asked by the programs that fill in pages, which can ask nothing else but `hello`. `wanted` is a `Wanted`.

@@ -42,7 +42,8 @@ let agent = Agent(
     phone: relay.map { PhoneLine($0, RelayMailbox($0), PhoneKeychain(group: group)) },
     // Two devices find each other through the relay, so there is no sync without it.
     syncer: relay.flatMap { r in sync.map { Syncer(SyncServer($0), RelayMailbox(r)) } },
-    leaks: Leaks(PwnedPasswords()))
+    leaks: Leaks(PwnedPasswords()),
+    own: OwnPasskeys(Bundle.main.object(forInfoDictionaryKey: "GluonPasskey") as? String, BoxKeychain(group: group)))
 
 // How launchd ends us, also when a new version takes over.
 signal(SIGTERM, SIG_IGN)

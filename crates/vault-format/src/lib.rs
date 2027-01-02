@@ -199,6 +199,53 @@ impl DeviceKeys {
     }
 }
 
+/// The two working keys, sealed under what the owner's own passkey makes of `salt`. Like `DeviceKeys` it stays on
+/// this device and is not part of the lasting format.
+pub struct PasskeyKeys {
+    pub identity: VaultIdentity,
+    /// Which passkey to ask for, as it named itself.
+    pub credential: Vec<u8>,
+    /// New for each box, so that an earlier answer of the same passkey does not open a later one.
+    pub salt: [u8; 32],
+    pub items: Sealed,
+    pub manifest: Sealed,
+}
+
+impl PasskeyKeys {
+    /// WebAuthn allows 1023 bytes. Those of real passkeys have 16 to 64.
+    pub const CREDENTIAL: usize = 1023;
+    pub const MAX: usize = Self::CREDENTIAL + 512;
+
+    /// What both seals vouch for, so that no part can be taken from another box.
+    pub fn aad(purpose: Purpose, identity: &VaultIdentity, root_epoch: u64, credential: &[u8], salt: &[u8; 32]) -> Vec<u8> {
+        let mut w = context(purpose, 3, identity);
+        w.f(6).u64(root_epoch).f(7).bytes(credential).f(8).bytes(salt);
+        w.finish_public()
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = Writer::with_capacity(Self::MAX);
+        w.map(7).f(0).u64(FORMAT_VERSION).f(1).bytes(&self.identity.owner.0).f(2).bytes(&self.identity.vault.0);
+        self.items.write(w.f(3).bytes(&self.credential).f(4).bytes(&self.salt).f(5));
+        self.manifest.write(w.f(6));
+        w.finish_public()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self> {
+        let mut r = Reader::new(bytes, Self::MAX)?;
+        let fields = r.map_len(usize::MAX)?;
+        check_version(r.f(0)?.u64()?)?;
+        if fields != 7 {
+            return Err(VaultError::IntegrityFailure);
+        }
+        let identity = VaultIdentity { owner: OwnerId(r.f(1)?.fixed()?), vault: VaultId(r.f(2)?.fixed()?) };
+        let (credential, salt) = (r.f(3)?.bytes(Self::CREDENTIAL)?.to_vec(), r.f(4)?.fixed()?);
+        let (items, manifest) = (Sealed::read(r.f(5)?, 32)?, Sealed::read(r.f(6)?, 32)?);
+        r.end()?;
+        Ok(Self { identity, credential, salt, items, manifest })
+    }
+}
+
 /// Input to key derivation. Separate label, so it can never equal an AEAD context.
 pub fn derive_info(usage: &str, identity: &VaultIdentity, root_epoch: u64, slot: Option<SlotId>) -> Vec<u8> {
     let mut w = Writer::with_capacity(128);

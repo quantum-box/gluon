@@ -21,6 +21,7 @@ struct GluonApp: App {
         let agent = XPCTransport()
         let model = AppModel(agent, store: .standard)
         Ending.model = model
+        model.passkeys = SystemPasskeys()
         model.wantsSettings = CommandLine.arguments.contains(settingsArgument)
         _model = State(initialValue: model)
         _suggestions = State(initialValue: Suggestions(model))

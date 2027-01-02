@@ -3,6 +3,7 @@
 mod backup;
 mod create;
 mod device;
+mod passkey;
 mod rescue;
 mod rotate;
 mod rules;
@@ -10,6 +11,7 @@ mod sealing;
 
 pub use backup::{Reach, Report, backup_header, restore, verify_aside, verify_backup, write_aside};
 pub use create::create;
+pub use passkey::NewPasskey;
 pub use rescue::{Found, examine, rescue};
 pub use rotate::NewRotation;
 pub use sealing::{Credential, Route};
@@ -120,9 +122,10 @@ pub struct UnlockResult {
 
 impl UnlockResult {
     /// Makes a secret that opens this vault again until this process ends, if this unlock is accepted.
-    /// Only a password earns one: a recovery code is used when something has gone wrong.
+    /// Only a password earns one, or the passkey that was added with it: a recovery code is used when something has
+    /// gone wrong.
     pub fn enroll_device(&mut self, rng: &dyn Entropy) -> Result<Key<DeviceSecret>> {
-        if self.route != Some(Route::Password) {
+        if !matches!(self.route, Some(Route::Password | Route::Passkey)) {
             return Err(VaultError::UnlockFailed);
         }
         let (sealed, secret) = DeviceBox::seal(rng, self.identity, &self.keys)?;
@@ -223,7 +226,11 @@ impl<S: Storage, C: CheckpointStore> Vault<S, C> {
         }
         // Each real credential starts afresh: whatever was enrolled before ends here.
         if route.is_some() {
-            (self.device, self.hint) = (device, hint);
+            self.device = device;
+        }
+        // A passkey says nothing about the password, so what was known of it still holds.
+        if matches!(route, Some(Route::Password | Route::Recovery)) {
+            self.hint = hint;
         }
         self.open = Some(open);
         Ok(self.session())

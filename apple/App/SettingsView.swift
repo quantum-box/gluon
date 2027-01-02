@@ -120,7 +120,11 @@ struct LockSettings: View {
                 }
                 .disabled(asking.waiting)
             } footer: { if asking.outcome != .none { OutcomeLine(outcome: asking.outcome) { asking.stop() } } }
-            Section { Text(L("Gluon also always locks when your Mac sleeps, when the screen is locked, and 8 hours after you opened it. After your Mac restarts, you always need your master password.")).help() }
+            if model.passkeys != nil, model.ownPasskey.domain != nil { PasskeySettings(model: model) }
+            Section {
+                Text(model.ownPasskey.asks != nil ? L("Gluon also always locks when your Mac sleeps, when the screen is locked, and 8 hours after you opened it. After your Mac restarts, you need your passkey or your master password.")
+                    : L("Gluon also always locks when your Mac sleeps, when the screen is locked, and 8 hours after you opened it. After your Mac restarts, you always need your master password.")).help()
+            }
         }
     }
 }

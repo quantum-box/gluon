@@ -87,6 +87,10 @@ public final class AppModel {
     public private(set) var sharing = Sharing()
     /// Touch ID is there and wanted, but the password has to come first.
     public var touchLater: Bool { !touchID && hasTouch && rules?.touch == true }
+    /// The owner's passkey for Gluon itself, as the agent knows it.
+    public private(set) var ownPasskey = OwnPasskey()
+    /// macOS's way to it.
+    @ObservationIgnored public var passkeys: (any PasskeySheet)?
     /// The small search that opens from any app.
     @ObservationIgnored public private(set) lazy var quick = Quick(self)
     /// Puts it on the screen.
@@ -220,6 +224,7 @@ public final class AppModel {
             let look = try await background { try client.look(again: true) }
             touchID = look.touchID
             await refreshRules()
+            await refreshOwnPasskey()
             await refreshBackups()
             if let c = look.change { notice = Self.outcome(c.op, c.result) }
             await clearUp(look.change?.result)
@@ -278,6 +283,7 @@ public final class AppModel {
         let look = try? await background { try client.look(again: false) }
         touchID = look?.touchID ?? false
         await refreshRules()
+        await refreshOwnPasskey()
         if look?.open != nil, phase == .locked, !working { await start(because: L("The vault was opened")) }
     }
 
@@ -318,6 +324,15 @@ public final class AppModel {
     }
     public func unlockByTouch() async throws {
         try await open { try $0.unlockByTouch() }
+    }
+
+    /// macOS asks for the passkey first. Only its answer goes to the vault.
+    public func unlockByPasskey() async throws {
+        guard let passkeys, let domain = ownPasskey.domain, let ask = ownPasskey.asks else { throw Failure.passwordNeeded }
+        let before = locks
+        let secret = try await passkeys.answer(of: ask.passkey, for: domain, to: ask.salt)
+        guard before == locks else { throw Failure.sessionExpired }
+        try await open { try $0.unlockByPasskey(secret) }
     }
 
     /// Whether this is what opened it.
@@ -750,6 +765,25 @@ public final class AppModel {
         try await background { try client.setBackupFolder(f) }
         await refreshBackups()
     }
+    public func refreshOwnPasskey() async {
+        let client = client
+        if let p = try? await background({ try client.ownPasskey() }) { ownPasskey = p }
+    }
+    /// The password first: this adds a way in. Then macOS asks where to keep the new passkey, and uses it once, so that
+    /// what is kept is known to work.
+    public func addOwnPasskey(password: String) async throws {
+        guard let passkeys, let domain = ownPasskey.domain else { throw Failure.notAllowed }
+        let salt = try await run { try $0.newOwnPasskey($1, password: password) }
+        let passkey = try await passkeys.make(for: domain)
+        let secret = try await passkeys.answer(of: passkey, for: domain, to: salt)
+        try await run { try $0.keepOwnPasskey($1, passkey, secret: secret) }
+        await refreshOwnPasskey()
+    }
+    public func removeOwnPasskey() async throws {
+        let client = client
+        try await background { try client.removeOwnPasskey() }
+        await refreshOwnPasskey()
+    }
     public func refreshPhone() async {
         let client = client
         if let p = try? await background({ try client.phone() }) { phone = p }
@@ -1005,6 +1039,14 @@ public final class AppModel {
     public static func describe(_ error: any Error) -> String {
         (error as? Failure)?.message ?? Failure.badRequest.message
     }
+}
+
+/// macOS's own window for passkeys. `notConfirmed` if the owner closes it.
+@MainActor public protocol PasskeySheet {
+    /// Returns what names the new one.
+    func make(for domain: String) async throws -> Data
+    /// 32 bytes that only this passkey can make of the salt, and always the same ones.
+    func answer(of passkey: Data, for domain: String, to salt: Data) async throws -> Data
 }
 
 /// The vault blocks its thread, so it does not get one that Swift's tasks share.
