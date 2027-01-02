@@ -82,6 +82,8 @@ data class Space(
     val given: String = "",
 ) {
     val isFirst get() = id.isEmpty()
+    /** It came from someone else, who may have ended that since. */
+    val isTheirs get() = id.startsWith("@") && id.length == 33
 }
 
 /** A password that was made, and perhaps never saved. */
@@ -169,6 +171,7 @@ fun FilterMenu(model: VaultModel) {
     var naming by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<Space?>(null) }
     var dropping by remember { mutableStateOf<Space?>(null) }
+    var sharing by remember { mutableStateOf<Space?>(null) }
     val live = model.items.filter { !it.shelf.isAway }
     val kinds = listOf(Item.LOGIN, Item.CARD, Item.ADDRESS, Item.NOTE, Item.TOKEN, Item.SSH_KEY).filter { k -> live.any { it.kind == k } }.map { Filter.Kind(it) }
     val first = listOf(Filter.All, Filter.Favorites) + if (model.filter == Filter.Attention || live.any { it.needsAttention(model.reviews[it.id]) }) listOf(Filter.Attention) else emptyList()
@@ -184,8 +187,9 @@ fun FilterMenu(model: VaultModel) {
                 HorizontalDivider()
                 DropdownMenuItem({ Text(stringResource(R.string.space_new)) }, { open = false; model.touched(); naming = true })
                 (model.filter as? Filter.In)?.space?.let { s ->
-                    DropdownMenuItem({ Text(stringResource(R.string.space_rename)) }, { open = false; model.touched(); renaming = s })
-                    if (!s.isFirst) DropdownMenuItem({ Text(stringResource(R.string.space_drop)) }, { open = false; model.touched(); dropping = s })
+                    if (!s.isTheirs) DropdownMenuItem({ Text(stringResource(R.string.space_rename)) }, { open = false; model.touched(); renaming = s })
+                    if (model.canShare(s)) DropdownMenuItem({ Text(stringResource(R.string.space_share)) }, { open = false; model.touched(); sharing = s })
+                    if (model.canDrop(s)) DropdownMenuItem({ Text(stringResource(R.string.space_drop)) }, { open = false; model.touched(); dropping = s })
                 }
             }
         }
@@ -200,6 +204,7 @@ fun FilterMenu(model: VaultModel) {
     if (naming) SpaceNameDialog(model, null) { naming = false }
     renaming?.let { SpaceNameDialog(model, it) { renaming = null } }
     dropping?.let { DropSpaceDialog(model, it) { dropping = null } }
+    sharing?.let { s -> model.sync?.let { ShareSpaceDialog(model, it, s) { sharing = null } } }
     if (model.filter == Filter.Trash && model.canEdit && model.items.any { it.shelf.trashed != null }) {
         var asked by remember { mutableStateOf(false) }
         TextButton({ asked = true }, Modifier.padding(horizontal = 8.dp)) { Text(stringResource(R.string.trash_empty), color = MaterialTheme.colorScheme.error) }
@@ -232,13 +237,13 @@ fun ShelfLines(item: Item, review: Review?, spaces: List<Space>) {
 @Composable
 fun ShelfButtons(model: VaultModel, item: Item) {
     if (!model.canEdit) return
-    if (item.shelf.trashed != null) return TextButton({ model.trash(item) }) { Text(stringResource(R.string.trash_out)) }
+    if (item.shelf.trashed != null) return if (model.canChange(item)) TextButton({ model.trash(item) }) { Text(stringResource(R.string.trash_out)) } else Unit
     var tagging by remember(item.id) { mutableStateOf(false) }
     var moving by remember(item.id) { mutableStateOf(false) }
     Column {
         TextButton({ model.arrange(item, item.shelf.copy(favorite = !item.shelf.favorite)) }) { Text(stringResource(if (item.shelf.favorite) R.string.favorite_remove else R.string.favorite_add)) }
         TextButton({ tagging = true }) { Text(stringResource(R.string.tags_choose)) }
-        TextButton({ moving = true }) { Text(stringResource(R.string.space_choose)) }
+        if (model.places(item).isNotEmpty()) TextButton({ moving = true }) { Text(stringResource(R.string.space_choose)) }
         TextButton({ model.arrange(item, item.shelf.copy(archived = !item.shelf.archived)) }) { Text(stringResource(if (item.shelf.archived) R.string.archive_out else R.string.archive_in)) }
         TextButton({ model.duplicate(item) }) { Text(stringResource(R.string.duplicate)) }
     }
@@ -249,7 +254,7 @@ fun ShelfButtons(model: VaultModel, item: Item) {
 /** Moves one item into another vault, which can also be a new one. */
 @Composable
 private fun SpaceDialog(model: VaultModel, item: Item, close: () -> Unit) {
-    val all = model.spaces
+    val all = model.places(item)
     val names = all.map { it.name() }
     var chosen by remember { mutableStateOf(item.shelf.space) }
     var new by remember { mutableStateOf("") }
@@ -278,7 +283,7 @@ private fun SpaceDialog(model: VaultModel, item: Item, close: () -> Unit) {
 @Composable
 private fun SpaceNameDialog(model: VaultModel, space: Space?, close: () -> Unit) {
     val before = space?.name().orEmpty()
-    val others = model.spaces.filter { it.id != space?.id }.map { it.name() }
+    val others = model.spaces.filter { it.id != space?.id && !it.isTheirs }.map { it.name() }
     var new by remember { mutableStateOf(before) }
     val typed = new.trim()
     AlertDialog(
@@ -311,8 +316,8 @@ private fun DropSpaceDialog(model: VaultModel, space: Space, close: () -> Unit) 
         text = { Text(stringResource(if (empty) R.string.space_empty else R.string.space_drop_text)) },
         confirmButton = {
             Column(horizontalAlignment = Alignment.End) {
-                if (empty) TextButton({ close(); model.drop(space, false) }) { Text(stringResource(R.string.edit_delete_item), color = MaterialTheme.colorScheme.error) } else {
-                    TextButton({ close(); model.drop(space, false) }) { Text(stringResource(R.string.space_drop_keep, first)) }
+                if (empty) TextButton({ close(); model.drop(space, space.isTheirs) }) { Text(stringResource(R.string.edit_delete_item), color = MaterialTheme.colorScheme.error) } else {
+                    if (!space.isTheirs) TextButton({ close(); model.drop(space, false) }) { Text(stringResource(R.string.space_drop_keep, first)) }
                     TextButton({ close(); model.drop(space, true) }) { Text(stringResource(R.string.space_drop_trash), color = MaterialTheme.colorScheme.error) }
                 }
                 TextButton(close) { Text(stringResource(R.string.cancel)) }

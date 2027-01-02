@@ -6,13 +6,6 @@ extension AppModel {
     func isListed(_ i: Item) -> Bool { filter.lists(i, lacksCode: { reviews[$0.id]?.lacksCode == true }, needsAttention: needsAttention) }
     public var tags: [String] { items.tags }
     public func space(of item: Item) -> Space? { spaces.first { $0.id == item.shelf.space } }
-    /// Those of the owner's own in a vault that the person does not have yet.
-    public func shareable(in space: Space, with person: Data) -> [Data] {
-        let all = sharing
-        return items.filter { i in
-            i.shelf.space == space.id && !i.shelf.isAway && !i.damaged && all.received(i.id) == nil && !all.given.contains { $0.item == i.id && $0.person == person }
-        }.map(\.id)
-    }
     /// Changes only what this Mac offers by itself, so nothing is asked.
     public func setQuiet(_ space: Space, _ on: Bool) async {
         await asking.quietly { [self] in try await keepQuiet(space.id, on) }
@@ -58,7 +51,7 @@ extension AppModel {
     /// Asks nothing, because it can be taken out again.
     public func trashAsked(_ item: Item) async {
         let away = item.shelf.trashed == nil
-        let shared = away && !sharing.given(item.id).isEmpty ? L("The people you share it with no longer see it.") : ""
+        let shared = away && !(sharing.given(item.id).isEmpty && sharing.given(Space(id: item.shelf.space)).isEmpty) ? L("The people you share it with no longer see it.") : ""
         await arrangeAsked(item, said: away ? sentences(L("“\(item.shortName)” is in the trash. It is deleted for good after \(Shelf.daysInTrash) days."), shared) : L("“\(item.shortName)” is back among your items")) { $0.trashed = away ? .now : nil }
     }
     public var trash: [Item] { items.filter { $0.shelf.trashed != nil } }

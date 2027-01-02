@@ -1322,6 +1322,8 @@ fn damaged_requests_are_refused_and_change_nothing() {
             Op::ShareGreeted | Op::ShareAnswer | Op::ShareAnswered => { head(w, 2); w.bytes(b"letter"); }
             Op::ShareKeep => { head(w, 2); w.text("Dummy"); }
             Op::ShareItem => { head(w, 4); w.bytes(&item).bytes(&[1; 32]).u64(1); }
+            Op::ShareVault => { head(w, 4); w.text("Work").bytes(&[1; 32]).u64(1); }
+            Op::ShareVaults => head(w, 1),
             Op::ShareFollow => { head(w, 2); w.bytes(&item); }
             Op::ShareForget => { head(w, 2); w.bytes(&[1; 32]); }
             Op::SyncAnswered => { head(w, 3); w.u64(200).bytes(b"body"); }
@@ -1387,7 +1389,7 @@ fn the_app_uses_the_same_numbers() {
             })
             .collect()
     };
-    for (s, r, n) in [("enum Op:", "pub enum Op {", 104), ("enum Failure:", "pub enum Code {", 35)] {
+    for (s, r, n) in [("enum Op:", "pub enum Op {", 106), ("enum Failure:", "pub enum Code {", 35)] {
         let (s, r) = (numbers(swift, s, "case "), numbers(rust, r, ""));
         assert_eq!(s, r);
         assert_eq!(r.len(), n);
@@ -2884,6 +2886,21 @@ mod syncing {
             };
             (people, items(), items())
         }
+        fn barred(&self, s: u64) -> Vec<[u8; 16]> {
+            let b = self.one(Op::ShareState, s).unwrap();
+            let mut r = parts(&b, 4);
+            for _ in 0..r.array(9).unwrap() {
+                r.tuple(3).unwrap();
+                _ = (r.digest().unwrap(), r.text(99).unwrap(), r.u64().unwrap());
+            }
+            for _ in 0..2 {
+                for _ in 0..r.array(99).unwrap() {
+                    r.tuple(3).unwrap();
+                    _ = (r.id().unwrap(), r.digest().unwrap(), r.u64().unwrap());
+                }
+            }
+            (0..r.array(99).unwrap()).map(|_| r.id().unwrap()).collect()
+        }
         fn share(&self, s: u64, item: [u8; 16], with: Digest, role: u64) -> Outcome<Reply> {
             self.call(Op::ShareItem, |w| _ = w.array(4).u64(s).bytes(&item).bytes(&with.0).u64(role))
         }
@@ -2989,6 +3006,111 @@ mod syncing {
         a.bytes(Op::ShareForget, s, &who.0).unwrap();
         a.sync_all(s, &mut server);
         assert!(a.share_state(s).0.is_empty());
+    }
+
+    type Places = Vec<(String, Digest, u64)>;
+
+    impl Bed {
+        fn share_vaults(&self, s: u64) -> (Places, Places) {
+            let b = self.one(Op::ShareVaults, s).unwrap();
+            let mut r = parts(&b, 2);
+            let mut all = || {
+                let one = |r: &mut Request<'_>| {
+                    r.tuple(3).unwrap();
+                    (r.text(300).unwrap().to_owned(), r.digest().unwrap(), r.u64().unwrap())
+                };
+                (0..r.array(99).unwrap()).map(|_| one(&mut r)).collect()
+            };
+            (all(), all())
+        }
+        fn share_vault(&self, s: u64, which: &str, with: Digest, role: u64) -> Outcome<Reply> {
+            self.call(Op::ShareVault, |w| _ = w.array(4).u64(s).text(which).bytes(&with.0).u64(role))
+        }
+        fn inside(&self, s: u64, place: &str) -> Vec<[u8; 16]> {
+            self.shelves_with(s).into_iter().map(|(x, _)| x.0).filter(|i| self.more(s, *i).place == place).collect()
+        }
+        fn at(&self, s: u64, item: [u8; 16]) -> ([u8; 16], [u8; 16]) {
+            (item, self.revision(s, item))
+        }
+        fn remove(&self, s: u64, (item, base): ([u8; 16], [u8; 16])) -> Outcome<Reply> {
+            self.call(Op::Delete, |w| _ = w.array(4).u64(s).bytes(&random::<16>(&OsEntropy).unwrap()).bytes(&item).bytes(&base))
+        }
+    }
+
+    #[test]
+    fn a_vault_goes_to_another_person_who_may_do_what_its_owner_says() {
+        let (mut server, (a, s), (b, o), who) = people();
+        let mut both = |times: usize| {
+            for _ in 0..times {
+                a.sync_all(s, &mut server);
+                b.sync_all(o, &mut server);
+            }
+        };
+        let put = |bed: &Bed, s, n: u8, place: &str| {
+            let at = bed.add(s, [n; 16], [Some("t"), Some("me"), Some(TOKEN), None, None]).unwrap();
+            bed.arrange_more(s, at, (false, false), &[], true, false, place).map(|base| (at.0, base))
+        };
+        // From before vaults had names of their own.
+        let item = put(&a, s, 1, "Home").unwrap().0;
+        put(&a, s, 2, "").unwrap();
+        for (which, role, e) in [("", 1, Code::SyncNotAllowed), ("none", 1, Code::NotFound), ("Home", 3, Code::BadRequest), ("Home", 0, Code::NotFound)] {
+            assert_eq!(a.share_vault(s, which, who, role), Err(e), "{which}");
+        }
+        a.share_vault(s, "Home", who, 1).unwrap();
+        both(4);
+        assert_eq!(a.share_vaults(s), (vec![("Home".into(), who, 1)], vec![]));
+        let (given, got) = b.share_vaults(o);
+        assert!(given.is_empty() && got.len() == 1 && got[0].2 == 1);
+        let place = &*got[0].0;
+        assert_eq!(b.vaults(o), [("".into(), "".into(), 0), (place.into(), "Home".into(), 1)]);
+        let [there] = b.inside(o, place)[..] else { panic!() };
+        assert_eq!(b.reveal(o, there, 1, 0).unwrap(), TOKEN);
+
+        // A reader keeps it as they like, and that is all.
+        let base = b.arrange_more(o, b.at(o, there), (true, false), &["mine"], true, false, place).unwrap();
+        let no = Err(Code::SyncNotAllowed);
+        assert_eq!(b.patch(o, (there, base), [Some("x"), None, None, None, None]).map(|_| ()), no);
+        assert_eq!(b.remove(o, (there, base)).map(|_| ()), no);
+        assert_eq!(b.arrange_more(o, (there, base), (true, false), &[], true, true, place).map(|_| ()), no, "the trash");
+        assert_eq!(b.arrange_more(o, (there, base), (true, false), &[], true, false, "").map(|_| ()), no, "out of it");
+        assert_eq!(put(&b, o, 3, place).map(|_| ()), no);
+        assert_eq!(put(&b, o, 4, "@0123456789abcdef0123456789abcdef").map(|_| ()), no, "one that nobody shares");
+        assert_eq!(b.name_vault(o, Some(place), "Mine").map(|_| ()), no);
+        assert_eq!(b.drop_vault(o, place, true).map(|_| ()), no);
+        assert_eq!(b.name_vault(o, None, place).map(|_| ()), Err(Code::BadRequest));
+        assert_eq!(b.share_vault(o, place, who, 1).map(|_| ()), no);
+        let locate = || b.call(Op::Locate, |w| _ = w.array(2).u64(o).text("op://Gluon/t/password")).map(|_| ());
+        b.remove(o, b.at(o, [3; 16])).unwrap();
+        b.remove(o, b.at(o, [4; 16])).unwrap();
+        assert_eq!(locate(), Err(Code::NotFound));
+        assert_eq!(b.barred(o), [there]);
+        // The way to have it as an own one.
+        b.call(Op::Duplicate, |w| _ = w.array(5).u64(o).bytes(&[11; 16]).bytes(&there).bytes(&base).text("t 2")).unwrap();
+        assert!(b.more(o, [11; 16]).place.is_empty());
+        b.name_vault(o, None, "Home").unwrap();
+
+        // A writer does, and it gets to the owner. So do the programs that the owner allows.
+        a.share_vault(s, "Home", who, 6).unwrap();
+        both(4);
+        locate().unwrap();
+        assert!(b.barred(o).is_empty());
+        b.patch(o, b.at(o, there), [Some("by b"), None, None, None, None]).unwrap();
+        b.arrange_more(o, b.at(o, [11; 16]), (false, false), &[], true, false, place).unwrap();
+        both(3);
+        assert_eq!((a.reveal(s, item, 1, 0).unwrap(), a.inside(s, "Home").len()), (TOKEN.into(), 2));
+        b.remove(o, b.at(o, there)).unwrap();
+        both(3);
+        assert!(a.more(s, item).trashed, "nobody else deletes an item of its owner");
+
+        a.share_vault(s, "Home", who, 0).unwrap();
+        both(4);
+        assert!(a.share_vaults(s).0.is_empty() && b.share_vaults(o).1.is_empty());
+        assert_eq!(b.inside(o, place).len(), 1, "what was seen stays");
+        assert_eq!(b.drop_vault(o, place, false), Err(Code::BadRequest));
+        assert_eq!(b.drop_vault(o, place, true), Ok(1));
+        assert!(b.vaults(o).iter().all(|v| v.0 != place));
+        assert!(b.more(o, [11; 16]).trashed && b.more(o, [11; 16]).place == place);
+        assert_eq!(a.inside(s, "Home").len(), 2);
     }
 
     #[test]

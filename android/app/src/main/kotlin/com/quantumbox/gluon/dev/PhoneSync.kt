@@ -78,30 +78,54 @@ data class SyncState(val situation: Situation, val devices: List<Device>, val co
 }
 
 /** Whom the owner shares single items with, and what. As `Sharing` in apple/Core/Sync.swift. */
-data class Sharing(val people: List<Person> = emptyList(), val given: List<Share> = emptyList(), val received: List<Share> = emptyList()) {
+data class Sharing(
+    val people: List<Person> = emptyList(), val given: List<Share> = emptyList(), val received: List<Share> = emptyList(),
+    val givenSpaces: List<Whole> = emptyList(), val receivedSpaces: List<Whole> = emptyList(),
+) {
     enum class Role { None, Reads, Changes }
     /** [isIn]: they have confirmed it too, so something can be shared. */
     data class Person(val id: Bytes, val name: String, val isIn: Boolean)
     /** [Role.None]: being taken back, or not here yet. With [programs], those of the one who gets it may use it. */
     data class Share(val item: Bytes, val person: Bytes, val role: Role, val programs: Boolean = false)
 
+    /** A vault with all that is in it, also what comes into it later. [space] is as in [Space.id]. */
+    data class Whole(val space: String, val person: Bytes, val role: Role, val programs: Boolean = false)
+
     fun person(id: Bytes) = people.find { it.id == id }
     fun given(item: Bytes) = given.filter { it.item == item }
     fun received(item: Bytes) = received.find { it.item == item }
-    fun hasNothing(with: Person) = (given + received).none { it.person == with.id }
+    fun hasNothing(with: Person) = (given + received).none { it.person == with.id } && (givenSpaces + receivedSpaces).none { it.person == with.id }
     /** Who can get this item. The vault takes no more during the trial. */
     fun possible(item: Bytes) = people.filter { p -> p.isIn && (given(item).any { it.person == p.id } || given.count { it.person == p.id } < 10) }
 
+    fun given(space: Space) = givenSpaces.filter { it.space == space.id }
+    /** Whose vault it is. Null for an own one, and for one that is no longer shared. */
+    fun received(space: Space) = receivedSpaces.find { it.space == space.id }
+    /** Who has confirmed, and can take one more. */
+    fun possible(space: Space) = people.filter { p -> p.isIn && (given(space).any { it.person == p.id } || givenSpaces.count { it.person == p.id } < 10) }
+    /** Whether the owner can put something into it. */
+    fun takes(space: Space) = !space.isTheirs || received(space)?.role == Role.Changes
+    /** Not what is in a vault that its owner lets others only read. How it is kept can still be changed. */
+    fun mayChange(item: Item) = received(Space(item.shelf.space)).let { it == null || it.role == Role.Changes }
+    /** Where the item can go. What is in a vault of someone else stays there, and what came by itself is not passed on. */
+    fun places(item: Item, all: List<Space>) = if (Space(item.shelf.space).isTheirs) emptyList() else all.filter { !it.isTheirs || takes(it) && received(item.id) == null }
+
     companion object {
         const val PEOPLE = 8
-        fun read(reply: Any): Sharing {
-            val p = Parts(reply, 4)
+        /** From the replies to SHARE_STATE and SHARE_VAULTS. */
+        fun read(reply: Any, vaults: Any): Sharing {
+            val (p, v) = Parts(reply, 4) to Parts(vaults, 2)
+            fun role(n: Int) = Role.entries.getOrNull(n and 3) ?: throw BadMessage()
             val people = p.each(3) { Person(Bytes(it.bytes()), it.text(), it.number() > 0) }
             fun shares() = p.each(3) { s ->
                 val (item, person, n) = Triple(Bytes(s.bytes()), Bytes(s.bytes()), s.number().toInt())
-                Share(item, person, Role.entries.getOrNull(n and 3) ?: throw BadMessage(), n > 4)
+                Share(item, person, role(n), n > 4)
             }
-            return Sharing(people, shares(), shares())
+            fun wholes() = v.each(3) { s ->
+                val (space, person, n) = Triple(s.text(), Bytes(s.bytes()), s.number().toInt())
+                Whole(space, person, role(n), n > 4)
+            }
+            return Sharing(people, shares(), shares(), wholes(), wholes())
         }
     }
 }
@@ -273,7 +297,7 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
     }
 
     private suspend fun know(o: Open) {
-        val new = if (state?.situation == SyncState.Situation.On) Sharing.read(o.ask(SHARE_STATE)) else null
+        val new = if (state?.situation == SyncState.Situation.On) Sharing.read(o.ask(SHARE_STATE), o.ask(SHARE_VAULTS)) else null
         if (open === o && new != people) people = new
     }
 
@@ -386,6 +410,10 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
         act(done) { proof(); it.ask(SHARE_ITEM, item.b, p.id.b, role.ordinal + if (programs) 4 else 0) }
     /** Must be easy, so nobody is asked. */
     fun takeBack(s: Sharing.Share) = act { it.ask(SHARE_ITEM, s.item.b, s.person.b, 0) }
+    /** With all that is in it, also what comes into it later. */
+    fun share(space: Space, p: Sharing.Person, role: Sharing.Role, programs: Boolean, done: () -> Unit = {}, proof: suspend () -> Unit) =
+        act(done) { proof(); it.ask(SHARE_VAULT, space.id, p.id.b, role.ordinal + if (programs) 4 else 0) }
+    fun takeBack(w: Sharing.Whole) = act { it.ask(SHARE_VAULT, w.space, w.person.b, 0) }
     /** Gives up what was changed here. */
     fun follow(item: Bytes, proof: suspend () -> Unit) = act { proof(); it.ask(SHARE_FOLLOW, item.b); arrived() }
 
@@ -470,6 +498,8 @@ class PhoneSync(private val scope: CoroutineScope, private val server: SyncServi
         const val SHARE_ITEM = 73
         const val SHARE_FOLLOW = 74
         const val SHARE_FORGET = 75
+        const val SHARE_VAULT = 105
+        const val SHARE_VAULTS = 106
 
         /** Null if this build knows no sync server. */
         fun built(scope: CoroutineScope): PhoneSync? {

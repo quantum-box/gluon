@@ -17,7 +17,7 @@ struct FilterMenu: View {
                 row(.favorites, "star")
                 if model.spaces.count > 1 {
                     Divider()
-                    ForEach(model.spaces) { row(.space($0), "square.stack") }
+                    ForEach(model.spaces) { row(.space($0), isShared($0) ? "person.2" : "square.stack") }
                     Divider()
                 }
                 if attention > 0 || model.filter == .attention { Label(L("Needs Attention (\(attention))"), systemImage: "exclamationmark.shield").tag(Filter.attention) }
@@ -35,9 +35,6 @@ struct FilterMenu: View {
             .pickerStyle(.inline).labelsHidden()
             Divider()
             SpaceItems(desk: desk)
-            if let space = desk?.space, !space.isFirst, model.sync?.possible == true {
-                Button(L("Share What Is in “\(space.name.short(24))”…")) { desk?.shareSpace() }.disabled(desk?.canSave != true)
-            }
             Divider()
             Picker(L("Sort By"), selection: $model.order) { ForEach(Order.allCases) { Text(verbatim: $0.name).tag($0) } }.pickerStyle(.menu)
         } label: {
@@ -52,6 +49,7 @@ struct FilterMenu: View {
         .accessibilityLabel(L("Shown: \(model.filter.name)"))
     }
 
+    private func isShared(_ s: Space) -> Bool { s.isTheirs || !model.sharing.given(s).isEmpty }
     @ViewBuilder private func row(_ f: Filter, _ symbol: String?) -> some View {
         if let symbol { Label(f.name, systemImage: symbol).tag(f) } else { Text(verbatim: f.name).tag(f) }
     }
@@ -111,10 +109,10 @@ struct FilesSection: View {
                     }
                 } action: {
                     IconButton("square.and.arrow.down", L("Save “\(f.name.visible.short(40))” Outside the Vault…")) { save(f) }.disabled(!f.whole)
-                    IconButton("trash", L("Delete “\(f.name.visible.short(40))”")) { Task { await model.removeFileAsked(item, f) } }.disabled(!desk.canSave)
+                    IconButton("trash", L("Delete “\(f.name.visible.short(40))”")) { Task { await model.removeFileAsked(item, f) } }.disabled(!desk.canChange)
                 }
             }
-            if item.shelf.trashed == nil { TextButton(L("Add a File…")) { add() }.disabled(!desk.canSave || chooser.isOpen).padding(.vertical, 10) }
+            if item.shelf.trashed == nil { TextButton(L("Add a File…")) { add() }.disabled(!desk.canChange || chooser.isOpen).padding(.vertical, 10) }
         }
         // Also when another device brought one.
         .task(id: [item.id, Data(String(model.refreshed).utf8)]) { files = (try? await model.files(item)) ?? [] }
@@ -242,7 +240,7 @@ struct SpaceSheet: View {
 
     init(model: AppModel, item: Item) {
         (self.model, self.item) = (model, item)
-        _draft = State(initialValue: SpaceDraft(item, among: model.spaces))
+        _draft = State(initialValue: SpaceDraft(item, among: model.sharing.places(for: item, among: model.spaces)))
         _asking = State(initialValue: model.newAsking())
     }
 
@@ -334,7 +332,9 @@ struct DropSpaceSheet: View {
     var body: some View {
         let count = model.items.count { $0.shelf.space == space.id }, first = model.spaces.first { $0.isFirst } ?? Space()
         SheetPage(title: L("Delete “\(space.name.short(24))”?"), width: 420) {
-            if count == 0 { Text(L("There is nothing in this vault.")).fixedSize(horizontal: false, vertical: true) } else {
+            if count == 0 { Text(L("There is nothing in this vault.")).fixedSize(horizontal: false, vertical: true) } else if space.isTheirs {
+                Text(L("This vault is no longer shared with you. What is still in it goes to the trash for \(Shelf.daysInTrash) days.")).fixedSize(horizontal: false, vertical: true)
+            } else {
                 Text(L("There are \(count) items in this vault.")).fixedSize(horizontal: false, vertical: true)
                 Picker(L("Its Items"), selection: $trash) {
                     Text(L("Move them to “\(first.name.short(24))”")).tag(false)
@@ -342,11 +342,12 @@ struct DropSpaceSheet: View {
                 }
                 .pickerStyle(.radioGroup).labelsHidden()
             }
+            if !model.sharing.given(space).isEmpty { Text(L("It also disappears for the people you share it with.")).fixedSize(horizontal: false, vertical: true) }
         } buttons: {
             SideButton(L("Cancel"), key: "esc") { dismiss() }.keyboardShortcut(.cancelAction)
             MainButton(L("Delete the Vault"), key: "↩") {
                 dismiss()
-                Task { await model.dropAsked(space, trash: trash) }
+                Task { await model.dropAsked(space, trash: trash || space.isTheirs) }
             }.keyboardShortcut(.defaultAction)
         } told: {}
     }

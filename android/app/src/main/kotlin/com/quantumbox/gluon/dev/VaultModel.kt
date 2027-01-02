@@ -343,6 +343,18 @@ class VaultModel(private val app: Application, private val vault: PhoneVault, as
     /** Only once it is in step with the owner's other devices. Else the next backup from the Mac would undo it. */
     val canEdit get() = step == Step.Open && sync?.state?.situation == SyncState.Situation.On
 
+    private val sharing get() = sync?.people ?: Sharing()
+    /** Not what someone else lets the owner only read. The vault would refuse it. */
+    fun canChange(item: Item) = canEdit && sharing.mayChange(item)
+    /** Not while only a vault is in view that takes nothing from the owner. */
+    val canAdd get() = canEdit && (filter as? Filter.In)?.space.let { it == null || sharing.takes(it) }
+    /** What is in a vault of someone else stays there. */
+    fun places(item: Item) = sharing.places(item, spaces)
+    /** The first one is where everything goes that nobody has thought about. */
+    fun canShare(s: Space) = canEdit && !s.isFirst && !s.isTheirs
+    /** One of someone else only once they have ended it. */
+    fun canDrop(s: Space) = canEdit && !s.isFirst && sharing.received(s) == null
+
     /** [secret] is one that was made before there was an item for it. */
     fun add(secret: String = "") {
         if (canEdit && editing == null) { problem = null; editing = Editing() }
@@ -351,7 +363,7 @@ class VaultModel(private val app: Application, private val vault: PhoneVault, as
         e.made = secret
         e.secret.setTextAndPlaceCursorAtEnd(secret)
     }
-    fun edit(item: Item) { if (canEdit && editing == null && !item.damaged) { problem = null; editing = Editing(item) } }
+    fun edit(item: Item) { if (canChange(item) && editing == null && !item.damaged) { problem = null; editing = Editing(item) } }
     /** Gives up what was typed. */
     fun dropEditing() { if (editing?.saving != true) editing = null }
 
@@ -416,7 +428,7 @@ class VaultModel(private val app: Application, private val vault: PhoneVault, as
     /** The name for a file that waits to be put where the owner wants it. */
     var takenOut by mutableStateOf<String?>(null); private set
 
-    fun startAttaching(item: Item) { if (canEdit) { touched(); problem = null; dropFiles(); attaching = Attaching(item.id) } }
+    fun startAttaching(item: Item) { if (canChange(item)) { touched(); problem = null; dropFiles(); attaching = Attaching(item.id) } }
     /** The vault is locked by now, so the file waits for it. */
     fun attach(from: Uri?) {
         val now = attaching?.copy(chosen = true)

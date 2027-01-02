@@ -4,7 +4,9 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import java.io.File
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
 
@@ -33,7 +35,7 @@ class VaultPartsTest {
         val code = File("src/main/kotlin/com/quantumbox/gluon/dev/PhoneVault.kt").readText()
         val (failures, ops) = mine(code.substringAfter("class Failure").substringBefore("class Bytes")) to mine(code.substringAfter("private val line"))
         val sync = mine(File("src/main/kotlin/com/quantumbox/gluon/dev/PhoneSync.kt").readText()).filterKeys { it.startsWith("Sync") || it.startsWith("Share") }
-        assertEquals(41 to 15, ops.size to sync.size)
+        assertEquals(41 to 17, ops.size to sync.size)
         for ((n, v) in ops + sync) assertEquals(n, numbers("Op")[n], v)
         for ((n, v) in failures) assertEquals(n, numbers("Code")[if (n == "Integrity") "IntegrityFailure" else if (n == "Rollback") "RollbackRejected" else n], v)
     }
@@ -182,6 +184,31 @@ class VaultPartsTest {
         assertEquals("not those of the archive", listOf("Work"), all.tags)
         assertEquals(listOf("GitHub"), all.found("work").map { it.title })
         for ((tag, fits) in listOf("Work" to true, "仕事" to true, " " to false, "a\nb" to false, "\uD83D\uDE00".repeat(60) to true, "a".repeat(61) to false)) assertEquals(tag, fits, isTag(tag))
+    }
+
+    @Test fun `a vault of someone else takes only what its owner allows`() {
+        val (yuki, ken) = Sharing.Person(Bytes(byteArrayOf(1)), "Yuki", true) to Sharing.Person(Bytes(byteArrayOf(2)), "Ken", false)
+        fun theirs(c: Char) = Space("@" + c.toString().repeat(32))
+        val (read, write, ended, work) = listOf(theirs('a'), theirs('b'), theirs('c'), Space("Work"))
+        val spaces = listOf(Space(), work, read, write, ended)
+        fun item(n: Int, space: Space) = Item(Bytes(byteArrayOf(n.toByte())), Item.LOGIN, "Dummy", "", emptyList(), true, false, false, shelf = Shelf(space = space.id))
+        val (single, own) = item(9, Space()) to item(8, work)
+        val all = Sharing.read(
+            listOf(listOf(listOf(yuki.id.b, "Yuki", 1L), listOf(ken.id.b, "Ken", 0L)), emptyList<Any>(), listOf(listOf(single.id.b, yuki.id.b, 1L)), emptyList<Any>()),
+            listOf(listOf(listOf(work.id, yuki.id.b, 6L)), listOf(listOf(read.id, yuki.id.b, 1L), listOf(write.id, yuki.id.b, 2L))))
+        assertEquals(listOf(Sharing.Whole(work.id, yuki.id, Sharing.Role.Changes, true)), all.given(work))
+        assertEquals(listOf(false, false, true, true, true), spaces.map { it.isTheirs })
+        assertEquals(listOf(true, true, false, true, false), spaces.map(all::takes))
+        assertEquals("an ended one is a copy", listOf(true, true, false, true, true), spaces.map { all.mayChange(item(1, it)) })
+        assertEquals(listOf(Space(), work, write), all.places(own, spaces))
+        assertEquals("what came by itself is not passed on", listOf(Space(), work), all.places(single, spaces))
+        for (s in listOf(read, write, ended)) assertEquals(emptyList<Space>(), all.places(item(1, s), spaces))
+        assertEquals("who has confirmed", listOf(yuki), all.possible(Space("Home")))
+        val full = all.copy(givenSpaces = (0 until 10).map { Sharing.Whole("$it", yuki.id, Sharing.Role.Reads) })
+        assertEquals(emptyList<Sharing.Person>(), full.possible(work))
+        assertEquals("they can be changed", listOf(yuki), full.possible(Space("3")))
+        assertFalse(all.copy(given = emptyList(), received = emptyList(), receivedSpaces = emptyList()).hasNothing(yuki))
+        assertTrue(all.hasNothing(ken))
     }
 
     @Test fun `about a leak each password is asked once a day, and only by five digits`() = runBlocking<Unit> {

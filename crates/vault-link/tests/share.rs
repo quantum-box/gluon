@@ -1,135 +1,14 @@
 //! Two people with real vaults and files. The server behaves like `sync/worker.js`. Every secret is a dummy.
 
 mod common;
+mod desk;
 
 use common::*;
-use std::collections::HashMap;
+use desk::*;
 use vault_format::{Earlier, ItemKind, ItemPayload, Shelf};
 use vault_link::*;
 use vault_sync::*;
 use vault_types::*;
-
-#[derive(Default)]
-struct Servers(HashMap<String, Server>);
-
-impl Servers {
-    fn call(&mut self, r: &Request) -> (u16, Vec<u8>) {
-        if !self.0.contains_key(&r.group) && r.send.as_ref().is_none_or(|p| p.access.is_none()) {
-            return (404, vec![]);
-        }
-        self.0.entry(r.group.clone()).or_default().call(r)
-    }
-}
-
-/// One device, with everything that it keeps for sharing.
-struct Desk {
-    mac: Mac,
-    sharing: Sharing,
-}
-
-impl Desk {
-    fn with(mac: Mac) -> Self {
-        let sharing = Sharing::new(&mac.home.path().join("share"));
-        Self { mac, sharing }
-    }
-    fn first() -> Self {
-        Self::with(Mac::first())
-    }
-
-    /// One round for every group, read again from the disk.
-    fn round(&mut self, servers: &mut Servers) -> Tended {
-        let own = self.mac.link.as_mut().unwrap();
-        exchange(own, &mut self.mac.vault, &self.mac.s, servers);
-        if own.replica().joined() {
-            own.step(&mut self.mac.vault, &self.mac.s, RNG).unwrap();
-            exchange(own, &mut self.mac.vault, &self.mac.s, servers);
-        }
-        for (_, link) in self.sharing.links() {
-            exchange(link, &mut self.mac.vault, &self.mac.s, servers);
-        }
-        self.sharing.tend(own, &mut self.mac.vault, &self.mac.s, RNG).unwrap()
-    }
-    fn restart(&mut self) {
-        self.mac.restart();
-        self.sharing = Sharing::new(&self.mac.home.path().join("share"));
-    }
-    fn share(&mut self, item: ItemId, with: Digest, role: Role) -> Digest {
-        self.sharing.share(self.mac.link.as_ref().unwrap(), &self.mac.vault, &self.mac.s, RNG, item, with, role, false).unwrap()
-    }
-    fn own(&self) -> &Link {
-        self.mac.link.as_ref().unwrap()
-    }
-    fn received(&self) -> Vec<Incoming> {
-        self.sharing.received(self.own()).unwrap()
-    }
-    fn got(&self) -> Option<String> {
-        self.mac.secret(self.received().first()?.item)
-    }
-    fn add(&mut self, servers: &mut Servers) -> Self {
-        let group = hex(&self.own().replica().group());
-        let new = self.mac.add(servers.0.entry(group).or_default());
-        Self::with(new)
-    }
-    fn remove(&mut self, id: Digest) {
-        let link = self.mac.link.as_mut().unwrap();
-        let list = link.replica().members().unwrap().filter(|(i, _)| **i != id).map(|(_, m)| (m.keys.clone(), m.role)).collect();
-        link.change(&mut self.mac.vault, &self.mac.s, RNG, list, History::All).unwrap();
-    }
-}
-
-fn hex(d: &Digest) -> String {
-    d.0.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-fn exchange(link: &mut Link, vault: &mut Vault, s: &vault_protocol::Session, servers: &mut Servers) {
-    loop {
-        let r = link.request().unwrap();
-        let (status, body) = servers.call(&r);
-        match link.answered(vault, s, &r, status, &body) {
-            Ok(Outcome::More) => {}
-            // Only who has just come, and only until the owner has written a note that they can read.
-            Err(SyncError::Missing) if !link.replica().joined() => return,
-            done => {
-                done.unwrap();
-                return;
-            }
-        }
-    }
-}
-
-/// Until nobody has anything left to do.
-fn settle(servers: &mut Servers, desks: &mut [&mut Desk]) {
-    for round in 0..40 {
-        let before: usize = servers.0.values().map(|s| s.messages.len()).sum();
-        let mut busy = false;
-        for d in desks.iter_mut() {
-            let told = d.round(servers);
-            busy |= !told.sending.is_empty() || told.brought > 0;
-            // Everything that counts is on the disk, unless a note still waits.
-            if round % 3 == 2 && told.sending.is_empty() {
-                d.restart();
-            }
-        }
-        let quiet = !busy && before == servers.0.values().map(|s| s.messages.len()).sum::<usize>();
-        if quiet && round > 3 && round % 3 != 2 {
-            return;
-        }
-    }
-    panic!("it never ends");
-}
-
-/// Returns how each calls the other.
-fn meet(a: &mut Desk, b: &mut Desk) -> (Digest, Digest) {
-    let greeting = a.sharing.greet(a.own(), &a.mac.vault, &a.mac.s, RNG).unwrap();
-    let (answering, letter) = b.sharing.answer(b.own(), RNG, &greeting.code()).unwrap();
-    let (for_a, reply) = greeting.answer(RNG, &letter).unwrap();
-    let for_b = answering.finish(&reply).unwrap();
-    assert_eq!(for_a.digits, for_b.digits);
-    let at_a = a.sharing.keep(a.mac.link.as_ref().unwrap(), &a.mac.vault, &a.mac.s, for_a, "Dummy B").unwrap();
-    let at_b = b.sharing.keep(b.mac.link.as_ref().unwrap(), &b.mac.vault, &b.mac.s, for_b, "Dummy A").unwrap();
-    assert_eq!(at_a, at_b);
-    (at_a, at_b)
-}
 
 /// A has two items and shares the first one with B.
 fn sharing(role: Role) -> (Servers, Desk, Desk, Digest, Digest) {
@@ -241,7 +120,7 @@ fn both_versions_stay_until_someone_chooses() {
     settle(&mut servers, &mut [&mut a, &mut b]);
     assert_eq!(a.round(&mut servers).conflicts, [A]);
     assert_eq!((a.mac.secret(A).as_deref(), b.got().as_deref()), (Some("by a"), Some("by b")));
-    let seen: Vec<_> = b.sharing.choices(item).unwrap().iter().map(|c| c.id).collect();
+    let seen: Vec<_> = b.sharing.choices(&b.mac.vault, &b.mac.s, item).unwrap().iter().map(|c| c.id).collect();
     assert_eq!(seen.len(), 2);
     b.sharing.choose(&mut b.mac.vault, &b.mac.s, RNG, item, &seen, None).unwrap();
     settle(&mut servers, &mut [&mut b, &mut a]);
@@ -309,10 +188,10 @@ fn deleting_ends_it_only_from_the_side_of_its_owner() {
     assert_eq!(a.mac.secret(A).as_deref(), Some("shared"));
 
     // Also with a program that insists.
-    let seen: Vec<_> = b.sharing.choices(item).unwrap().iter().map(|c| c.id).collect();
+    let seen: Vec<_> = b.sharing.choices(&b.mac.vault, &b.mac.s, item).unwrap().iter().map(|c| c.id).collect();
     b.sharing.choose(&mut b.mac.vault, &b.mac.s, RNG, item, &seen, None).unwrap();
     settle(&mut servers, &mut [&mut b, &mut a]);
-    assert!(a.sharing.choices(A).unwrap()[0].content.as_ref().unwrap().is_none());
+    assert!(a.sharing.choices(&a.mac.vault, &a.mac.s, A).unwrap()[0].content.as_ref().unwrap().is_none());
     assert_eq!(a.mac.secret(A).as_deref(), Some("shared"));
 
     let (mut servers, mut a, mut b, ..) = sharing(Role::Write);

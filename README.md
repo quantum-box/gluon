@@ -92,7 +92,8 @@ TEST_RUNNER_GLUON_PICTURES=/tmp/gluon-pictures apple/build.sh test -only-testing
 - To skip Touch ID each time you show or copy something, turn off **Ask each time before showing or copying** in Settings under **Locking**. It is on at first. While it is off, anyone who sits down at your Mac with the vault open can read everything in it. Changes, AutoFill and the terminal still ask.
 - Credit cards and addresses have item types of their own, and a 1PUX file of 1Password is imported into them. **Once you add or change any item with this version, an earlier Gluon can no longer open that vault,** so update your other synced devices first.
 - **You can keep files with an item**, such as a certificate or a scan of a passport: choose **Add a File…** on its page. One file can have up to 10 MB, and all files of the vault together up to 50 MB. They are encrypted, synced and backed up with the item, but people you share the item with do not get them. A 1PUX file of 1Password brings its files along. What you save outside the vault is not encrypted there.
-- **You can have several vaults**, such as one for work and a personal one: choose **New Vault…** in the menu above the list, and **Move to Another Vault…** in the menu of an item. They all open with the same password. If you use Gluon on other devices, update all of them before you make the first vault. In Settings under **General**, you choose from which vaults this Mac fills in. To give someone all that is in a vault now, show the vault and choose **Share What Is in …**.
+- **You can have several vaults**, such as one for work and a personal one: choose **New Vault…** in the menu above the list, and **Move to Another Vault…** in the menu of an item. They all open with the same password. If you use Gluon on other devices, update all of them before you make the first vault. In Settings under **General**, you choose from which vaults this Mac fills in.
+- **You can share a vault with your team**: show it, and choose **Share “…”…** in the same menu. The people you add get all that is in it and what you add later, and you choose whether they can only read it or also change it. Your first vault cannot be shared, and files do not go along. Everybody needs this version of Gluon on all their devices. Until experts have checked the encryption, share only made-up passwords ([docs/adr/0018](docs/adr/0018-shared-vaults.md), in Japanese).
 - You can still read an item in the archive, but AutoFill, `vlt` and Git signing no longer use it.
 - The padlock in the menu bar shows whether the vault is open. You can also lock it from there. It never shows item names.
 - Select one item and press ↩ to copy its password. Switch to another app and back, then press ↩ again to copy its one-time code.
@@ -273,7 +274,7 @@ Think of safes inside safes.
 3. A key made from the root key opens the **key for each item**.
 4. The item's key opens the **key for that one version**, and that finally opens the contents.
 
-The keys are separate so that, later on, you can share a single item with someone, or change only your password.
+The keys are separate so that, later on, you can share a single item or a vault with someone, or change only your password.
 
 | Concern | Protection | Technical name |
 | --- | --- | --- |

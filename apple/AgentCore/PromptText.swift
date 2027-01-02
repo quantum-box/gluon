@@ -33,7 +33,7 @@ enum PromptText {
     }
     /// The owner compares the digits, and gives the name.
     static func keep(_ name: String, _ digits: String) -> String {
-        L("know the person whose device shows the digits \(spaced(digits)) as “\(clean(name))”, so that you can share single items with each other, asked for in Gluon’s window")
+        L("know the person whose device shows the digits \(spaced(digits)) as “\(clean(name))”, so that you can share items and vaults with each other, asked for in Gluon’s window")
     }
     static func share(_ i: Item, with name: String, _ role: Sharing.Role, programs: Bool) -> String {
         switch (role == .changes, programs) {
@@ -43,15 +43,13 @@ enum PromptText {
         case (true, true): L("give \(self.name(i)) to “\(clean(name))”, who can then see all of it, change it and let programs use it, asked for in Gluon’s window")
         }
     }
-    /// The names, as far as there is room. None is left out without a word.
-    static func shareMany(_ titles: [String], with name: String, _ role: Sharing.Role, programs: Bool) -> String {
-        let some = titles.prefix(3).map { $0.isEmpty ? L("an item") : item($0) }, rest = titles.count - some.count
-        let what = rest > 0 ? L("\(some.joined(separator: ", ")) and \(rest) more") : some.joined(separator: ", ")
+    static func share(vault: String, with name: String, _ role: Sharing.Role, programs: Bool) -> String {
+        let vault = clean(vault)
         return switch (role == .changes, programs) {
-        case (false, false): L("give \(titles.count) items to “\(clean(name))”, who can then see all that is in them: \(what). Asked for in Gluon’s window")
-        case (true, false): L("give \(titles.count) items to “\(clean(name))”, who can then see all that is in them and change it: \(what). Asked for in Gluon’s window")
-        case (false, true): L("give \(titles.count) items to “\(clean(name))”, who can then see all that is in them and let programs use it: \(what). Asked for in Gluon’s window")
-        case (true, true): L("give \(titles.count) items to “\(clean(name))”, who can then see all that is in them, change it and let programs use it: \(what). Asked for in Gluon’s window")
+        case (false, false): L("give the vault “\(vault)” to “\(clean(name))”, who can then see all that is in it, also what you add later, asked for in Gluon’s window")
+        case (true, false): L("give the vault “\(vault)” to “\(clean(name))”, who can then see all that is in it and change it, also what you add later, asked for in Gluon’s window")
+        case (false, true): L("give the vault “\(vault)” to “\(clean(name))”, who can then see all that is in it and let programs use it, also what you add later, asked for in Gluon’s window")
+        case (true, true): L("give the vault “\(vault)” to “\(clean(name))”, who can then see all that is in it, change it and let programs use it, also what you add later, asked for in Gluon’s window")
         }
     }
     static func follow(_ i: Item) -> String {

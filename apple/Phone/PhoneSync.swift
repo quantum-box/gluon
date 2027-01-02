@@ -207,6 +207,15 @@ import Observation
     func takeBack(_ s: Sharing.Share) async {
         await change(nil) { _ = try await $0(.shareItem, [.bytes(s.item), .bytes(s.person), .number(Sharing.number(.none, programs: false))]) }
     }
+    /// With all that is in it, also what comes into it later.
+    func share(_ space: Space, with p: Sharing.Person, _ role: Sharing.Role, programs: Bool) async -> Bool {
+        await change(String(localized: "Share “\(space.name)” with “\(p.name.visible)”")) {
+            _ = try await $0(.shareVault, [.text(space.id), .bytes(p.id), .number(Sharing.number(role, programs: programs))])
+        }
+    }
+    func takeBack(_ w: Sharing.Whole) async {
+        await change(nil) { _ = try await $0(.shareVault, [.text(w.space), .bytes(w.person), .number(Sharing.number(.none, programs: false))]) }
+    }
     /// Gives up what was changed here.
     func follow(_ item: Item) async {
         if await change(String(localized: "Replace “\(item.name)” with their version"), { _ = try await $0(.shareFollow, [.bytes(item.id)]) }) { await arrived() }
@@ -236,7 +245,8 @@ import Observation
     }
     private func known(_ ask: Syncer.Ask) async throws -> Sharing {
         var p = try Parts(try await ask(.shareState, []).withUnsafeBytes { try Value(reading: $0) }, 4)
-        return try Sharing(&p)
+        var spaces = try Parts(try await ask(.shareVaults, []).withUnsafeBytes { try Value(reading: $0) }, 2)
+        return try Sharing(&p, spaces: &spaces)
     }
     /// A problem that was read.
     func calm() { problem = nil }

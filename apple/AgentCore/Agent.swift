@@ -239,7 +239,7 @@ extension Listening {
     }
 
     /// What others may want to have. Rules stay on this Mac.
-    private static let changes: Set<UInt32> = Set([Op.add, .edit, .arrange, .addFile, .removeFile, .duplicate, .emptyTrash, .keepMade, .delete, .makeSshKey, .commitImport, .syncFound, .syncRemove, .syncChoose, .syncSettle, .shareItem, .shareFollow, .shareForget, .nameVault, .dropVault].map(\.rawValue) + [FillOp.createPasskey, .save, .made].map(\.rawValue))
+    private static let changes: Set<UInt32> = Set([Op.add, .edit, .arrange, .addFile, .removeFile, .duplicate, .emptyTrash, .keepMade, .delete, .makeSshKey, .commitImport, .syncFound, .syncRemove, .syncChoose, .syncSettle, .shareItem, .shareVault, .shareFollow, .shareForget, .nameVault, .dropVault].map(\.rawValue) + [FillOp.createPasskey, .save, .made].map(\.rawValue))
 
     private func run(_ number: UInt32, _ m: Message, _ file: FileHandle?, _ client: any Listening) async throws -> Data {
         if number == AgentOp.hello.rawValue {
@@ -336,8 +336,6 @@ extension Listening {
                 guard Shelf.takes(name) else { throw Failure.badRequest }
                 rules.quiet.set(name, try m.number(2) == 1)
                 return Self.reply()
-            case .shareMany:
-                return try await shareMany(op, m, client)
             case .withdraw:
                 try m.expect(0)
                 gate.withdraw(for: client)
@@ -519,7 +517,7 @@ extension Listening {
             let rule = try Rule(&parts)
             _ = try await vault(.ruleCheck, try m.with(only: 4..<5))
             return try await approved(op.rawValue, m, item: 2, base: 3, client, { try PromptText.allow($0, rule) }) { try $0.call(op, m) }
-        case .syncChoices, .shareForget:
+        case .syncChoices, .shareForget, .shareVaults:
             return try await opened(m) { try $0.call(op, m) }
         case .syncLeave: // stopping must be easy
             let reply = try await opened(m) { try $0.call(op, m) }
@@ -551,6 +549,23 @@ extension Listening {
             // The name comes from the vault, not from the window.
             guard let open, let person = try await sharing(open.session).person(try m.data(2)) else { throw Failure.notFound }
             return try await approved(op.rawValue, m, item: 1, client, { PromptText.share($0, with: person.name, role, programs: programs) }) { try $0.call(op, m) }
+        case .shareVault:
+            try m.expect(4)
+            guard let (role, programs) = Sharing.read(try m.number(3)) else { throw Failure.badRequest }
+            if role == .none { return try await opened(m) { try $0.call(op, m) } }
+            let (id, to) = (try m.text(1), try m.data(2))
+            guard let open, let person = try await sharing(open.session).person(to) else { throw Failure.notFound }
+            let session = VaultClient.Session(number: open.session)
+            @Sendable func name(_ direct: Direct) throws -> String {
+                guard let space = try VaultClient(direct).spaces(session).first(where: { $0.id == id }) else { throw Failure.notFound }
+                return space.name
+            }
+            let title = try Message(try await opened(.of(.number(open.session))) { Self.reply(.text(try name($0))) }).text(0)
+            return try await approved(op.rawValue, m, client, PromptText.share(vault: title, with: person.name, role, programs: programs)) {
+                // It may have got another name meanwhile.
+                guard try name($0) == title else { throw Failure.revisionConflict }
+                return try $0.call(op, m)
+            }
         case .shareFollow:
             try m.expect(2)
             return try await approved(op.rawValue, m, item: 1, client, { PromptText.follow($0) }) { try $0.call(op, m) }
@@ -573,30 +588,10 @@ extension Listening {
     }
 
     private func sharing(_ session: UInt64) async throws -> Sharing {
-        var p = try Parts(try await toVault(session)(.shareState, []).withUnsafeBytes { try Value(reading: $0) }, 4)
-        return try Sharing(&p)
-    }
-
-    /// Several items to one person. What the owner says yes to are exactly these, as many as were named.
-    private func shareMany(_ op: AgentOp, _ m: Message, _ client: UUID) async throws -> Data {
-        try m.expect(4)
-        guard let (role, programs) = Sharing.read(try m.number(2)), role != .none else { throw Failure.badRequest }
-        let ids = try Self.ids(try m.list(3))
-        guard 1...Sharing.mostItems ~= ids.count, Set(ids).count == ids.count else { throw Failure.badRequest }
-        guard let open, try m.number(0) == open.session else { throw Failure.sessionExpired }
-        let to = try m.data(1)
-        guard let person = try await sharing(open.session).person(to) else { throw Failure.notFound }
-        let names = try await opened(m) { direct in Self.reply(.list(try ids.map { .text(try direct.item(open.session, $0).title) })) }
-        let list = try Message(names).list(0), titles = try (0..<list.count).map(list.text)
-        let reply = try await approved(op.rawValue, m, client, PromptText.shareMany(titles, with: person.name, role, programs: programs)) { direct in
-            // What arrived meanwhile may have turned one into something else.
-            guard try ids.map({ try direct.item(open.session, $0).title }) == titles else { throw Failure.revisionConflict }
-            for id in ids { _ = try direct.call(.shareItem, .of(.number(open.session), .bytes(id), .bytes(to), .number(Sharing.number(role, programs: programs)))) }
-            return Self.reply()
-        }
-        tellWindows()
-        hurrySync()
-        return reply
+        let ask = toVault(session)
+        var p = try Parts(try await ask(.shareState, []).withUnsafeBytes { try Value(reading: $0) }, 4)
+        var spaces = try Parts(try await ask(.shareVaults, []).withUnsafeBytes { try Value(reading: $0) }, 2)
+        return try Sharing(&p, spaces: &spaces)
     }
 
     /// Sync, and how another device is added, or another person. Both sides show six digits. Only after a yes to
