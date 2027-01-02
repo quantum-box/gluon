@@ -50,7 +50,7 @@ struct EditorSheet: View {
     }
 
     var body: some View {
-        SheetPage(title: item.map { L("Edit “\($0.shortName)”") } ?? L("New Item"), note: conflict ? "" : draft.isComplete ? L("Nothing changes until you save") : L("Please enter a name"), takesSecrets: true) {
+        SheetPage(title: item.map { L("Edit “\($0.shortName)”") } ?? L("New Item"), note: conflict ? "" : draft.isComplete ? L("Nothing changes until you save") : L("Please enter a name")) {
             if let item, let stops = item.stopsByEditing { Problem(L("Saving stops \(item.rules.count) automatic rules"), stops, color: .warn) }
             VStack(alignment: .leading, spacing: 14) {
                 if item == nil {

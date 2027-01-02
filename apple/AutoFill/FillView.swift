@@ -7,7 +7,6 @@ struct FillView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TrialNotice()
             VStack(alignment: .leading, spacing: 14) {
                 Text(model.headline).styled(.title, .semibold).accessibilityAddTraits(.isHeader)
                 if let note = model.note { Text(note).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true) }

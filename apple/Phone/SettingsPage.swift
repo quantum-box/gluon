@@ -39,7 +39,7 @@ struct SettingsPage: View {
                         Button("Remove from this iPhone", systemImage: "trash", role: .destructive) { removing = true }
                     }
                 }
-                Section { LabeledContent("Version") { Text(verbatim: Self.version) } } footer: { TrialNote().padding(.top, 8) }
+                Section { LabeledContent("Version") { Text(verbatim: Self.version) } }
             }
             .navigationTitle("Settings")
         }

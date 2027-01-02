@@ -1,5 +1,5 @@
 {
-  "name": { "message": "Gluon (prototype)" },
+  "name": { "message": "Gluon" },
   "description": { "message": "Fills in passwords, codes, cards and addresses saved in Gluon, once you approve." },
   "safariDescription": { "message": "Fills in cards and addresses, offers to save the passwords you type, and makes strong ones. macOS fills in passwords." },
   "openGluon": { "message": "Open Gluon and unlock it" },

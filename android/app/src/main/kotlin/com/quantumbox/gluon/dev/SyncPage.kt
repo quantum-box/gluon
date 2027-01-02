@@ -86,7 +86,6 @@ fun SyncPage(model: VaultModel, sync: PhoneSync, byKey: Boolean = false, scanFor
         }
     }
     Problem(sync.problem ?: model.problem)
-    Quiet(stringResource(R.string.sync_trial))
 }
 
 @Composable

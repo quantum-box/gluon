@@ -636,7 +636,7 @@ struct AlwaysThere: Registration { // stands in for macOS
     }
 
     /// A page without the window's own root, which puts the same around it.
-    private func bare(_ v: some View) -> some View { VStack(spacing: 0) { TrialNotice(); v.frame(maxWidth: .infinity, maxHeight: .infinity) }.styled(.body) }
+    private func bare(_ v: some View) -> some View { VStack(spacing: 0) { v.frame(maxWidth: .infinity, maxHeight: .infinity) }.styled(.body) }
 
     func testTrouble() async throws {
         let (m, painted) = try await vault()

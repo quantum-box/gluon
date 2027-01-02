@@ -16,7 +16,6 @@ struct RootView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TrialNotice()
             if let runout, runout.isNear(now), !toldRunout {
                 Banner(symbol: "exclamationmark.triangle", text: runout.warning) {
                     Button(L("Open Settings…")) { openSettings(.general) }

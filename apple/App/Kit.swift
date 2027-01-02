@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Every part that more than one screen uses. The colours are in the asset catalogue, with stronger ones for
 /// Increase Contrast: `fill` behind white text, `mark` for links and symbols, `soft` for labels and
-/// explanations (never `.secondary`), `warn`, `bad`, `strip` for the notice and `rule` for hairlines.
+/// explanations (never `.secondary`), `warn`, `bad` and `rule` for hairlines.
 extension Color {
     static let page = Color(nsColor: .textBackgroundColor)
 }
@@ -96,40 +96,6 @@ struct Choices<Value: Hashable>: NSViewRepresentable {
     func sizeThatFits(_: ProposedViewSize, nsView b: NSPopUpButton, context: Context) -> CGSize? { b.fittingSize }
 }
 struct Hairline: View { var body: some View { Rectangle().fill(Color.rule).frame(height: 1).accessibilityHidden(true) } }
-
-// MARK: Notice
-
-/// Stays until an expert has checked the encryption. No close button, no setting. Shown where secrets are kept or
-/// put in: the window, the pages for a new or changed item, the import and what Safari shows for a passkey.
-struct TrialNotice: View {
-    @Environment(\.zoom) private var zoom
-    @State private var explaining = false
-    static var why: String { L("""
-        Gluon’s encryption has not been checked by an expert yet. There may still be mistakes, and your data could leak or become impossible to open.
-
-        Until that check is done, put in only a few secrets, and only ones that you could replace if they leaked. Keep them in 1Password too.
-
-        Do not put in anything that is hard to replace or that leads to everything else, such as the passwords of your bank, your main email account, or 1Password itself.
-        """) }
-    var body: some View {
-        VStack(spacing: 0) {
-            Button { explaining = true } label: {
-                HStack(spacing: 8) {
-                    Text(L("Trial version")).fontWeight(.semibold)
-                    Text(L("Only secrets you can replace. Keep 1Password too"))
-                    HStack(spacing: 3) { Text(L("Reason")).underline(); Image(systemName: "chevron.down").imageScale(.small) }.accessibilityHidden(true)
-                }
-                .styled(.small).lineLimit(1).frame(maxWidth: .infinity).frame(height: 24 * zoom).contentShape(.rect)
-            }
-            .buttonStyle(.plain).accessibilityHint(L("Shows the reason"))
-            .popover(isPresented: $explaining, arrowEdge: .bottom) {
-                Text(Self.why).styled(.callout).lineSpacing(3).frame(width: 320 * zoom, alignment: .leading).fixedSize(horizontal: false, vertical: true).padding(16)
-            }
-            Hairline()
-        }
-        .background(Color.strip, ignoresSafeAreaEdges: [])
-    }
-}
 
 // MARK: Buttons
 
@@ -563,7 +529,7 @@ struct TroublePage<Content: View>: View {
 struct SheetPage<Content: View, Buttons: View, Told: View>: View {
     @Environment(\.zoom) private var zoom
     @Environment(\.room) private var room
-    let title: String; var width: CGFloat = 580; var note = ""; var takesSecrets = false
+    let title: String; var width: CGFloat = 580; var note = ""
     @ViewBuilder var content: Content
     @ViewBuilder var buttons: Buttons
     @ViewBuilder var told: Told
@@ -578,9 +544,8 @@ struct SheetPage<Content: View, Buttons: View, Told: View>: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             // As tall as what is in it, but never taller than the window it belongs to.
-            .frame(height: min(max(height, 120), max(room - (takesSecrets ? 130 : 100) * zoom - below, 200)))
+            .frame(height: min(max(height, 120), max(room - 100 * zoom - below, 200)))
             Hairline()
-            if takesSecrets { TrialNotice() }
             VStack(alignment: .leading, spacing: 10) { told }.padding(.horizontal, 24).frame(maxWidth: .infinity, alignment: .leading).padding(.top, below > 0 ? 12 : 0)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { below = $0 }
             HStack(spacing: 10) { Text(note).help(); Spacer(minLength: 8); HStack(spacing: 10) { buttons }.fixedSize() }.padding(.horizontal, 24).padding(.vertical, 14)
@@ -589,8 +554,8 @@ struct SheetPage<Content: View, Buttons: View, Told: View>: View {
     }
 }
 extension SheetPage where Told == EmptyView {
-    init(title: String, width: CGFloat = 580, note: String = "", takesSecrets: Bool = false, @ViewBuilder content: () -> Content, @ViewBuilder buttons: () -> Buttons) {
-        self.init(title: title, width: width, note: note, takesSecrets: takesSecrets, content: content, buttons: buttons, told: { EmptyView() })
+    init(title: String, width: CGFloat = 580, note: String = "", @ViewBuilder content: () -> Content, @ViewBuilder buttons: () -> Buttons) {
+        self.init(title: title, width: width, note: note, content: content, buttons: buttons, told: { EmptyView() })
     }
 }
 /// Before something that cannot be taken back, or that throws away work. Return and esc both do the safe thing.

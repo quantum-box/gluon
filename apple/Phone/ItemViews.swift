@@ -12,9 +12,9 @@ struct ItemList: View {
         let first = model.filter == .all && search.isEmpty ? found.filter(\.shelf.favorite) : []
         List {
             if model.filter == .all, search.isEmpty, !model.items.isEmpty { Section { NavigationLink(value: Stop.check) { CheckRow(count: model.items.filter { !$0.damaged && !model.advice($0).isEmpty }.count) } } }
-            if first.isEmpty { Section { rows(found) } footer: { note } } else {
+            if first.isEmpty { Section { rows(found) } } else {
                 Section { rows(first) } header: { Text(verbatim: Filter.favorites.name) }
-                Section { rows(found.filter { !$0.shelf.favorite }) } header: { Text("Other items") } footer: { note }
+                Section { rows(found.filter { !$0.shelf.favorite }) } header: { Text("Other items") }
             }
         }
         // By its number, so that a page stays open when its row moves or leaves the list.
@@ -44,7 +44,6 @@ struct ItemList: View {
                 }
         }
     }
-    @ViewBuilder private var note: some View { if search.isEmpty { TrialNote().padding(.top, 8) } }
 }
 
 /// Which items the list shows.

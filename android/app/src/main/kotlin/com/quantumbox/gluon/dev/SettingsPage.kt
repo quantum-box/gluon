@@ -85,7 +85,6 @@ fun SettingsPage(model: VaultModel, toItems: () -> Unit, connect: () -> Unit) = 
             Row(stringResource(R.string.remove), color = MaterialTheme.colorScheme.error) { removing = true }
         }
         ListItem(supportingContent = { Text(BuildConfig.VERSION_NAME) }) { Text(stringResource(R.string.settings_version)) }
-        Quiet(stringResource(R.string.trial), Modifier.padding(16.dp))
     }
     if (listing && open) MadeDialog(model) { listing = false }
     if (allowing) AlertDialog(

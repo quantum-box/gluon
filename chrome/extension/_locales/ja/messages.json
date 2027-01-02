@@ -1,5 +1,5 @@
 {
-  "name": { "message": "Gluon（試作版）" },
+  "name": { "message": "Gluon" },
   "description": { "message": "Gluon に保存したパスワード、確認コード、カード、住所を、承認後に入力します。" },
   "safariDescription": { "message": "カードと住所を承認後に入力し、打ったパスワードの保存を勧め、強いパスワードを作ります。パスワードの入力はmacOSの自動入力が行います。" },
   "openGluon": { "message": "Gluon を開いてロックを解除してください" },

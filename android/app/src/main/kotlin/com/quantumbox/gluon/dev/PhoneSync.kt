@@ -95,7 +95,7 @@ data class Sharing(
     fun given(item: Bytes) = given.filter { it.item == item }
     fun received(item: Bytes) = received.find { it.item == item }
     fun hasNothing(with: Person) = (given + received).none { it.person == with.id } && (givenSpaces + receivedSpaces).none { it.person == with.id }
-    /** Who can get this item. The vault takes no more during the trial. */
+    /** Who can get this item. The vault takes no more. */
     fun possible(item: Bytes) = people.filter { p -> p.isIn && (given(item).any { it.person == p.id } || given.count { it.person == p.id } < 10) }
 
     fun given(space: Space) = givenSpaces.filter { it.space == space.id }

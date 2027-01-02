@@ -46,7 +46,6 @@
     <string name="remove_title">このスマホの保管庫を消しますか？</string>
     <string name="remove_text">このスマホの写しだけを消します。Macの保管庫はそのままです。</string>
     <string name="remove_yes">消す</string>
-    <string name="trial">お試し版です。作り直せる秘密だけを入れ、1Passwordにも残しておいてください。</string>
     <string name="empty_title">このスマホで項目を使う</string>
     <string name="empty_1">1. MacのGluonで「バックアップを作る…」を選びます</string>
     <string name="empty_2">2. できたファイルを、USBケーブルなどでこのスマホに写します</string>
@@ -181,7 +180,6 @@
     <string name="sync_stop_title">このスマホの同期をやめますか？</string>
     <string name="sync_stop_text">項目はここに残りますが、Macでの変更は届かなくなります。Macの設定でも、このスマホを外してください。</string>
     <string name="sync_outdated">この保管庫の鍵が作り直されたため、ほかの端末とのつながりが切れました。同期をやめてから、もう一度つないでください。</string>
-    <string name="sync_trial">同期はお試し版です。専門家が暗号を確かめるまで、作り直せるパスワードだけを同期し、1Passwordにも残してください。</string>
     <string name="sync_wrong_code">端末を追加するコードではないか、期限が切れています。Macで新しいコードを出してください</string>
     <string name="sync_no_answer">Macから時間内に返事がありませんでした。Macで新しいコードを出し、読み取ってください</string>
     <string name="sync_unreachable">サーバーにつながりません。このスマホにあるものは使えます。あとでもう一度試します</string>
@@ -236,7 +234,7 @@
     <string name="share_all">相手には、メモも含めて、この項目の中身がすべて見えます。</string>
     <string name="share_all_passkeys">相手には、メモも含めて、この項目の中身がすべて見えます。パスキーも渡るので、相手はあなたとしてサインインできます。</string>
     <string name="share_later">あとで取り消せます。ただし、パスワードを見た人は、サイトで変えるまで使い続けられます。</string>
-    <string name="share_trial">共有はお試し版です。専門家が暗号を確かめるまで、ダミーのパスワードだけを共有してください。</string>
+    <string name="share_dummies">専門家が暗号を確かめるまで、ダミーのパスワードだけを共有してください。</string>
     <string name="share_yes">共有する</string>
     <string name="share_ending">取り消し中</string>
     <string name="share_reads">読むことができます</string>

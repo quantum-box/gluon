@@ -11,14 +11,6 @@ extension Color {
     })
 }
 
-/// Stays until an expert has checked the encryption, as in the Mac app.
-struct TrialNote: View {
-    var body: some View {
-        Label("Trial version. Put in only secrets that you could replace, and keep them in 1Password too.", systemImage: "info.circle")
-            .font(.footnote).foregroundStyle(.secondary)
-    }
-}
-
 struct Problem: View {
     let text: String
     var body: some View { Label(text, systemImage: "exclamationmark.triangle").foregroundStyle(.red).font(.subheadline) }

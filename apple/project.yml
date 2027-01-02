@@ -14,7 +14,7 @@ settings:
     OTHER_SWIFT_FLAGS: -D $(GLUON_EDITION) # see Core/Edition.swift
     SWIFT_PACKAGE_NAME: gluon
     ARCHS: arm64
-    MARKETING_VERSION: "0.1"
+    MARKETING_VERSION: "0.2"
     CURRENT_PROJECT_VERSION: "1"
     # build.sh changes these when it is given a team.
     CODE_SIGN_STYLE: Manual

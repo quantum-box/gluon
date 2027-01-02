@@ -139,7 +139,7 @@ private fun Give(model: VaultModel, sync: PhoneSync, all: Sharing, item: Item, d
     if (item.kind != Item.NOTE) Programs(programs) { programs = it }
     Text(stringResource(if (item.passkeys.isEmpty()) R.string.share_all else R.string.share_all_passkeys))
     Quiet(stringResource(R.string.share_later))
-    Quiet(stringResource(R.string.share_trial))
+    Quiet(stringResource(R.string.share_dummies))
     Big(stringResource(R.string.share_yes), !sync.working) {
         sync.share(item.id, person, if (changes) Sharing.Role.Changes else Sharing.Role.Reads, programs, done) { model.prove(context, R.string.share_prove_give, title, person.name.visible) }
     }
@@ -177,7 +177,7 @@ fun ShareSpaceDialog(model: VaultModel, sync: PhoneSync, space: Space, close: ()
                     Programs(programs) { model.touched(); programs = it }
                     Text(stringResource(R.string.space_share_all))
                     Quiet(stringResource(R.string.share_later))
-                    Quiet(stringResource(R.string.share_trial))
+                    Quiet(stringResource(R.string.share_dummies))
                 }
                 Problem(sync.problem)
             }

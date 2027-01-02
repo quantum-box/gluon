@@ -35,7 +35,6 @@ struct EditorPage: View {
                     more
                 }
                 .disabled(editing.saving)
-                Section {} footer: { TrialNote() }
             }
             .navigationTitle(item == nil ? "New item" : "Edit item").navigationBarTitleDisplayMode(.inline)
             .toolbar {

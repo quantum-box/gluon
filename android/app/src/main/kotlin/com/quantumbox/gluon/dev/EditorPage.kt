@@ -126,7 +126,6 @@ fun EditorPage(model: VaultModel, e: Editing, scan: () -> Unit) = Page {
         if (e.kind != Item.NOTE && item?.hasNotes != true && !e.opensNotes) TextButton({ e.opensNotes = true }) { Text(stringResource(R.string.edit_add_notes)) }
         TextButton({ e.extras += Editing.Extra() }) { Text(stringResource(R.string.edit_add_field)) }
     }
-    Quiet(stringResource(R.string.trial))
 }
 
 /** Makes a password only when asked: the site may already know another one. */
