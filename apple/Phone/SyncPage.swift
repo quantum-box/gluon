@@ -22,7 +22,6 @@ struct SyncPage: View {
             Form {
                 content
                 if let p = sync.problem ?? model.problem { Section { Problem(text: p) } }
-                Section {} footer: { Text("Syncing is a trial. Until experts have checked the encryption, sync only passwords that you could replace, and keep them in 1Password too.") }
             }
             .navigationTitle("Sync with your Mac").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(model.working) } }

@@ -162,7 +162,6 @@ abstract class ChoosingActivity<T> : ComponentActivity() {
                             Modifier.clickable { choose(one) }, supportingContent = if (user.isBlank()) null else ({ Text(user.visible, maxLines = 1) }),
                         ) { Text(title.visible.ifBlank { stringResource(R.string.no_name) }, maxLines = 1) }
                     }
-                    item { Quiet(stringResource(R.string.trial), Modifier.padding(16.dp)) }
                 }
                 is Step.Stopped -> Column(Modifier.padding(inner).padding(20.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                     Text(stringResource(s.why))

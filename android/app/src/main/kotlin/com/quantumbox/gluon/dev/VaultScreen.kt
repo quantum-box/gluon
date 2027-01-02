@@ -215,7 +215,6 @@ fun VaultScreen(model: VaultModel, scanSync: (Boolean) -> Unit, scanCode: () -> 
                         else OutlinedButton(pick, Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(stringResource(R.string.choose)) }
                     }
                     Problem(model.problem)
-                    Quiet(stringResource(R.string.trial))
                 }
                 model.step == VaultModel.Step.Locked -> Locked(model)
                 model.step == VaultModel.Step.Stuck -> Page {
@@ -345,7 +344,7 @@ private fun Items(model: VaultModel, typed: MutableState<String>, place: LazyLis
             if (first.isNotEmpty() && i == found.find { !it.shelf.favorite }) Heading(stringResource(R.string.items_other))
             ItemRow(model, i)
         }
-        item { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { if (found.isEmpty()) Text(stringResource(R.string.none)); Quiet(stringResource(R.string.trial)) } }
+        if (found.isEmpty()) item { Text(stringResource(R.string.none), Modifier.padding(16.dp)) }
     }
 }
 

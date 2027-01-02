@@ -5235,16 +5235,6 @@
         }
       }
     },
-    "Gluon’s encryption has not been checked by an expert yet. There may still be mistakes, and your data could leak or become impossible to open.\n\nUntil that check is done, put in only a few secrets, and only ones that you could replace if they leaked. Keep them in 1Password too.\n\nDo not put in anything that is hard to replace or that leads to everything else, such as the passwords of your bank, your main email account, or 1Password itself.": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gluonの暗号化は、まだ専門家の確認を受けていません。間違いが残っていて、中身がもれたり、開けなくなったりするかもしれません。\n\n確認が済むまでは、もれても替えられる秘密だけを、少しだけ入れてください。同じものを1Passwordにも残しておいてください。\n\n銀行、主なメール、1Passwordそのもののパスワードのように、替えにくいものや、ほかの全部につながるものは入れないでください。"
-          }
-        }
-      }
-    },
     "Gluon’s signature expires soon…": {
       "localizations": {
         "ja": {
@@ -7419,16 +7409,6 @@
         }
       }
     },
-    "This is a trial. Until experts have checked the encryption, keep only passwords that you could replace in a vault that you sync between devices, and keep them in 1Password too.": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "これは試作です。専門家が暗号を確認するまで、端末間で同期する保管庫には、作り直せるパスワードだけを入れ、1Passwordにも残してください。"
-          }
-        }
-      }
-    },
     "This is not a code for adding a device, or it no longer works. Show a new one on the other device, and copy all of it": {
       "localizations": {
         "ja": {
@@ -8437,16 +8417,6 @@
         }
       }
     },
-    "Only secrets you can replace. Keep 1Password too": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "替えのきく秘密だけ。1Passwordにも残してください"
-          }
-        }
-      }
-    },
     "Only the earlier password and the earlier recovery code open the file of the backup.": {
       "localizations": {
         "ja": {
@@ -9243,16 +9213,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "入れ替えます"
-          }
-        }
-      }
-    },
-    "Reason": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "理由"
           }
         }
       }
@@ -10087,16 +10047,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "入力を表示"
-          }
-        }
-      }
-    },
-    "Shows the reason": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "理由を出します"
           }
         }
       }
@@ -12497,26 +12447,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "今はTouch IDで開けません。マスターパスワードを入れてください"
-          }
-        }
-      }
-    },
-    "Trial version": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "試用版"
-          }
-        }
-      }
-    },
-    "Trial version (only secrets you can replace)": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "試用版（替えのきく秘密だけ）"
           }
         }
       }

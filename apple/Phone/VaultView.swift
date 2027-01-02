@@ -92,7 +92,6 @@ struct VaultView: View {
             DisclosureGroup("Use a backup instead") { fromBackup.buttonStyle(.bordered).padding(.top, 12) }.tint(.secondary)
         } else { fromBackup.buttonStyle(.borderedProminent).tint(Color.fill) }
         if let p = model.problem { Problem(text: p) }
-        TrialNote()
     }
     private var fromBackup: some View {
         VStack(alignment: .leading, spacing: 12) {

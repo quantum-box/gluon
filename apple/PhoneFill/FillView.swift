@@ -18,7 +18,7 @@ struct FillView: View {
         case .looking: ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         case .choices(let all):
             List {
-                Section { ForEach(all) { c in Button { model.fill(c) } label: { ChoiceRow(choice: c) } } } header: { if let s = model.suggestedFor { Text("Saved for \(s). Check that this is the site you are on.") } } footer: { TrialNote().padding(.top, 8) }
+                Section { ForEach(all) { c in Button { model.fill(c) } label: { ChoiceRow(choice: c) } } } header: { if let s = model.suggestedFor { Text("Saved for \(s). Check that this is the site you are on.") } }
             }
         case .offer(let site, let user, let isPasskey): OfferView(site: site, user: user, isPasskey: isPasskey, save: model.look)
         case .replace(let all):
@@ -26,7 +26,7 @@ struct FillView: View {
                 Section {
                     ForEach(all) { l in Button { model.keep(l) } label: { ChoiceRow(choice: .login(l)) } }
                 } header: { Text("Change the password of") } footer: { Text("The old password stays in the item.") }
-                Section { Button("Save as a new item", systemImage: "plus") { model.keep(nil) } } footer: { TrialNote().padding(.top, 8) }
+                Section { Button("Save as a new item", systemImage: "plus") { model.keep(nil) } }
             }
         case .cards(let all):
             List {
@@ -36,7 +36,7 @@ struct FillView: View {
                             Row(title: i.title, detail: i.kind.name, picture: i.kind == .card ? "creditcard" : "house")
                         }
                     }
-                } footer: { TrialNote().padding(.top, 8) }
+                }
             }
         case .pieces(let item, let all):
             List {
@@ -76,7 +76,6 @@ private struct OfferView: View {
             }
             .lineLimit(2).multilineTextAlignment(.center)
             Button(action: save) { Text("Save").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).tint(Color.fill).controlSize(.large)
-            TrialNote()
         }
         .padding(24).frame(maxWidth: 480).frame(maxWidth: .infinity, maxHeight: .infinity)
     }

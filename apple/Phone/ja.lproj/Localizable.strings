@@ -105,7 +105,6 @@
 "This isn’t a Gluon backup, or it’s damaged." = "Gluonのバックアップではないか、壊れています";
 "This item can’t be read. Look at it on your Mac." = "この項目は読めません。Macで確かめてください。";
 "This was made with a newer Gluon. Update this app first." = "新しい版のGluonで作られています。先にこのアプリを更新してください";
-"Trial version. Put in only secrets that you could replace, and keep them in 1Password too." = "お試し版です。作り直せる秘密だけを入れ、1Passwordにも残しておいてください。";
 "Try again" = "もう一度";
 "Update from a Mac backup" = "Macのバックアップで更新";
 "Use the same password on this iPhone" = "このiPhoneでも同じパスワードを使う";
@@ -140,7 +139,6 @@
 "Stop syncing" = "同期をやめる";
 "Stop syncing on this iPhone?" = "このiPhoneの同期をやめますか？";
 "Sync with your Mac" = "Macと同期する";
-"Syncing is a trial. Until experts have checked the encryption, sync only passwords that you could replace, and keep them in 1Password too." = "同期はお試し版です。専門家が暗号を確かめるまで、作り直せるパスワードだけを同期し、1Passwordにも残してください。";
 "The items stay here, but no longer change with your Mac. Also remove this iPhone in Settings on your Mac." = "項目はここに残りますが、Macでの変更は届かなくなります。Macの設定でも、このiPhoneを外してください。";
 "The keys of this vault were replaced, so it no longer belongs to your other devices. Stop syncing, then connect again." = "この保管庫の鍵が作り直されたため、ほかの端末とのつながりが切れました。同期をやめてから、もう一度つないでください。";
 "The sync server doesn’t know this vault. Stop syncing here, then connect again." = "同期サーバーに、この保管庫がありません。ここで同期をやめてから、もう一度つないでください";

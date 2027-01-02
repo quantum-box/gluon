@@ -47,7 +47,6 @@
     <string name="remove_title">Remove the vault from this phone?</string>
     <string name="remove_text">Only the copy on this phone is deleted. The vault on your Mac stays as it is.</string>
     <string name="remove_yes">Remove</string>
-    <string name="trial">Trial version. Put in only secrets that you could replace, and keep them in 1Password too.</string>
     <string name="empty_title">Use your items on this phone</string>
     <string name="empty_1">1. In Gluon on your Mac, choose “Make a Backup…”</string>
     <string name="empty_2">2. Copy the file to this phone, for example with a USB cable</string>
@@ -182,7 +181,6 @@
     <string name="sync_stop_title">Stop syncing on this phone?</string>
     <string name="sync_stop_text">The items stay here, but no longer change with your Mac. Also remove this phone in Settings on your Mac.</string>
     <string name="sync_outdated">The keys of this vault were replaced, so it no longer belongs to your other devices. Stop syncing, then connect again.</string>
-    <string name="sync_trial">Syncing is a trial. Until experts have checked the encryption, sync only passwords that you could replace, and keep them in 1Password too.</string>
     <string name="sync_wrong_code">This isn’t a code for adding a device, or it no longer works. Show a new one on your Mac.</string>
     <string name="sync_no_answer">Your Mac didn’t answer in time. Show a new code there, and scan it.</string>
     <string name="sync_unreachable">Can’t reach the server. What’s on this phone still works, and Gluon will try again.</string>

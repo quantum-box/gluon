@@ -54,7 +54,6 @@ import GluonCore
             (i.target, i.isEnabled) = (self, act != nil)
             menu.addItem(i)
         }
-        line(L("Trial version (only secrets you can replace)"))
         line(state)
         // Who only uses it in the browser or with git may not open the window for months.
         if let runout, runout.isNear() { line(runout.isOver() ? L("Gluon’s signature has expired…") : L("Gluon’s signature expires soon…"), #selector(settings)) }

@@ -971,13 +971,13 @@ import XCTest
     func testItTellsTheStateAndNothingStored() async throws {
         let m = try await opened(), window = FakeWindow(), bar = MenuBar(rig.agent, window)
         try await m.add(.login, login("Example Mail"), request: UUID())
-        XCTAssertEqual(titles(bar), ["試用版（替えのきく秘密だけ）", "開いています", "Gluonを開く", "検索…（⇧⌥Space）", "今すぐロック", "設定…", "Gluonを終了（ロックしません）", "ロックして終了"])
+        XCTAssertEqual(titles(bar), ["開いています", "Gluonを開く", "検索…（⇧⌥Space）", "今すぐロック", "設定…", "Gluonを終了（ロックしません）", "ロックして終了"])
         press("今すぐロック", bar)
         XCTAssertFalse(rig.agent.isOpen)
         await eventually { m.phase == .locked }
-        XCTAssertEqual(titles(bar), ["試用版（替えのきく秘密だけ）", "ロック中", "Gluonを開く", "検索…（⇧⌥Space）", "設定…", "Gluonを終了"])
+        XCTAssertEqual(titles(bar), ["ロック中", "Gluonを開く", "検索…（⇧⌥Space）", "設定…", "Gluonを終了"])
         window.running = false
-        XCTAssertEqual(titles(bar), ["試用版（替えのきく秘密だけ）", "ロック中", "Gluonを開く", "検索…（⇧⌥Space）", "設定…"])
+        XCTAssertEqual(titles(bar), ["ロック中", "Gluonを開く", "検索…（⇧⌥Space）", "設定…"])
     }
 
     func testItTellsInTimeThatTheSignatureRunsOut() async throws {
