@@ -83,7 +83,7 @@ targets:
     dependencies: [{target: GluonPhoneCore}, {target: GluonPhoneLink}, {target: GluonPhoneFill}]
     settings:
       base: &phone
-        PRODUCT_BUNDLE_IDENTIFIER: com.quantum-box.gluon-dev.phone
+        PRODUCT_BUNDLE_IDENTIFIER: $(GLUON_ID).phone
         CODE_SIGN_ENTITLEMENTS: $(PHONE_ENTITLEMENTS)
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1"
@@ -94,7 +94,7 @@ targets:
     info:
       path: Phone/Info.plist
       properties:
-        CFBundleDisplayName: Gluon Dev
+        CFBundleDisplayName: $(GLUON_NAME)
         CFBundleDevelopmentRegion: en # for whoever has neither language
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
@@ -103,8 +103,8 @@ targets:
         NSCameraUsageDescription: Scans the QR code shown on your Mac
         NSFaceIDUsageDescription: &face Confirms that it’s you before your vault opens or your Mac’s question is answered
         # What the app and its extension share, see PhoneVault/Home.swift.
-        gluonGroup: &group com.quantum-box.gluon-dev.phone
-        gluonKeychain: &keychain $(AppIdentifierPrefix)com.quantum-box.gluon-dev.phone.vault
+        gluonGroup: &group $(GLUON_ID).phone
+        gluonKeychain: &keychain $(AppIdentifierPrefix)$(GLUON_ID).phone.vault
         gluonRelay: $(RELAY)
         gluonSync: $(SYNC)
         LSSupportsOpeningDocumentsInPlace: false
@@ -128,7 +128,7 @@ targets:
     settings:
       base:
         <<: *phone
-        PRODUCT_BUNDLE_IDENTIFIER: com.quantum-box.gluon-dev.phone.fill
+        PRODUCT_BUNDLE_IDENTIFIER: $(GLUON_ID).phone.fill
         CODE_SIGN_ENTITLEMENTS: $(PHONE_FILL_ENTITLEMENTS)
         ASSETCATALOG_COMPILER_APPICON_NAME: ""
         APPLICATION_EXTENSION_API_ONLY: YES
@@ -136,7 +136,7 @@ targets:
     info:
       path: PhoneFill/Info.plist
       properties:
-        CFBundleDisplayName: Gluon Dev
+        CFBundleDisplayName: $(GLUON_NAME)
         CFBundleDevelopmentRegion: en
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
@@ -167,7 +167,7 @@ targets:
     settings:
       base:
         <<: *phone
-        PRODUCT_BUNDLE_IDENTIFIER: com.quantum-box.gluon-dev.phone.tests
+        PRODUCT_BUNDLE_IDENTIFIER: $(GLUON_ID).phone.tests
         CODE_SIGN_ENTITLEMENTS: ""
         ASSETCATALOG_COMPILER_APPICON_NAME: ""
         GENERATE_INFOPLIST_FILE: YES

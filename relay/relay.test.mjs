@@ -62,8 +62,8 @@ test("Apple learns which app may use the passkeys of this domain", async () => {
   assert.equal(told.status, 200);
   assert.equal(told.headers.get("content-type"), "application/json");
   assert.deepEqual(await told.json(), { webcredentials: { apps: ["TEAM.com.quantum-box.gluon-dev"] } });
-  for (const [bindings, status, apps] of [[{}, 404], [{ APNS_TEAM: "TEAM", EDITION: "release" }, 200, ["TEAM.com.quantum-box.gluon"]]]) {
-    const one = start({ bindings });
+  for (const [main, bindings, status, apps] of [["worker.js", {}, 404], ["release.js", { APNS_TEAM: "TEAM" }, 200, ["TEAM.com.quantum-box.gluon"]]]) {
+    const one = start({ bindings }, main);
     try {
       const answer = await ask(await one.ready);
       assert.equal(answer.status, status);
@@ -109,6 +109,25 @@ test("an iPhone is woken, and one that is gone is forgotten", async () => {
   await call(a, "PUT", "sealed");
   await new Promise((r) => setTimeout(r, 200));
   assert.equal(pushed.length, 1);
+});
+
+test("the relay of the Gluon in daily use wakes that one", async () => {
+  const sent = [];
+  const one = start({
+    bindings: { APNS_KEY: pem(ec), APNS_KEY_ID: "KID", APNS_TEAM: "TEAM" },
+    outboundService: async (r) => { sent.push({ topic: r.headers.get("apns-topic"), body: await r.json() }); return new Response(null, { status: 200 }); },
+  }, "release.js");
+  try {
+    const at = new URL(`/v1/${place()}`, await one.ready);
+    assert.equal((await fetch(`${at}/phone`, { method: "PUT", body: JSON.stringify({ kind: "apns", token: "ab".repeat(32) }) })).status, 204);
+    assert.equal((await fetch(at, { method: "PUT", body: "sealed" })).status, 204);
+    assert.equal(await (await fetch(at)).text(), "sealed");
+    await until(() => sent.length === 1);
+    assert.equal(sent[0].topic, "com.quantum-box.gluon.phone");
+    assert.equal(sent[0].body.aps.alert.title, "Gluon");
+  } finally {
+    await one.dispose();
+  }
 });
 
 test("a phone that the relay has no key for is told so", async () => {

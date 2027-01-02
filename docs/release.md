@@ -1,6 +1,8 @@
 # 配布版を作る
 
-ほかの人に渡すファイル（`Gluon-版.dmg`）と、更新の一覧（`appcast.xml`）を作る手順。決めた理由は[adr/0010](adr/0010-distribution.md)にある。**署名と公証は、まだ一度も試していない。**
+普段使いの版（配布版、Gluon）を、Mac、iPhone、Androidに作る手順。Macでは、ほかの人にも渡せるファイル（`Gluon-版.dmg`）と、更新の一覧（`appcast.xml`）ができる。決めた理由は[adr/0010](adr/0010-distribution.md)にある。**Macの署名と公証、iPhoneの配布版は、まだ一度も試していない。**
+
+自分で使うだけなら、1、2、5の順に進め、最後に開発版から移す。4の公開は要らない。
 
 ## 1. 一度だけの準備
 
@@ -33,6 +35,22 @@
    秘密の鍵は、このMacのキーチェーンに入る。表示された公開鍵（`SUPublicEDKey`の値）を`apple/edition.sh`の`gluon_update_key`に書き、コミットする。公開鍵は、人に見せてよい。
 
    **秘密の鍵をなくすと、配ったGluonは二度と自動では更新できない。** 全員に、新しいディスクイメージを自分で入れ直してもらうことになる。漏れると、偽の更新を作る材料になる。控えを`generate_keys --account gluon -x ファイル名`で書き出し、このMacの外の安全な場所に1つ置いて、書き出したファイルは消す。
+
+6. iPhoneのApp Group。[Identifiers](https://developer.apple.com/account/resources/identifiers/list/applicationGroup)で`group.com.quantum-box.gluon.phone`を作る。Xcodeは自動では作らない。割り当ては5で行う。
+7. 普段使いのサーバー。Tachyonにサインイン済みのMacで、先に`--dry-run`を付けて中身を見てから、2つとも作る。**作ると、インターネットから届くようになる。** その後は、`main`に入ると新しくなる。
+
+   ```bash
+   tachyon compute apps apply -f tachyon.yml --app gluon-relay --tenant-id テナントID
+   tachyon compute apps apply -f tachyon.yml --app gluon-sync --tenant-id テナントID
+   curl https://gluon-relay.txcloud.app/healthz https://gluon-sync.txcloud.app/healthz
+   ```
+
+   両方が`ok`を返せば動いている。別の名前になったら、アプリを作る前に`apple/edition.sh`を直す。
+8. Androidの署名の鍵。パスワードは、パスワードマネージャーに入れる。**なくすと、新しい版を上書きで入れられない**（入れ直すと、スマホの保管庫は消える。同期していれば、つなぎ直すと戻る）。ファイルは、リポジトリの外に置く。
+
+   ```bash
+   keytool -genkeypair -keystore ~/gluon-android.jks -alias gluon -keyalg RSA -keysize 4096 -validity 10000 -dname CN=Gluon
+   ```
 
 製品名を変えるなら、App IDを作る前に決める。配った後にApp IDを変えると、使っている人は、保管庫をバックアップで移すことになる。
 
@@ -67,6 +85,26 @@ DEVELOPMENT_TEAM=チームID NOTARY_PROFILE=gluon apple/release.sh
 2. マスターパスワードで開くと、項目が全部残っている。
 3. 項目を編集している途中では、入れ替えずに「先に、作業を終えてください」と出る。
 
+## 5. スマホに入れる
+
+開発版の隣に、別のアプリとして入る。サーバーの場所は決まっているので、`RELAY`と`SYNC`は付けない。
+
+**iPhone。** つないでロックを外し、次を実行する。初めてのときは、Appleに新しいApp IDが2つ登録される。
+
+```bash
+EDITION=release IPHONE="iPhoneの名前" DEVELOPMENT_TEAM=チームID apple/phone.sh -allowProvisioningUpdates -allowProvisioningDeviceRegistration build
+```
+
+App Groupの割り当てがないと言われて止まったら、Identifiersで`com.quantum-box.gluon.phone`と`com.quantum-box.gluon.phone.fill`の両方に、1の6のグループを付けて、もう一度実行する。この入れ方のアプリは約1年で開かなくなる。その前に同じコマンドで入れ直せば、保管庫は残る。
+
+**Android。** `PHONE`は、`adb devices`に出る名前。途中で、1の8の鍵のパスワードを聞かれる。
+
+```bash
+PHONE=名前 KEYSTORE=~/gluon-android.jks android/release.sh
+```
+
+スマホを起こす通知は、`gluon-relay`に鍵を入れるまで届かない（入れ方は[tryout-phone.md](tryout-phone.md)のAと同じで、対象は`com.quantum-box.gluon.phone`と`com.quantumbox.gluon`）。なくても、アプリを開けば同期と許可は使える。
+
 ## 開発版の保管庫を移す
 
 開発版と配布版は別のアプリなので、保管庫は自動では移らない。バックアップで移す。どちらも`Gluon.app`という名前なので、同時には入れられない。
@@ -81,6 +119,9 @@ DEVELOPMENT_TEAM=チームID NOTARY_PROFILE=gluon apple/release.sh
 
 - 復旧コード。開発版のものは、新しい保管庫では使えない。
 - `vlt`とGitの署名のルール。Gitの入口は`~/.gluon`に変わるので、手順のコマンドも、もう一度行う。
-- Safari、Chrome、Touch ID、スマホの準備。
+- Safari、Chrome、Touch IDの準備。Chromeでは、`chrome://extensions`で拡張を再読み込みする。
+- スマホ。5のとおり入れたアプリを、新しいMacのGluonの「端末を追加…」でつなぐ。項目は、同期で届く。スマホの自動入力の設定で、Gluon Devをオフ、Gluonをオンにする。見比べた後に、Gluon Devを消す。
+- Secret Key。前のPDFは、新しい保管庫では使えない。作り直し、前のPDFは捨てる。
+- ほかの人との共有。
 
 開発版の保管庫は、`~/Library/Application Support/com.quantum-box.gluon-dev.agent`に残る。新しい方で困らないと分かるまで、消さない。

@@ -102,7 +102,7 @@ struct EditorPage: View {
             .pickerStyle(.segmented).onChange(of: words) { make() }
             if !words { HStack {
                 Slider(value: $length, in: 12...40, step: 1) { Text("Length") }.onChange(of: length) { make() }
-                Text("\(Int(length)) characters").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                Text("Length: \(length.formatted())").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
             }
             Toggle("Use symbols", isOn: $symbols).onChange(of: symbols) { make() } }
             Text("You don’t need to remember it. Change the password at the site to this one too.").font(.footnote).foregroundStyle(.secondary)

@@ -8519,12 +8519,12 @@
         }
       }
     },
-    "Open “Gluon Dev” on your phone (Android or iPhone) and scan this QR code. After that, you confirm on this Mac that it is you.": {
+    "Open “%@” on your phone (Android or iPhone) and scan this QR code. After that, you confirm on this Mac that it is you.": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "スマホの「Gluon Dev」（AndroidかiPhone）を開き、このQRコードを読み取ってください。その後、このMacで本人を確かめます。"
+            "value": "スマホの「%@」（AndroidかiPhone）を開き、このQRコードを読み取ってください。その後、このMacで本人を確かめます。"
           }
         }
       }

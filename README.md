@@ -69,7 +69,7 @@ The unsigned version is for tests. It opens, but you cannot use a vault with it.
 
 The steps for checking the signed version on a real Mac are in [docs/tryout.md](docs/tryout.md) (in Japanese).
 
-Everything above is the development build (Gluon Dev), for trying things out on your own Mac. The build for other people is a separate app. How to make it, and how to move a vault to it, is in [docs/release.md](docs/release.md) (in Japanese). It has not been released yet.
+Everything above is the development build (Gluon Dev), for trying things out on your own Mac. The build for daily use (Gluon), on the Mac, iPhone and Android, is a separate app. How to make it, and how to move a vault to it, is in [docs/release.md](docs/release.md) (in Japanese). It has not been released yet.
 
 ```bash
 apple/build.sh build test
@@ -219,7 +219,7 @@ TOKEN="op://Gluon/ITEM_NAME/credential" vlt run -- npm publish
 - What comes from a backup is a copy for reading, with its own password. Changes on the Mac arrive when you bring a new backup. With syncing, which is a trial, changes arrive by themselves, and you can add, change and delete items on the phone too. Favorites, tags, the archive, the trash, large type and the list of passwords that were made work as on the Mac.
 - After you open it with the password, a face or a finger opens it for 14 days. It locks as soon as you leave the app.
 - iPhone: to fill in passwords, one-time codes and passkeys in Safari and other apps, turn on Gluon Dev in Settings → General → AutoFill & Passwords. Cards and addresses go in one text at a time: touch and hold a field, then choose AutoFill.
-- Android: to fill in passwords, one-time codes, cards and addresses in Chrome and other well-known browsers, use **Turn on AutoFill** in the menu of the app. Chrome also needs **Autofill using another service** in its own settings. Other apps are filled in only if the site of the item names that app as its own. Passkeys work in the same browsers from Android 14 on.
+- Android: to fill in passwords, one-time codes, cards and addresses in Chrome and other well-known browsers, use **AutoFill** in the settings of the app. Chrome also needs **Autofill using another service** in its own settings. Other apps are filled in only if the site of the item names that app as its own. Passkeys work in the same browsers from Android 14 on.
 - While syncing is on, both also save what you type in a browser or another app, and make passkeys, without opening Gluon. On iPhone, saving passwords needs iOS 26.2. A phone that only has a copy from a backup saves nothing, and says so.
 
 ### Approving from your phone (Android or iPhone)

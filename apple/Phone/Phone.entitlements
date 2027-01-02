@@ -8,13 +8,13 @@
 	<true/>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.com.quantum-box.gluon-dev.phone</string>
+		<string>group.$(GLUON_ID).phone</string>
 	</array>
 	<!-- The first is where the key for the Mac's questions is, as before. The extension gets only the second. -->
 	<key>keychain-access-groups</key>
 	<array>
-		<string>$(AppIdentifierPrefix)com.quantum-box.gluon-dev.phone</string>
-		<string>$(AppIdentifierPrefix)com.quantum-box.gluon-dev.phone.vault</string>
+		<string>$(AppIdentifierPrefix)$(GLUON_ID).phone</string>
+		<string>$(AppIdentifierPrefix)$(GLUON_ID).phone.vault</string>
 	</array>
 </dict>
 </plist>

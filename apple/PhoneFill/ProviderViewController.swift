@@ -33,15 +33,16 @@ final class ProviderViewController: ASCredentialProviderViewController {
     /// Nothing is ever filled in or signed without the owner.
     override func provideCredentialWithoutUserInteraction(for request: any ASCredentialRequest) { end(.userInteractionRequired) }
 
-    /// For one that iOS names itself. We give iOS no names, so the owner still chooses here.
+    /// The owner chose a name above the keyboard. Which page they are on is not told, only the site that was saved.
     override func prepareInterfaceToProvideCredential(for request: any ASCredentialRequest) {
         let page = PhoneVault.Page([request.credentialIdentity.serviceIdentifier])
+        let item = request.credentialIdentity.recordIdentifier.flatMap(Record.init(text:))?.item
         if request.type == .password {
-            start(.fill(.password, page))
+            start(.fill(.password, page), item: item)
         } else if request.type == .oneTimeCode {
-            start(.fill(.code, page))
+            start(.fill(.code, page), item: item)
         } else if request.type == .passkeyAssertion, let key = request as? ASPasskeyCredentialRequest, let id = key.credentialIdentity as? ASPasskeyCredentialIdentity {
-            start(.signIn(.init(site: id.relyingPartyIdentifier, hash: key.clientDataHash, allowed: [id.credentialID]), orAt: nil))
+            start(.signIn(.init(site: id.relyingPartyIdentifier, hash: key.clientDataHash, allowed: [id.credentialID]), orAt: nil), item: item)
         } else {
             end(.credentialIdentityNotFound)
         }
@@ -85,8 +86,8 @@ final class ProviderViewController: ASCredentialProviderViewController {
     }
 
     /// `hash` is what the browser wants to see again with a new passkey.
-    private func start(_ request: FillModel.Ask, _ hash: Data = Data()) {
-        model.start(request) { [weak self] filled in
+    private func start(_ request: FillModel.Ask, _ hash: Data = Data(), item: Data? = nil) {
+        model.start(request, item: item) { [weak self] filled in
             guard let context = self?.extensionContext else { return }
             switch filled {
             case .password(let user, let password):

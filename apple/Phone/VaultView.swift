@@ -2,18 +2,19 @@ import GluonCore
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// A page above the list of items.
+enum Stop: Hashable { case item(Data), check }
+
 struct VaultView: View {
-    @Bindable var model: VaultModel
-    @State private var listing = false
+    let model: VaultModel
     @State private var emptying = false
-    @State private var allowing = false
     @State private var choosing = false
     @State private var removing = false
     @State private var connecting = false
     /// The page is to begin with the Secret Key.
     @State private var byKey = false
-    /// The item that is open.
-    @State private var path: [Data] = []
+    /// The pages that are open, one on another.
+    @State private var path: [Stop] = []
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -23,44 +24,27 @@ struct VaultView: View {
                     if model.step == .open { ToolbarItem(placement: .topBarLeading) { FilterMenu(model: model) { emptying = true } } }
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         if model.canEdit { Button("New item", systemImage: "plus", action: model.add) }
-                        if [.open, .locked].contains(model.step) { menu }
+                        if model.step == .open { Button("Lock", systemImage: "lock") { Task { await model.lockHere() } } }
                     }
                 }
         }
         // Locked, or deleted here or on another device.
-        .onChange(of: model.items.map(\.id)) { _, ids in path.removeAll { !ids.contains($0) } }
+        .onChange(of: model.items.map(\.id)) { _, ids in
+            path.removeAll {
+                switch $0 {
+                case .item(let id): !ids.contains(id)
+                case .check: ids.isEmpty
+                }
+            }
+        }
         .fileImporter(isPresented: $choosing, allowedContentTypes: [VaultModel.backupType]) { if case .success(let file) = $0 { model.choose(file) } }
-        .sheet(item: $model.backup, onDismiss: model.dropBackup) { BringView(model: model, backup: $0) }
-        // Only the page itself ends it. While the vault is locked it is out of sight, and what was typed waits.
-        .sheet(item: Binding(get: { model.step == .open ? model.editing : nil }, set: { _ in })) { EditorPage(model: model, editing: $0).tint(Color.mark) }
         .sheet(isPresented: $connecting, onDismiss: { byKey = false }) { if let s = model.sync { SyncPage(model: model, sync: s, byKey: byKey) } }
-        .sheet(isPresented: Binding(get: { listing && model.step == .open }, set: { listing = $0 })) { MadePage(model: model).tint(Color.mark) }
         .confirmationDialog("Delete everything in the trash?", isPresented: $emptying, titleVisibility: .visible) {
             Button("Delete for good", role: .destructive) { Task { await model.emptyTrash() } }
         } message: { Text("It’s deleted on your other devices too. This cannot be undone.") }
-        .alert("Look for leaked passwords?", isPresented: $allowing) {
-            Button("Turn on") { model.findsLeaks = true }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("Once a day, Gluon asks the service Have I Been Pwned on the internet whether your passwords are in known leaks. Only the first five digits of a password’s fingerprint leave this iPhone, and about a thousand leaked passwords share them. No password, site or user name is sent.") }
         .confirmationDialog("Remove the vault from this iPhone?", isPresented: $removing, titleVisibility: .visible) {
             Button("Remove", role: .destructive) { Task { await model.remove() } }
         } message: { Text("Only the copy on this iPhone is deleted. The vault on your Mac stays as it is.") }
-        .overlay(alignment: .bottom) {
-            if let n = model.note { Text(n).font(.subheadline).padding(.horizontal, 16).padding(.vertical, 10).background(.regularMaterial, in: .capsule).padding(.bottom, 24).transition(.opacity) }
-        }
-        .animation(.default, value: model.note)
-    }
-
-    private var menu: some View {
-        Menu("Settings", systemImage: "ellipsis.circle") {
-            if model.step == .open { Button("Lock", systemImage: "lock") { Task { await model.lockHere() } } }
-            if model.sync != nil, model.step == .open { Button("Sync with your Mac", systemImage: "arrow.triangle.2.circlepath") { connecting = true } }
-            if model.step == .open { Button("Passwords that were made", systemImage: "wand.and.sparkles") { listing = true } }
-            if model.step == .open { Toggle("Look for leaked passwords", systemImage: "exclamationmark.shield", isOn: Binding { model.findsLeaks } set: { if $0 { allowing = true } else { model.findsLeaks = false } }) }
-            // It would replace what is kept in step with the Mac.
-            if model.sync?.isOn != true { Button("Update from a Mac backup", systemImage: "arrow.down.doc") { choosing = true } }
-            Button("Remove from this iPhone", systemImage: "trash", role: .destructive) { removing = true }
-        }
     }
 
     @ViewBuilder private var content: some View {
@@ -103,7 +87,7 @@ struct VaultView: View {
     }
 }
 
-private struct LockedView: View {
+struct LockedView: View {
     let model: VaultModel
     @State private var password = ""
 

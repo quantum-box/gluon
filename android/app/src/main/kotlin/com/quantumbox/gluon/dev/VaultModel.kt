@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
+import android.os.SystemClock
 import androidx.annotation.StringRes
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.getValue
@@ -56,6 +57,17 @@ class VaultModel(private val app: Application, private val vault: PhoneVault, as
         items = o.sorted(items)
     }
     private val leaks = Leaks(asking, list.getStringSet("leaksKnown", null).orEmpty()) { list.edit().putStringSet("leaksKnown", it).apply() }
+    /** For how long an open vault may be left alone. Never longer than [IDLE], which is also what a new phone has. */
+    var idleMinutes: Int
+        get() = idleKept
+        set(n) { idleKept = n; list.edit().putInt("idleMinutes", n).apply() }
+    private var idleKept by mutableIntStateOf(choice("idleMinutes", IDLE_CHOICES, 10))
+    /** For how many seconds something that was copied stays. */
+    var clearsAfter: Int
+        get() = clearsKept
+        set(n) { clearsKept = n; list.edit().putInt("clearsAfter", n).apply() }
+    private var clearsKept by mutableIntStateOf(choice("clearsAfter", CLEAR_CHOICES, 60))
+    private fun choice(key: String, all: List<Int>, usual: Int) = list.getInt(key, usual).takeIf { it in all } ?: usual
     /** Whether Gluon may ask on the internet about leaks. Off until the owner says so. */
     var findsLeaks by mutableStateOf(list.getBoolean("findsLeaks", false)); private set
     fun findLeaks(on: Boolean) {
@@ -72,6 +84,8 @@ class VaultModel(private val app: Application, private val vault: PhoneVault, as
     var problem by mutableStateOf<Int?>(null); private set
     /** The page that is open, so that locking also leaves it. */
     var shown by mutableStateOf<Item?>(null)
+    /** The list of what could be better is open. */
+    var checking by mutableStateOf(false)
     /** An item that the owner is adding or changing. It waits while the vault is locked, see [IDLE]. */
     var editing by mutableStateOf<Editing?>(null); private set
     /** Counts what was saved, to say so each time. */
@@ -229,6 +243,7 @@ class VaultModel(private val app: Application, private val vault: PhoneVault, as
         items = emptyList()
         reviews = emptyMap()
         shown = null
+        checking = false
         if (step == Step.Open || step == Step.Locked) step = Step.Looking
         viewModelScope.launch { vault.close() }
     }
@@ -243,7 +258,7 @@ class VaultModel(private val app: Application, private val vault: PhoneVault, as
     suspend fun watch() {
         while (true) {
             delay(5000)
-            if (step == Step.Open && !example && System.currentTimeMillis() - used > IDLE) lockHere()
+            if (step == Step.Open && !example && System.currentTimeMillis() - used > idleMinutes * 60_000L) lockHere()
         }
     }
     fun touched() { used = System.currentTimeMillis() }
@@ -322,7 +337,14 @@ class VaultModel(private val app: Application, private val vault: PhoneVault, as
     /** Only once it is in step with the owner's other devices. Else the next backup from the Mac would undo it. */
     val canEdit get() = step == Step.Open && sync?.state?.situation == SyncState.Situation.On
 
-    fun add() { if (canEdit && editing == null) { problem = null; editing = Editing() } }
+    /** [secret] is one that was made before there was an item for it. */
+    fun add(secret: String = "") {
+        if (canEdit && editing == null) { problem = null; editing = Editing() }
+        val e = editing ?: return
+        if (secret.isEmpty() || e.item != null || e.secret.text.isNotEmpty()) return
+        e.made = secret
+        e.secret.setTextAndPlaceCursorAtEnd(secret)
+    }
     fun edit(item: Item) { if (canEdit && editing == null && !item.damaged) { problem = null; editing = Editing(item) } }
     /** Gives up what was typed. */
     fun dropEditing() { if (editing?.saving != true) editing = null }
@@ -461,7 +483,8 @@ class VaultModel(private val app: Application, private val vault: PhoneVault, as
         try { vault.keepMade(password, site); sync?.hurry() } catch (_: Failure) {}
     }
     suspend fun made(): List<Made>? = if (example) listOf(Made(Bytes(byteArrayOf(9)), "shop.example.com", 1798700000), Made(Bytes(byteArrayOf(8)), "", 1798600000)) else value { vault.made() }
-    suspend fun words(): List<String>? = value { vault.words() }
+    /** Needs no open vault. */
+    suspend fun words(): List<String>? = try { vault.words() } catch (_: Failure) { null }
     suspend fun reveal(m: Made): String? {
         touched()
         return value { vault.reveal(m.id, Part.secret) }
@@ -482,8 +505,19 @@ class VaultModel(private val app: Application, private val vault: PhoneVault, as
 
     suspend fun reveal(item: Item, part: Part): String? = value { vault.reveal(item.id, part) }
     suspend fun code(item: Item): PhoneVault.Code? = value { if (example) PhoneVault.Code("123456", 24) else vault.code(item.id) }
+    /** The code of now, and then each one that follows, for as long as it is looked at. */
+    suspend fun follow(item: Item, show: (PhoneVault.Code) -> Unit) {
+        while (true) {
+            val c = code(item) ?: break
+            val end = SystemClock.elapsedRealtime() + c.left * 1000L
+            do {
+                show(c.copy(left = ((end - SystemClock.elapsedRealtime() + 999) / 1000).toInt().coerceAtLeast(0)))
+                delay(1000)
+            } while (SystemClock.elapsedRealtime() < end)
+        }
+    }
 
-    /** Android 13 and later show no preview of it. Gone after a minute, unless Android ends the app before. */
+    /** Android 13 and later show no preview of it. Gone after [clearsAfter], unless Android ends the app before. */
     fun put(text: String) {
         touched()
         val clip = ClipData.newPlainText("", text)
@@ -491,7 +525,7 @@ class VaultModel(private val app: Application, private val vault: PhoneVault, as
         val board = app.getSystemService(ClipboardManager::class.java)
         board.setPrimaryClip(clip)
         clearing.removeCallbacksAndMessages(null)
-        clearing.postDelayed({ board.clearPrimaryClip() }, 60_000)
+        clearing.postDelayed({ board.clearPrimaryClip() }, clearsAfter * 1000L)
         copies++
     }
 
@@ -525,10 +559,11 @@ class VaultModel(private val app: Application, private val vault: PhoneVault, as
         step = when (example) {
             "empty" -> Step.Empty
             "locked" -> Step.Locked
-            "items", "item", "sync", "digits", "shared", "person", "edit", "new" -> Step.Open
+            "items", "item", "sync", "digits", "shared", "person", "edit", "new", "check", "codes", "generator", "settings" -> Step.Open
             else -> return false
         }
         if (example == "item") shown = items[2]
+        checking = example == "check"
         if (example == "sync" || example == "digits") {
             val devices = listOf(SyncState.Device(Bytes(byteArrayOf(0x3f, 0x22, 0x71, 0x0c)), false), SyncState.Device(Bytes(byteArrayOf(0x57, 0x15, 0x4e, 0x58)), true))
             val on = example == "sync"
@@ -538,7 +573,7 @@ class VaultModel(private val app: Application, private val vault: PhoneVault, as
             }
             connecting = true
         }
-        if (example in listOf("items", "item", "edit", "new")) sync = PhoneSync(viewModelScope, NoServer, Relay(java.net.URI("https://relay.invalid"))).also { it.show(SyncState(SyncState.Situation.On, emptyList(), false), null) }
+        if (example in listOf("items", "item", "edit", "new", "generator", "settings")) sync = PhoneSync(viewModelScope, NoServer, Relay(java.net.URI("https://relay.invalid"))).also { it.show(SyncState(SyncState.Situation.On, emptyList(), false), null) }
         if (example == "shared" || example == "person") {
             val (yuki, ken) = Sharing.Person(Bytes(byteArrayOf(1)), "Yuki", true) to Sharing.Person(Bytes(byteArrayOf(2)), "Ken", false)
             sync = PhoneSync(viewModelScope, NoServer, Relay(java.net.URI("https://relay.invalid"))).also {
@@ -555,6 +590,8 @@ class VaultModel(private val app: Application, private val vault: PhoneVault, as
 
     companion object {
         const val IDLE = 10 * 60 * 1000L
+        val IDLE_CHOICES = listOf(1, 2, 5, 10)
+        val CLEAR_CHOICES = listOf(30, 60, 90)
         private val clearing = Handler(Looper.getMainLooper())
     }
 }

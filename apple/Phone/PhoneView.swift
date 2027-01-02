@@ -4,9 +4,9 @@ import VisionKit
 
 /// The owner's items, and the questions of the Mac.
 struct RootView: View {
-    enum Part: Hashable { case items, questions }
+    enum Part: Hashable { case items, codes, generator, questions, settings }
 
-    let vault: VaultModel
+    @Bindable var vault: VaultModel
     let phone: PhoneModel
     @State var part = Part.items
     @Environment(\.scenePhase) private var phase
@@ -14,9 +14,25 @@ struct RootView: View {
     var body: some View {
         TabView(selection: $part) {
             Tab("Items", systemImage: "key", value: Part.items) { VaultView(model: vault) }
+            Tab("Codes", systemImage: "clock", value: Part.codes) { CodesPage(model: vault) }
+            Tab("Generator", systemImage: "wand.and.sparkles", value: Part.generator) {
+                GeneratorPage(model: vault) { made in
+                    part = .items
+                    vault.add(secret: made)
+                }
+            }
             Tab("Mac", systemImage: "desktopcomputer", value: Part.questions) { PhoneView(model: phone) }.badge(phone.asked == nil ? 0 : 1)
+            Tab("Settings", systemImage: "gearshape", value: Part.settings) { SettingsPage(model: vault) { part = .items } }
         }
         .tint(Color.mark)
+        // Above all parts, because more than one of them leads here.
+        .sheet(item: $vault.backup, onDismiss: vault.dropBackup) { BringView(model: vault, backup: $0) }
+        // Only the page itself ends it. While the vault is locked it is out of sight, and what was typed waits.
+        .sheet(item: Binding(get: { vault.step == .open ? vault.editing : nil }, set: { _ in })) { EditorPage(model: vault, editing: $0).tint(Color.mark) }
+        .overlay(alignment: .bottom) {
+            if let n = vault.note { Text(n).font(.subheadline).padding(.horizontal, 16).padding(.vertical, 10).background(.regularMaterial, in: .capsule).padding(.bottom, 72).transition(.opacity) }
+        }
+        .animation(.default, value: vault.note)
         // What is in here is nobody else's business.
         .overlay { if phase != .active { Rectangle().fill(.background).ignoresSafeArea() } }
         .task(id: phase) { if phase == .active { await phone.watch() } }

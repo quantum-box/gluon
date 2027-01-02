@@ -1,11 +1,10 @@
 package com.quantumbox.gluon.dev
 
-import android.content.Intent
-import android.provider.Settings
-import android.view.autofill.AutofillManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -20,9 +19,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
@@ -36,8 +38,6 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -58,14 +58,16 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
@@ -84,7 +86,6 @@ import androidx.compose.ui.unit.dp
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -93,47 +94,80 @@ fun Look(inside: @Composable () -> Unit) {
     MaterialTheme(if (isSystemInDarkTheme()) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context), content = inside)
 }
 
-/** The owner's items, and the questions of the Mac. */
+/** The pages at the bottom of the screen. */
+enum class Tab(@StringRes val label: Int, @DrawableRes val picture: Int) {
+    Items(R.string.tab_items, R.drawable.ic_key), Codes(R.string.tab_codes, R.drawable.ic_clock), Generator(R.string.tab_generator, R.drawable.ic_dice),
+    Mac(R.string.tab_mac, R.drawable.ic_mac), Settings(R.string.tab_settings, R.drawable.ic_settings)
+}
+
+/** The owner's items, what belongs to them, and the questions of the Mac. */
 @Composable
-fun RootScreen(vault: VaultModel, phone: PhoneModel, startAt: Int, scan: () -> Unit, scanSync: (Boolean) -> Unit, scanCode: () -> Unit, answer: (Boolean, Question) -> Unit) = Look {
-    var tab by remember { mutableIntStateOf(startAt) }
+fun RootScreen(vault: VaultModel, phone: PhoneModel, startAt: Tab, scan: () -> Unit, scanSync: (Boolean) -> Unit, scanCode: () -> Unit, answer: (Boolean, Question) -> Unit) = Look {
+    var tab by rememberSaveable { mutableStateOf(startAt) }
+    val said = remember { SnackbarHostState() }
     // Somebody waits for the answer.
-    LaunchedEffect(phone.asked) { if (phone.asked != null) tab = 1 }
-    Scaffold(bottomBar = {
+    LaunchedEffect(phone.asked) { if (phone.asked != null) tab = Tab.Mac }
+    val copied = stringResource(R.string.copied, vault.clearsAfter)
+    LaunchedEffect(vault.copies) { if (vault.copies > 0) said.showSnackbar(copied) }
+    val saved = stringResource(vault.done)
+    LaunchedEffect(vault.saves) { if (vault.saves > 0) said.showSnackbar(saved) }
+    // The page for sync is among the items. Who came from the settings goes back there.
+    var fromSettings by remember { mutableStateOf(false) }
+    LaunchedEffect(vault.connecting) { if (!vault.connecting && fromSettings) { fromSettings = false; if (tab == Tab.Items) tab = Tab.Settings } }
+    val answering = tab == Tab.Mac && phone.asked != null
+    BackHandler(tab != Tab.Items && !answering) { tab = Tab.Items }
+    Scaffold(snackbarHost = { SnackbarHost(said) }, bottomBar = {
         // Nothing beside the two buttons while something is being allowed.
-        if (tab == 0 || phone.asked == null) NavigationBar {
-            NavigationBarItem(tab == 0, { tab = 0 }, { Icon(painterResource(R.drawable.ic_key), null) }, label = { Text(stringResource(R.string.tab_items)) })
-            NavigationBarItem(
-                tab == 1, { tab = 1 }, { BadgedBox({ if (phone.asked != null) Badge() }) { Icon(painterResource(R.drawable.ic_mac), null) } },
-                label = { Text(stringResource(R.string.tab_mac)) })
+        if (!answering) NavigationBar {
+            for (t in Tab.entries) NavigationBarItem(
+                tab == t, { vault.touched(); tab = t }, { BadgedBox({ if (t == Tab.Mac && phone.asked != null) Badge() }) { Icon(painterResource(t.picture), null) } },
+                label = { Text(stringResource(t.label), maxLines = 1, overflow = TextOverflow.Ellipsis) })
         }
     }) { inner ->
         val below = PaddingValues(bottom = inner.calculateBottomPadding())
-        Box(Modifier.padding(below).consumeWindowInsets(below)) { if (tab == 0) VaultScreen(vault, scanSync, scanCode) else PhoneScreen(phone, scan, answer) }
+        Box(Modifier.padding(below).consumeWindowInsets(below)) {
+            when (tab) {
+                Tab.Items -> VaultScreen(vault, scanSync, scanCode)
+                Tab.Codes -> CodesPage(vault)
+                Tab.Generator -> GeneratorPage(vault) { vault.add(it); tab = Tab.Items }
+                Tab.Mac -> PhoneScreen(phone, scan, answer)
+                Tab.Settings -> SettingsPage(vault, { tab = Tab.Items }) { fromSettings = true; vault.connecting = true; tab = Tab.Items }
+            }
+        }
     }
+}
+
+/** One of them, under its name. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TabPage(@StringRes name: Int, inside: @Composable () -> Unit) = Scaffold(topBar = { TopAppBar({ Text(stringResource(name)) }) }) { inner ->
+    Box(Modifier.padding(inner).consumeWindowInsets(inner).imePadding().fillMaxSize()) { inside() }
+}
+/** In place of a page that needs the open vault. */
+@Composable
+fun Closed(model: VaultModel) = when (model.step) {
+    VaultModel.Step.Locked -> Locked(model)
+    VaultModel.Step.Empty -> Page { Text(stringResource(R.string.none)) }
+    VaultModel.Step.Stuck -> Page { Problem(model.problem) }
+    else -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VaultScreen(model: VaultModel, scanSync: (Boolean) -> Unit, scanCode: () -> Unit) {
-    val context = LocalContext.current
-    val said = remember { SnackbarHostState() }
-    var menu by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
     val choose = rememberLauncherForActivityResult(OpenDocument()) { model.choose(it) }
     FileChoosers(model)
     val pick = { model.startChoosing(); choose.launch(arrayOf("*/*")) }
-    val copied = stringResource(R.string.copied)
-    LaunchedEffect(model.copies) { if (model.copies > 0) said.showSnackbar(copied) }
-    val saved = stringResource(model.done)
-    var allowing by remember(model.step) { mutableStateOf(false) }
-    var listing by remember(model.step) { mutableStateOf(false) }
-    LaunchedEffect(model.saves) { if (model.saves > 0) said.showSnackbar(saved) }
+    // Kept here, so that they are still there after one item was looked at. Not after the vault was locked.
+    val search = remember(model.step) { mutableStateOf("") }
+    val place = rememberLazyListState()
     // Not over the lock: the camera is another app, so the vault may have to be opened again after it.
     val sync = model.sync?.takeIf { model.connecting && model.backup == null && model.step in listOf(VaultModel.Step.Open, VaultModel.Step.Empty) }
     var backups by remember { mutableStateOf(false) }
     var byKey by remember { mutableStateOf(false) }
     val leave = { model.connecting = false; byKey = false; sync?.giveUp(); Unit }
+    BackHandler(model.checking && model.shown == null) { model.checking = false }
     BackHandler(model.shown != null) { model.shown = null }
     // While the vault is locked it is out of sight, and what was typed waits.
     val e = model.editing?.takeIf { model.step == VaultModel.Step.Open && sync == null && model.backup == null }
@@ -142,35 +176,18 @@ fun VaultScreen(model: VaultModel, scanSync: (Boolean) -> Unit, scanCode: () -> 
     BackHandler(e != null) { giveUp() }
     BackHandler(sync != null) { if (!model.working) leave() }
     Scaffold(
-        snackbarHost = { SnackbarHost(said) },
         topBar = {
             TopAppBar(
-                { Text(if (sync != null) stringResource(R.string.sync_title) else if (e != null) stringResource(if (e.item == null) R.string.edit_new else R.string.edit_title) else model.shown?.name() ?: stringResource(R.string.tab_items), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = { if (sync != null) TextButton(leave, enabled = !model.working) { Text(stringResource(R.string.back)) } else if (e != null) TextButton(giveUp, enabled = !e.saving) { Text(stringResource(R.string.cancel)) } else if (model.shown != null) TextButton({ model.shown = null }) { Text(stringResource(R.string.back)) } },
+                { Text(if (sync != null) stringResource(R.string.sync_title) else if (e != null) stringResource(if (e.item == null) R.string.edit_new else R.string.edit_title) else model.shown?.name() ?: stringResource(if (model.checking) R.string.check else R.string.tab_items), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                navigationIcon = { if (sync != null) TextButton(leave, enabled = !model.working) { Text(stringResource(R.string.back)) } else if (e != null) TextButton(giveUp, enabled = !e.saving) { Text(stringResource(R.string.cancel)) } else if (model.shown != null) TextButton({ model.shown = null }) { Text(stringResource(R.string.back)) } else if (model.checking) TextButton({ model.checking = false }) { Text(stringResource(R.string.back)) } },
                 actions = {
                     val item = model.shown
                     if (e != null) TextButton(model::save, enabled = e.isComplete && !e.saving && !e.conflict && model.canEdit) { Text(stringResource(R.string.edit_save)) }
                     else if (sync == null && model.canEdit) {
-                        if (item == null) TextButton(model::add) { Text(stringResource(R.string.edit_add)) }
+                        if (item == null) TextButton({ model.add() }) { Text(stringResource(R.string.edit_add)) }
                         else if (!item.damaged) TextButton({ model.edit(item) }) { Text(stringResource(R.string.edit_edit)) }
                     }
-                    if (sync == null && e == null && item == null && model.step in listOf(VaultModel.Step.Open, VaultModel.Step.Locked)) {
-                        TextButton({ menu = true }) { Text(stringResource(R.string.menu)) }
-                        DropdownMenu(menu, { menu = false }) {
-                            if (model.step == VaultModel.Step.Open) DropdownMenuItem({ Text(stringResource(R.string.lock)) }, { menu = false; model.lockHere() })
-                            if (model.sync != null && model.step == VaultModel.Step.Open) DropdownMenuItem({ Text(stringResource(R.string.sync_title)) }, { menu = false; model.connecting = true })
-                            if (model.step == VaultModel.Step.Open) DropdownMenuItem({ Text(stringResource(R.string.made_title)) }, { menu = false; listing = true })
-                            if (model.step == VaultModel.Step.Open) DropdownMenuItem({ Text(stringResource(if (model.findsLeaks) R.string.leaks_off else R.string.leaks_on)) }, { menu = false; if (model.findsLeaks) model.findLeaks(false) else allowing = true })
-                            // It would replace what is kept in step with the Mac.
-                            if (model.sync?.isOn != true) DropdownMenuItem({ Text(stringResource(R.string.update)) }, { menu = false; pick() })
-                            DropdownMenuItem({ Text(stringResource(R.string.autofill_on)) }, {
-                                menu = false
-                                if (context.getSystemService(AutofillManager::class.java)?.hasEnabledAutofillServices() != true)
-                                    context.startActivity(Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).setData(android.net.Uri.parse("package:" + context.packageName)))
-                            })
-                            DropdownMenuItem({ Text(stringResource(R.string.remove)) }, { menu = false; removing = true })
-                        }
-                    }
+                    if (sync == null && e == null && item == null && model.step == VaultModel.Step.Open) TextButton(model::lockHere) { Text(stringResource(R.string.lock)) }
                 })
         },
     ) { inner ->
@@ -206,32 +223,27 @@ fun VaultScreen(model: VaultModel, scanSync: (Boolean) -> Unit, scanCode: () -> 
                     OutlinedButton({ removing = true }) { Text(stringResource(R.string.remove)) }
                 }
                 e != null -> EditorPage(model, e, scanCode)
-                else -> model.shown?.let { ItemPage(model, it) } ?: Items(model)
+                else -> model.shown?.let { ItemPage(model, it) } ?: if (model.checking) CheckPage(model) else Items(model, search, place)
             }
         }
     }
-    if (listing && model.step == VaultModel.Step.Open) MadeDialog(model) { listing = false }
-    if (allowing) AlertDialog(
-        onDismissRequest = { allowing = false },
-        title = { Text(stringResource(R.string.leaks_title)) },
-        text = { Text(stringResource(R.string.leaks_text)) },
-        confirmButton = { TextButton({ allowing = false; model.findLeaks(true) }) { Text(stringResource(R.string.leaks_yes)) } },
-        dismissButton = { TextButton({ allowing = false }) { Text(stringResource(R.string.cancel)) } },
-    )
     if (discarding) AlertDialog(
         onDismissRequest = { discarding = false },
         title = { Text(stringResource(R.string.edit_discard_title)) },
         confirmButton = { TextButton({ discarding = false; model.dropEditing() }) { Text(stringResource(R.string.edit_discard), color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton({ discarding = false }) { Text(stringResource(R.string.edit_go_on)) } },
     )
-    if (removing) AlertDialog(
-        onDismissRequest = { removing = false },
-        title = { Text(stringResource(R.string.remove_title)) },
-        text = { Text(stringResource(R.string.remove_text)) },
-        confirmButton = { TextButton({ removing = false; model.remove() }) { Text(stringResource(R.string.remove_yes), color = MaterialTheme.colorScheme.error) } },
-        dismissButton = { TextButton({ removing = false }) { Text(stringResource(R.string.cancel)) } },
-    )
+    if (removing) RemoveDialog(model) { removing = false }
 }
+
+@Composable
+fun RemoveDialog(model: VaultModel, close: () -> Unit) = AlertDialog(
+    onDismissRequest = close,
+    title = { Text(stringResource(R.string.remove_title)) },
+    text = { Text(stringResource(R.string.remove_text)) },
+    confirmButton = { TextButton({ close(); model.remove() }) { Text(stringResource(R.string.remove_yes), color = MaterialTheme.colorScheme.error) } },
+    dismissButton = { TextButton(close) { Text(stringResource(R.string.cancel)) } },
+)
 
 @Composable
 fun Page(inside: @Composable ColumnScope.() -> Unit) =
@@ -309,28 +321,45 @@ fun kindName(kind: Int) = stringResource(
     })
 
 @Composable
-private fun Heading(text: String) = Text(text, Modifier.padding(horizontal = 16.dp, vertical = 8.dp).semantics { heading() }, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
+fun Heading(text: String) = Text(text, Modifier.padding(horizontal = 16.dp, vertical = 8.dp).semantics { heading() }, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
 
 @Composable
-private fun Items(model: VaultModel) = Column {
-    var search by remember { mutableStateOf("") }
+private fun Items(model: VaultModel, typed: MutableState<String>, place: LazyListState) = Column {
+    var search by typed
     val found = remember(model.items, model.filter, model.reviews, search) { model.items.filter { model.filter.lists(it, model.reviews[it.id]) }.found(search) }
     val first = if (model.filter == Filter.All && search.isBlank()) found.filter { it.shelf.favorite } else emptyList()
     OutlinedTextField(
         search, { search = it; model.touched() }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), singleLine = true,
         placeholder = { Text(stringResource(R.string.search)) }, keyboardOptions = KeyboardOptions(autoCorrectEnabled = false))
     if (model.items.isNotEmpty()) FilterMenu(model)
-    LazyColumn {
+    LazyColumn(state = place) {
+        val amiss = model.items.count { it.needsAttention(model.reviews[it.id]) }
+        if (model.filter == Filter.All && search.isBlank() && model.items.isNotEmpty()) item {
+            ListItem(
+                Modifier.clickable { model.touched(); model.checking = true },
+                supportingContent = { Text(if (amiss == 0) stringResource(R.string.check_fine) else stringResource(R.string.check_count, amiss), color = if (amiss == 0) Color.Unspecified else MaterialTheme.colorScheme.error) }) { Text(stringResource(R.string.check)) }
+            HorizontalDivider()
+        }
         if (first.isNotEmpty()) item { Heading(stringResource(R.string.filter_favorites)) }
         items(first + (found - first.toSet())) { i ->
             if (first.isNotEmpty() && i == found.find { !it.shelf.favorite }) Heading(stringResource(R.string.items_other))
-            ListItem(
-                Modifier.clickable { model.touched(); model.shown = i },
-                supportingContent = { Text(i.user.visible.ifBlank { i.sites.firstOrNull()?.removePrefix("https://") ?: i.kindName() }, maxLines = 1, overflow = TextOverflow.Ellipsis) }) { Text(i.name(), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            ItemRow(model, i)
         }
         item { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { if (found.isEmpty()) Text(stringResource(R.string.none)); Quiet(stringResource(R.string.trial)) } }
     }
 }
+
+@Composable
+fun ItemRow(model: VaultModel, i: Item) = ListItem(
+    Modifier.clickable { model.touched(); model.shown = i },
+    leadingContent = { ItemBadge(i) },
+    supportingContent = { Text(i.user.visible.ifBlank { i.sites.firstOrNull()?.removePrefix("https://") ?: i.kindName() }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+    trailingContent = {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (i.shelf.favorite) Icon(painterResource(R.drawable.ic_star), stringResource(R.string.filter_favorites), Modifier.size(18.dp), MaterialTheme.colorScheme.primary)
+            if (!i.damaged) ItemActions(model, i)
+        }
+    }) { Text(i.name(), maxLines = 1, overflow = TextOverflow.Ellipsis) }
 
 @Composable
 private fun ItemPage(model: VaultModel, item: Item) {
@@ -340,12 +369,11 @@ private fun ItemPage(model: VaultModel, item: Item) {
     Column(Modifier.verticalScroll(rememberScrollState())) {
         Problem(model.problem)
         ShelfLines(item, model.reviews[item.id])
-        if (item.user.isNotEmpty()) Line(stringResource(KnownPart.user(item.kind)), { Text(item.user.visible) }) { TextButton({ model.put(item.user) }) { Text(stringResource(R.string.copy)) } }
-        if (item.hasSecret) SecretLine(model, item, Part.secret, if (item.kind == Item.LOGIN || item.kind == Item.CARD) stringResource(KnownPart.secret(item.kind)) else item.kindName())
+        if (item.user.isNotEmpty()) Line(stringResource(KnownPart.user(item.kind)), { Text(item.user.visible) }, { model.put(item.user) }) { TextButton({ model.put(item.user) }) { Text(stringResource(R.string.copy)) } }
+        if (item.hasSecret) SecretLine(model, item, Part.secret, item.secretName())
         if (item.hasCode) CodeLine(model, item)
         for (s in item.sites) {
-            val safe = Regex("https?://[A-Za-z0-9.-]+(:[0-9]+)?([/?#][!-\\[\\]-~]*)?").matches(s)
-            Line(stringResource(R.string.site), { Text(s.visible) }) { if (safe) TextButton({ web.openUri(s) }) { Text(stringResource(R.string.open)) } }
+            Line(stringResource(R.string.site), { Text(s.visible) }) { if (s.isLink) TextButton({ web.openUri(s) }) { Text(stringResource(R.string.open)) } }
         }
         for (k in item.passkeys) Line(stringResource(R.string.passkey), { Text(k.visible) }) {}
         item.fields.forEachIndexed { i, name -> SecretLine(model, item, Part.field(i), KnownPart.of(item.kind, name)?.let { stringResource(it.label) } ?: name.visible.ifBlank { stringResource(R.string.extra) }) }
@@ -390,9 +418,10 @@ private fun Deleting(model: VaultModel, item: Item) {
     )
 }
 
+/** [copy] is for a tap on the line itself. */
 @Composable
-internal fun Line(name: String, value: @Composable () -> Unit, actions: @Composable () -> Unit) {
-    ListItem(overlineContent = { Text(name) }, trailingContent = { Row { actions() } }, content = value)
+internal fun Line(name: String, value: @Composable () -> Unit, copy: (() -> Unit)? = null, actions: @Composable () -> Unit) {
+    ListItem(if (copy == null) Modifier else Modifier.clickable(onClickLabel = stringResource(R.string.copy), onClick = copy), overlineContent = { Text(name) }, trailingContent = { Row { actions() } }, content = value)
     HorizontalDivider()
 }
 
@@ -402,29 +431,21 @@ private fun SecretLine(model: VaultModel, item: Item, part: Part, name: String) 
     var shown by remember(item) { mutableStateOf<String?>(null) }
     var large by remember(item) { mutableStateOf<String?>(null) }
     large?.let { LargeDialog(name, it) { large = null } }
+    val copy: () -> Unit = { scope.launch { model.reveal(item, part)?.let(model::put) } }
     Line(name, {
         Column {
             Text(shown ?: "••••••••••", fontFamily = if (part == Part.notes) null else FontFamily.Monospace)
             if (part == Part.secret && item.kind != Item.SSH_KEY) TextButton({ model.touched(); scope.launch { large = model.reveal(item, part) } }, contentPadding = PaddingValues(0.dp)) { Text(stringResource(R.string.large)) }
         }
-    }) {
+    }, copy) {
         TextButton({ model.touched(); if (shown != null) shown = null else scope.launch { shown = model.reveal(item, part) } }) { Text(stringResource(if (shown == null) R.string.show else R.string.hide)) }
-        TextButton({ scope.launch { model.reveal(item, part)?.let(model::put) } }) { Text(stringResource(R.string.copy)) }
+        TextButton(copy) { Text(stringResource(R.string.copy)) }
     }
 }
 
-/** The code changes by itself while it is looked at. */
 @Composable
 private fun CodeLine(model: VaultModel, item: Item) {
     val scope = rememberCoroutineScope()
-    var code by remember(item) { mutableStateOf<PhoneVault.Code?>(null) }
-    LaunchedEffect(item) {
-        while (true) {
-            code = model.code(item) ?: break
-            delay(1000)
-        }
-    }
-    Line(stringResource(R.string.code), { Text(code?.let { it.code.chunked(3).joinToString(" ") + "   " + it.left }.orEmpty(), fontFamily = FontFamily.Monospace) }) {
-        TextButton({ scope.launch { model.code(item)?.let { model.put(it.code) } } }) { Text(stringResource(R.string.copy)) }
-    }
+    val copy: () -> Unit = { scope.launch { model.code(item)?.let { model.put(it.code) } } }
+    Line(stringResource(R.string.code), { CodeText(model, item) }, copy) { TextButton(copy) { Text(stringResource(R.string.copy)) } }
 }

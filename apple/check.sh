@@ -125,6 +125,14 @@ SUSignedFeedFailureExpirationInterval=0
 SUVerifyUpdateBeforeExtraction=true"
 [ "$rules" = "$wanted" ] || fail "new versions would come in another way: $rules"
 
+# The one in daily use asks its own servers, not those for trying things out. Without an Apple account it has none.
+if [ "$EDITION" = release ] && [ -n "$team" ]; then
+    for server in "GluonRelay=$gluon_relay" "GluonSync=$gluon_sync"; do
+        [ "$(plutil -extract "${server%%=*}" raw "$app/${agent%/MacOS/*}/Info.plist")" = "${server#*=}" ] || fail "the agent asks another server: ${server%%=*}"
+    done
+    [ -z "$passkey" ] || [ "https://$passkey" = "$gluon_relay" ] || fail "the passkey belongs to another server"
+fi
+
 # What macOS may ask the extension for. Everything else would end in a dead end.
 offers=$(plutil -extract NSExtension xml1 -o - "$app/${fill%/MacOS/*}/Info.plist")
 [ "$(plain <<< "$offers")" = "$(plain <<< '<plist version="1.0"><dict>
