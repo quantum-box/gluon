@@ -14,6 +14,8 @@ struct LockView: View {
     @State private var opening = false
     @State private var problem: Trouble?
     @State private var stuck = false
+    /// While macOS asks for the passkey. Its window may be hidden, or not come up at all.
+    @State private var asking: Task<Void, Never>?
 
     private enum Trouble: Equatable {
         case cancelled
@@ -59,13 +61,15 @@ struct LockView: View {
                     case .failed(let title, let detail): Problem(title, detail).padding(.top, 14)
                     case nil: EmptyView()
                     }
-                    HStack(spacing: 20) {
-                        TextButton(useCode ? L("Open with Password") : L("Open with Recovery Code")) { (useCode, text, problem) = (!useCode, "", nil) }
-                        if let openGluon { TextButton(L("Open Gluon"), action: openGluon) } else {
-                            TextButton(L("If You Cannot Open It…")) { (stuck, text) = (true, "") }
+                    if let asking { TextButton(L("Cancel")) { asking.cancel() }.padding(.top, 20) } else {
+                        HStack(spacing: 20) {
+                            TextButton(useCode ? L("Open with Password") : L("Open with Recovery Code")) { (useCode, text, problem) = (!useCode, "", nil) }
+                            if let openGluon { TextButton(L("Open Gluon"), action: openGluon) } else {
+                                TextButton(L("If You Cannot Open It…")) { (stuck, text) = (true, "") }
+                            }
                         }
+                        .disabled(opening).opacity(opening ? 0.4 : 1).padding(.top, 20)
                     }
-                    .disabled(opening).opacity(opening ? 0.4 : 1).padding(.top, 20)
                 }
                 .frame(width: 330).padding(.vertical, 24).frame(maxWidth: .infinity, minHeight: g.size.height) // in the middle, and longer texts scroll
             }
@@ -92,7 +96,7 @@ struct LockView: View {
         let credential = useCode ? Credential.recoveryCode(typed) : .password(typed)
         if !useCode { text = "" }
         (opening, problem) = (true, nil)
-        Task {
+        let task = Task {
             do {
                 if touch { try await model.unlockByTouch() } else if passkey { try await model.unlockByPasskey() } else { try await model.unlock(credential) }
                 text = ""
@@ -100,8 +104,9 @@ struct LockView: View {
                 problem = Self.trouble(error, touch: touch, passkey: passkey, code: useCode, hint: typed.needsEye ? "" : .eyeHint)
                 if error as? Failure != .codeMistyped { text = "" } // 74 characters are not typed again for one slip
             }
-            opening = false
+            (opening, asking) = (false, nil)
         }
+        if passkey { asking = task }
     }
 
     private static func trouble(_ error: any Error, touch: Bool, passkey: Bool, code: Bool, hint: String) -> Trouble {

@@ -776,6 +776,7 @@ public final class AppModel {
         let salt = try await run { try $0.newOwnPasskey($1, password: password) }
         let passkey = try await passkeys.make(for: domain)
         let secret = try await passkeys.answer(of: passkey, for: domain, to: salt)
+        guard !Task.isCancelled else { throw Failure.notConfirmed }
         try await run { try $0.keepOwnPasskey($1, passkey, secret: secret) }
         await refreshOwnPasskey()
     }
