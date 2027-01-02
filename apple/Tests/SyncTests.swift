@@ -322,12 +322,13 @@ import XCTest
         try await one.1.share(work, with: person.id, .reads)
         XCTAssertEqual(one.0.touch.texts.count, asked + 1)
         XCTAssertEqual(one.0.touch.texts.last, PromptText.share(vault: "Work", with: "Dummy Two", .reads, programs: false))
-        XCTAssertEqual(one.1.sharing.given(work).map(\.role), [.reads])
+        // The window looks again by itself, a moment after the answer.
+        await eventually("shown", ticking: [one.0, two.0]) { one.1.sharing.given(work).map(\.role) == [.reads] }
         await eventually("arrived", ticking: [one.0, two.0]) { two.1.items.map(\.title) == ["Plan"] && two.1.spaces.last?.name == "Work" }
         let theirs = try XCTUnwrap(two.1.spaces.last), plan = try XCTUnwrap(two.1.items.first)
         XCTAssertTrue(theirs.isTheirs)
         XCTAssertEqual(plan.shelf.space, theirs.id)
-        XCTAssertEqual(two.1.sharing.barred, [plan.id], "no program may use it")
+        await eventually("no program may use it", ticking: [one.0, two.0]) { two.1.sharing.barred == [plan.id] && two.1.sharing.received(theirs)?.role == .reads }
 
         // What comes into it later goes there too. A reader changes nothing in it.
         try await one.1.add(.login, login("Server"), request: UUID())
@@ -350,7 +351,7 @@ import XCTest
         XCTAssertEqual(one.0.touch.texts.count, before)
         await eventually("taken back", ticking: [one.0, two.0]) { one.1.sharing.givenSpaces.isEmpty && two.1.sharing.receivedSpaces.isEmpty }
         XCTAssertEqual(two.1.items.count, 3)
-        XCTAssertEqual(Set(two.1.items.map(\.id)), two.1.sharing.barred)
+        await eventually("no program may use them", ticking: [one.0, two.0]) { two.1.sharing.barred == Set(two.1.items.map(\.id)) }
         XCTAssertEqual(one.1.items.count, 4)
     }
 
