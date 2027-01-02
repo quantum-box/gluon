@@ -1,5 +1,5 @@
 //! A rehearsal of the next change to the format, with this program as its next version might be: items get
-//! one more field. It reads what schemas 1 to 5 wrote, and moves a vault on without a moment in which it is lost.
+//! one more field. It reads what schemas 1 to 6 wrote, and moves a vault on without a moment in which it is lost.
 //!
 //! cargo test -p vault-protocol --features rehearsal --test later
 
@@ -263,6 +263,21 @@ fn what_schema_5_added_is_read_the_same_way() {
         p.later.clear();
         assert!(placed().iter().any(|want| *p.encode().unwrap() == *want.encode().unwrap()));
     }
+}
+
+#[test]
+fn the_name_of_a_vault_is_read_the_same_way() {
+    let c = Copied::of("v6");
+    let mut v = load(&c);
+    let s = v.unlock(BY_PASSWORD).unwrap();
+    let item = v.items(&s).unwrap().into_iter().find(|i| v.read(&s, *i).unwrap().1.schema() == 6).unwrap();
+    let (base, mut p) = v.read(&s, item).unwrap();
+    p.later = new_kind().later.clone();
+    v.put(&s, RequestId([61; 16]), item, Some(base), &p).unwrap();
+    let mut p = v.read(&s, item).unwrap().1;
+    assert!(p.later == new_kind().later);
+    p.later.clear();
+    assert!(*p.encode().unwrap() == *named().encode().unwrap());
 }
 
 /// This made `vectors/later`, once for each number, which today's program must refuse. Refuses to replace anything.

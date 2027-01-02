@@ -180,6 +180,9 @@ actor PhoneVault {
     }
     /// Refused if the item is no longer the one that was looked at.
     func edit(_ item: Item, _ patch: Patch) throws { try VaultClient(Direct(handle: try opened())).edit(.init(number: session), item, patch) }
+    func spaces() throws -> [Space] { try VaultClient(Direct(handle: try opened())).spaces(.init(number: session)) }
+    func name(_ space: Space?, _ name: String) throws -> String { try VaultClient(Direct(handle: try opened())).name(.init(number: session), space?.id, name) }
+    func drop(_ space: Space, trash: Bool) throws { try VaultClient(Direct(handle: try opened())).drop(.init(number: session), space.id, trash: trash) }
     func arrange(_ item: Item, _ shelf: Shelf) throws { try VaultClient(Direct(handle: try opened())).arrange(.init(number: session), item, shelf) }
     func duplicate(_ item: Item, title: String) throws { _ = try VaultClient(Direct(handle: try opened())).duplicate(.init(number: session), item, title: title) }
     func emptyTrash(before: Date = .distantFuture) throws { try VaultClient(Direct(handle: try opened())).emptyTrash(.init(number: session), before: before) }

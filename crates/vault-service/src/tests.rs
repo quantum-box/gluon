@@ -1306,6 +1306,9 @@ fn damaged_requests_are_refused_and_change_nothing() {
             Op::Arrange => { head(w, 10); w.bytes(&[10; 16]).bytes(&item).bytes(&base).u64(1).u64(0).array(1).text("tag").u64(1).u64(0).text("Work"); }
             Op::Duplicate => { head(w, 5); w.bytes(&[11; 16]).bytes(&item).bytes(&base).text("t 2"); }
             Op::EmptyTrash => { head(w, 2); w.u64(5); }
+            Op::Vaults => head(w, 1),
+            Op::NameVault => { head(w, 3); w.array(1).text("Work").text("Office"); }
+            Op::DropVault => { head(w, 3); w.text("Work").u64(0); }
             Op::KeepMade => { head(w, 3); w.text("https://a.test").text("dummy"); }
             Op::ListMade | Op::LeakPrefixes => head(w, 1),
             Op::LeakCount => { head(w, 4); w.bytes(&item).bytes(&base).text("0018A45C4D1DEF81644B54AB7F969B88D65:1"); }
@@ -1384,7 +1387,7 @@ fn the_app_uses_the_same_numbers() {
             })
             .collect()
     };
-    for (s, r, n) in [("enum Op:", "pub enum Op {", 101), ("enum Failure:", "pub enum Code {", 35)] {
+    for (s, r, n) in [("enum Op:", "pub enum Op {", 104), ("enum Failure:", "pub enum Code {", 35)] {
         let (s, r) = (numbers(swift, s, "case "), numbers(rust, r, ""));
         assert_eq!(s, r);
         assert_eq!(r.len(), n);
@@ -1641,6 +1644,94 @@ fn a_password_that_was_made_can_be_found_but_is_no_item() {
         keep("", &format!("n{n}")).unwrap();
     }
     assert_eq!(list().len(), MADE);
+}
+
+impl Bed {
+    /// Each as `[vault, name, items]`.
+    fn vaults(&self, s: u64) -> Vec<(String, String, u64)> {
+        let b = self.call(Op::Vaults, |w| _ = w.array(1).u64(s)).unwrap();
+        let mut r = Request::new(&b).ok().unwrap();
+        let one = |r: &mut Request<'_>| {
+            r.tuple(3).unwrap();
+            (r.text(300).unwrap().into(), r.text(300).unwrap().into(), r.u64().unwrap())
+        };
+        (0..r.array(200).unwrap()).map(|_| one(&mut r)).collect()
+    }
+    fn name_vault(&self, s: u64, which: Option<&str>, name: &str) -> Outcome<String> {
+        self.text(Op::NameVault, |w| {
+            w.array(3).u64(s);
+            optional(w, which);
+            w.text(name);
+        })
+    }
+    fn drop_vault(&self, s: u64, which: &str, trash: bool) -> Outcome<u64> {
+        let b = self.call(Op::DropVault, |w| _ = w.array(3).u64(s).text(which).u64(trash.into()))?;
+        let mut r = Request::new(&b)?;
+        r.tuple(1)?;
+        r.u64()
+    }
+}
+
+#[test]
+fn vaults_are_made_empty_renamed_and_dropped_without_losing_an_item() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let all = |want: &[(&str, &str, u64)]| {
+        let want: Vec<_> = want.iter().map(|(v, n, c)| (v.to_string(), n.to_string(), *c)).collect();
+        assert_eq!(bed.vaults(s), want);
+    };
+    all(&[("", "", 0)]);
+    let work = bed.name_vault(s, None, "仕事").unwrap();
+    all(&[("", "", 0), (&work, "仕事", 0)]);
+    let a = bed.add(s, [1; 16], [Some("a"), None, Some("x"), None, None]).unwrap();
+    let b = bed.add(s, [2; 16], [Some("b"), None, Some("x"), None, None]).unwrap();
+    // As one was made before vaults had names of their own.
+    let b = (b.0, bed.arrange_more(s, b, (false, false), &[], true, false, "Home").unwrap());
+    let a = (a.0, bed.arrange_more(s, a, (true, false), &[], true, false, &work).unwrap());
+    all(&[("", "", 0), ("Home", "Home", 1), (&work, "仕事", 1)]);
+
+    assert_eq!(bed.name_vault(s, None, "Home"), Err(Code::AlreadyExists));
+    assert_eq!(bed.name_vault(s, Some(&work), "Home"), Err(Code::AlreadyExists));
+    assert_eq!(bed.name_vault(s, Some("other"), "Other"), Err(Code::NotFound));
+    for bad in ["", " a", "a\nb", &"名".repeat(limits::TAG_NAME + 1), &"0a".repeat(16)] {
+        assert_eq!(bed.name_vault(s, None, bad), Err(Code::BadRequest), "{bad}");
+    }
+    assert_eq!(bed.name_vault(s, Some("Home"), "Zuhause").unwrap(), "Home");
+    assert_eq!(bed.name_vault(s, Some("Home"), "Zuhause").unwrap(), "Home");
+    bed.name_vault(s, Some(""), "私用").unwrap();
+    all(&[("", "私用", 0), ("Home", "Zuhause", 1), (&work, "仕事", 1)]);
+    // None of them is an item.
+    assert_eq!(bed.shelves_with(s).len(), 2);
+    assert_eq!(bed.text(Op::Reveal, |w| _ = w.array(4).u64(s).bytes(&b.0).u64(1).u64(0)).unwrap(), "x");
+
+    let b = (b.0, bed.arrange_more(s, b, (false, false), &[], true, true, "Home").unwrap());
+    all(&[("", "私用", 0), ("Home", "Zuhause", 0), (&work, "仕事", 1)]);
+    assert_eq!(bed.drop_vault(s, "", true), Err(Code::BadRequest));
+    assert_eq!(bed.drop_vault(s, "Home", false), Ok(1));
+    assert_eq!(bed.drop_vault(s, "Home", false), Err(Code::NotFound));
+    assert_eq!(bed.drop_vault(s, &work, true), Ok(1));
+    all(&[("", "私用", 0)]);
+    for (item, favorite) in [(a.0, true), (b.0, false)] {
+        let more = bed.more(s, item);
+        assert!(more.trashed && more.place.is_empty());
+        assert_eq!(bed.shelves_with(s).iter().find(|(x, _)| x.0 == item).unwrap().0.1, favorite);
+    }
+}
+
+#[test]
+fn an_import_brings_its_vaults_along() {
+    let bed = Bed::new();
+    let s = bed.unlock();
+    let work = bed.name_vault(s, None, "Work").unwrap();
+    let item = |title: &str, place: &str| {
+        let mut p = ItemPayload::new(ItemKind::Login, title);
+        p.shelf.place = place.into();
+        p
+    };
+    let import = Import { items: vec![item("a", "Work"), item("b", "Club"), item("c", "")], ..Import::default() };
+    keep_import(guard(&bed.service.slots).get(&bed.handle).unwrap(), s, import).unwrap();
+    bed.call(Op::CommitImport, |w| _ = w.array(3).u64(s).bytes(&[5; 16]).array(3).u64(0).u64(1).u64(2)).unwrap();
+    assert_eq!(bed.vaults(s), [("".into(), "".into(), 1), ("Club".into(), "Club".into(), 1), (work, "Work".into(), 1)]);
 }
 
 #[test]

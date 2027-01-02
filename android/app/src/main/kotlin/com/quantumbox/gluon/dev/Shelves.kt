@@ -46,6 +46,7 @@ data class Shelf(
     val earlier: List<Long> = emptyList(),
     /** Since when it is in the trash, if it is. All times are Unix seconds, and 0 is one that nobody knows. */
     val trashed: Long? = null,
+    /** The id of the [Space] that it is in. Empty is the one that everybody has. */
     val space: String = "",
     val created: Long = 0,
     val changed: Long = 0,
@@ -72,6 +73,16 @@ data class Shelf(
 
 /** For how many more days the trash keeps it. */
 fun Item.daysLeftInTrash(now: Long = System.currentTimeMillis() / 1000): Long? = shelf.trashed?.let { maxOf(1, (it + Shelf.DAYS_IN_TRASH * Shelf.DAY - now + Shelf.DAY - 1) / Shelf.DAY) }
+
+/** One of the vaults that the owner sorts the items into, which is what the app calls it. On disk, and for the keys, they are all in one. */
+data class Space(
+    /** Stays the same when it gets another name. Empty is the one that everybody has. */
+    val id: String = "",
+    /** Empty if nobody gave it one. */
+    val given: String = "",
+) {
+    val isFirst get() = id.isEmpty()
+}
 
 /** A password that was made, and perhaps never saved. */
 data class Made(val id: Bytes, val site: String, val at: Long)
@@ -107,7 +118,7 @@ sealed interface Filter {
     data object Trash : Filter
     data class Kind(val kind: Int) : Filter
     data class Tag(val tag: String) : Filter
-    data class Space(val space: String) : Filter
+    data class In(val space: Space) : Filter
 
     fun lists(i: Item, review: Review?) = if (this == Trash) i.shelf.trashed != null else if (this == Archive) i.shelf.archived && i.shelf.trashed == null else !i.shelf.isAway && when (this) {
         All, Archive, Trash -> true
@@ -116,7 +127,7 @@ sealed interface Filter {
         Codes -> review?.lacksCode == true
         is Kind -> i.kind == kind
         is Tag -> tag in i.shelf.tags
-        is Space -> i.shelf.space == space
+        is In -> i.shelf.space == space.id
     }
 }
 
@@ -130,13 +141,14 @@ fun Item.needsAttention(review: Review?) = !shelf.isAway && (review?.needsAttent
 
 /** The tags in use, in the order of the alphabet. */
 val List<Item>.tags get() = filter { !it.shelf.isAway }.flatMap { it.shelf.tags }.distinct().sortedWith(Collator.getInstance())
-/** The same of the parts of the vault. One whose items are all away is no longer there. */
-val List<Item>.spaces get() = filter { !it.shelf.isAway && it.shelf.space.isNotEmpty() }.map { it.shelf.space }.distinct().sortedWith(Collator.getInstance())
 
 /** What the vault takes: no line break or the like, and not too long. */
 fun isTag(typed: String) = typed.isNotBlank() && typed.visible == typed && typed.codePointCount(0, typed.length) <= LONGEST_TAG
 const val LONGEST_TAG = 60
 const val MOST_TAGS = 32
+
+@Composable
+fun Space.name(): String = given.visible.ifEmpty { stringResource(if (isFirst) R.string.space_first else R.string.space_nameless) }
 
 @Composable
 fun Filter.name(): String = when (this) {
@@ -148,12 +160,15 @@ fun Filter.name(): String = when (this) {
     Filter.Trash -> stringResource(R.string.filter_trash)
     is Filter.Kind -> kindName(kind)
     is Filter.Tag -> stringResource(R.string.filter_tag, tag.visible)
-    is Filter.Space -> stringResource(R.string.filter_space, space.visible)
+    is Filter.In -> stringResource(R.string.filter_space, space.name())
 }
 
 @Composable
 fun FilterMenu(model: VaultModel) {
     var open by remember { mutableStateOf(false) }
+    var naming by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf<Space?>(null) }
+    var dropping by remember { mutableStateOf<Space?>(null) }
     val live = model.items.filter { !it.shelf.isAway }
     val kinds = listOf(Item.LOGIN, Item.CARD, Item.ADDRESS, Item.NOTE, Item.TOKEN, Item.SSH_KEY).filter { k -> live.any { it.kind == k } }.map { Filter.Kind(it) }
     val first = listOf(Filter.All, Filter.Favorites) + if (model.filter == Filter.Attention || live.any { it.needsAttention(model.reviews[it.id]) }) listOf(Filter.Attention) else emptyList()
@@ -161,9 +176,17 @@ fun FilterMenu(model: VaultModel) {
     Row(Modifier.padding(horizontal = 8.dp)) { Column(Modifier.weight(1f)) {
         TextButton({ open = true }) { Text(stringResource(R.string.filter_shown, model.filter.name()), maxLines = 1, overflow = TextOverflow.Ellipsis) }
         DropdownMenu(open, { open = false }) {
-            listOf(first + codes, live.spaces.map { Filter.Space(it) }, kinds, live.tags.map { Filter.Tag(it) }, listOf(Filter.Archive, Filter.Trash)).filter { it.isNotEmpty() }.forEachIndexed { i, group ->
+            listOf(first + codes, if (model.spaces.size > 1) model.spaces.map { Filter.In(it) } else emptyList(), kinds, live.tags.map { Filter.Tag(it) }, listOf(Filter.Archive, Filter.Trash)).filter { it.isNotEmpty() }.forEachIndexed { i, group ->
                 if (i > 0) HorizontalDivider()
                 for (f in group) DropdownMenuItem({ Text(f.name()) }, { open = false; model.touched(); model.filter = f })
+            }
+            if (model.canEdit) {
+                HorizontalDivider()
+                DropdownMenuItem({ Text(stringResource(R.string.space_new)) }, { open = false; model.touched(); naming = true })
+                (model.filter as? Filter.In)?.space?.let { s ->
+                    DropdownMenuItem({ Text(stringResource(R.string.space_rename)) }, { open = false; model.touched(); renaming = s })
+                    if (!s.isFirst) DropdownMenuItem({ Text(stringResource(R.string.space_drop)) }, { open = false; model.touched(); dropping = s })
+                }
             }
         }
     }
@@ -174,6 +197,9 @@ fun FilterMenu(model: VaultModel) {
             for (o in Order.entries) DropdownMenuItem({ Text(stringResource(o.label)) }, { sorting = false; model.touched(); model.sortBy(o) })
         }
     } }
+    if (naming) SpaceNameDialog(model, null) { naming = false }
+    renaming?.let { SpaceNameDialog(model, it) { renaming = null } }
+    dropping?.let { DropSpaceDialog(model, it) { dropping = null } }
     if (model.filter == Filter.Trash && model.canEdit && model.items.any { it.shelf.trashed != null }) {
         var asked by remember { mutableStateOf(false) }
         TextButton({ asked = true }, Modifier.padding(horizontal = 8.dp)) { Text(stringResource(R.string.trash_empty), color = MaterialTheme.colorScheme.error) }
@@ -189,9 +215,10 @@ fun FilterMenu(model: VaultModel) {
 
 /** What to do about the item, and where it is. */
 @Composable
-fun ShelfLines(item: Item, review: Review?) {
+fun ShelfLines(item: Item, review: Review?, spaces: List<Space>) {
+    val space = if (spaces.size > 1) spaces.find { it.id == item.shelf.space } else null
     val lines = listOfNotNull(
-        if (item.shelf.space.isEmpty()) null else stringResource(R.string.filter_space, item.shelf.space.visible),
+        if (space == null) null else stringResource(R.string.filter_space, space.name()),
         if (item.shelf.tags.isEmpty()) null else stringResource(R.string.tags_of, item.shelf.tags.joinToString(", ") { it.visible }),
         item.daysLeftInTrash()?.let { stringResource(R.string.trash_text, it) } ?: if (item.shelf.archived) stringResource(R.string.archive_text) else null,
         if (!item.shelf.isAway && review?.isLeaked == true) stringResource(R.string.advice_leaked) else null,
@@ -219,28 +246,78 @@ fun ShelfButtons(model: VaultModel, item: Item) {
     if (moving) SpaceDialog(model, item) { moving = false }
 }
 
-/** Moves one item into a part of the vault, or out of all of them. */
+/** Moves one item into another vault, which can also be a new one. */
 @Composable
 private fun SpaceDialog(model: VaultModel, item: Item, close: () -> Unit) {
-    val all = remember { (model.items.spaces + item.shelf.space).filter { it.isNotEmpty() }.distinct() }
+    val all = model.spaces
+    val names = all.map { it.name() }
     var chosen by remember { mutableStateOf(item.shelf.space) }
     var new by remember { mutableStateOf("") }
     val typed = new.trim()
+    // One that is there already is taken by its name.
+    val there = if (typed.isEmpty()) chosen else names.indexOf(typed).let { if (it < 0) null else all[it].id }
     AlertDialog(
         onDismissRequest = close,
         title = { Text(stringResource(R.string.space)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (all.isNotEmpty()) for (s in listOf("") + all) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(s == chosen && typed.isEmpty(), role = Role.RadioButton) { model.touched(); chosen = s; new = "" }, verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(s == chosen && typed.isEmpty(), null, Modifier.padding(end = 12.dp))
-                    Text(if (s.isEmpty()) stringResource(R.string.space_none) else s.visible)
+                for ((s, name) in all.zip(names)) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(s.id == chosen && typed.isEmpty(), role = Role.RadioButton) { model.touched(); chosen = s.id; new = "" }, verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(s.id == chosen && typed.isEmpty(), null, Modifier.padding(end = 12.dp))
+                    Text(name)
                 }
                 OutlinedTextField(new, { model.touched(); new = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(stringResource(R.string.space_new)) }, keyboardOptions = KeyboardOptions(autoCorrectEnabled = false))
-                Quiet(if (typed.isEmpty() || isTag(typed)) stringResource(R.string.space_text) else stringResource(R.string.space_long, LONGEST_TAG))
+                if (typed.isNotEmpty() && !isTag(typed)) Quiet(stringResource(R.string.space_long, LONGEST_TAG)) else if (there == null) Quiet(stringResource(R.string.space_update))
             }
         },
-        confirmButton = { TextButton({ close(); model.arrange(item, item.shelf.copy(space = typed.ifEmpty { chosen })) }, enabled = typed.isEmpty() || isTag(typed)) { Text(stringResource(R.string.space_move)) } },
+        confirmButton = { TextButton({ close(); model.move(item, there, typed) }, enabled = typed.isEmpty() || isTag(typed)) { Text(stringResource(R.string.space_move)) } },
         dismissButton = { TextButton(close) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+/** Makes a vault, or gives one another name. */
+@Composable
+private fun SpaceNameDialog(model: VaultModel, space: Space?, close: () -> Unit) {
+    val before = space?.name().orEmpty()
+    val others = model.spaces.filter { it.id != space?.id }.map { it.name() }
+    var new by remember { mutableStateOf(before) }
+    val typed = new.trim()
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(stringResource(if (space == null) R.string.space_new else R.string.space_rename)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(new, { model.touched(); new = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(stringResource(R.string.space_name)) }, keyboardOptions = KeyboardOptions(autoCorrectEnabled = false))
+                if (typed in others) Quiet(stringResource(R.string.space_taken))
+                if (typed.isNotEmpty() && !isTag(typed)) Quiet(stringResource(R.string.space_long, LONGEST_TAG))
+                if (space == null) {
+                    Quiet(stringResource(R.string.space_text))
+                    Quiet(stringResource(R.string.space_update))
+                }
+            }
+        },
+        confirmButton = { TextButton({ close(); model.name(space, typed) }, enabled = isTag(typed) && typed !in others) { Text(stringResource(R.string.edit_save)) } },
+        dismissButton = { TextButton(close) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+/** Nothing is lost when a vault goes, so the choice is only where its items go. */
+@Composable
+private fun DropSpaceDialog(model: VaultModel, space: Space, close: () -> Unit) {
+    val empty = model.items.none { it.shelf.space == space.id }
+    val first = (model.spaces.firstOrNull() ?: Space()).name()
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(stringResource(R.string.space_drop_title, space.name())) },
+        text = { Text(stringResource(if (empty) R.string.space_empty else R.string.space_drop_text)) },
+        confirmButton = {
+            Column(horizontalAlignment = Alignment.End) {
+                if (empty) TextButton({ close(); model.drop(space, false) }) { Text(stringResource(R.string.edit_delete_item), color = MaterialTheme.colorScheme.error) } else {
+                    TextButton({ close(); model.drop(space, false) }) { Text(stringResource(R.string.space_drop_keep, first)) }
+                    TextButton({ close(); model.drop(space, true) }) { Text(stringResource(R.string.space_drop_trash), color = MaterialTheme.colorScheme.error) }
+                }
+                TextButton(close) { Text(stringResource(R.string.cancel)) }
+            }
+        },
     )
 }
 

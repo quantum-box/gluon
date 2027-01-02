@@ -118,6 +118,15 @@ class VaultTest {
         assertNull(vault.review()[work.id])
 
         // Into the trash and out of it, another one like it, and what was made and never saved.
+        val (job, name) = vault.name(null, "Job").let { it to Space(it, "Job") }
+        assertEquals(listOf(Space(), name), vault.spaces())
+        refused(Failure.ALREADY_EXISTS) { vault.name(null, "Job") }
+        vault.items().first { it.title == "Work" }.let { vault.arrange(it, it.shelf.copy(space = job)) }
+        assertEquals(job, vault.name(name, "Jobs"))
+        assertEquals(listOf(Space(), Space(job, "Jobs")), vault.spaces())
+        vault.drop(name, false)
+        assertEquals(listOf(Space()), vault.spaces())
+        assertEquals("", vault.items().first { it.title == "Work" }.shelf.space)
         vault.arrange(vault.items().first { it.title == "GitHub" }, Shelf(trashed = 1))
         assertTrue(vault.logins(Wanted.Password, "https://github.com/login").isEmpty())
         val gone = vault.items().first { it.title == "GitHub" }

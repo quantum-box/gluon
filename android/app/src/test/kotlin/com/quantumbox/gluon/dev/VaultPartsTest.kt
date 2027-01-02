@@ -33,7 +33,7 @@ class VaultPartsTest {
         val code = File("src/main/kotlin/com/quantumbox/gluon/dev/PhoneVault.kt").readText()
         val (failures, ops) = mine(code.substringAfter("class Failure").substringBefore("class Bytes")) to mine(code.substringAfter("private val line"))
         val sync = mine(File("src/main/kotlin/com/quantumbox/gluon/dev/PhoneSync.kt").readText()).filterKeys { it.startsWith("Sync") || it.startsWith("Share") }
-        assertEquals(38 to 15, ops.size to sync.size)
+        assertEquals(41 to 15, ops.size to sync.size)
         for ((n, v) in ops + sync) assertEquals(n, numbers("Op")[n], v)
         for ((n, v) in failures) assertEquals(n, numbers("Code")[if (n == "Integrity") "IntegrityFailure" else if (n == "Rollback") "RollbackRejected" else n], v)
     }
@@ -172,8 +172,8 @@ class VaultPartsTest {
         assertEquals(listOf("GitHub", "Shop", "Router", "Token", "Bank"), names(Filter.All))
         assertEquals(listOf("GitHub"), names(Filter.Favorites))
         assertEquals(listOf("GitHub"), names(Filter.Tag("Work")))
-        assertEquals(listOf("GitHub"), names(Filter.Space("Home")))
-        assertEquals("not those of the archive", listOf("Home"), all.spaces)
+        assertEquals(listOf("GitHub"), names(Filter.In(Space("Home", "At home"))))
+        assertEquals(listOf("Shop", "Router", "Token", "Bank"), names(Filter.In(Space())))
         assertEquals(listOf("Token"), names(Filter.Kind(Item.TOKEN)))
         assertEquals(listOf("Shop", "Bank"), names(Filter.Attention))
         assertEquals(listOf("Old"), names(Filter.Archive))

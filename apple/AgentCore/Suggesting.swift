@@ -32,7 +32,7 @@ extension Direct {
         guard found.count == 1, case .text(let o) = try found.value(0) else { return nil }
         return o
     }
-    /// Those in a space that the owner wants nothing filled in from.
+    /// Those in a vault that the owner wants nothing filled in from.
     func quietItems(_ session: UInt64, _ quiet: Quiet) throws -> Set<Data> {
         quiet.isEmpty ? [] : Set(try VaultClient(self).shelves(.init(number: session)).filter { quiet.contains($0.value.space) }.keys)
     }

@@ -239,7 +239,7 @@ extension Listening {
     }
 
     /// What others may want to have. Rules stay on this Mac.
-    private static let changes: Set<UInt32> = Set([Op.add, .edit, .arrange, .addFile, .removeFile, .duplicate, .emptyTrash, .keepMade, .delete, .makeSshKey, .commitImport, .syncFound, .syncRemove, .syncChoose, .syncSettle, .shareItem, .shareFollow, .shareForget].map(\.rawValue) + [FillOp.createPasskey, .save, .made].map(\.rawValue))
+    private static let changes: Set<UInt32> = Set([Op.add, .edit, .arrange, .addFile, .removeFile, .duplicate, .emptyTrash, .keepMade, .delete, .makeSshKey, .commitImport, .syncFound, .syncRemove, .syncChoose, .syncSettle, .shareItem, .shareFollow, .shareForget, .nameVault, .dropVault].map(\.rawValue) + [FillOp.createPasskey, .save, .made].map(\.rawValue))
 
     private func run(_ number: UInt32, _ m: Message, _ file: FileHandle?, _ client: any Listening) async throws -> Data {
         if number == AgentOp.hello.rawValue {
@@ -327,7 +327,7 @@ extension Listening {
             case .quietSpaces:
                 try m.expect(1)
                 return try await opened(m) { [quiet = rules.quiet] in
-                    Self.reply(.list(Set(try VaultClient($0).shelves(.init(number: try m.number(0))).values.map(\.space)).filter(quiet.contains).map(Value.text)))
+                    Self.reply(.list(try VaultClient($0).spaces(.init(number: try m.number(0))).map(\.id).filter(quiet.contains).map(Value.text)))
                 }
             case .setQuietSpace:
                 try m.expect(3)
@@ -459,8 +459,8 @@ extension Listening {
             guard before == locks else { throw Failure.sessionExpired }
             examined = true
             return found
-        // Taking a rule away asks nothing: stopping must be easy.
-        case .state, .list, .shelves, .review, .files, .add, .duplicate, .keepMade, .listMade, .makeSshKey, .removeRule, .prepareRecovery, .prepareRotation:
+        // Taking a rule away asks nothing: stopping must be easy. Nor does dropping a vault, as nothing in it is lost.
+        case .state, .list, .shelves, .review, .files, .add, .duplicate, .keepMade, .listMade, .makeSshKey, .vaults, .nameVault, .dropVault, .removeRule, .prepareRecovery, .prepareRotation:
             return try await opened(m) { try $0.call(op, m) }
         case .confirmRecovery, .rotate:
             return try await changeKeys(op, m, client)

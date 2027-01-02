@@ -298,6 +298,16 @@ struct AlwaysThere: Registration { // stands in for macOS
             try await shot("87-made", 580, 300, look, tools: false, of: MadeSheet(model: m).tint(nil as Color?).background(Color(nsColor: .windowBackgroundColor)))
             try await shot("88-large-type", 640, 320, look, tools: false, of: VStack(alignment: .leading, spacing: 14) { Large(text: "kT9_vLq2-xWzRmA4pNcd") }.padding(24).background(Color(nsColor: .windowBackgroundColor)))
         }
+        let plain = Color(nsColor: .windowBackgroundColor)
+        try await shot("89-new-vault", 420, 300, tools: false, of: SpaceNameSheet(model: m, space: nil).tint(nil as Color?).background(plain))
+        let id = try await m.name(nil, "仕事"), work = try XCTUnwrap(m.spaces.first { $0.id == id })
+        await m.arrangeAsked(mail) { $0.space = id }
+        try await shot("90-move", 420, 320, tools: false, of: SpaceSheet(model: m, item: try item("Example Mail")).tint(nil as Color?).background(plain))
+        try await shot("91-delete-vault", 420, 260, tools: false, of: DropSpaceSheet(model: m, space: work).tint(nil as Color?).background(plain))
+        try await shot("92-in-a-vault", of: v) { _ in
+            m.filter = .space(work)
+            select(m, "Example Mail")
+        }
         try await shot("85-tags", 420, 380, tools: false, of: TagSheet(model: m, item: mail).tint(nil as Color?).background(Color(nsColor: .windowBackgroundColor)))
     }
 

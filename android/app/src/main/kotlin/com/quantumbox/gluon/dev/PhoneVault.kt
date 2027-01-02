@@ -36,6 +36,7 @@ class Failure(val code: Int) : Exception("$code") {
         const val RESOURCE_LIMIT = 23
         const val SESSION_EXPIRED = 24
         const val NOT_FOUND = 26
+        const val ALREADY_EXISTS = 27
         const val BUSY = 28
         const val STORAGE = 30
         const val TRIAL_FORMAT = 32
@@ -199,6 +200,12 @@ class PhoneVault(private val folder: File) {
     suspend fun edit(item: Item, change: List<Any>): Unit = alone { ask(EDIT, session, number(), item.id.b, item.revision.b, change) }
     /** The rules and the earlier passwords stay. */
     suspend fun arrange(item: Item, s: Shelf): Unit = alone { ask(ARRANGE, session, number(), item.id.b, item.revision.b, s.favorite, s.archived, s.tags, true, s.trashed != null, s.space) }
+    /** The one that everybody has is always there, and the first. */
+    suspend fun spaces(): List<Space> = alone { (ask(VAULTS, session) as List<*>).map { one -> Parts(one!!, 3).let { Space(it.text(), it.text()) } } }
+    /** Null makes a new one. Returns its id. */
+    suspend fun name(space: Space?, name: String): String = alone { Parts(ask(NAME_VAULT, session, listOfNotNull(space?.id), name), 1).text() }
+    /** What is in it goes to the one that everybody has, or from there into the trash. */
+    suspend fun drop(space: Space, trash: Boolean): Unit = alone { ask(DROP_VAULT, session, space.id, trash) }
     /** Without its passkeys, its rules and what was there before. */
     suspend fun duplicate(item: Item, title: String): Unit = alone { ask(DUPLICATE, session, number(), item.id.b, item.revision.b, title) }
     /** For good, what was put there before that time. */
@@ -315,6 +322,9 @@ class PhoneVault(private val folder: File) {
         const val ADD_FILE = 95
         const val SAVE_FILE = 96
         const val REMOVE_FILE = 97
+        const val VAULTS = 102
+        const val NAME_VAULT = 103
+        const val DROP_VAULT = 104
 
         /** Another one for each thing that is asked for. */
         fun number() = ByteArray(16).also { SecureRandom().nextBytes(it) }

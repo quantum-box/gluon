@@ -103,6 +103,9 @@ package enum Op: UInt32, CaseIterable, Sendable {
     case ownPasskeyKeep = 99
     case ownPasskeyWanted = 100
     case unlockOwnPasskey = 101
+    case vaults = 102
+    case nameVault = 103
+    case dropVault = 104
 }
 
 public enum Failure: Int32, Error, CaseIterable, Sendable {
@@ -365,9 +368,9 @@ package enum AgentOp: UInt32, CaseIterable, Sendable {
     /// `[session]` → `[[item...]]`: whose password is in a known leak. Asks a service on the internet about those that
     /// were not asked about today, so the window wants it only if the owner does.
     case leaks = 1042
-    /// `[session]` → `[[name...]]`: the spaces whose items this Mac fills in nowhere by itself.
+    /// `[session]` → `[[vault...]]`: the vaults whose items this Mac fills in nowhere by itself.
     case quietSpaces = 1043
-    /// `[session, name, 1 | 0]` → `[]`.
+    /// `[session, vault, 1 | 0]` → `[]`.
     case setQuietSpace = 1044
     /// `[session, person, role, [item...]]` → `[]`. Asks the owner once for all of them.
     case shareMany = 1045
@@ -505,7 +508,7 @@ public struct Shelf: Equatable, Sendable {
     public var earlier: [Date] = []
     /// When it was put in the trash. It is deleted for good after `daysInTrash`.
     public var trashed: Date?
-    /// Which part of the vault it belongs to. Empty is none of them.
+    /// The `id` of the `Space` that it is in. Empty is the one that everybody has.
     public var space = ""
     /// Nil where it is not known, as for what is from an earlier version.
     public package(set) var created: Date?

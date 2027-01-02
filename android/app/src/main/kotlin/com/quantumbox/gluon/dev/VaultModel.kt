@@ -48,6 +48,8 @@ class VaultModel(private val app: Application, private val vault: PhoneVault, as
     var items by mutableStateOf(emptyList<Item>()); private set
     /** Which of them the list shows. */
     var filter by mutableStateOf<Filter>(Filter.All)
+    /** The vaults that the items are sorted into. */
+    var spaces by mutableStateOf(listOf(Space())); private set
     private val list = app.getSharedPreferences("list", Context.MODE_PRIVATE)
     /** How the list is sorted. Kept for the next time. */
     var order by mutableStateOf(list.getString("order", null).let { s -> Order.entries.find { it.name == s } } ?: Order.Name); private set
@@ -74,7 +76,7 @@ class VaultModel(private val app: Application, private val vault: PhoneVault, as
         touched()
         findsLeaks = on
         list.edit().putBoolean("findsLeaks", on).also { if (!on) it.remove("leaksKnown") }.apply()
-        if (step == Step.Open && !example) take(items)
+        if (step == Step.Open && !example) take(items, spaces)
     }
     /** The passwords that could be better. Worked out by the vault after each opening and change. */
     var reviews by mutableStateOf(emptyMap<Bytes, Review>()); private set
@@ -184,21 +186,24 @@ class VaultModel(private val app: Application, private val vault: PhoneVault, as
 
     private suspend fun opened(mine: Int) {
         val all = vault.items()
+        val spaces = vault.spaces()
         val session = vault.current()
         if (mine != turn) return vault.close() // it was locked in between
         editing?.let { if (System.currentTimeMillis() - (it.left ?: 0) > IDLE) editing = null else it.left = null }
-        take(all)
+        take(all, spaces)
         step = Step.Open
         declined = false
         touched()
         sync?.begin(vault, session)
         finishAttaching()
     }
-    private fun take(all: List<Item>) {
+    private fun take(all: List<Item>, spaces: List<Space>) {
+        this.spaces = spaces
         items = order.sorted(all)
         looks++
         (filter as? Filter.Tag)?.let { if (it.tag !in all.tags) filter = Filter.All }
-        (filter as? Filter.Space)?.let { if (it.space !in all.spaces) filter = Filter.All }
+        // It may have got another name.
+        (filter as? Filter.In)?.let { now -> filter = spaces.takeIf { it.size > 1 }?.find { it.id == now.space.id }?.let { Filter.In(it) } ?: Filter.All }
         val mine = turn
         // Only advice. If it cannot be had now, it comes the next time.
         viewModelScope.launch {
@@ -220,8 +225,9 @@ class VaultModel(private val app: Application, private val vault: PhoneVault, as
     private suspend fun reload() {
         val mine = turn
         val all = vault.items()
+        val spaces = vault.spaces()
         if (mine != turn || step != Step.Open) return
-        take(all)
+        take(all, spaces)
         shown = shown?.let { old -> all.find { it.id == old.id } }
     }
 
@@ -361,8 +367,8 @@ class VaultModel(private val app: Application, private val vault: PhoneVault, as
             try {
                 if (e.item == null) {
                     val id = vault.add(e.kind, change, e.request)
-                    // It was added while only this part of the vault was in view, so it belongs there.
-                    val space = (filter as? Filter.Space)?.space
+                    // It was added while only this vault was in view, so it belongs there.
+                    val space = (filter as? Filter.In)?.space?.id
                     if (space != null && mine == turn) try { vault.items().find { it.id == id }?.let { vault.arrange(it, it.shelf.copy(space = space)) } } catch (_: Failure) {}
                 } else if (e.changed) vault.edit(e.item, change)
                 // Also if it was locked meanwhile: the vault finishes what it has begun.
@@ -383,6 +389,17 @@ class VaultModel(private val app: Application, private val vault: PhoneVault, as
     }
     /** Changes only how the owner keeps it, so a tap is enough. */
     fun arrange(item: Item, shelf: Shelf) { if (shelf != item.shelf) change { vault.arrange(item, shelf) } }
+    /** [space] is null for a new one, which then comes into view, so that what is added next belongs there. */
+    fun name(space: Space?, name: String) = change {
+        val id = vault.name(space, name)
+        if (space == null) filter = Filter.In(Space(id, name))
+    }
+    /** [to] is null for a new one that is called [name]. */
+    fun move(item: Item, to: String?, name: String) {
+        if (to != item.shelf.space) change { vault.arrange(item, item.shelf.copy(space = to ?: vault.name(null, name))) }
+    }
+    /** Nothing in it is lost. */
+    fun drop(space: Space, trash: Boolean) = change(R.string.space_dropped) { vault.drop(space, trash) }
     /** Into the trash or out of it. It can be taken out again, so nothing is asked. */
     fun trash(item: Item) {
         val away = item.shelf.trashed == null

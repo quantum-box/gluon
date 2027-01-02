@@ -196,6 +196,26 @@ public struct VaultClient: Sendable {
             .flag(shelf.trashed != nil), .text(shelf.space),
         ], 3)
     }
+    /// The one that everybody has is always there, and the first.
+    public func spaces(_ s: Session) throws -> [Space] {
+        var p = try call(.vaults, s, [], nil), all = [Space]()
+        while !p.isEmpty {
+            var v = try Parts(try p.next(), 3)
+            all.append(Space(id: try v.text(), name: try v.text()))
+            _ = try v.count()
+        }
+        return all
+    }
+    /// Nil makes a new one. Returns its `id`.
+    public func name(_ s: Session, _ space: String?, _ name: String) throws -> String {
+        var p = try call(.nameVault, s, [.list(space.map { [.text($0)] } ?? []), .text(name)], 1)
+        return try p.text()
+    }
+    /// What is in it goes to the one that everybody has, or from there into the trash. Returns how many those were.
+    @discardableResult public func drop(_ s: Session, _ space: String, trash: Bool) throws -> Int {
+        var p = try call(.dropVault, s, [.text(space), .flag(trash)], 1)
+        return try p.count()
+    }
     /// Another one like it, without its passkeys, its rules and what was there before.
     public func duplicate(_ s: Session, _ item: Item, title: String) throws -> Data {
         var p = try call(.duplicate, s, [.bytes(UUID().data), .bytes(item.id), .bytes(item.revision), .text(title)], 3)

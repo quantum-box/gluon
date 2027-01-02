@@ -45,6 +45,8 @@ import XCTest
         try await shot("4-settings-dark", dark: true, RootView(vault: vault, phone: phone, part: .settings))
         try await shot("4-large", LargePage(large: Large(name: "Password", text: "kT9_vLq2-xWzRmA4pNcd")).tint(Color.mark))
         try await shot("4-made", MadePage(model: vault).tint(Color.mark))
+        try await shot("4-new-vault", SpaceNamePage(model: vault, space: nil).tint(Color.mark))
+        try await shot("4-move", SpacePage(model: vault, item: one).tint(Color.mark))
         try await shot("4-tags", TagPage(model: vault, item: one).tint(Color.mark))
         await vault.lockHere()
         try await shot("5-locked", VaultView(model: vault).tint(Color.mark))

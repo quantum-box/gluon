@@ -408,7 +408,7 @@ impl Before {
 }
 
 /// Everything but the pieces of files.
-fn each_of_all(vault: &Vault<Store, Checkpoints>, s: &Session, mut show: impl FnMut(ItemId, RevisionId, ItemPayload)) -> Outcome<()> {
+pub(crate) fn each_of_all(vault: &Vault<Store, Checkpoints>, s: &Session, mut show: impl FnMut(ItemId, RevisionId, ItemPayload)) -> Outcome<()> {
     for id in vault.items(s)? {
         match vault.look(s, id) {
             Err(VaultError::IntegrityFailure | VaultError::ResourceLimit) => {}

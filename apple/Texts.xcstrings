@@ -1,12 +1,298 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "If you use Gluon on other devices, update it on all of them first. An older version cannot open your items once you have made a vault.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほかの端末でもGluonを使っているときは、先にすべての端末のGluonを更新してください。保管庫を作ると、古い版では項目を開けなくなります。"
+          }
+        }
+      }
+    },
+    "Its Items": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中の項目"
+          }
+        }
+      }
+    },
+    "Make It": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "作る"
+          }
+        }
+      }
+    },
+    "Move them to “%@”": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」に移す"
+          }
+        }
+      }
+    },
+    "Move to Another Vault…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "別の保管庫に移す…"
+          }
+        }
+      }
+    },
+    "New Vault": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しい保管庫"
+          }
+        }
+      }
+    },
+    "New Vault…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しい保管庫…"
+          }
+        }
+      }
+    },
+    "New Vault, such as “Work”": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しい保管庫（例: 仕事）"
+          }
+        }
+      }
+    },
     "\n\nPasskeys that are deleted:": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "\n\n消えるパスキー:"
+          }
+        }
+      }
+    },
+    "Personal": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "個人"
+          }
+        }
+      }
+    },
+    "Put them in the trash for %@ days": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ごみ箱に入れる（%@日間は戻せます）"
+          }
+        }
+      }
+    },
+    "Rename “%@”": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」の名前を変える"
+          }
+        }
+      }
+    },
+    "Rename “%@”…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」の名前を変える…"
+          }
+        }
+      }
+    },
+    "Such as “Work”": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "例: 仕事"
+          }
+        }
+      }
+    },
+    "The name of a vault can have up to %@ characters": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保管庫の名前は%@文字までです"
+          }
+        }
+      }
+    },
+    "There are %@ items in this vault.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "There is %@ item in this vault."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "There are %@ items in this vault."
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この保管庫には%@件の項目があります。"
+          }
+        }
+      }
+    },
+    "There is already a vault with this name": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この名前の保管庫は、もうあります"
+          }
+        }
+      }
+    },
+    "There is nothing in this vault.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この保管庫には何も入っていません。"
+          }
+        }
+      }
+    },
+    "They get %@ items, with everything in them, also notes and passkeys. Items that you add to this vault later are not shared by themselves.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "They get %@ item, with everything in it, also notes and passkeys. Items that you add to this vault later are not shared by themselves."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "They get %@ items, with everything in them, also notes and passkeys. Items that you add to this vault later are not shared by themselves."
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メモやパスキーも含めて、%@件の項目の中身がすべて相手に届きます。後からこの保管庫に入れた項目は、自動では共有されません。"
+          }
+        }
+      }
+    },
+    "This person already has everything of yours that is in this vault.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この相手とは、この保管庫にあるあなたの項目を、すべて共有しています。"
+          }
+        }
+      }
+    },
+    "Vault: %@": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保管庫: %@"
+          }
+        }
+      }
+    },
+    "Vault of “%@”": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」の保管庫"
+          }
+        }
+      }
+    },
+    "Vault Without a Name": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名前のない保管庫"
+          }
+        }
+      }
+    },
+    "Vaults": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保管庫"
+          }
+        }
+      }
+    },
+    "Vaults keep apart what you look at, such as work and personal. They all open with the same password.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保管庫は、仕事用と個人用のように、項目を分けて入れておく場所です。どれも同じパスワードで開きます。"
+          }
+        }
+      }
+    },
+    "What is in a vault that is turned off is not filled in on this Mac, and the search from any app does not find it. The window, vlt and your automatic rules are as before.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オフにした保管庫の中身は、このMacでは自動入力されず、どのアプリからでも開ける検索にも出ません。この画面、vlt、自動のルールは、これまでどおりです。"
           }
         }
       }
@@ -87,6 +373,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "ほか"
+          }
+        }
+      }
+    },
+    "Delete “%@”…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」を削除…"
+          }
+        }
+      }
+    },
+    "Delete the Vault": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保管庫を削除"
           }
         }
       }
@@ -1745,16 +2051,6 @@
         }
       }
     },
-    "Move to a Space…": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "スペースに移す…"
-          }
-        }
-      }
-    },
     "Move to the Trash": {
       "localizations": {
         "ja": {
@@ -1781,26 +2077,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "カードの名義"
-          }
-        }
-      }
-    },
-    "New Space": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "新しいスペース"
-          }
-        }
-      }
-    },
-    "New Space, such as “Work”": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "新しいスペース（例: 仕事）"
           }
         }
       }
@@ -2123,56 +2399,6 @@
         }
       }
     },
-    "Space": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "スペース"
-          }
-        }
-      }
-    },
-    "Space of “%@”": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "「%@」のスペース"
-          }
-        }
-      }
-    },
-    "Space: %@": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "スペース: %@"
-          }
-        }
-      }
-    },
-    "Spaces": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "スペース"
-          }
-        }
-      }
-    },
-    "Spaces keep apart what you look at, such as work and personal. They all open with the same password. People you share with see nothing of them.": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "スペースは、仕事用と個人用のように、見るものを分けます。どれも同じパスワードで開きます。共有している相手には、スペースは見えません。"
-          }
-        }
-      }
-    },
     "Starts a command with secrets in its environment, in place of the op://… references. You are asked for each one. The command can see the secrets.": {
       "localizations": {
         "ja": {
@@ -2279,16 +2505,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "漏えいしたパスワードの一覧につながりません。あとでもう一度試します"
-          }
-        }
-      }
-    },
-    "The name of a space can have up to %@ characters": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "スペースの名前は%@文字までです"
           }
         }
       }
@@ -7155,34 +7371,6 @@
         }
       }
     },
-    "They get %@ items, with everything in them, also notes and passkeys. Items that you add to this space later are not shared by themselves.": {
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "They get %@ item, with everything in it, also notes and passkeys. Items that you add to this space later are not shared by themselves."
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "They get %@ items, with everything in them, also notes and passkeys. Items that you add to this space later are not shared by themselves."
-                }
-              }
-            }
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "メモやパスキーも含めて、%@件の項目の中身がすべて相手に届きます。後からこのスペースに入れた項目は、自動では共有されません。"
-          }
-        }
-      }
-    },
     "This cannot be read as a file exported from another app (.1pux or .csv)": {
       "localizations": {
         "ja": {
@@ -7287,16 +7475,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "このパスワードは、漏えいの一覧に載っています。だれでも試せるので、サイトで新しいものに変えて、ここに保存してください。"
-          }
-        }
-      }
-    },
-    "This person already has everything of yours that is in this space.": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "この相手とは、このスペースにあるあなたの項目を、すべて共有しています。"
           }
         }
       }
@@ -7437,16 +7615,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "同期サーバーから届いたものが、つじつまの合わない内容でした。何も取り込んでいません。保管庫に影響はありません。"
-          }
-        }
-      }
-    },
-    "What is in a space that is turned off is not filled in on this Mac, and the search from any app does not find it. The window, vlt and your automatic rules are as before.": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "オフにしたスペースの中身は、このMacでは自動入力されず、どのアプリからでも開ける検索にも出ません。この画面、vlt、自動のルールは、これまでどおりです。"
           }
         }
       }

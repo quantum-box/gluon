@@ -252,6 +252,48 @@ fn a_vault_and_a_backup_with_schema_5_open_and_are_written_the_same_way() {
     assert_eq!(v.items(&s).unwrap().into_iter().filter(|id| v.read(&s, *id).unwrap().1.schema() == 5).count(), 3);
 }
 
+/// The vault of schema 5, with the name of a vault.
+#[test]
+fn a_vault_and_a_backup_with_schema_6_open_and_are_written_the_same_way() {
+    let c = Copied::of("v6");
+    let mut v = load(&c);
+    let s = v.unlock(BY_PASSWORD).unwrap();
+    let all: Vec<_> = v.items(&s).unwrap().into_iter().map(|id| v.read(&s, id).unwrap().1).collect();
+    assert_eq!(all.len(), 12);
+    assert!(placed().iter().all(|want| all.iter().any(|p| *p.encode().unwrap() == *want.encode().unwrap())));
+    let (p, want) = (all.iter().find(|p| p.schema() == 6).unwrap(), named());
+    let bytes = p.encode().unwrap();
+    assert!(p.kind == ItemKind::Vault && *bytes == *want.encode().unwrap());
+    assert_eq!(Digest(intent_digest(&bytes)).0.iter().map(|b| format!("{b:02x}")).collect::<String>(), "8d564470e7b1787a78cb1cc3f356592f95f6c1522be8d2ad1f5aa38a7f14a8bd");
+    drop(v);
+    assert!(c.is_untouched("v6"));
+    let known = c.note().load().unwrap();
+    let r = verify_backup(&c.at("backup"), BY_PASSWORD, known.as_ref()).unwrap();
+    assert_eq!((r.items, r.freshness), (9, Freshness::MatchesKnown));
+    let new = Copied(tempfile::tempdir().unwrap());
+    restore(&c.at("backup"), BY_PASSWORD, None, &new.at("vault"), &mut new.note(), b"another", &OsEntropy).unwrap();
+    let mut v = load(&new);
+    let s = v.unlock(Credential::Password(b"another")).unwrap();
+    assert_eq!(v.items(&s).unwrap().into_iter().filter(|id| v.read(&s, *id).unwrap().1.schema() == 6).count(), 1);
+}
+
+/// This made `vectors/v6`, once. Refuses to replace anything.
+#[test]
+#[ignore = "only for making the files the first time"]
+fn make_6() {
+    let to = stored("v6");
+    fs::create_dir(&to).unwrap();
+    let c = Copied::of("v5");
+    let mut v = Vault::load(&c.at("vault"), c.note(), rng_from(10)).unwrap();
+    let s = v.unlock(BY_PASSWORD).unwrap();
+    v.put(&s, RequestId([30; 16]), ItemId([30; 16]), None, &named()).unwrap();
+    v.backup(&s, &to.join("backup"), BY_PASSWORD).unwrap();
+    drop(v);
+    for name in ["vault", "checkpoint"] {
+        fs::copy(c.at(name), to.join(name)).unwrap();
+    }
+}
+
 /// This made `vectors/v5`, once. Refuses to replace anything.
 #[test]
 #[ignore = "only for making the files the first time"]

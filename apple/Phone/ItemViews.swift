@@ -51,15 +51,18 @@ struct ItemList: View {
 struct FilterMenu: View {
     @Bindable var model: VaultModel
     let empty: () -> Void
+    /// Nil is a new one.
+    let name: (Space?) -> Void
+    let drop: (Space) -> Void
 
     var body: some View {
         let live = model.items.filter { !$0.shelf.isAway }
-        let tags = model.items.tags, spaces = model.items.spaces
+        let tags = model.items.tags
         Menu {
             Picker("Show items", selection: $model.filter) {
                 row(.all, "tray.full")
                 row(.favorites, "star")
-                if !spaces.isEmpty { Section { ForEach(spaces, id: \.self) { row(.space($0), "square.stack") } } }
+                if model.spaces.count > 1 { Section { ForEach(model.spaces) { row(.space($0), "square.stack") } } }
                 if model.filter == .attention || live.contains(where: { !model.advice($0).isEmpty }) { row(.attention, "exclamationmark.shield") }
                 if model.filter == .codes || live.contains(where: { model.reviews[$0.id]?.lacksCode == true }) { row(.codes, "clock.badge.checkmark") }
                 Section { ForEach(Kind.allCases.filter { k in live.contains { $0.kind == k && !$0.damaged } }, id: \.self) { row(.kind($0), $0.picture) } }
@@ -69,6 +72,13 @@ struct FilterMenu: View {
                     row(.trash, "trash")
                 }
             }
+            if model.canEdit { Section {
+                Button("New vault", systemImage: "plus.square.on.square") { name(nil) }
+                if case .space(let s) = model.filter {
+                    Button("Rename this vault", systemImage: "pencil") { name(s) }
+                    if !s.isFirst { Button("Delete this vault", systemImage: "trash", role: .destructive) { drop(s) } }
+                }
+            } }
             Picker("Sort by", selection: $model.order) { ForEach(Order.allCases) { Text(verbatim: $0.name).tag($0) } }.pickerStyle(.menu)
             if model.filter == .trash, model.canEdit, model.items.contains(where: { $0.shelf.trashed != nil }) { Button("Empty the trash", systemImage: "trash", role: .destructive, action: empty) }
         } label: {
@@ -160,9 +170,9 @@ struct ItemPage: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: item.name).font(.title3.bold())
                         if !item.damaged { Text(verbatim: item.kind.name).font(.subheadline).foregroundStyle(.secondary) }
-                        if !item.shelf.space.isEmpty { HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Image(systemName: "square.stack").accessibilityLabel("Space")
-                            Text(verbatim: item.shelf.space.visible)
+                        if model.spaces.count > 1, let space = model.spaces.first(where: { $0.id == item.shelf.space }) { HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Image(systemName: "square.stack").accessibilityLabel("Vault")
+                            Text(verbatim: space.name)
                         }.font(.subheadline).foregroundStyle(.secondary).padding(.top, 4) }
                         if !item.shelf.tags.isEmpty { HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Image(systemName: "tag").accessibilityLabel("Tags")
@@ -218,7 +228,7 @@ struct ItemPage: View {
             } else if model.canEdit, !item.damaged {
                 Section {
                     Button("Tags", systemImage: "tag") { tagging = true }
-                    Button("Move to a space", systemImage: "square.stack") { moving = true }
+                    Button("Move to another vault", systemImage: "square.stack") { moving = true }
                     Button("Duplicate", systemImage: "plus.square.on.square") { Task { await model.duplicate(item) } }
                     if item.shelf.archived {
                         Button("Take out of the archive", systemImage: "tray.and.arrow.up") { Task { await model.arrange(item, said: String(localized: "It’s back among your items")) { $0.archived = false } } }
@@ -342,7 +352,7 @@ struct FilesSection: View {
     }
 }
 
-/// Moves one item into a part of the vault, or out of all of them.
+/// Moves one item into another vault, which can also be a new one.
 struct SpacePage: View {
     let model: VaultModel
     let item: Item
@@ -351,32 +361,73 @@ struct SpacePage: View {
 
     init(model: VaultModel, item: Item) {
         (self.model, self.item) = (model, item)
-        _draft = State(initialValue: SpaceDraft(item, among: model.items.spaces))
+        _draft = State(initialValue: SpaceDraft(item, among: model.spaces))
     }
 
     var body: some View {
         NavigationStack {
             Form {
-                if !draft.all.isEmpty {
-                    Section {
-                        Picker("Space", selection: $draft.chosen) {
-                            Text("None").tag("")
-                            ForEach(draft.all, id: \.self) { Text(verbatim: $0.visible).tag($0) }
-                        }.pickerStyle(.inline).labelsHidden().disabled(draft.isTyping)
-                    }
+                Section {
+                    Picker("Vault", selection: $draft.chosen) {
+                        ForEach(draft.all) { Text(verbatim: $0.name).tag($0.id) }
+                    }.pickerStyle(.inline).labelsHidden().disabled(draft.isTyping)
                 }
-                Section { TextField("New space", text: $draft.new).autocorrectionDisabled() } footer: {
-                    if draft.isReady { Text("Spaces keep apart what you look at, such as work and personal. They all open with the same password.") } else { Text("The name of a space can have up to \(String(Shelf.longestTag)) characters.") }
+                Section { TextField("New vault", text: $draft.new).autocorrectionDisabled() } footer: {
+                    if !draft.isReady { Text("The name of a vault can have up to \(String(Shelf.longestTag)) characters.") } else if draft.result == nil { UpdateFirst() }
                 }
             }
-            .navigationTitle("Space").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Vault").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Move") {
-                        let space = draft.result
                         dismiss()
-                        Task { await model.arrange(item) { $0.space = space } }
+                        Task { await model.move(item, draft) }
+                    }.disabled(!draft.isReady)
+                }
+            }
+        }
+        .onChange(of: draft) { model.touched() }
+    }
+}
+
+/// The name of a vault is something that older versions do not know (docs/adr/0017-vaults.md).
+private struct UpdateFirst: View {
+    var body: some View { Text("Update Gluon on all your devices first. An older version cannot open your items once you have made a vault.") }
+}
+
+/// Makes a vault, or gives one another name.
+struct SpaceNamePage: View {
+    let model: VaultModel
+    @State private var draft: SpaceName
+    @Environment(\.dismiss) private var dismiss
+
+    init(model: VaultModel, space: Space?) {
+        self.model = model
+        _draft = State(initialValue: SpaceName(space, among: model.spaces))
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section { TextField("Name, such as “Work”", text: $draft.new).autocorrectionDisabled() } footer: {
+                    if draft.isTaken { Text("There is already a vault with this name.") }
+                    if draft.isTooLong { Text("The name of a vault can have up to \(String(Shelf.longestTag)) characters.") }
+                }
+                if draft.space == nil { Section {} footer: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Vaults keep apart what you look at, such as work and personal. They all open with the same password.")
+                        UpdateFirst()
+                    }
+                } }
+            }
+            .navigationTitle(draft.space == nil ? "New vault" : "Rename this vault").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        dismiss()
+                        Task { await model.name(draft) }
                     }.disabled(!draft.isReady)
                 }
             }

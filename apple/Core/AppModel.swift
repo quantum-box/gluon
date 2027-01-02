@@ -47,7 +47,9 @@ public final class AppModel {
     /// The passwords that could be better. Worked out by the vault when the window asks for it.
     public private(set) var reviews: [Data: Review] = [:] { didSet { if reviews != oldValue, filter == .attention || filter == .codes { look() } } }
     private var leaked: Set<Data> = []
-    /// The spaces whose items this Mac fills in nowhere by itself, and the search from any app leaves out.
+    /// The vaults that the items are sorted into.
+    public private(set) var spaces = [Space()]
+    /// Those whose items this Mac fills in nowhere by itself, and the search from any app leaves out.
     public private(set) var quiet: Set<String> = []
     /// Whether Gluon may ask on the internet about leaks. Off until the owner says so.
     public var findsLeaks: Bool {
@@ -361,9 +363,9 @@ public final class AppModel {
 
     private func show(_ session: VaultClient.Session, unless before: Int) async throws {
         let client = client
-        let (items, state) = try await background { (try client.keptItems(session), try client.state(session)) }
+        let (items, spaces, state) = try await background { (try client.keptItems(session), try client.spaces(session), try client.state(session)) }
         guard before == locks, ended != session.number else { throw Failure.sessionExpired }
-        (self.session, status, origin, lacksCode, self.items) = (session, state.status, state.origin, state.lacksCode, order.sorted(items))
+        (self.session, status, origin, lacksCode, self.items, self.spaces) = (session, state.status, state.origin, state.lacksCode, order.sorted(items), spaces)
         phase = .open
         Task {
             await refreshBackups()
@@ -400,7 +402,7 @@ public final class AppModel {
         (job, writing) = (nil, false)
         locks += 1
         (session, items, activity, search, selection, examined, sync, sharing) = (nil, [], [], "", nil, false, nil, Sharing())
-        (filter, reviews, leaked, quiet) = (.all, [:], [], [])
+        (filter, reviews, leaked, quiet, spaces) = (.all, [:], [], [], [Space()])
         (openedByCode, lacksCode, hasUnsaved, copied) = (false, false, false, nil)
         asking.forget()
         quick.forget()
@@ -514,10 +516,10 @@ public final class AppModel {
         defer { saving -= 1 }
         let id = try await run { try $0.add($1, request: request, kind, patch) }
         try await refresh()
-        // It was added while only this part of the vault was in view, so it belongs there.
-        if case .space(let s) = filter, let new = items.first(where: { $0.id == id }), new.shelf.space != s {
+        // It was added while only this vault was in view, so it belongs there.
+        if case .space(let s) = filter, let new = items.first(where: { $0.id == id }), new.shelf.space != s.id {
             var shelf = new.shelf
-            shelf.space = s
+            shelf.space = s.id
             try? await arrange(new, shelf)
         }
         show(id)
@@ -587,6 +589,20 @@ public final class AppModel {
         show(id)
     }
 
+    func name(_ space: Space?, _ name: String) async throws -> String {
+        saving += 1
+        defer { saving -= 1 }
+        let id = try await run { try $0.name($1, space?.id, name) }
+        try await refresh()
+        return id
+    }
+    func drop(_ space: Space, trash: Bool) async throws {
+        saving += 1
+        defer { saving -= 1 }
+        try await run { _ = try $0.drop($1, space.id, trash: trash) }
+        try await refresh()
+    }
+
     // MARK: Passwords that were made
 
     /// Nothing is said if it fails: the password is still where it was made.
@@ -654,14 +670,14 @@ public final class AppModel {
     private func refresh(quietly: Bool = false) async throws {
         refreshes += 1
         let mine = refreshes
-        let (items, state) = try await run(quietly: quietly) { (try $0.keptItems($1), try $0.state($1)) }
+        let (items, spaces, state) = try await run(quietly: quietly) { (try $0.keptItems($1), try $0.spaces($1), try $0.state($1)) }
         guard mine > refreshed else { return } // a later one was faster
         refreshed = mine
-        defer { dropEmptySpace() }
+        self.spaces = spaces
+        // It may have got another name.
+        if case .space(let s) = filter, spaces.count == 1 || !spaces.contains(s) { filter = spaces.count == 1 ? .all : spaces.first { $0.id == s.id }.map(Filter.space) ?? .all }
         (self.items, status, origin, lacksCode) = (order.sorted(items), state.status, state.origin, state.lacksCode)
     }
-
-    private func dropEmptySpace() { if case .space(let s) = filter, !spaces.contains(s) { filter = .all } }
 
     // MARK: Long jobs
 

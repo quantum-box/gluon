@@ -20,7 +20,7 @@ public struct Rules: Equatable, Sendable {
     /// Whether Gluon's own window asks each time before it shows or copies something of the open vault. Not
     /// in `stored`: any program could then turn it off.
     public var asks = true
-    /// The spaces whose items are filled in nowhere by themselves. The agent keeps them, so they are not in `values`.
+    /// The vaults whose items are filled in nowhere by themselves. The agent keeps them, so they are not in `values`.
     package var quiet = Quiet()
 
     public init() {}
@@ -49,7 +49,7 @@ public struct Rules: Equatable, Sendable {
     }
 }
 
-/// Spaces of the vault, by a digest of their names: what stands in the vault is not written down beside it. It is no
+/// Vaults that the items are sorted into, by a digest of what an item says of them: what stands in the vault is not written down beside it. It is no
 /// secret to whoever guesses a name.
 package struct Quiet: Equatable, Sendable {
     private var salt = Data((0..<16).map { _ in UInt8.random(in: 0...255) })

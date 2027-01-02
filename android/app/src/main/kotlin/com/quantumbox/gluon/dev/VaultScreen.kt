@@ -368,7 +368,7 @@ private fun ItemPage(model: VaultModel, item: Item) {
     if (item.damaged) return Page { Text(stringResource(R.string.damaged_text)); Problem(model.problem); Deleting(model, item) }
     Column(Modifier.verticalScroll(rememberScrollState())) {
         Problem(model.problem)
-        ShelfLines(item, model.reviews[item.id])
+        ShelfLines(item, model.reviews[item.id], model.spaces)
         if (item.user.isNotEmpty()) Line(stringResource(KnownPart.user(item.kind)), { Text(item.user.visible) }, { model.put(item.user) }) { TextButton({ model.put(item.user) }) { Text(stringResource(R.string.copy)) } }
         if (item.hasSecret) SecretLine(model, item, Part.secret, item.secretName())
         if (item.hasCode) CodeLine(model, item)
