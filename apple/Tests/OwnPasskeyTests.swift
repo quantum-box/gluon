@@ -1,3 +1,4 @@
+import AppKit
 import CryptoKit
 import XCTest
 @testable import GluonAgentCore
@@ -42,6 +43,7 @@ import XCTest
     private let domain = "gluon.example.com"
     private let box = FakeBox()
     private let passkeys = FakePasskeys()
+    private var asked = false
 
     /// As after a restart of the Mac, if there was a vault before.
     private func start() async -> AppModel {
@@ -98,6 +100,49 @@ import XCTest
         await m.refreshOwnPasskey()
         XCTAssertNil(m.ownPasskey.asks)
         await assertThrows(.passwordNeeded) { try await m.unlockByPasskey() }
+    }
+
+    func testOneThatWasCancelledIsNotKept() async throws {
+        let m = await start()
+        try await m.create(password: password)
+        let adding = Task { try await m.addOwnPasskey(password: password) }
+        passkeys.meanwhile = { adding.cancel() }
+        do {
+            try await adding.value
+            XCTFail("it was added")
+        } catch { XCTAssertEqual(error as? Failure, .notConfirmed) }
+        XCTAssertNil(box.box)
+        XCTAssertEqual(m.phase, .open)
+        passkeys.meanwhile = nil
+        try await m.addOwnPasskey(password: password)
+        XCTAssertNotNil(box.box)
+    }
+
+    /// macOS's second question was once put on the window of its first, which was closing, and both went away.
+    func testASecondQuestionWaitsUntilTheFirstIsGone() async throws {
+        func window() -> NSWindow {
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+            w.isReleasedWhenClosed = false
+            return w
+        }
+        let (own, first) = (window(), window())
+        own.orderFront(nil)
+        defer { own.close() }
+        own.beginSheet(first, completionHandler: nil)
+        let second = Task { try await SystemPasskeys.settled(own); self.asked = true }
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertFalse(asked)
+        own.endSheet(first)
+        first.orderOut(nil)
+        try await second.value
+        XCTAssertNil(own.attachedSheet)
+        // Who gives up meanwhile is not kept waiting.
+        own.beginSheet(first, completionHandler: nil)
+        let stopped = Task { try await SystemPasskeys.settled(own) }
+        stopped.cancel()
+        await assertThrows(.notConfirmed) { try await stopped.value }
+        own.endSheet(first)
+        first.orderOut(nil)
     }
 
     func testAnotherPasskeyOrNoneOpensNothing() async throws {
