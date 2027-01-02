@@ -402,8 +402,8 @@ public struct VaultClient: Sendable {
     // MARK: Other people
 
     public func sharing(_ s: Session) throws -> Sharing {
-        var p = try Parts(try call(AgentOp.share.rawValue, [.number(s.number)]), 4)
-        return try Sharing(&p)
+        var p = try Parts(try call(AgentOp.share.rawValue, [.number(s.number)]), 4), spaces = try call(.shareVaults, s, [], 2)
+        return try Sharing(&p, spaces: &spaces)
     }
     /// What the other person has to read.
     public func invitePerson(_ s: Session) throws -> String { try syncText(.shareInvite, [.number(s.number)]) }
@@ -416,9 +416,9 @@ public struct VaultClient: Sendable {
     public func share(_ s: Session, _ item: Data, with person: Data, _ role: Sharing.Role, programs: Bool = false) throws {
         _ = try call(.shareItem, s, [.bytes(item), .bytes(person), .number(Sharing.number(role, programs: programs))])
     }
-    /// All with one question.
-    public func share(_ s: Session, _ items: [Data], with person: Data, _ role: Sharing.Role, programs: Bool = false) throws {
-        _ = try Parts(try call(AgentOp.shareMany.rawValue, [.number(s.number), .bytes(person), .number(Sharing.number(role, programs: programs)), .list(items.map(Value.bytes))]), 0)
+    /// A vault with all that is in it, also what comes into it later.
+    public func share(_ s: Session, _ space: Space, with person: Data, _ role: Sharing.Role, programs: Bool = false) throws {
+        _ = try call(.shareVault, s, [.text(space.id), .bytes(person), .number(Sharing.number(role, programs: programs))])
     }
     /// Gives up what was changed here in an item of someone else.
     public func follow(_ s: Session, _ item: Data) throws { _ = try call(.shareFollow, s, [.bytes(item)]) }

@@ -342,6 +342,18 @@ import UniformTypeIdentifiers
 
     /// Only once it is in step with the owner's other devices. Else the next backup from the Mac would undo it.
     var canEdit: Bool { step == .open && sync?.state?.situation == .on }
+    private var sharing: Sharing { sync?.sharing ?? Sharing() }
+    /// Not what someone else lets the owner only read. The vault would refuse it.
+    func canChange(_ item: Item) -> Bool { canEdit && sharing.mayChange(item) }
+    /// Not while only a vault is in view that takes nothing from the owner.
+    var canAdd: Bool { if case .space(let s) = filter { canEdit && sharing.takes(s) } else { canEdit } }
+    /// What is in a vault of someone else stays there.
+    func places(for item: Item) -> [Space] { sharing.places(for: item, among: spaces) }
+    func isShared(_ s: Space) -> Bool { s.isTheirs || !sharing.given(s).isEmpty }
+    /// The first one is where everything goes that nobody has thought about.
+    func canShare(_ s: Space) -> Bool { canEdit && !s.isFirst && !s.isTheirs }
+    /// One of someone else only once they have ended it.
+    func canDrop(_ s: Space) -> Bool { canEdit && !s.isFirst && sharing.received(s) == nil }
 
     func add() { if canEdit, editing == nil { editing = Editing() } }
     /// With a password that was made before there was an item for it.
@@ -350,7 +362,7 @@ import UniformTypeIdentifiers
         guard let e = editing, e.item == nil, e.draft.secret.isEmpty else { return }
         (e.draft.secret, e.made) = (secret, secret)
     }
-    func edit(_ item: Item) { if canEdit, editing == nil, !item.damaged { editing = Editing(item) } }
+    func edit(_ item: Item) { if canChange(item), editing == nil, !item.damaged { editing = Editing(item) } }
     /// Gives up what was typed.
     func dropEditing() { if editing?.saving != true { editing = nil } }
 

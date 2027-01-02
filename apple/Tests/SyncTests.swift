@@ -307,25 +307,52 @@ import XCTest
         return (one, two)
     }
 
-    func testAVaultGoesToAnotherPersonWithOneQuestion() async throws {
+    func testAVaultGoesToAnotherPersonWithAllThatComesIntoIt() async throws {
         let (one, two) = try await people()
-        for t in ["Plan", "Server", "Diary"] { try await one.1.add(.login, login(t), request: UUID()) }
+        for t in ["Plan", "Diary"] { try await one.1.add(.login, login(t), request: UUID()) }
         let id = try await one.1.name(nil, "Work"), work = try XCTUnwrap(one.1.spaces.first { $0.id == id })
-        for i in one.1.items where i.title != "Diary" { await one.1.arrangeAsked(i) { $0.space = id } }
-        let person = try XCTUnwrap(one.1.sharing.people.first), ids = one.1.shareable(in: work, with: person.id)
-        XCTAssertEqual(ids.count, 2)
-        let asked = one.0.touch.texts.count
+        await one.1.arrangeAsked(try XCTUnwrap(one.1.items.first { $0.title == "Plan" })) { $0.space = id }
+        let person = try XCTUnwrap(one.1.sharing.people.first)
+        XCTAssertEqual(one.1.sharing.possible(for: work), [person])
         one.0.touch.owner = .no
-        await assertThrows(.notConfirmed) { try await one.1.share(ids, with: person.id, .reads) }
-        XCTAssertEqual(one.1.sharing.given, [])
+        await assertThrows(.notConfirmed) { try await one.1.share(work, with: person.id, .reads) }
+        XCTAssertEqual(one.1.sharing.givenSpaces, [])
         one.0.touch.owner = .yes
-        try await one.1.share(ids, with: person.id, .reads)
-        XCTAssertEqual(one.0.touch.texts.count, asked + 2)
-        for t in ["Plan", "Server", "Dummy Two"] { XCTAssertTrue(one.0.touch.texts.last!.contains(t)) }
-        await eventually("arrived", ticking: [one.0, two.0]) { Set(two.1.items.map(\.title)) == ["Plan", "Server"] }
-        XCTAssertEqual(two.1.spaces, [Space()], "how it is kept stays here")
-        XCTAssertEqual(one.1.shareable(in: work, with: person.id), [])
-        await assertThrows(.badRequest) { try await one.1.share([ids[0], ids[0]], with: person.id, .reads) }
+        let asked = one.0.touch.texts.count
+        try await one.1.share(work, with: person.id, .reads)
+        XCTAssertEqual(one.0.touch.texts.count, asked + 1)
+        XCTAssertEqual(one.0.touch.texts.last, PromptText.share(vault: "Work", with: "Dummy Two", .reads, programs: false))
+        // The window looks again by itself, a moment after the answer.
+        await eventually("shown", ticking: [one.0, two.0]) { one.1.sharing.given(work).map(\.role) == [.reads] }
+        await eventually("arrived", ticking: [one.0, two.0]) { two.1.items.map(\.title) == ["Plan"] && two.1.spaces.last?.name == "Work" }
+        let theirs = try XCTUnwrap(two.1.spaces.last), plan = try XCTUnwrap(two.1.items.first)
+        XCTAssertTrue(theirs.isTheirs)
+        XCTAssertEqual(plan.shelf.space, theirs.id)
+        await eventually("no program may use it", ticking: [one.0, two.0]) { two.1.sharing.barred == [plan.id] && two.1.sharing.received(theirs)?.role == .reads }
+
+        // What comes into it later goes there too. A reader changes nothing in it.
+        try await one.1.add(.login, login("Server"), request: UUID())
+        await one.1.arrangeAsked(try XCTUnwrap(one.1.items.first { $0.title == "Server" })) { $0.space = id }
+        await eventually("the next one", ticking: [one.0, two.0]) { Set(two.1.items.map(\.title)) == ["Plan", "Server"] }
+        XCTAssertFalse(two.1.sharing.mayChange(plan))
+        XCTAssertFalse(two.1.sharing.takes(theirs))
+        await assertThrows(.syncNotAllowed) { try await two.1.edit(plan, login("Plan", secret: "mine")) }
+
+        // Whoever may change it can also put something into it.
+        try await one.1.share(work, with: person.id, .changes, programs: true)
+        await eventually("allowed", ticking: [one.0, two.0]) { two.1.sharing.takes(theirs) && two.1.sharing.barred.isEmpty }
+        two.1.filter = .space(theirs)
+        try await two.1.add(.login, login("From Two"), request: UUID())
+        await eventually("from the other side", ticking: [one.0, two.0]) { one.1.items.first { $0.title == "From Two" }?.shelf.space == id }
+
+        // Taking it back asks nothing, and what they have, they have.
+        let before = one.0.touch.texts.count
+        try await one.1.share(work, with: person.id, .none)
+        XCTAssertEqual(one.0.touch.texts.count, before)
+        await eventually("taken back", ticking: [one.0, two.0]) { one.1.sharing.givenSpaces.isEmpty && two.1.sharing.receivedSpaces.isEmpty }
+        XCTAssertEqual(two.1.items.count, 3)
+        await eventually("no program may use them", ticking: [one.0, two.0]) { two.1.sharing.barred == Set(two.1.items.map(\.id)) }
+        XCTAssertEqual(one.1.items.count, 4)
     }
 
     func testOneItemGoesToAnotherPersonAndNothingElse() async throws {

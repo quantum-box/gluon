@@ -2,7 +2,7 @@
 
 use super::*;
 use zeroize::Zeroize;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use vault_crypto::SecretKey;
 use vault_link::{Answering, Entering, Greeting, Link, Met, Opened, Sharing, SpareState, Spares, Web};
 use vault_sync::{Applicant, History, Invitation, Joining, Outcome as Answer, Replica, Role, Room, SyncError, VersionId};
@@ -221,7 +221,7 @@ impl Slot {
             }
             _ => {}
         }
-        if op as u32 >= Op::SpareState as u32 {
+        if (Op::SpareState as u32..=Op::SpareAnswered as u32).contains(&(op as u32)) {
             return spare(op, count, r, sync, &folder, &shared, vault, session);
         }
         if op as u32 >= Op::ShareState as u32 {
@@ -387,7 +387,7 @@ impl Slot {
                 let item = ItemId(r.id()?);
                 r.end()?;
                 let mut choices = link.choices(item)?;
-                let others = with_someone(&choices, sync.sharing.as_ref(), item);
+                let others = with_someone(&choices, sync.sharing.as_ref(), vault, session, item);
                 // Others never see how it is kept here, and choosing a version of theirs changes nothing of it.
                 let ignored = if others.is_some() { 1024 } else { 0 };
                 if let Some(others) = others {
@@ -428,7 +428,7 @@ impl Slot {
                 let wanted = r.some(version)?;
                 r.end()?;
                 match sync.sharing.as_mut() {
-                    Some(s) if with_someone(&link.choices(item)?, Some(s), item).is_some() => s.choose(vault, session, &OsEntropy, item, &seen, wanted)?,
+                    Some(s) if with_someone(&link.choices(item)?, Some(s), vault, session, item).is_some() => s.choose(vault, session, &OsEntropy, item, &seen, wanted)?,
                     _ => link.choose(vault, session, &OsEntropy, item, &seen, wanted)?,
                 }
                 done()
@@ -445,8 +445,8 @@ impl Slot {
 }
 
 /// The versions between two people, if the own devices agree on the item.
-fn with_someone(own: &[vault_link::Choice], sharing: Option<&Sharing>, item: ItemId) -> Option<Vec<vault_link::Choice>> {
-    sharing.filter(|_| own.len() < 2)?.choices(item).ok().filter(|c| c.len() > 1)
+fn with_someone(own: &[vault_link::Choice], sharing: Option<&Sharing>, vault: &Vault<Store, Checkpoints>, session: &Session, item: ItemId) -> Option<Vec<vault_link::Choice>> {
+    sharing.filter(|_| own.len() < 2)?.choices(vault, session, item).ok().filter(|c| c.len() > 1)
 }
 
 /// The operations for the Secret Key (docs/adr/0012-start-anywhere.md).
@@ -568,6 +568,54 @@ fn spare(op: Op, count: usize, mut r: Request<'_>, sync: &mut Syncing, folder: &
     }
 }
 
+fn given_role(n: u64) -> Outcome<Option<(Role, bool)>> {
+    match n {
+        0 => Ok(None),
+        1 | 5 => Ok(Some((Role::Read, n > 4))),
+        2 | 6 => Ok(Some((Role::Write, n > 4))),
+        _ => Err(Code::BadRequest),
+    }
+}
+fn told_role(role: Option<Role>, programs: bool) -> u64 {
+    role.map_or(0, |r| role_number(r) + if programs { 4 } else { 0 })
+}
+
+/// What this device may do with the vaults of other people.
+#[derive(Default)]
+pub(crate) struct Theirs {
+    /// Those that are still shared, and whether the owner here may write.
+    vaults: BTreeMap<String, bool>,
+    /// Items that came one by one.
+    single: BTreeSet<ItemId>,
+}
+
+impl Theirs {
+    /// Whether an item in this vault may be changed. What is no longer shared is a copy, and nobody else's business.
+    pub(crate) fn may_change(all: &Outcome<Self>, place: &str) -> Outcome<()> {
+        if !vault_link::is_foreign(place) {
+            return Ok(());
+        }
+        let all = all.as_ref().map_err(|e| *e)?;
+        if all.vaults.get(place).is_none_or(|writes| *writes) { Ok(()) } else { Err(Code::SyncNotAllowed) }
+    }
+    /// From one vault to another.
+    pub(crate) fn may_move(all: &Outcome<Self>, item: Option<ItemId>, from: &str, to: &str) -> Outcome<()> {
+        if from == to || !vault_link::is_foreign(from) && !vault_link::is_foreign(to) {
+            return Ok(());
+        }
+        let all = all.as_ref().map_err(|e| *e)?;
+        let may = all.vaults.get(to) == Some(&true) && item.is_none_or(|i| !all.single.contains(&i));
+        if may && !vault_link::is_foreign(from) { Ok(()) } else { Err(Code::SyncNotAllowed) }
+    }
+    /// Whether the whole vault may go: only once its owner has ended it.
+    pub(crate) fn may_drop(all: &Outcome<Self>, place: &str) -> Outcome<()> {
+        if !vault_link::is_foreign(place) {
+            return Ok(());
+        }
+        if all.as_ref().map_err(|e| *e)?.vaults.contains_key(place) { Err(Code::SyncNotAllowed) } else { Ok(()) }
+    }
+}
+
 /// The operations for sharing with other people (docs/adr/0009-sharing.md).
 fn share(op: Op, count: usize, mut r: Request<'_>, sync: &mut Syncing, folder: &Path, vault: &mut Vault<Store, Checkpoints>, session: &Session) -> Outcome<Reply> {
     let expects = |n: usize| if count == n { Ok(()) } else { Err(Code::BadRequest) };
@@ -602,7 +650,7 @@ fn share(op: Op, count: usize, mut r: Request<'_>, sync: &mut Syncing, folder: &
         Op::ShareState => {
             expects(1)?;
             r.end()?;
-            let (contacts, shared, received, barred) = (sharing.contacts(own)?, sharing.shared(own)?, sharing.received(own)?, sharing.barred(own)?);
+            let (contacts, shared, received, barred) = (sharing.contacts(own)?, sharing.shared(own)?, sharing.received(own)?, all_barred(own, sharing, vault, session)?);
             let room = contacts.iter().map(|c| c.name.len() + 64).sum::<usize>() + (shared.len() + received.len() + barred.len()) * 96 + 64;
             reply(4, room, |w| {
                 w.array(contacts.len());
@@ -615,7 +663,7 @@ fn share(op: Op, count: usize, mut r: Request<'_>, sync: &mut Syncing, folder: &
                 ] {
                     w.array(all.len());
                     for (item, contact, role, programs) in all {
-                        w.array(3).bytes(&item.0).bytes(&contact.0).u64(role.map_or(0, |r| role_number(r) + if programs { 4 } else { 0 }));
+                        w.array(3).bytes(&item.0).bytes(&contact.0).u64(told_role(role, programs));
                     }
                 }
                 w.array(barred.len());
@@ -646,12 +694,7 @@ fn share(op: Op, count: usize, mut r: Request<'_>, sync: &mut Syncing, folder: &
             expects(4)?;
             let (item, contact, role) = (ItemId(r.id()?), r.digest()?, r.u64()?);
             r.end()?;
-            let role = match role {
-                0 => None,
-                1 | 5 => Some((Role::Read, role > 4)),
-                2 | 6 => Some((Role::Write, role > 4)),
-                _ => return Err(Code::BadRequest),
-            };
+            let role = given_role(role)?;
             if role.is_some() && vault.read(session, item)?.1.shelf.trashed.is_some() {
                 return Err(Code::NotFound);
             }
@@ -659,6 +702,40 @@ fn share(op: Op, count: usize, mut r: Request<'_>, sync: &mut Syncing, folder: &
                 Some((role, programs)) => _ = sharing.share(own, vault, session, &OsEntropy, item, contact, role, programs)?,
                 None => {
                     let these: Vec<_> = sharing.shared(own)?.into_iter().filter(|s| (s.item, s.contact) == (item, contact)).collect();
+                    if these.is_empty() {
+                        return Err(Code::NotFound);
+                    }
+                    for s in these {
+                        sharing.take_back(own, s.group, contact)?;
+                    }
+                }
+            }
+            done()
+        }
+        Op::ShareVaults => {
+            expects(1)?;
+            r.end()?;
+            let (given, got) = sharing.vaults(own)?;
+            reply(2, (given.len() + got.len()) * (limits::SHORT_FIELD + 64) + 16, |w| {
+                for all in [&given, &got] {
+                    w.array(all.len());
+                    for v in all {
+                        w.array(3).text(&v.place).bytes(&v.contact.0).u64(told_role(v.role, v.programs));
+                    }
+                }
+            })
+        }
+        Op::ShareVault => {
+            expects(4)?;
+            let (place, contact, role) = (r.text(limits::SHORT_FIELD)?, r.digest()?, r.u64()?);
+            r.end()?;
+            match given_role(role)? {
+                Some((role, programs)) => {
+                    vaults::ensure_named(vault, session, place)?;
+                    sharing.share_vault(own, vault, session, &OsEntropy, place, contact, role, programs)?;
+                }
+                None => {
+                    let these: Vec<_> = sharing.vaults(own)?.0.into_iter().filter(|s| (&*s.place, s.contact) == (place, contact)).collect();
                     if these.is_empty() {
                         return Err(Code::NotFound);
                     }
@@ -687,9 +764,27 @@ fn share(op: Op, count: usize, mut r: Request<'_>, sync: &mut Syncing, folder: &
     }
 }
 
+/// Each item that came from someone else, one by one or in a vault, unless they let programs here use it.
+fn all_barred(own: &Link, sharing: &Sharing, vault: &Vault<Store, Checkpoints>, s: &Session) -> Outcome<Vec<ItemId>> {
+    let open = sharing.vaults(own)?.1.into_iter().filter(|v| v.programs && v.role.is_some()).map(|v| v.place).collect();
+    let mut all = in_closed_vaults(vault, s, &open)?;
+    all.extend(sharing.barred(own)?);
+    Ok(all)
+}
+/// What is no longer shared says itself that it came from someone else.
+fn in_closed_vaults(vault: &Vault<Store, Checkpoints>, s: &Session, open: &BTreeSet<String>) -> Outcome<Vec<ItemId>> {
+    let mut all = vec![];
+    each_stored(vault, s, |id, _, p| {
+        if vault_link::is_foreign(&p.shelf.place) && !open.contains(&p.shelf.place) {
+            all.push(id);
+        }
+    })?;
+    Ok(all)
+}
+
 impl Slot {
-    /// What other people share, and do not let programs use. An error if it cannot be told.
-    pub(crate) fn barred(&mut self) -> Outcome<Vec<ItemId>> {
+    /// Where the vault is. What is kept for sync is read from there, if it was not yet.
+    fn place(&mut self) -> Outcome<PathBuf> {
         let place = self.registry.current()?.ok_or(Code::NotFound)?;
         let place = place_folder(&self.root, place);
         let (_, session) = self.session.as_ref().ok_or(Code::SessionExpired)?;
@@ -699,9 +794,26 @@ impl Slot {
         {
             self.sync.link = Some(link);
         }
+        Ok(place)
+    }
+
+    /// What other people share, and do not let programs use. An error if it cannot be told.
+    pub(crate) fn barred(&mut self) -> Outcome<Vec<ItemId>> {
+        let place = self.place()?;
+        let (_, session) = self.session.as_ref().ok_or(Code::SessionExpired)?;
+        let vault = self.vault.as_ref().ok_or(Code::NotFound)?;
         match self.sync.people(&place.join("share"), vault, session)? {
-            Some((own, sharing)) => Ok(sharing.barred(own)?.into_iter().collect()),
-            None => Ok(vec![]),
+            Some((own, sharing)) => all_barred(own, sharing, vault, session),
+            None => in_closed_vaults(vault, session, &BTreeSet::new()),
         }
+    }
+
+    pub(crate) fn theirs(&mut self) -> Outcome<Theirs> {
+        let place = self.place()?;
+        let (_, session) = self.session.as_ref().ok_or(Code::SessionExpired)?;
+        let vault = self.vault.as_ref().ok_or(Code::NotFound)?;
+        let Some((own, sharing)) = self.sync.people(&place.join("share"), vault, session)? else { return Ok(Theirs::default()) };
+        let vaults = sharing.vaults(own)?.1.into_iter().map(|v| (v.place, v.role >= Some(Role::Write)));
+        Ok(Theirs { vaults: vaults.collect(), single: sharing.foreign(own)? })
     }
 }

@@ -47,9 +47,9 @@ internal fun FileLines(model: VaultModel, item: Item) {
         }
     }) {
         if (f.whole) TextButton({ model.takeOut(item, f) }) { Text(stringResource(R.string.file_save)) }
-        if (model.canEdit) TextButton({ deleting = f }) { Text(stringResource(R.string.edit_delete), color = MaterialTheme.colorScheme.error) }
+        if (model.canChange(item)) TextButton({ deleting = f }) { Text(stringResource(R.string.edit_delete), color = MaterialTheme.colorScheme.error) }
     }
-    if (model.canEdit && item.shelf.trashed == null) TextButton({ model.startAttaching(item) }, Modifier.padding(horizontal = 4.dp)) { Text(stringResource(R.string.file_add)) }
+    if (model.canChange(item) && item.shelf.trashed == null) TextButton({ model.startAttaching(item) }, Modifier.padding(horizontal = 4.dp)) { Text(stringResource(R.string.file_add)) }
     deleting?.let { f ->
         AlertDialog(
             onDismissRequest = { deleting = null },

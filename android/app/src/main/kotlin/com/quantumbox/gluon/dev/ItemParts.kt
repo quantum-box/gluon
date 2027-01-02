@@ -69,7 +69,7 @@ fun ItemActions(model: VaultModel, item: Item) = Box {
         if (model.canEdit && item.shelf.trashed == null) {
             HorizontalDivider()
             Act(stringResource(if (item.shelf.favorite) R.string.favorite_remove else R.string.favorite_add)) { model.arrange(item, item.shelf.copy(favorite = !item.shelf.favorite)) }
-            Act(stringResource(R.string.edit_edit)) { model.edit(item) }
+            if (model.canChange(item)) Act(stringResource(R.string.edit_edit)) { model.edit(item) }
         }
     }
 }

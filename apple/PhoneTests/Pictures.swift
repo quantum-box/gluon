@@ -88,7 +88,7 @@ import XCTest
         sync.show(SyncState(possible: true, situation: .on, devices: [.init(id: Data([0x3f, 0xa2, 0x91, 0x0c]), manages: true, isThis: false), .init(id: Data([0xb7, 0x15, 0x4e, 0xd8]), manages: true, isThis: true)], last: Self.now))
         try await shot("8-sync-on", SyncPage(model: other, sync: sync, still: true).tint(Color.mark))
         let (yuki, ken) = (Sharing.Person(id: Data([1]), name: "Yuki", isIn: true), Sharing.Person(id: Data([2]), name: "Ken", isIn: false))
-        let people = Sharing(people: [yuki, ken], given: [.init(item: one.id, person: yuki.id, role: .reads)])
+        let people = Sharing(people: [yuki, ken], given: [.init(item: one.id, person: yuki.id, role: .reads)], givenSpaces: [.init(space: "work", person: yuki.id, role: .changes)])
         let on = sync.state
         sync.show(on, people)
         try await shot("9-people", SyncPage(model: other, sync: sync, still: true).tint(Color.mark))
@@ -98,6 +98,7 @@ import XCTest
         try await shot("9-person-digits", NavigationStack { MeetPage(sync: sync) }.tint(Color.mark))
         sync.show(on, people)
         try await shot("9-share", SharePage(model: other, sync: sync, item: one, sharing: people).tint(Color.mark))
+        try await shot("9-share-vault", ShareSpacePage(model: other, sync: sync, space: Space(id: "work", name: "Work"), sharing: people).tint(Color.mark))
         try await shot("9-shared", NavigationStack { List { SharingSection(model: other, sync: sync, item: one, sharing: people) } }.tint(Color.mark))
         let edited = Editing(one)
         try await shot("10-edit", EditorPage(model: other, editing: edited).tint(Color.mark))

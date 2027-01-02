@@ -16,6 +16,7 @@ struct VaultView: View {
     @State private var emptying = false
     @State private var naming: Naming?
     @State private var dropping: Space?
+    @State private var sharing: Space?
     @State private var choosing = false
     @State private var removing = false
     @State private var connecting = false
@@ -29,9 +30,9 @@ struct VaultView: View {
             content
                 .navigationTitle(model.step == .open && model.filter != .all ? Text(verbatim: model.filter.name) : Text("Items"))
                 .toolbar {
-                    if model.step == .open { ToolbarItem(placement: .topBarLeading) { FilterMenu(model: model, empty: { emptying = true }, name: { naming = Naming(space: $0) }, drop: { dropping = $0 }) } }
+                    if model.step == .open { ToolbarItem(placement: .topBarLeading) { FilterMenu(model: model, empty: { emptying = true }, name: { naming = Naming(space: $0) }, drop: { dropping = $0 }, share: { sharing = $0 }) } }
                     ToolbarItemGroup(placement: .topBarTrailing) {
-                        if model.canEdit { Button("New item", systemImage: "plus", action: model.add) }
+                        if model.canAdd { Button("New item", systemImage: "plus", action: model.add) }
                         if model.step == .open { Button("Lock", systemImage: "lock") { Task { await model.lockHere() } } }
                     }
                 }
@@ -52,12 +53,13 @@ struct VaultView: View {
         } message: { Text("It’s deleted on your other devices too. This cannot be undone.") }
         // While the vault is locked it is out of sight.
         .sheet(item: Binding(get: { model.step == .open ? naming : nil }, set: { naming = $0 })) { SpaceNamePage(model: model, space: $0.space).tint(Color.mark) }
+        .sheet(item: Binding(get: { model.step == .open ? sharing : nil }, set: { sharing = $0 })) { s in if let sync = model.sync { ShareSpacePage(model: model, sync: sync, space: s).tint(Color.mark) } }
         .confirmationDialog("Delete this vault?", isPresented: Binding { dropping != nil && model.step == .open } set: { if !$0 { dropping = nil } }, titleVisibility: .visible, presenting: dropping) { s in
             if model.items.contains(where: { $0.shelf.space == s.id }) {
                 let first = (model.spaces.first ?? Space()).name
-                Button("Keep its items in “\(first)”") { Task { await model.drop(s, trash: false) } }
+                if !s.isTheirs { Button("Keep its items in “\(first)”") { Task { await model.drop(s, trash: false) } } }
                 Button("Put its items in the trash", role: .destructive) { Task { await model.drop(s, trash: true) } }
-            } else { Button("Delete", role: .destructive) { Task { await model.drop(s, trash: false) } } }
+            } else { Button("Delete", role: .destructive) { Task { await model.drop(s, trash: s.isTheirs) } } }
         } message: { Text(verbatim: $0.name) }
         .confirmationDialog("Remove the vault from this iPhone?", isPresented: $removing, titleVisibility: .visible) {
             Button("Remove", role: .destructive) { Task { await model.remove() } }

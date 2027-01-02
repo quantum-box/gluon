@@ -5,7 +5,7 @@
 
 use super::*;
 use std::collections::BTreeMap;
-use vault_crypto::intent_digest;
+use vault_link::{is_foreign, vault_name, vault_record};
 
 /// In one step of the vault, as each writes the whole list of items again.
 const AT_ONCE: usize = 500;
@@ -24,7 +24,7 @@ pub(crate) struct Place {
 impl Place {
     /// Empty if nobody knows it: for the one that everybody has, or when an item arrived without what names its vault.
     fn name<'a>(&'a self, place: &'a str) -> &'a str {
-        if self.given.is_empty() && !is_made(place) { place } else { &self.given }
+        if self.given.is_empty() && !is_made(place) && !is_foreign(place) { place } else { &self.given }
     }
 }
 
@@ -66,20 +66,18 @@ pub(crate) fn list(vault: &Vault<Store, Checkpoints>, s: &Session) -> Outcome<Re
     })
 }
 
-/// The same item on every device that names the same vault, so that they meet.
-fn record(place: &str) -> Outcome<ItemId> {
-    let digest = intent_digest(&[b"gluon-vault-name\0", place.as_bytes()].concat());
-    Ok(ItemId(digest.first_chunk().copied().ok_or(Code::BadRequest)?))
-}
-
 pub(crate) fn name(vault: &mut Vault<Store, Checkpoints>, s: &Session, which: Option<&str>, name: &str) -> Outcome<String> {
     let all = all(vault, s)?;
     let mut shelf = Shelf::default();
     shelf.place = name.into();
-    if name.is_empty() || is_made(name) || !shelf.is_valid() {
+    if name.is_empty() || is_made(name) || is_foreign(name) || !shelf.is_valid() {
         return Err(Code::BadRequest);
     }
-    if all.iter().any(|(key, p)| Some(&**key) != which && p.name(key) == name) {
+    if which.is_some_and(is_foreign) {
+        return Err(Code::SyncNotAllowed);
+    }
+    // What others call theirs is not up to the owner here.
+    if all.iter().any(|(key, p)| Some(&**key) != which && !is_foreign(key) && p.name(key) == name) {
         return Err(Code::AlreadyExists);
     }
     let key = match which {
@@ -93,30 +91,37 @@ pub(crate) fn name(vault: &mut Vault<Store, Checkpoints>, s: &Session, which: Op
         Some(key) => all.get(key).ok_or(Code::NotFound)?,
         None => &none,
     };
-    let mut p = ItemPayload::new(ItemKind::Vault, name);
-    p.username = key.clone();
-    let mut changes = vec![];
-    match there.records.split_first() {
-        Some(((id, revision), others)) => {
-            changes.push((*id, Some(*revision), Some(p)));
-            changes.extend(others.iter().map(|(id, revision)| (*id, Some(*revision), None)));
-        }
-        None => changes.push((record(&key)?, None, Some(p))),
-    }
+    let record = vault_record(&key);
+    let (same, others): (Vec<_>, Vec<_>) = there.records.iter().partition(|(id, _)| *id == record);
+    let mut changes = vec![(record, same.first().map(|(_, revision)| *revision), Some(vault_name(&key, name)))];
+    changes.extend(others.iter().map(|(id, revision)| (*id, Some(*revision), None)));
     vault.bring(s, &changes)?;
     Ok(key)
 }
 
+/// Only one with a name can be shared, since the name is what tells the others that it is there. Those from before have none.
+pub(crate) fn ensure_named(vault: &mut Vault<Store, Checkpoints>, s: &Session, which: &str) -> Outcome<()> {
+    let all = all(vault, s)?;
+    let there = all.get(which).ok_or(Code::NotFound)?;
+    if !which.is_empty() && !is_foreign(which) && !there.records.iter().any(|(id, _)| *id == vault_record(which)) {
+        name(vault, s, Some(which), there.name(which))?;
+    }
+    Ok(())
+}
+
 /// Nothing is lost by it: what is in the trash can still be taken out again.
 pub(crate) fn drop(vault: &mut Vault<Store, Checkpoints>, s: &Session, which: &str, trash: bool) -> Outcome<usize> {
-    if which.is_empty() {
+    // What came from someone else says so wherever it is, so it can only go as a whole.
+    if which.is_empty() || is_foreign(which) && !trash {
         return Err(Code::BadRequest);
     }
     let there = all(vault, s)?.remove(which).ok_or(Code::NotFound)?;
     let (now, mut changes) = (unix_time(), vec![]);
     each_stored(vault, s, |id, revision, mut p| {
         if p.shelf.place == which {
-            p.shelf.place.clear();
+            if !is_foreign(which) {
+                p.shelf.place.clear();
+            }
             if trash {
                 p.shelf.trashed = p.shelf.trashed.or(Some(now));
             }
@@ -136,7 +141,11 @@ pub(crate) fn drop(vault: &mut Vault<Store, Checkpoints>, s: &Session, which: &s
 pub(crate) fn arriving(vault: &Vault<Store, Checkpoints>, s: &Session, items: &mut [ItemPayload]) -> Outcome<()> {
     let all = all(vault, s)?;
     for p in items.iter_mut().filter(|p| !p.shelf.place.is_empty()) {
-        if let Some((key, _)) = all.iter().find(|(key, there)| there.name(key) == p.shelf.place) {
+        if is_foreign(&p.shelf.place) {
+            p.shelf.place.clear(); // nobody gives a vault such a name
+            continue;
+        }
+        if let Some((key, _)) = all.iter().find(|(key, there)| !is_foreign(key) && there.name(key) == p.shelf.place) {
             p.shelf.place = key.clone();
         }
     }

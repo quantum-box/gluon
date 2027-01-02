@@ -23,7 +23,7 @@ struct PeopleSection: View {
             }
             if sharing.people.count < Sharing.mostPeople { NavigationLink("Add someone") { MeetPage(sync: sync) } }
         } header: { Text("People you share with") } footer: {
-            Text("First you and the other person make sure that you have found each other. After that you can share single items: open an item, and choose “Share…”. They can’t see anything else in your vault.")
+            Text("First you and the other person make sure that you have found each other. After that you can share an item, or a whole vault with all that is in it. They can’t see anything else.")
         }
     }
 }
@@ -131,9 +131,13 @@ struct SharingSection: View {
 
     var body: some View {
         Section {
-            if let theirs = sharing.received(item.id) { received(theirs) } else {
-                let given = sharing.given(item.id)
-                if given.isEmpty { Text("Only you have this item.").foregroundStyle(.secondary) }
+            if space.isTheirs { inTheirs } else if let theirs = sharing.received(item.id) { received(theirs) } else {
+                let given = sharing.given(item.id), wholes = sharing.given(space)
+                ForEach(wholes, id: \.self) { w in
+                    let (who, vault) = (sharing.named(w.person), space.name)
+                    Text("Also with “\(who)”, in the vault “\(vault)”.")
+                }
+                if given.isEmpty, wholes.isEmpty { Text("Only you have this item.").foregroundStyle(.secondary) }
                 ForEach(given, id: \.self) { s in
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
@@ -157,6 +161,17 @@ struct SharingSection: View {
         } message: { Text("What you changed in this item is lost.") }
     }
 
+    private var space: Space { model.spaces.first { $0.id == item.shelf.space } ?? Space(id: item.shelf.space) }
+    @ViewBuilder private var inTheirs: some View {
+        if let w = sharing.received(space) {
+            let name = sharing.named(w.person)
+            Text(w.role == .changes ? "This item is in a vault of “\(name)”. What you change, everybody gets who has the vault." : "This item is in a vault of “\(name)”. You can only read it. To have one of your own, duplicate it.")
+            if sync.state?.kept.contains(item.id) == true {
+                Problem(text: String(localized: "You changed this item, so you no longer see what “\(name)” changes."))
+                Button("Use their version…") { following = true }.disabled(sync.working)
+            }
+        } else { Text("This item was in a vault that is no longer shared with you. It stays as it was, and nobody gets what you change.") }
+    }
     @ViewBuilder private func received(_ s: Sharing.Share) -> some View {
         Text(s.role == .changes ? "This item belongs to “\(name(s))”. What you change, they get too." : "This item belongs to “\(name(s))”. You can only read it. What you change stays on your devices.")
         if sync.state?.kept.contains(item.id) == true {
@@ -164,12 +179,18 @@ struct SharingSection: View {
             Button("Use their version…") { following = true }.disabled(sync.working)
         }
     }
-    private func name(_ s: Sharing.Share) -> String { sharing.person(s.person)?.name.visible ?? String(localized: "Unknown") }
+    private func name(_ s: Sharing.Share) -> String { sharing.named(s.person) }
 }
 
-private extension Sharing.Share {
-    var says: LocalizedStringKey {
-        switch role {
+private extension Sharing {
+    func named(_ person: Data) -> String { self.person(person)?.name.visible ?? String(localized: "Unknown") }
+}
+
+private extension Sharing.Share { var says: LocalizedStringKey { role.says(programs) } }
+private extension Sharing.Whole { var says: LocalizedStringKey { role.says(programs) } }
+private extension Sharing.Role {
+    func says(_ programs: Bool) -> LocalizedStringKey {
+        switch self {
         case .none: "Being taken back"
         case .reads: programs ? "Can read it, and let programs use it" : "Can read it"
         case .changes: programs ? "Can read and change it, and let programs use it" : "Can read and change it"
@@ -245,6 +266,102 @@ struct SharePage: View {
         guard let p = people.first(where: { $0.id == person }) else { return }
         Task {
             guard await sync.share(item, with: p, role, programs: programs) else { return }
+            dismiss()
+            model.tell(String(localized: "Shared. It arrives when Gluon is open on the other side."))
+        }
+    }
+}
+
+/// A vault with all that is in it, also what comes into it later: who has it, and who else is to have it.
+struct ShareSpacePage: View {
+    let model: VaultModel
+    let sync: PhoneSync
+    let space: Space
+    /// Pictures say who is known.
+    var showing: Sharing?
+    @State private var person: Data?
+    @State private var role: Sharing.Role
+    @State private var programs: Bool
+    @Environment(\.dismiss) private var dismiss
+
+    private var sharing: Sharing { showing ?? sync.sharing ?? Sharing() }
+    private var people: [Sharing.Person] { sharing.possible(for: space) }
+
+    init(model: VaultModel, sync: PhoneSync, space: Space, sharing: Sharing? = nil) {
+        (self.model, self.sync, self.space, showing) = (model, sync, space, sharing)
+        let all = sharing ?? sync.sharing ?? Sharing(), people = all.possible(for: space), given = all.given(space)
+        // Most likely someone who does not have it yet.
+        let first = people.first { p in !given.contains { $0.person == p.id } } ?? people.first
+        let now = given.first { $0.person == first?.id && $0.role != .none }
+        _person = State(initialValue: first?.id)
+        _role = State(initialValue: now?.role ?? .reads)
+        _programs = State(initialValue: now?.programs ?? false)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                let given = sharing.given(space)
+                if !given.isEmpty {
+                    Section("They have it") {
+                        ForEach(given, id: \.self) { w in
+                            let who = sharing.named(w.person)
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(verbatim: who)
+                                    Text(w.says).font(.subheadline).foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 8)
+                                if w.role != .none {
+                                    Button("Take back") { Task { await sync.takeBack(w) } }.buttonStyle(.borderless).disabled(sync.working).accessibilityLabel("Take it back from “\(who)”")
+                                }
+                            }
+                        }
+                    }
+                }
+                if people.isEmpty {
+                    Section { Text("There’s nobody yet whom you can share this with. In Settings, choose “Sync with your Mac”, then “Add someone”. The other person has to confirm the digits too.") }
+                } else {
+                    Section {
+                        Picker("Person", selection: $person) { ForEach(people) { Text(verbatim: $0.name.visible).tag(Optional($0.id)) } }
+                        Picker("They can", selection: $role) {
+                            Text("Read").tag(Sharing.Role.reads)
+                            Text("Read and change").tag(Sharing.Role.changes)
+                        }
+                    } footer: {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("They see everything in this vault, also notes, passkeys and what you add to it later. Files aren’t shared.")
+                            if role == .changes { Text("They can also add items and move yours to the trash, where you can take them out again.") }
+                        }
+                    }
+                    Section { Toggle("Let vlt and automatic rules use it on their Mac", isOn: $programs) }
+                    if let p = sync.problem { Section { Problem(text: p) } }
+                    Section {
+                        Button("Share", action: share).frame(maxWidth: .infinity).disabled(sync.working || person == nil)
+                    } footer: {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("You can take it back later. But whoever has seen a password can go on using it until you change it at the site.")
+                            Text("Sharing is a trial. Until experts have checked the encryption, share only made-up passwords.")
+                        }
+                    }
+                }
+            }
+            .navigationTitle(Text("Share “\(space.name)”")).navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+        }
+        .interactiveDismissDisabled(sync.working)
+        .onDisappear { sync.calm() }
+        .onChange(of: person) {
+            let now = sharing.given(space).first { $0.person == person && $0.role != .none }
+            (role, programs) = (now?.role ?? .reads, now?.programs ?? false)
+        }
+        .onChange(of: model.step) { if model.step != .open { dismiss() } }
+    }
+
+    private func share() {
+        guard let p = people.first(where: { $0.id == person }) else { return }
+        Task {
+            guard await sync.share(space, with: p, role, programs: programs) else { return }
             dismiss()
             model.tell(String(localized: "Shared. It arrives when Gluon is open on the other side."))
         }

@@ -106,6 +106,8 @@ package enum Op: UInt32, CaseIterable, Sendable {
     case vaults = 102
     case nameVault = 103
     case dropVault = 104
+    case shareVault = 105
+    case shareVaults = 106
 }
 
 public enum Failure: Int32, Error, CaseIterable, Sendable {
@@ -372,8 +374,6 @@ package enum AgentOp: UInt32, CaseIterable, Sendable {
     case quietSpaces = 1043
     /// `[session, vault, 1 | 0]` → `[]`.
     case setQuietSpace = 1044
-    /// `[session, person, role, [item...]]` → `[]`. Asks the owner once for all of them.
-    case shareMany = 1045
     /// `[]` → `[domain?, [passkey, salt]?]`. The domain that the owner's passkey for Gluon itself belongs to, if this build
     /// has one, and what to ask it for, if there is one that opens this vault.
     case ownPasskey = 1046

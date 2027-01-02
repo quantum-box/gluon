@@ -382,6 +382,21 @@ class PhoneSyncTest {
         withContext(thread) { phone.sync.takeBack(phone.sync.people!!.given.single()) }
         eventually("it is taken back", mac, other, phone) { phone.sync.people?.given?.isEmpty() == true }
         eventually("nothing is under way") { !phone.sync.working }
+
+        // A vault goes with what comes into it later.
+        val work = Space(phone.vault.name(null, "Work"), "Work")
+        withContext(thread) { phone.sync.share(work, yuki, Sharing.Role.Reads, false) {} }
+        eventually("the vault is shared") { !phone.sync.working }
+        assertNull(phone.sync.problem)
+        assertEquals(listOf(Sharing.Whole(work.id, yuki.id, Sharing.Role.Reads)), phone.sync.people!!.given(work))
+        assertFalse(phone.sync.people!!.hasNothing(yuki))
+        val git = phone.vault.items().single()
+        phone.vault.arrange(git, git.shelf.copy(space = work.id))
+        eventually("it is there", other, phone) { other.vault.spaces().lastOrNull()?.let { s -> s.isTheirs && s.given == "Work" && other.vault.items().any { it.shelf.space == s.id } } == true }
+        eventually("they see whose vault it is", other) { other.sync.people?.receivedSpaces?.singleOrNull()?.role == Sharing.Role.Reads }
+        withContext(thread) { phone.sync.takeBack(phone.sync.people!!.given(work).single()) }
+        eventually("the vault is taken back", mac, other, phone) { phone.sync.people?.givenSpaces?.isEmpty() == true }
+        eventually("nothing more is under way") { !phone.sync.working }
         withContext(thread) { phone.sync.forget(yuki) }
         eventually("they are forgotten") { !phone.sync.working }
         assertNull(phone.sync.problem)

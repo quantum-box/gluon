@@ -904,8 +904,8 @@ public final class AppModel {
     public func share(_ item: Data, with person: Data, _ role: Sharing.Role, programs: Bool = false) async throws {
         try await changingSync { try $0.share($1, item, with: person, role, programs: programs) }
     }
-    public func share(_ items: [Data], with person: Data, _ role: Sharing.Role, programs: Bool = false) async throws {
-        try await changingSync { try $0.share($1, items, with: person, role, programs: programs) }
+    public func share(_ space: Space, with person: Data, _ role: Sharing.Role, programs: Bool = false) async throws {
+        try await changingSync { try $0.share($1, space, with: person, role, programs: programs) }
     }
     public func follow(_ item: Data) async throws { try await changingSync { try $0.follow($1, item) } }
 

@@ -48,7 +48,7 @@ struct ItemActions: View {
             if model.canEdit, item.shelf.trashed == nil {
                 Section {
                     Button(item.shelf.favorite ? "Remove from favorites" : "Add to favorites", systemImage: item.shelf.favorite ? "star.slash" : "star") { Task { await model.arrange(item) { $0.favorite.toggle() } } }
-                    Button("Edit", systemImage: "pencil") { model.edit(item) }
+                    if model.canChange(item) { Button("Edit", systemImage: "pencil") { model.edit(item) } }
                 }
             }
         }

@@ -139,6 +139,8 @@ public struct Space: Identifiable, Hashable, Sendable {
     public init(id: String = "", name: String = "") { (self.id, given) = (id, name) }
 
     public var isFirst: Bool { id.isEmpty }
+    /// It came from someone else, who may have ended that since.
+    public var isTheirs: Bool { id.hasPrefix("@") && id.utf8.count == 33 }
     public var name: String { given.isEmpty ? (isFirst ? L("Personal") : L("Vault Without a Name")) : given.visible }
 }
 
@@ -149,7 +151,7 @@ public struct SpaceName: Equatable, Sendable {
     private let others: [Space]
     public var new: String
 
-    public init(_ space: Space?, among all: [Space]) { (self.space, others, new) = (space, all.filter { $0.id != space?.id }, space?.name ?? "") }
+    public init(_ space: Space?, among all: [Space]) { (self.space, others, new) = (space, all.filter { $0.id != space?.id && !$0.isTheirs }, space?.name ?? "") }
 
     public var result: String { new.trimmingCharacters(in: .whitespacesAndNewlines) }
     public var isTyping: Bool { !result.isEmpty }

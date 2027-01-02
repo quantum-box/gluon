@@ -56,18 +56,22 @@ final class Desk {
     var busy: Bool { sheet != nil || model.asking.waiting }
     var item: Item? { busy ? nil : model.selected.flatMap { $0.damaged ? nil : $0 } }
     var canSave: Bool { !busy && !model.stopping && model.readOnly == nil }
+    /// Not what someone else lets the owner only read. The vault would refuse it.
+    var canChange: Bool { canSave && model.selected.map(model.sharing.mayChange) ?? true }
 
     func search() { searches += 1 }
     /// Takes the whole window, and this desk away.
     func begin(_ job: Job.Kind) { if !busy { model.begin(job) } }
-    func add(_ name: String = "") { if canSave { sheet = .add(name: name) } }
-    func edit() { if canSave, let item { sheet = .edit(item) } }
+    /// Not while only a vault is in view that takes nothing from the owner.
+    var canAdd: Bool { if case .space(let s) = model.filter { canSave && model.sharing.takes(s) } else { canSave } }
+    func add(_ name: String = "") { if canAdd { sheet = .add(name: name) } }
+    func edit() { if canChange, let item { sheet = .edit(item) } }
     /// First into the trash. What is there already, or cannot be read, goes for good.
     func delete() {
-        guard canSave, let item = model.selected else { return }
+        guard canChange, let item = model.selected else { return }
         if item.damaged || item.shelf.trashed != nil { sheet = .delete(item) } else { Task { await model.trashAsked(item) } }
     }
-    func putBack() { if canSave, let item, item.shelf.trashed != nil { Task { await model.trashAsked(item) } } }
+    func putBack() { if canChange, let item, item.shelf.trashed != nil { Task { await model.trashAsked(item) } } }
     func emptyTrash() { if canSave, !model.trash.isEmpty { sheet = .emptyTrash } }
     func duplicate() { if canSave, let item, item.shelf.trashed == nil { Task { await model.duplicateAsked(item) } } }
     /// Asks first, if it is not shown yet.
@@ -117,14 +121,19 @@ final class Desk {
     func toggleFavorite() { if canSave, let item { Task { await model.arrangeAsked(item) { $0.favorite.toggle() } } } }
     func toggleArchive() { if canSave, let item { Task { await model.archiveAsked(item) } } }
     func editTags() { if canSave, let item { sheet = .tags(item) } }
-    func chooseSpace() { if canSave, let item { sheet = .space(item) } }
+    /// What is in a vault of someone else stays there.
+    var canMove: Bool { canSave && item.map { !Space(id: $0.shelf.space).isTheirs } ?? false }
+    func chooseSpace() { if canMove, let item { sheet = .space(item) } }
     /// The vault in view.
     var space: Space? { if case .space(let s) = model.filter { s } else { nil } }
     func newSpace() { if canSave { sheet = .nameSpace(nil) } }
-    func renameSpace() { if canSave, let space { sheet = .nameSpace(space) } }
-    func dropSpace() { if canSave, let space, !space.isFirst { sheet = .dropSpace(space) } }
-    /// All that is in it.
-    func shareSpace() { if canSave, let space { sheet = .shareSpace(space) } }
+    func renameSpace() { if canSave, let space, !space.isTheirs { sheet = .nameSpace(space) } }
+    /// One of someone else only once they have ended it.
+    func mayDrop(_ s: Space) -> Bool { !s.isFirst && model.sharing.received(s) == nil }
+    func dropSpace() { if canSave, let space, mayDrop(space) { sheet = .dropSpace(space) } }
+    /// The first one is where everything goes that nobody has thought about.
+    func mayShare(_ s: Space) -> Bool { !s.isFirst && !s.isTheirs && model.sync?.situation == .on }
+    func shareSpace() { if canSave, let space, mayShare(space) { sheet = .shareSpace(space) } }
     func forgetEarlier() { if canSave, let item { Task { await model.forgetEarlierAsked(item) } } }
     func share() { if canSave, let item { sheet = .share(item) } }
     /// Asks nothing, but what they have seen they have seen.
@@ -134,6 +143,14 @@ final class Desk {
         Task {
             guard await model.asking.quietly({ [model] in try await model.share(s.item, with: s.person, .none) }) else { return }
             model.asking.say(item.hasSecret ? L("Taken back. “\(name)” may still know it, so change the \(item.kind.secretName.lowercased()) where it is used") : L("Taken back. “\(name)” may still know what was in it"))
+        }
+    }
+    func takeBack(_ w: Sharing.Whole, _ space: Space) {
+        guard !model.asking.waiting else { return }
+        let name = model.sharing.person(w.person)?.name.visible ?? L("Unknown")
+        Task {
+            guard await model.asking.quietly({ [model] in try await model.share(space, with: w.person, .none) }) else { return }
+            model.asking.say(L("Taken back. “\(name)” may still know what was in it"))
         }
     }
     func follow() {
@@ -196,8 +213,8 @@ struct VaultCommands: Commands {
             Button(L("Show \(mainName) in Large Type")) { desk?.enlargeMainSecret() }.keyboardShortcut("l", modifiers: [.command, .option]).disabled(item == nil || model.mainSecret == nil)
             Button(L("Open Site")) { desk?.open(item?.sites.first) }.keyboardShortcut("o").disabled(item?.sites.first?.link == nil)
             Divider()
-            Button(L("Add Item…")) { desk?.add() }.keyboardShortcut("n").disabled(desk?.canSave != true)
-            Button(L("Edit…")) { desk?.edit() }.keyboardShortcut("e").disabled(desk?.canSave != true || item == nil)
+            Button(L("Add Item…")) { desk?.add() }.keyboardShortcut("n").disabled(desk?.canAdd != true)
+            Button(L("Edit…")) { desk?.edit() }.keyboardShortcut("e").disabled(desk?.canChange != true || item == nil)
             Button(L("Duplicate")) { desk?.duplicate() }.keyboardShortcut("d").disabled(desk?.canSave != true || item == nil || item?.shelf.trashed != nil)
             Divider()
             ShelfItems(desk: desk)
@@ -206,7 +223,7 @@ struct VaultCommands: Commands {
             Button(L("Make an Automatic Rule…")) { desk?.addRule() }.disabled(desk?.canSave != true || item.map { desk?.mayAddRule(to: $0) } != true)
             Button(L("How to Set Up Git…")) { desk?.explainGit() }.disabled(item?.publicKey == nil)
             Divider()
-            Button(Self.delete(model.selected)) { desk?.delete() }.keyboardShortcut(.delete).disabled(desk?.canSave != true || model.selected == nil || desk?.typing == true)
+            Button(Self.delete(model.selected)) { desk?.delete() }.keyboardShortcut(.delete).disabled(desk?.canChange != true || model.selected == nil || desk?.typing == true)
         }
         CommandMenu(L("Vault")) {
             Button(L("Lock Now")) { model.lock() }
@@ -248,11 +265,11 @@ struct ShelfItems: View {
         Group {
             Button(shelf.favorite ? L("Remove from Favorites") : L("Add to Favorites")) { desk?.toggleFavorite() }
             Button(L("Tags…")) { desk?.editTags() }
-            Button(L("Move to Another Vault…")) { desk?.chooseSpace() }
+            Button(L("Move to Another Vault…")) { desk?.chooseSpace() }.disabled(desk?.canMove != true)
             Button(shelf.archived ? L("Take Out of the Archive") : L("Move to the Archive")) { desk?.toggleArchive() }
         }
         .disabled(desk?.canSave != true || desk?.item == nil || shelf.trashed != nil)
-        Button(L("Put Back")) { desk?.putBack() }.disabled(desk?.canSave != true || shelf.trashed == nil)
+        Button(L("Put Back")) { desk?.putBack() }.disabled(desk?.canChange != true || shelf.trashed == nil)
     }
 }
 
@@ -263,8 +280,9 @@ struct SpaceItems: View {
         Group {
             Button(L("New Vault…")) { desk?.newSpace() }
             if let space = desk?.space {
-                Button(L("Rename “\(space.name.short(24))”…")) { desk?.renameSpace() }
-                if !space.isFirst { Button(L("Delete “\(space.name.short(24))”…")) { desk?.dropSpace() } }
+                if desk?.mayShare(space) == true { Button(L("Share “\(space.name.short(24))”…")) { desk?.shareSpace() } }
+                if !space.isTheirs { Button(L("Rename “\(space.name.short(24))”…")) { desk?.renameSpace() } }
+                if desk?.mayDrop(space) == true { Button(L("Delete “\(space.name.short(24))”…")) { desk?.dropSpace() } }
             }
         }
         .disabled(desk?.canSave != true)
