@@ -69,7 +69,7 @@ package protocol SyncServing: Sendable {
     private var kept: [Data] = []
     private var sharing: Failure?
     /// Whom the owner knows and what is shared, as the vault said it.
-    private var people: Data?
+    private var people: [Data]?
     /// The owner decided something about sharing. That is no change in the vault, but has to be acted on.
     private var decided = true
     private var last: Date?
@@ -210,7 +210,9 @@ package protocol SyncServing: Sendable {
                 let different = conflicts != self.conflicts || left != self.left || kept != self.kept || sharing != self.sharing || used != self.used
                 (self.conflicts, self.left, self.kept, self.sharing, self.used) = (conflicts, left, kept, sharing, used)
                 // Someone may have come in without any item having changed.
-                let people = try? await ask(.shareState, [])
+                // What becomes of a whole vault is said only in the second answer.
+                var people: [Data]?
+                if let all = try? await ask(.shareState, []), let vaults = try? await ask(.shareVaults, []) { people = [all, vaults] }
                 try still()
                 defer { self.people = people }
                 if brought > 0 || different || people != self.people { changed() }
