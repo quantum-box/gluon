@@ -191,7 +191,7 @@
 "Take back" = "取り消す";
 "Take it back from “%@”" = "「%@」との共有を取り消す";
 "The other person didn’t answer in time. Start again with a new code." = "相手から時間内に返事がありませんでした。新しいコードでやり直してください";
-"There’s nobody yet whom you can share this with. Choose “Sync with your Mac” in the menu, then “Add someone”. The other person has to confirm the digits too." = "共有できる相手がまだいません。メニューの「Macと同期する」から「相手を追加」を選んでください。相手も数字を確かめる必要があります。";
+"There’s nobody yet whom you can share this with. In Settings, choose “Sync with your Mac”, then “Add someone”. The other person has to confirm the digits too." = "共有できる相手がまだいません。設定の「Macと同期する」から「相手を追加」を選んでください。相手も数字を確かめる必要があります。";
 "They can" = "できること";
 "They decide there for which programs. Whoever can read a password can also hand it to a program by themselves." = "どのプログラムに使わせるかは、相手が決めます。パスワードを読める人は、自分でプログラムに渡すこともできます。";
 "They see everything in this item, the notes too." = "相手には、メモも含めて、この項目の中身がすべて見えます。";
