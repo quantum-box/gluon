@@ -20,6 +20,8 @@ pub enum Credential<'a> {
 pub enum Route {
     Password,
     Recovery,
+    /// Not a `Credential`: it gives the working keys and never the root key.
+    Passkey,
 }
 
 impl Credential<'_> {

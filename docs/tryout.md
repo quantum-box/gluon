@@ -80,4 +80,12 @@
    3. `https`の普通の登録ページで、新しいパスワードの欄を押すと「強いパスワードを作る」が出て、押すと欄に入る。登録はしない。
    4. ダミーのカードを1つ作り、`https`の店の支払いの画面でカード番号の欄を押すと「Gluon でカードを入力」が出て、押して答えると欄に入る。**注文はしない。** カードの欄が決済サービスの埋め込み枠にある店でも試す。確認の文に、店と決済サービスの両方のサイトが出る。Safariが決済サービスのサイトでの使用を聞いたら許す。Chromeでも同じことを試す。
 
+7. パスキーでGluonを開く。
+   1. 中継サーバーに`APNS_TEAM`を入れる（[tryout-phone.md](tryout-phone.md)のAと同じ。もう入っていれば要らない）。`curl https://gluon-relay-dev.txcloud.app/.well-known/apple-app-site-association`に、チームIDと`com.quantum-box.gluon-dev`が出る。
+   2. 前と同じコマンドに`PASSKEY=gluon-relay-dev.txcloud.app`を足して入れ替える。初めてのときは、App IDに「Associated Domains」を足すために`-allowProvisioningUpdates`も要る。
+   3. 設定の「ロック」→「パスキーを追加…」で、マスターパスワードを入れる。保存先はAppleの「パスワード」。macOSが2回尋ねた後、ボタンが「外す」に変わる。
+   4. 一度、保存先にGluonを選ぶ。断られ、何も保存されない。
+   5. Macを再起動する。「パスキーで開く」と出て、押して答えると開く。次のロックからは、Touch IDで開ける。
+   6. 同じ画面で、マスターパスワードでも開ける。
+
 ほかのアプリからの取り込みは、書き出しに本物の秘密が入るので、この手順には入れない。試すなら、ダミーだけを書いたCSV（1行目は `name,url,username,password,note`）を作るか、ダミーだけのアカウントから書き出す。

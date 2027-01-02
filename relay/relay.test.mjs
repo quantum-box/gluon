@@ -56,6 +56,24 @@ test("anything else is refused", async () => {
   for (const bad of ["x", "{}", '{"kind":"apns","token":"../../x"}', '{"kind":"other","token":"aaaaaaaaaaaaaaaaaaaaaaaaaa"}']) assert.equal((await call(`${a}/phone`, "PUT", bad)).status, 400);
 });
 
+test("Apple learns which app may use the passkeys of this domain", async () => {
+  const ask = (at) => fetch(new URL("/.well-known/apple-app-site-association", at));
+  const told = await ask(url);
+  assert.equal(told.status, 200);
+  assert.equal(told.headers.get("content-type"), "application/json");
+  assert.deepEqual(await told.json(), { webcredentials: { apps: ["TEAM.com.quantum-box.gluon-dev"] } });
+  for (const [main, bindings, status, apps] of [["worker.js", {}, 404], ["release.js", { APNS_TEAM: "TEAM" }, 200, ["TEAM.com.quantum-box.gluon"]]]) {
+    const one = start({ bindings }, main);
+    try {
+      const answer = await ask(await one.ready);
+      assert.equal(answer.status, status);
+      if (apps) assert.deepEqual((await answer.json()).webcredentials.apps, apps);
+    } finally {
+      await one.dispose();
+    }
+  }
+});
+
 test("Android is woken, and told nothing", async () => {
   const a = place(), token = "abc:" + "x".repeat(40);
   await call(`${a}/phone`, "PUT", JSON.stringify({ kind: "fcm", token }));

@@ -63,9 +63,13 @@ done
 
 version=$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")
 autofill='<key>com.apple.developer.authentication-services.autofill-credential-provider</key><true/>'
+# The domain of the passkey that opens Gluon. The agent and the right of the window must mean the same one, or neither has any.
+passkey=$(plutil -extract GluonPasskey raw "$app/${agent%/MacOS/*}/Info.plist" 2>/dev/null) || fail "the agent does not say which passkey opens it"
+domains=
+[ -z "$passkey" ] || domains="<key>com.apple.developer.associated-domains</key><array><string>webcredentials:$passkey</string></array>"
 for p in "${all[@]}"; do
     case $p in
-        "$window") name=$base entitled=$autofill ;;
+        "$window") name=$base entitled=$autofill$domains ;;
         "$agent") name=$base.agent entitled="<key>keychain-access-groups</key><array><string>$team.$base.agent</string></array>" ;;
         "$host") name=$base.chrome-host entitled= ;;
         "$cli") name=$base.cli entitled= ;;
@@ -126,6 +130,7 @@ if [ "$EDITION" = release ] && [ -n "$team" ]; then
     for server in "GluonRelay=$gluon_relay" "GluonSync=$gluon_sync"; do
         [ "$(plutil -extract "${server%%=*}" raw "$app/${agent%/MacOS/*}/Info.plist")" = "${server#*=}" ] || fail "the agent asks another server: ${server%%=*}"
     done
+    [ -z "$passkey" ] || [ "https://$passkey" = "$gluon_relay" ] || fail "the passkey belongs to another server"
 fi
 
 # What macOS may ask the extension for. Everything else would end in a dead end.

@@ -14,6 +14,7 @@ const empty = (status) => new Response(null, { status, headers: { "cache-control
 export default {
   async fetch(request, env) {
     if (new URL(request.url).pathname === "/healthz") return new Response("ok", { headers: { "cache-control": "no-store" } });
+    if (new URL(request.url).pathname === "/.well-known/apple-app-site-association") return apps(env);
     // The name of a place comes from the secret in the code on the Mac's screen, so only the two of them know it.
     const found = /^\/v1\/([0-9a-f]{32})(\/phone)?$/.exec(new URL(request.url).pathname);
     if (!found) return empty(404);
@@ -42,6 +43,16 @@ export default {
     return empty(204);
   },
 };
+
+/**
+ * Tells Apple which Mac app may use the passkeys of this domain: the one that opens Gluon (docs/adr/0016-passkey.md).
+ * The team comes from the secrets, as for waking an iPhone. Without it there is no such app.
+ */
+function apps(env) {
+  if (!env.APNS_TEAM) return empty(404);
+  const id = env.EDITION === "release" ? "com.quantum-box.gluon" : "com.quantum-box.gluon-dev";
+  return Response.json({ webcredentials: { apps: [`${env.APNS_TEAM}.${id}`] } }, { headers: { "cache-control": "max-age=300" } });
+}
 
 /** Behind txcloud.app everybody seems to come from its proxy, which tells the real address, and proves itself with a token. */
 function sender(request, env) {

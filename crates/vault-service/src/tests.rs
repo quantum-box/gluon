@@ -1046,6 +1046,70 @@ fn the_device_secret_opens_again_until_it_is_forgotten() {
     assert_eq!(by_device(&secret), Err(Code::NotFound));
 }
 
+/// As on a Mac that was restarted: nothing of the last process is left but the box.
+#[test]
+fn the_owners_passkey_opens_the_vault_in_a_new_process() {
+    let mut bed = Bed::new();
+    let s = bed.unlock();
+    let (item, _) = bed.add(s, [1; 16], [Some("t"), None, Some("v"), None, None]).unwrap();
+    let (credential, secret) = ([7; 20], [9; 32]);
+    let salt = |password: &str| -> Outcome<[u8; 32]> {
+        let b = bed.call(Op::OwnPasskeyNew, |w| _ = w.array(2).u64(s).text(password))?;
+        let mut r = Request::new(&b)?;
+        r.tuple(1)?;
+        r.hash()
+    };
+    let keep = |secret: &[u8]| -> Outcome<Vec<u8>> {
+        let b = bed.call(Op::OwnPasskeyKeep, |w| _ = w.array(3).u64(s).bytes(&credential).bytes(secret))?;
+        let mut r = Request::new(&b)?;
+        r.tuple(1)?;
+        Ok(r.anything()?.into())
+    };
+    assert_eq!(keep(&secret).err(), Some(Code::NotFound), "nobody has typed the password");
+    salt(PASSWORD).unwrap();
+    assert_eq!(salt(OTHER), Err(Code::UnlockFailed));
+    assert_eq!(keep(&secret).err(), Some(Code::NotFound), "a wrong password also ends what the right one had begun");
+    let first = salt(PASSWORD).unwrap();
+    let wanted = salt(PASSWORD).unwrap();
+    assert_ne!(first, wanted);
+    let kept = keep(&secret).unwrap();
+    assert_eq!(keep(&secret).err(), Some(Code::NotFound), "once only");
+
+    let open = |bed: &Bed, secret: &[u8], kept: &[u8]| {
+        let b = bed.call(Op::UnlockOwnPasskey, |w| _ = w.array(2).bytes(secret).bytes(kept))?;
+        let mut r = Request::new(&b)?;
+        r.tuple(3)?;
+        let (s, _) = (r.u64()?, r.u64()?);
+        Ok::<_, Code>((s, r.hash()?))
+    };
+    let asks = |bed: &Bed, kept: &[u8]| {
+        let b = bed.call(Op::OwnPasskeyWanted, |w| _ = w.array(1).bytes(kept))?;
+        let mut r = Request::new(&b)?;
+        r.tuple(2)?;
+        Ok::<_, Code>((r.anything()?.to_vec(), r.hash()?))
+    };
+    bed.close();
+    bed.service = Arc::default();
+    assert_eq!(bed.open(), 1);
+    assert_eq!(asks(&bed, &kept), Ok((credential.to_vec(), wanted)));
+    assert_eq!(open(&bed, &[8; 32], &kept), Err(Code::UnlockFailed));
+    assert_eq!(open(&bed, &[0; 32], &kept), Err(Code::BadRequest));
+    for at in 0..kept.len() {
+        let mut bad = kept.clone();
+        bad[at] ^= 1;
+        assert_eq!(open(&bed, &secret, &bad), Err(Code::UnlockFailed), "byte {at}");
+    }
+    let (s, device) = open(&bed, &secret, &kept).unwrap();
+    assert_eq!(bed.reveal(s, item, 1, 0).unwrap(), "v");
+    // It sets up Touch ID as the password does.
+    bed.call(Op::Lock, |w| _ = w.array(0)).unwrap();
+    bed.call(Op::UnlockDevice, |w| _ = w.array(1).bytes(&device)).unwrap();
+
+    let other = Bed::new();
+    assert_eq!(asks(&other, &kept), Err(Code::NotFound), "for another vault");
+    assert_eq!(open(&other, &secret, &kept), Err(Code::UnlockFailed));
+}
+
 /// What the Mac's picture says of its password, and what a phone finds out with it.
 #[test]
 fn another_device_can_tell_whether_the_same_password_was_typed() {
@@ -1222,6 +1286,10 @@ fn damaged_requests_are_refused_and_change_nothing() {
             Op::Rescue => _ = w.array(4).bytes(&[]).u64(1).text(PASSWORD).text(OTHER),
             Op::UnlockDevice => _ = w.array(1).bytes(&[0; 32]),
             Op::UnlockKept => _ = w.array(2).bytes(&[0; 32]).bytes(&[0xa5, 0, 1]),
+            Op::UnlockOwnPasskey => _ = w.array(2).bytes(&[1; 32]).bytes(&[0xa7, 0, 1]),
+            Op::OwnPasskeyWanted => _ = w.array(1).bytes(&[0xa7, 0, 1]),
+            Op::OwnPasskeyNew => { head(w, 2); w.text(PASSWORD); }
+            Op::OwnPasskeyKeep => { head(w, 3); w.bytes(b"credential").bytes(&[1; 32]); }
             Op::Open => _ = w.array(2).text(file).text(""),
             Op::CheckPassword | Op::UnlockEnrolling | Op::UnlockKeeping | Op::SiteOrigin => _ = w.array(1).text(file),
             Op::PasswordFits => _ = w.array(2).text(PASSWORD).bytes(&[0; 19]),
@@ -1316,7 +1384,7 @@ fn the_app_uses_the_same_numbers() {
             })
             .collect()
     };
-    for (s, r, n) in [("enum Op:", "pub enum Op {", 97), ("enum Failure:", "pub enum Code {", 35)] {
+    for (s, r, n) in [("enum Op:", "pub enum Op {", 101), ("enum Failure:", "pub enum Code {", 35)] {
         let (s, r) = (numbers(swift, s, "case "), numbers(rust, r, ""));
         assert_eq!(s, r);
         assert_eq!(r.len(), n);

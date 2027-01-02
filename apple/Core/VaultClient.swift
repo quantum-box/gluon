@@ -26,6 +26,21 @@ public struct VaultReply: Sendable {
     package init(value: Value) { self.value = value }
 }
 
+/// The owner's passkey for Gluon itself. It is kept outside Gluon, because one inside could not be used while locked.
+public struct OwnPasskey: Equatable, Sendable {
+    /// Which passkey, and what it has to answer to.
+    public struct Ask: Equatable, Sendable {
+        public let passkey: Data
+        public let salt: Data
+        public init(passkey: Data, salt: Data) { (self.passkey, self.salt) = (passkey, salt) }
+    }
+    /// Nil if this build cannot have one.
+    public let domain: String?
+    /// Nil if none opens this vault.
+    public let asks: Ask?
+    public init(domain: String? = nil, asks: Ask? = nil) { (self.domain, self.asks) = (domain, asks) }
+}
+
 /// Calls may take most of a second, or as long as a prompt is shown, and must not run on the main thread.
 public struct VaultClient: Sendable {
     let transport: any VaultTransport
@@ -95,6 +110,24 @@ public struct VaultClient: Sendable {
         var p = try Parts(try call(AgentOp.unlockByTouch.rawValue, []), 2)
         return Session(number: try p.number())
     }
+
+    public func ownPasskey() throws -> OwnPasskey {
+        var p = try Parts(try call(AgentOp.ownPasskey.rawValue, []), 2)
+        return OwnPasskey(domain: try p.texts().first, asks: try p.each(parts: 2) { OwnPasskey.Ask(passkey: try $0.bytes(), salt: try $0.bytes()) }.first)
+    }
+    /// What to ask the new passkey for.
+    func newOwnPasskey(_ s: Session, password: String) throws -> Data {
+        var p = try Parts(try call(AgentOp.ownPasskeyNew.rawValue, [.number(s.number), .text(password)]), 1)
+        return try p.bytes()
+    }
+    func keepOwnPasskey(_ s: Session, _ passkey: Data, secret: Data) throws {
+        _ = try Parts(try call(AgentOp.ownPasskeyKeep.rawValue, [.number(s.number), .bytes(passkey), .bytes(secret)]), 0)
+    }
+    func unlockByPasskey(_ secret: Data) throws -> Session {
+        var p = try Parts(try call(AgentOp.unlockByPasskey.rawValue, [.bytes(secret)]), 2)
+        return Session(number: try p.number())
+    }
+    func removeOwnPasskey() throws { _ = try Parts(try call(AgentOp.ownPasskeyRemove.rawValue, []), 0) }
 
     /// The origin is set if this vault came from a backup. `lacksCode`: only its password opens it.
     public func state(_ s: Session) throws -> (status: Status, origin: Freshness?, lacksCode: Bool) {

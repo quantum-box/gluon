@@ -13,7 +13,7 @@
 
    | App ID | 付ける機能 |
    | --- | --- |
-   | `com.quantum-box.gluon` | AutoFill Credential Provider |
+   | `com.quantum-box.gluon` | AutoFill Credential Provider、Associated Domains（パスキーで開く機能を入れるとき。[adr/0016](adr/0016-passkey.md)） |
    | `com.quantum-box.gluon.agent` | なし |
    | `com.quantum-box.gluon.autofill` | AutoFill Credential Provider |
    | `com.quantum-box.gluon.safari` | なし |

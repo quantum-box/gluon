@@ -9,6 +9,9 @@
 #   RELAY=https://<server> DEVELOPMENT_TEAM=<team ID> apple/build.sh   also with the way to the owner's phone
 #   SYNC=https://<server> RELAY=… DEVELOPMENT_TEAM=… apple/build.sh     and with sync, a trial
 #
+#   PASSKEY=<domain> DEVELOPMENT_TEAM=… apple/build.sh                  and with a passkey that opens Gluon (docs/adr/0016-passkey.md).
+#                                         Apple must allow the app ID "Associated Domains", so it is not there unasked
+#
 # Extra arguments go to xcodebuild. The first signed build on a Mac needs -allowProvisioningUpdates,
 # which contacts Apple, so it is never added here.
 set -eu
@@ -29,7 +32,8 @@ if [ -n "${DEVELOPMENT_TEAM:-}" ]; then
     # The number is seconds since 2026: it tells the app that a running agent is from another build.
     set -- DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" \
         AGENT_ENTITLEMENTS=Agent/Agent.entitlements FILL_ENTITLEMENTS=AutoFill/AutoFill.entitlements SAFARI_ENTITLEMENTS=Safari/Safari.entitlements \
-        RELAY="${RELAY:-$gluon_relay}" SYNC="${SYNC:-$gluon_sync}" APP_ENTITLEMENTS=AutoFill/App.entitlements CURRENT_PROJECT_VERSION="$(($(date +%s) - 1767225600))" "$@"
+        RELAY="${RELAY:-$gluon_relay}" SYNC="${SYNC:-$gluon_sync}" PASSKEY="${PASSKEY:-}" APP_ENTITLEMENTS="AutoFill/App${PASSKEY:+Passkey}.entitlements" \
+        CURRENT_PROJECT_VERSION="$(($(date +%s) - 1767225600))" "$@"
 else
     configuration=Debug
     # A test of a protection that waits for ever must fail, not hang. One run shows the errors of every program.

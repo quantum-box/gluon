@@ -113,6 +113,9 @@ pub enum Purpose {
     /// The keys kept for the next unlock with a device secret: on a Mac only in memory, on a phone on its disk.
     DeviceItemWrap = 8,
     DeviceManifestWrap = 9,
+    /// The same keys, kept on this device's disk for whoever shows the owner's passkey.
+    PasskeyItemWrap = 10,
+    PasskeyManifestWrap = 11,
 }
 
 /// Stable codes only. Never carries a secret, a title, a URL or a path.
