@@ -76,6 +76,63 @@ final class VaultTests: PhoneCase {
         await vault.close()
     }
 
+    private actor FakeNames: NameStore {
+        private(set) var there: [Suggestion] = []
+        func isEnabled() -> Bool { true }
+        func replace(with all: [Suggestion]) { there = all }
+        func removeAll() { there = [] }
+    }
+
+    @MainActor func testIOSKnowsNamesOnlyAsLongAsTheOwnerWants() async throws {
+        defer { UserDefaults.standard.removeObject(forKey: "suggestNames") }
+        UserDefaults.standard.removeObject(forKey: "suggestNames")
+        var old = Shelf()
+        old.archived = true
+        let names = FakeNames()
+        let model = VaultModel(home, names: names)
+        await model.appear()
+        model.choose(try backup(Self.usual + [Entry(title: "Old", user: "old", secret: "dummy-old-5", site: "https://old.example.com", shelf: old)]))
+        await model.bring(try XCTUnwrap(model.backup), password: Self.onMac, new: Self.onMac)
+        await model.naming?.value
+        var there = await names.there
+        XCTAssertEqual(Set(there.map(\.site)), ["https://github.com", "https://bank.example.com"])
+
+        // Still there while it is locked, and gone at once if the owner says so.
+        await model.lockHere()
+        await model.naming?.value
+        there = await names.there
+        XCTAssertFalse(there.isEmpty)
+        model.suggestsNames = false
+        await model.naming?.value
+        there = await names.there
+        XCTAssertEqual(there, [])
+        await model.unlock(password: Self.onMac)
+        await model.naming?.value
+        there = await names.there
+        XCTAssertEqual(there, [])
+        model.suggestsNames = true
+        await model.naming?.value
+        there = await names.there
+        XCTAssertFalse(there.isEmpty)
+        await model.remove()
+        await model.naming?.value
+        there = await names.there
+        XCTAssertEqual(there, [])
+    }
+
+    @MainActor func testSettingsStayWithinTheirLimits() {
+        defer { for k in ["idleMinutes", "clearsAfter"] { UserDefaults.standard.removeObject(forKey: k) } }
+        UserDefaults.standard.set(600, forKey: "idleMinutes")
+        UserDefaults.standard.set(0, forKey: "clearsAfter")
+        let model = VaultModel(home)
+        XCTAssertEqual(model.idleMinutes, 10)
+        XCTAssertEqual(model.clearsAfter, 60)
+        (model.idleMinutes, model.clearsAfter) = (1, 30)
+        let next = VaultModel(home)
+        XCTAssertEqual([next.idleMinutes, next.clearsAfter], [1, 30])
+        XCTAssertEqual(GeneratorPage.pin(6).filter(\.isNumber).count, 6)
+    }
+
     func testWhatIsKeptOpensItInAnotherProgram() async throws {
         let first = PhoneVault(home)
         _ = try await first.look()

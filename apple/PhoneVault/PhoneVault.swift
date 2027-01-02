@@ -144,6 +144,34 @@ actor PhoneVault {
     }
 
     func items() throws -> [Item] { try VaultClient(Direct(handle: try opened())).keptItems(.init(number: session)) }
+    /// What iOS may show above the keyboard. Put together here, so that no name of an item can slip in.
+    func suggestions() throws -> [Suggestion] {
+        var all = [Suggestion](), sites = [String](), listed = Set<Data>()
+        for i in try items() where !i.damaged && !i.shelf.isAway {
+            listed.insert(i.id)
+            for k in i.passkeys where !sites.contains(k.site) { sites.append(k.site) }
+            // Only from these does the vault fill in pages.
+            guard i.kind == .login else { continue }
+            var seen = Set<String>()
+            for s in i.sites {
+                // Two saved addresses can be the same place.
+                var p = try Parts(try Raw.call(0, .siteOrigin, [.text(s.url)]), 1)
+                guard let origin = try p.texts().first, seen.insert(origin).inserted else { continue }
+                if i.hasSecret { all.append(.init(.password, site: origin, user: i.username.visible, item: i.id)) }
+                if i.hasCode { all.append(.init(.code, site: origin, user: i.username.visible, item: i.id)) }
+            }
+        }
+        for s in sites {
+            var p = try ask(.passkeyMatch, [.number(session), .text(s), .list([])], nil)
+            while !p.isEmpty {
+                var k = try Parts(try p.next(), 6)
+                let (id, _, _, user) = (try k.bytes(), try k.bytes(), try k.text(), try k.text())
+                let (credential, handle) = (try k.bytes(), try k.bytes())
+                if listed.contains(id) { all.append(.init(.passkey(credential: credential, userHandle: handle), site: s, user: user.visible, item: id)) }
+            }
+        }
+        return all
+    }
     func review() throws -> [Data: Review] { try VaultClient(Direct(handle: try opened())).review(.init(number: session)) }
 
     /// With the same number again, it is added only once.

@@ -18,7 +18,7 @@ struct FillView: View {
         case .looking: ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         case .choices(let all):
             List {
-                Section { ForEach(all) { c in Button { model.fill(c) } label: { ChoiceRow(choice: c) } } } footer: { TrialNote().padding(.top, 8) }
+                Section { ForEach(all) { c in Button { model.fill(c) } label: { ChoiceRow(choice: c) } } } header: { if let s = model.suggestedFor { Text("Saved for \(s). Check that this is the site you are on.") } } footer: { TrialNote().padding(.top, 8) }
             }
         case .offer(let site, let user, let isPasskey): OfferView(site: site, user: user, isPasskey: isPasskey, save: model.look)
         case .replace(let all):

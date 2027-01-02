@@ -38,6 +38,25 @@ import UniformTypeIdentifiers
             take(items)
         }
     }
+    /// How long an open vault may be left alone. Never longer than `idle`, which is also what a new phone has.
+    var idleMinutes = VaultModel.choice(VaultModel.idleKey, VaultModel.idleChoices, 10) { didSet { UserDefaults.standard.set(idleMinutes, forKey: Self.idleKey) } }
+    /// For how many seconds something that was copied stays.
+    var clearsAfter = VaultModel.choice(VaultModel.clearKey, VaultModel.clearChoices, 60) { didSet { UserDefaults.standard.set(clearsAfter, forKey: Self.clearKey) } }
+    static let idleChoices = [1, 2, 5, 10], clearChoices = [30, 60, 90]
+    private static let idleKey = "idleMinutes", clearKey = "clearsAfter", namesKey = "suggestNames"
+    private static func choice(_ key: String, _ all: [Int], _ usual: Int) -> Int {
+        let kept = UserDefaults.standard.integer(forKey: key)
+        return all.contains(kept) ? kept : usual
+    }
+    /// Whether iOS may know sites and user names, to show them above the keyboard. As on the Mac, on until the owner turns it off.
+    var suggestsNames = UserDefaults.standard.object(forKey: VaultModel.namesKey) as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(suggestsNames, forKey: Self.namesKey)
+            renewNames()
+        }
+    }
+    @ObservationIgnored private let names: any NameStore
+    @ObservationIgnored private(set) var naming: Task<Void, Never>?
     private static let leaksKey = "findsLeaks", leaksKnownKey = "leaksKnown"
     @ObservationIgnored private let leaks: Leaks
     private(set) var hasLatch = false
@@ -62,7 +81,8 @@ import UniformTypeIdentifiers
     /// Nil if this build knows no sync server.
     let sync: PhoneSync?
 
-    init(_ home: Home? = .shared, sync: PhoneSync? = .built(), leaks: (any LeakAsking)? = nil) {
+    init(_ home: Home? = .shared, sync: PhoneSync? = .built(), leaks: (any LeakAsking)? = nil, names: any NameStore = PhoneNames()) {
+        self.names = names
         // An app on a phone does not stay, so what is known is written down. Else every start would ask again about all.
         self.leaks = Leaks(leaks ?? PwnedPasswords(), stored: UserDefaults.standard.data(forKey: Self.leaksKnownKey)) { UserDefaults.standard.set($0, forKey: Self.leaksKnownKey) }
         (self.home, vault, self.sync) = (home, home.map(PhoneVault.init), sync)
@@ -95,6 +115,7 @@ import UniformTypeIdentifiers
             case .newer: .stuck(said(Failure.unsupportedFormat))
             case .needsRescue, .trial: .stuck(said(Failure.integrityFailure))
             }
+            if step == .empty { renewNames() }
         } catch {
             if mine == turn { step = .stuck(said(error)) }
         }
@@ -160,6 +181,7 @@ import UniformTypeIdentifiers
     private func take(_ all: [Item]) {
         items = order.sorted(all)
         taken += 1
+        renewNames()
         if case .tag(let t) = filter, !all.tags.contains(t) { filter = .all }
         if case .space(let s) = filter, !all.spaces.contains(s) { filter = .all }
         let mine = turn
@@ -173,6 +195,21 @@ import UniformTypeIdentifiers
             if canEdit, mine == turn, items.contains(where: { $0.shelf.trashed.map { $0 < end } == true }), let vault {
                 if (try? await vault.emptyTrash(before: end)) != nil { await changed() }
             }
+        }
+    }
+    /// Makes what iOS knows the same as what is in the vault, all of it anew, so that nothing that is gone can stay. One after
+    /// the other, and each looks at how things are when its turn comes. While the vault is locked it can only be emptied.
+    func renewNames() {
+        let (mine, before) = (turn, naming)
+        naming = Task { [names] in
+            await before?.value
+            guard await names.isEnabled() else { return }
+            if !suggestsNames || step == .empty {
+                try? await names.removeAll()
+                return
+            }
+            guard mine == turn, step == .open, let vault, let all = try? await vault.suggestions(), mine == turn, suggestsNames else { return }
+            try? await names.replace(with: all)
         }
     }
     /// Only advice. Without a connection it comes the next time.
@@ -215,7 +252,7 @@ import UniformTypeIdentifiers
     func watch() async {
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(5))
-            if step == .open, Date().timeIntervalSince(used) > Self.idle { await lockHere() }
+            if step == .open, Date().timeIntervalSince(used) > Double(idleMinutes) * 60 { await lockHere() }
             if let left = editing?.left, Date().timeIntervalSince(left) > Self.idle { editing = nil }
             sync?.tend()
         }
@@ -303,6 +340,12 @@ import UniformTypeIdentifiers
     var canEdit: Bool { step == .open && sync?.state?.situation == .on }
 
     func add() { if canEdit, editing == nil { editing = Editing() } }
+    /// With a password that was made before there was an item for it.
+    func add(secret: String) {
+        add()
+        guard let e = editing, e.item == nil, e.draft.secret.isEmpty else { return }
+        (e.draft.secret, e.made) = (secret, secret)
+    }
     func edit(_ item: Item) { if canEdit, editing == nil, !item.damaged { editing = Editing(item) } }
     /// Gives up what was typed.
     func dropEditing() { if editing?.saving != true { editing = nil } }
@@ -452,14 +495,35 @@ import UniformTypeIdentifiers
             return Code(text: c.code, until: now.addingTimeInterval(Double(c.left)))
         }
     }
+    func copyCode(_ item: Item) async {
+        if let c = await code(item) { put(c.text) }
+    }
+    /// The code of now, and then each one that follows, for as long as it is looked at.
+    func follow(_ item: Item, _ show: (Code?) -> Void) async {
+        while !Task.isCancelled, let c = await code(item) {
+            show(c)
+            try? await Task.sleep(for: .seconds(max(0.2, c.until.timeIntervalSinceNow)))
+        }
+        show(nil)
+    }
+    /// The owner does not want to wait for the next exchange.
+    func syncNow() async {
+        touched()
+        guard let sync, sync.isOn else { return }
+        sync.hurry()
+        sync.tend()
+        // It goes on beside this, and tells by itself what has arrived.
+        try? await Task.sleep(for: .seconds(1))
+        await sync.refresh()
+    }
     func copy(_ item: Item, _ part: SecretPart) async {
         if let s = await reveal(item, part) { put(s) }
     }
-    /// Not to the owner's other devices, and gone after a minute.
+    /// Not to the owner's other devices, and gone after a while.
     func put(_ text: String) {
         touched()
-        UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: text]], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(60)])
-        tell(String(localized: "Copied. It’s cleared after 60 seconds."))
+        UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: text]], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(Double(clearsAfter))])
+        tell(String(localized: "Copied. It’s cleared after \(String(clearsAfter)) seconds."))
     }
     func tell(_ text: String) {
         note = text

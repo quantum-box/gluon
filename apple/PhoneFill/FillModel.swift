@@ -38,6 +38,12 @@ import Observation
         case login(PhoneVault.Login)
         case passkey(PhoneVault.Passkey)
         var id: Self { self }
+        var item: Data {
+            switch self {
+            case .login(let l): l.id
+            case .passkey(let k): k.id
+            }
+        }
     }
     /// One text of a card or an address.
     struct Piece: Hashable, Identifiable, Sendable {
@@ -74,6 +80,13 @@ import Observation
     private let home: Home?
     private let vault: PhoneVault?
     private var request: Ask?
+    /// The item whose name the owner chose above the keyboard.
+    private var wanted: Data?
+    /// The saved site of that name. Whether it is the page that is open, only iOS has compared.
+    var suggestedFor: String? {
+        guard wanted != nil, case .fill(_, .address(let site)?) = request else { return nil }
+        return Site(url: site).parts.host
+    }
     private var done: (@MainActor (Filled) -> Void)?
     /// Counts what was asked. An answer to anything but the last one is dropped.
     private var turn = 0
@@ -93,8 +106,8 @@ import Observation
     }
 
     /// Calls `done` once at most.
-    func start(_ request: Ask, done: @escaping @MainActor (Filled) -> Void) {
-        (self.request, self.done) = (request, done)
+    func start(_ request: Ask, item: Data? = nil, done: @escaping @MainActor (Filled) -> Void) {
+        (self.request, self.done, wanted) = (request, done, item)
         switch request {
         case .fill, .signIn, .insert: look()
         case .create(let n):
@@ -107,7 +120,7 @@ import Observation
     /// The file must be free before iOS puts this to sleep, and for the app.
     func leave() {
         turn += 1
-        (request, done, step) = (nil, nil, .looking)
+        (request, done, wanted, step) = (nil, nil, nil, .looking)
         syncer?.stop()
         if let vault { Task { await vault.close() } }
     }
@@ -137,9 +150,13 @@ import Observation
                 return
             case .fill, .signIn: break
             }
-            let all = try await Self.find(request, vault)
+            let found = try await Self.find(request, vault)
             guard mine == turn else { return }
+            let named = found.filter { $0.item == wanted }
+            let all = named.isEmpty ? found : named
             if all.isEmpty { stop(String(localized: "Gluon has nothing for this page. Add the page to the sites of an item in Gluon.")) } else { step = .choices(all) }
+            // Here the browser vouches for the site, so the choice is already made.
+            if case .signIn = request, named.count == 1 { fill(named[0]) }
         }
     }
 
