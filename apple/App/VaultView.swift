@@ -128,7 +128,9 @@ struct VaultView: View {
         case .verify: VerifySheet(model: model)
         case .tags(let item): TagSheet(model: model, item: item)
         case .space(let item): SpaceSheet(model: model, item: item)
-        case .shareSpace(let name): ShareSpaceSheet(model: model, space: name) { openSettings(.devices) }
+        case .nameSpace(let space): SpaceNameSheet(model: model, space: space)
+        case .dropSpace(let space): DropSpaceSheet(model: model, space: space)
+        case .shareSpace(let space): ShareSpaceSheet(model: model, space: space) { openSettings(.devices) }
         case .large(let part): LargeSheet(model: model, part: part)
         case .made: MadeSheet(model: model)
         case .emptyTrash:

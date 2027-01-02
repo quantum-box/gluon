@@ -6,7 +6,7 @@ import Foundation
 public enum Filter: Hashable, Sendable {
     case all, favorites, attention, codes, archive, trash
     case kind(Kind)
-    case tag(String), space(String)
+    case tag(String), space(Space)
 
     public var name: String {
         switch self {
@@ -17,7 +17,8 @@ public enum Filter: Hashable, Sendable {
         case .archive: L("Archive")
         case .trash: L("Trash")
         case .kind(let k): k.name
-        case .tag(let t), .space(let t): t.visible
+        case .tag(let t): t.visible
+        case .space(let s): s.name
         }
     }
 }
@@ -46,7 +47,7 @@ public extension Filter {
         case .codes: lacksCode(i)
         case .kind(let k): i.kind == k && !i.damaged
         case .tag(let t): i.shelf.tags.contains(t)
-        case .space(let s): i.shelf.space == s
+        case .space(let s): i.shelf.space == s.id
         }
     }
 }
@@ -55,10 +56,6 @@ public extension [Item] {
     /// Those in use, in the order of the alphabet.
     var tags: [String] {
         Set(filter { !$0.shelf.isAway }.flatMap(\.shelf.tags)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-    }
-    /// The same of the parts of the vault. One whose items are all away is no longer there.
-    var spaces: [String] {
-        Set(filter { !$0.shelf.isAway && !$0.shelf.space.isEmpty }.map(\.shelf.space)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 }
 
@@ -132,26 +129,52 @@ public struct TagDraft: Equatable, Sendable {
     }
 }
 
-/// Where an item goes while the owner chooses the part of the vault for it.
+/// One of the vaults that the owner sorts the items into, which is what the apps call it. On disk, and for the keys,
+/// they are all in one.
+public struct Space: Identifiable, Hashable, Sendable {
+    /// Stays the same when it gets another name. Empty is the one that everybody has.
+    public let id: String
+    private let given: String
+
+    public init(id: String = "", name: String = "") { (self.id, given) = (id, name) }
+
+    public var isFirst: Bool { id.isEmpty }
+    public var name: String { given.isEmpty ? (isFirst ? L("Personal") : L("Vault Without a Name")) : given.visible }
+}
+
+/// What the owner types as the name of a vault.
+public struct SpaceName: Equatable, Sendable {
+    /// Nil for a new one.
+    public let space: Space?
+    private let others: [Space]
+    public var new: String
+
+    public init(_ space: Space?, among all: [Space]) { (self.space, others, new) = (space, all.filter { $0.id != space?.id }, space?.name ?? "") }
+
+    public var result: String { new.trimmingCharacters(in: .whitespacesAndNewlines) }
+    public var isTyping: Bool { !result.isEmpty }
+    public var isTaken: Bool { others.contains { $0.name == result } }
+    public var isTooLong: Bool { isTyping && !Shelf.takes(result) }
+    public var isReady: Bool { isTyping && !isTaken && !isTooLong }
+}
+
+/// Where an item goes while the owner chooses a vault for it.
 public struct SpaceDraft: Equatable, Sendable {
-    /// Those in use. An empty vault has none, and the first one gets its name here.
-    public let all: [String]
-    /// Empty is none of them. Typing a name wins over what is chosen.
+    public let all: [Space]
     public var chosen: String
+    /// Typing a name wins over what is chosen.
     public var new = ""
 
-    public init(_ item: Item, among spaces: [String]) {
-        chosen = item.shelf.space
-        all = spaces + (chosen.isEmpty || spaces.contains(chosen) ? [] : [chosen])
-    }
+    public init(_ item: Item, among spaces: [Space]) { (chosen, all) = (item.shelf.space, spaces) }
 
-    private var typed: String { new.trimmingCharacters(in: .whitespacesAndNewlines) }
+    public var typed: String { new.trimmingCharacters(in: .whitespacesAndNewlines) }
     public var isTyping: Bool { !typed.isEmpty }
     public var isReady: Bool { !isTyping || Shelf.takes(typed) }
-    public var result: String { isTyping ? typed : chosen }
+    /// Nil if it has to be made first. One that is there already is taken by its name.
+    public var result: String? { isTyping ? all.first { $0.name == typed }?.id : chosen }
 }
 
 extension Shelf {
-    /// What the vault takes as the name of a tag or a space: no line break or the like, and not too long.
+    /// What the vault takes as the name of a tag or a vault: no line break or the like, and not too long.
     package static func takes(_ name: String) -> Bool { !name.isBlank && name.visible == name && name.unicodeScalars.count <= longestTag }
 }

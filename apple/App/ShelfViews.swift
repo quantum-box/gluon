@@ -15,9 +15,9 @@ struct FilterMenu: View {
             Picker(L("Show"), selection: $model.filter) {
                 row(.all, "tray.full")
                 row(.favorites, "star")
-                if !model.spaces.isEmpty {
+                if model.spaces.count > 1 {
                     Divider()
-                    ForEach(model.spaces, id: \.self) { row(.space($0), "square.stack") }
+                    ForEach(model.spaces) { row(.space($0), "square.stack") }
                     Divider()
                 }
                 if attention > 0 || model.filter == .attention { Label(L("Needs Attention (\(attention))"), systemImage: "exclamationmark.shield").tag(Filter.attention) }
@@ -34,9 +34,11 @@ struct FilterMenu: View {
             }
             .pickerStyle(.inline).labelsHidden()
             Divider()
-            if case .space(let s) = model.filter, model.sync?.possible == true {
-                Button(L("Share What Is in “\(s.visible.short(24))”…")) { desk?.shareSpace() }.disabled(desk?.canSave != true)
+            SpaceItems(desk: desk)
+            if let space = desk?.space, !space.isFirst, model.sync?.possible == true {
+                Button(L("Share What Is in “\(space.name.short(24))”…")) { desk?.shareSpace() }.disabled(desk?.canSave != true)
             }
+            Divider()
             Picker(L("Sort By"), selection: $model.order) { ForEach(Order.allCases) { Text(verbatim: $0.name).tag($0) } }.pickerStyle(.menu)
         } label: {
             HStack(spacing: 4) {
@@ -229,7 +231,7 @@ struct TagSheet: View {
     }
 }
 
-/// Moves one item into a part of the vault, or out of all of them.
+/// Moves one item into another vault, which can also be a new one.
 struct SpaceSheet: View {
     let model: AppModel
     let item: Item
@@ -247,17 +249,13 @@ struct SpaceSheet: View {
     private var ready: Bool { draft.isReady && !saving }
 
     var body: some View {
-        SheetPage(title: L("Space of “\(item.shortName)”"), width: 420) {
-            if !draft.all.isEmpty {
-                Picker(L("Space"), selection: $draft.chosen) {
-                    Text(L("None")).tag("")
-                    ForEach(draft.all, id: \.self) { Text(verbatim: $0.visible).tag($0) }
-                }
-                .pickerStyle(.radioGroup).labelsHidden().disabled(draft.isTyping)
+        SheetPage(title: L("Vault of “\(item.shortName)”"), width: 420) {
+            Picker(L("Vault"), selection: $draft.chosen) {
+                ForEach(draft.all) { Text(verbatim: $0.name).tag($0.id) }
             }
-            Plain(L("New Space"), $draft.new, prompt: L("New Space, such as “Work”"))
-            if !draft.isReady { Text(L("The name of a space can have up to \(Shelf.longestTag) characters")).help() }
-            Text(L("Spaces keep apart what you look at, such as work and personal. They all open with the same password. People you share with see nothing of them.")).help()
+            .pickerStyle(.radioGroup).labelsHidden().disabled(draft.isTyping)
+            Plain(L("New Vault"), $draft.new, prompt: L("New Vault, such as “Work”"))
+            if !draft.isReady { Text(L("The name of a vault can have up to \(Shelf.longestTag) characters")).help() } else if draft.result == nil { UpdateFirst() }
         } buttons: {
             SideButton(L("Cancel"), key: "esc") { dismiss() }.keyboardShortcut(.cancelAction).disabled(saving)
             MainButton(L("Move"), key: "↩", busy: saving) { save() }.keyboardShortcut(.defaultAction).disabled(!ready)
@@ -268,29 +266,105 @@ struct SpaceSheet: View {
 
     private func save() {
         guard ready else { return }
-        var shelf = item.shelf
-        shelf.space = draft.result
-        guard shelf != item.shelf else { return dismiss() }
         saving = true
         Task {
-            let done = await asking.quietly { [shelf] in try await model.arrange(item, shelf) }
+            let done = await model.moveAsked(item, draft, with: asking)
             saving = false
             if done { dismiss() }
         }
     }
 }
 
-/// From which spaces this Mac offers something by itself. Nothing is shown while there are none.
+/// The name of a vault is something that older versions do not know (docs/adr/0017-vaults.md).
+private struct UpdateFirst: View {
+    var body: some View { Text(L("If you use Gluon on other devices, update it on all of them first. An older version cannot open your items once you have made a vault.")).help() }
+}
+
+/// Makes a vault, or gives one another name.
+struct SpaceNameSheet: View {
+    let model: AppModel
+    @State private var draft: SpaceName
+    @State private var asking: Asking
+    @State private var saving = false
+    @Environment(\.dismiss) private var dismiss
+
+    init(model: AppModel, space: Space?) {
+        self.model = model
+        _draft = State(initialValue: SpaceName(space, among: model.spaces))
+        _asking = State(initialValue: model.newAsking())
+    }
+
+    private var ready: Bool { draft.isReady && !saving }
+
+    var body: some View {
+        SheetPage(title: draft.space.map { L("Rename “\($0.name.short(24))”") } ?? L("New Vault"), width: 420) {
+            Plain(L("Name"), $draft.new, prompt: L("Such as “Work”"))
+            if draft.isTaken { Text(L("There is already a vault with this name")).help() }
+            if draft.isTooLong { Text(L("The name of a vault can have up to \(Shelf.longestTag) characters")).help() }
+            if draft.space == nil {
+                Text(L("Vaults keep apart what you look at, such as work and personal. They all open with the same password.")).help()
+                UpdateFirst()
+            }
+        } buttons: {
+            SideButton(L("Cancel"), key: "esc") { dismiss() }.keyboardShortcut(.cancelAction).disabled(saving)
+            MainButton(draft.space == nil ? L("Make It") : L("Save"), key: "↩", busy: saving) { save() }.keyboardShortcut(.defaultAction).disabled(!ready)
+        } told: {
+            if asking.outcome != .none { OutcomeLine(outcome: asking.outcome) { asking.stop() } }
+        }
+    }
+
+    private func save() {
+        guard ready else { return }
+        saving = true
+        Task {
+            let done = await model.nameAsked(draft, with: asking)
+            saving = false
+            if done { dismiss() }
+        }
+    }
+}
+
+/// Nothing is lost when a vault goes, so the choice is only where its items go.
+struct DropSpaceSheet: View {
+    let model: AppModel
+    let space: Space
+    @State private var trash = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let count = model.items.count { $0.shelf.space == space.id }, first = model.spaces.first { $0.isFirst } ?? Space()
+        SheetPage(title: L("Delete “\(space.name.short(24))”?"), width: 420) {
+            if count == 0 { Text(L("There is nothing in this vault.")).fixedSize(horizontal: false, vertical: true) } else {
+                Text(L("There are \(count) items in this vault.")).fixedSize(horizontal: false, vertical: true)
+                Picker(L("Its Items"), selection: $trash) {
+                    Text(L("Move them to “\(first.name.short(24))”")).tag(false)
+                    Text(L("Put them in the trash for \(Shelf.daysInTrash) days")).tag(true)
+                }
+                .pickerStyle(.radioGroup).labelsHidden()
+            }
+        } buttons: {
+            SideButton(L("Cancel"), key: "esc") { dismiss() }.keyboardShortcut(.cancelAction)
+            MainButton(L("Delete the Vault"), key: "↩") {
+                dismiss()
+                Task { await model.dropAsked(space, trash: trash) }
+            }.keyboardShortcut(.defaultAction)
+        } told: {}
+    }
+}
+
+/// From which vaults this Mac offers something by itself. Nothing is shown while there is only one.
 struct SpaceSettings: View {
     let model: AppModel
 
     var body: some View {
-        if model.phase == .open, !model.spaces.isEmpty {
-            Section(L("Spaces")) {
-                ForEach(model.spaces, id: \.self) { s in
-                    Toggle(isOn: Binding { !model.quiet.contains(s) } set: { on in Task { await model.setQuiet(s, !on) } }) { Text(verbatim: s.visible) }
+        // What is in the first one is always offered.
+        let others = model.spaces.filter { !$0.isFirst }
+        if model.phase == .open, !others.isEmpty {
+            Section(L("Vaults")) {
+                ForEach(others) { s in
+                    Toggle(isOn: Binding { !model.quiet.contains(s.id) } set: { on in Task { await model.setQuiet(s, !on) } }) { Text(verbatim: s.name) }
                 }
-                Text(L("What is in a space that is turned off is not filled in on this Mac, and the search from any app does not find it. The window, vlt and your automatic rules are as before.")).help()
+                Text(L("What is in a vault that is turned off is not filled in on this Mac, and the search from any app does not find it. The window, vlt and your automatic rules are as before.")).help()
             }
         }
     }

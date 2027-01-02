@@ -21,6 +21,8 @@ pub mod limits {
     pub const TAGS: usize = 32;
     /// In characters.
     pub const TAG_NAME: usize = 60;
+    /// Vaults that the items are sorted into, beside the one that everybody has.
+    pub const VAULTS: usize = 100;
     /// Passwords from before, for each item.
     pub const EARLIER: usize = 20;
     /// Other parts from before, for each item.

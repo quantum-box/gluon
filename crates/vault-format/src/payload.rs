@@ -20,12 +20,15 @@ pub enum ItemKind {
     File = 7,
     /// A password that was made and may have been lost before it was saved. The site is the title.
     Made = 8,
+    /// What the owner calls one of the vaults that the items are sorted into (docs/adr/0017-vaults.md). The name is the
+    /// title, and the user name is what `Shelf::place` says of the items in it. Since schema 6.
+    Vault = 9,
 }
 
 impl ItemKind {
     /// Kept for another item or for a while, and not an item that the owner would see in the list.
     pub fn is_hidden(self) -> bool {
-        matches!(self, Self::File | Self::Made)
+        matches!(self, Self::File | Self::Made | Self::Vault)
     }
 }
 
@@ -312,7 +315,8 @@ pub struct Shelf {
     /// When it was put in the trash, in Unix seconds. As far out of the way as an archived one. Since schema 5,
     /// like everything below.
     pub trashed: Option<u64>,
-    /// The name of the space it is in, or nothing for the one that every vault has.
+    /// The vault it is in, as `ItemKind::Vault` says, or nothing for the one that everybody has. Before schema 6
+    /// this was the name itself, so one that no item of that kind speaks of is called what stands here.
     pub place: String,
     /// In Unix seconds, or 0 where nobody knows.
     pub created: u64,
@@ -440,7 +444,9 @@ impl ItemPayload {
         if !self.later.is_empty() {
             return format::SCHEMA + 1;
         }
-        if self.kind.is_hidden() || self.piece.is_some() || self.shelf.needs_5() {
+        if self.kind == ItemKind::Vault {
+            6
+        } else if self.kind.is_hidden() || self.piece.is_some() || self.shelf.needs_5() {
             5
         } else if matches!(self.kind, ItemKind::Card | ItemKind::Address) {
             4
@@ -453,7 +459,7 @@ impl ItemPayload {
         }
     }
 
-    /// How many fields an item has. 3 only added one to a rule, and 4 only kinds. 5 added two.
+    /// How many fields an item has. 3 only added one to a rule, and 4 and 6 only kinds. 5 added two.
     fn fields(schema: u64) -> u64 {
         10 + u64::from(schema >= 2) + 2 * u64::from(schema >= 5) + u64::from(schema > format::SCHEMA)
     }
@@ -579,6 +585,7 @@ impl ItemPayload {
             6 if schema >= 4 => ItemKind::Address,
             7 if schema >= 5 => ItemKind::File,
             8 if schema >= 5 => ItemKind::Made,
+            9 if schema >= 6 => ItemKind::Vault,
             _ => return Err(VaultError::UnsupportedFormat),
         };
         let mut p = Self::new(kind, r.f(1)?.text(limits::SHORT_FIELD)?);

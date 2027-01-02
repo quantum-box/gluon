@@ -56,17 +56,18 @@ import XCTest
         XCTAssertNil(rig.clipboard.text)
     }
 
-    func testASpaceThatIsTurnedOffIsFilledInNowhere() async throws {
+    func testAVaultThatIsTurnedOffIsFilledInNowhere() async throws {
         let m = try await ready(), c = fill(.chromeHost)
-        try await m.arrange(try item(m, "Example"), { var s = try item(m, "Example").shelf; s.space = "Work"; return s }())
+        let id = try await m.name(nil, "Work"), work = try XCTUnwrap(m.spaces.first { $0.id == id })
+        try await m.arrange(try item(m, "Example"), { var s = try item(m, "Example").shelf; s.space = id; return s }())
         var got = try await find(c)
         XCTAssertEqual(got.ready, .yes)
-        await m.setQuiet("Work", true)
+        await m.setQuiet(work, true)
         got = try await find(c)
         XCTAssertEqual(got.ready, .nothing)
         await assertThrows(.notFound) { _ = try await filled(c) }
         assertNothingFilled()
-        await m.setQuiet("Work", false)
+        await m.setQuiet(work, false)
         let now = try await filled(c)
         XCTAssertEqual(now, ["me", "secret of Example"])
     }

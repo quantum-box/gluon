@@ -146,11 +146,19 @@ fn read_data(json: &[u8]) -> Result<(Import, Vec<Wanted>), ImportError> {
     let mut root: Value = serde_json::from_slice(json).map_err(|_| ImportError::NotAnExport)?;
     let (mut out, mut wanted) = (Import::default(), Vec::new());
     let found = root["accounts"].as_array().ok_or(ImportError::NotAnExport).map(|accounts| {
+        let several = accounts.iter().flat_map(|a| list(&a["vaults"])).count() > 1;
         for vault in accounts.iter().flat_map(|a| list(&a["vaults"])) {
+            // The private one goes where everybody has one.
+            let name = Some(&vault["attrs"]).filter(|a| several && text(&a["type"]) != "P").map_or("", |a| text(&a["name"]).trim());
             for item in list(&vault["items"]) {
                 let (place, mut files) = (out.items.len(), Vec::new());
                 out.item(item, &mut files);
                 if out.items.len() > place {
+                    let shelf = &mut out.items[place].shelf;
+                    shelf.place = name.into();
+                    if !shelf.is_valid() {
+                        shelf.place.clear();
+                    }
                     wanted.extend(files.into_iter().map(|(name, document)| Wanted { item: place, name, document }));
                 } else {
                     out.leave(Left::File, files.len());

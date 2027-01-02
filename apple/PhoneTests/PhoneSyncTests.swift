@@ -289,6 +289,22 @@ import XCTest
         XCTAssertFalse(phone.items.filter(phone.isListed).contains { $0.name == "Example Bank" })
         try await reaches("the archive") { _ in try await macs("Example Bank")?.shelf.archived == true }
 
+        var name = SpaceName(nil, among: phone.spaces)
+        name.new = "Work"
+        await phone.name(name)
+        let work = try XCTUnwrap(phone.spaces.last)
+        XCTAssertEqual(work.name, "Work")
+        XCTAssertEqual(phone.filter, .space(work), "the new one is in view")
+        await phone.arrange(try XCTUnwrap(phone.items.first { $0.name == "GitHub at work" })) { $0.space = work.id }
+        try await reaches("the vault") { _ in
+            let there = try await mac.vault.spaces()
+            return try await macs("GitHub at work")?.shelf.space == work.id && there.contains(work)
+        }
+        await phone.drop(work, trash: false)
+        XCTAssertEqual(phone.filter, .all)
+        XCTAssertEqual(phone.spaces.count, 1)
+        try await reaches("the end of the vault") { _ in try await mac.vault.spaces().count == 1 }
+
         await phone.delete(try XCTUnwrap(phone.items.first { $0.name == "Wi-Fi" }))
         XCTAssertEqual(phone.items.count, 4)
         try await reaches("the deletion") { _ in try await macs("Wi-Fi") == nil }

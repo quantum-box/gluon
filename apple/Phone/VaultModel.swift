@@ -20,6 +20,8 @@ import UniformTypeIdentifiers
     private(set) var taken = 0
     /// Which of them the list shows.
     var filter = Filter.all
+    /// The vaults that the items are sorted into.
+    private(set) var spaces = [Space()]
     /// How the list is sorted. Kept for the next time.
     var order = UserDefaults.standard.string(forKey: VaultModel.orderKey).flatMap(Order.init) ?? .name {
         didSet {
@@ -35,7 +37,7 @@ import UniformTypeIdentifiers
         didSet {
             UserDefaults.standard.set(findsLeaks, forKey: Self.leaksKey)
             if !findsLeaks { UserDefaults.standard.removeObject(forKey: Self.leaksKnownKey) }
-            take(items)
+            take(items, spaces)
         }
     }
     /// How long an open vault may be left alone. Never longer than `idle`, which is also what a new phone has.
@@ -169,21 +171,23 @@ import UniformTypeIdentifiers
 
     private func opened(_ mine: Int) async throws {
         guard let vault else { return }
-        let (all, session) = (try await vault.items(), await vault.current)
+        let (all, spaces, session) = (try await vault.items(), try await vault.spaces(), await vault.current)
         // It was locked in between.
         guard mine == turn else { return await vault.close() }
         if let left = editing?.left, Date().timeIntervalSince(left) > Self.idle { editing = nil }
         editing?.left = nil
-        take(all)
+        take(all, spaces)
         (step, used, declined) = (.open, Date(), false)
         sync?.begin(vault, session)
     }
-    private func take(_ all: [Item]) {
+    private func take(_ all: [Item], _ spaces: [Space]) {
+        self.spaces = spaces
         items = order.sorted(all)
         taken += 1
         renewNames()
         if case .tag(let t) = filter, !all.tags.contains(t) { filter = .all }
-        if case .space(let s) = filter, !all.spaces.contains(s) { filter = .all }
+        // It may have got another name.
+        if case .space(let s) = filter, spaces.count == 1 || !spaces.contains(s) { filter = spaces.count == 1 ? .all : spaces.first { $0.id == s.id }.map(Filter.space) ?? .all }
         let mine = turn
         Task {
             if let vault, let new = try? await vault.review(), mine == turn {
@@ -223,7 +227,7 @@ import UniformTypeIdentifiers
     private func reload() async {
         guard let vault, step == .open else { return }
         let mine = turn
-        if let all = try? await vault.items(), mine == turn, step == .open { take(all) }
+        if let all = try? await vault.items(), let spaces = try? await vault.spaces(), mine == turn, step == .open { take(all, spaces) }
     }
 
     /// At once on the screen. The file is let go of right after, before iOS puts the app to sleep.
@@ -362,10 +366,10 @@ import UniformTypeIdentifiers
                 if patch != Patch() { try await vault.edit(item, patch) }
             } else {
                 let id = try await vault.add(e.draft.kind, patch, request: e.request)
-                // It was added while only this part of the vault was in view, so it belongs there.
+                // It was added while only this vault was in view, so it belongs there.
                 if case .space(let s) = filter, mine == turn, let new = try? await vault.items().first(where: { $0.id == id }) {
                     var shelf = new.shelf
-                    shelf.space = s
+                    shelf.space = s.id
                     try? await vault.arrange(new, shelf)
                 }
             }
@@ -395,6 +399,28 @@ import UniformTypeIdentifiers
         guard canEdit, shelf != item.shelf, await value({ try await $0.arrange(item, shelf) }) != nil else { return }
         await changed()
         if let said { tell(said) }
+    }
+    /// A new one comes into view, so that what is added next belongs there.
+    func name(_ draft: SpaceName) async {
+        touched()
+        guard canEdit, let id = await value({ try await $0.name(draft.space, draft.result) }) else { return }
+        await changed()
+        if draft.space == nil, let new = spaces.first(where: { $0.id == id }) { filter = .space(new) }
+    }
+    func move(_ item: Item, _ draft: SpaceDraft) async {
+        touched()
+        guard canEdit else { return }
+        var id = draft.result ?? spaces.first { $0.name == draft.typed }?.id
+        if id == nil { id = await value { try await $0.name(nil, draft.typed) } }
+        guard let id else { return }
+        if id == item.shelf.space { await changed() } else { await arrange(item) { $0.space = id } }
+    }
+    /// Nothing in it is lost.
+    func drop(_ space: Space, trash: Bool) async {
+        touched()
+        guard canEdit, await value({ try await $0.drop(space, trash: trash) }) != nil else { return }
+        await changed()
+        tell(String(localized: "The vault is deleted"))
     }
     /// It can be taken out again, so nothing is asked.
     func trash(_ item: Item) async {

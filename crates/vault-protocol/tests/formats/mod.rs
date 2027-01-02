@@ -113,6 +113,13 @@ pub fn placed() -> Vec<ItemPayload> {
     vec![login, file, made]
 }
 
+/// What schema 6 added.
+pub fn named() -> ItemPayload {
+    let mut p = ItemPayload::new(ItemKind::Vault, "仕事用の保管庫");
+    (p.username, p.shelf.created) = ("仕事用".into(), 1_800_000_000);
+    p
+}
+
 /// Everything that version 1 can store.
 pub fn contents() -> Vec<ItemPayload> {
     let mut login = ItemPayload::new(ItemKind::Login, "Example ログイン");

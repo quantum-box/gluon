@@ -307,11 +307,12 @@ import XCTest
         return (one, two)
     }
 
-    func testASpaceGoesToAnotherPersonWithOneQuestion() async throws {
+    func testAVaultGoesToAnotherPersonWithOneQuestion() async throws {
         let (one, two) = try await people()
         for t in ["Plan", "Server", "Diary"] { try await one.1.add(.login, login(t), request: UUID()) }
-        for i in one.1.items where i.title != "Diary" { await one.1.arrangeAsked(i) { $0.space = "Work" } }
-        let person = try XCTUnwrap(one.1.sharing.people.first), ids = one.1.shareable(in: "Work", with: person.id)
+        let id = try await one.1.name(nil, "Work"), work = try XCTUnwrap(one.1.spaces.first { $0.id == id })
+        for i in one.1.items where i.title != "Diary" { await one.1.arrangeAsked(i) { $0.space = id } }
+        let person = try XCTUnwrap(one.1.sharing.people.first), ids = one.1.shareable(in: work, with: person.id)
         XCTAssertEqual(ids.count, 2)
         let asked = one.0.touch.texts.count
         one.0.touch.owner = .no
@@ -322,8 +323,8 @@ import XCTest
         XCTAssertEqual(one.0.touch.texts.count, asked + 2)
         for t in ["Plan", "Server", "Dummy Two"] { XCTAssertTrue(one.0.touch.texts.last!.contains(t)) }
         await eventually("arrived", ticking: [one.0, two.0]) { Set(two.1.items.map(\.title)) == ["Plan", "Server"] }
-        XCTAssertEqual(two.1.spaces, [], "how it is kept stays here")
-        XCTAssertEqual(one.1.shareable(in: "Work", with: person.id), [])
+        XCTAssertEqual(two.1.spaces, [Space()], "how it is kept stays here")
+        XCTAssertEqual(one.1.shareable(in: work, with: person.id), [])
         await assertThrows(.badRequest) { try await one.1.share([ids[0], ids[0]], with: person.id, .reads) }
     }
 

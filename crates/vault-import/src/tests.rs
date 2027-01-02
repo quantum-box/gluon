@@ -272,3 +272,16 @@ fn a_csv_file_needs_its_columns() {
     let many = format!("url,username,password\n{}", "https://a.test,me,dummy\n".repeat(limits::ITEMS + 1));
     assert_eq!(refused(&many), Some(ImportError::TooLarge));
 }
+
+#[test]
+fn the_vaults_of_an_account_are_kept_apart() {
+    let vault = |kind: &str, name: &str| json!({"attrs": {"type": kind, "name": name}, "items": [{"categoryUuid": "001", "overview": {"title": "t"}, "details": {}}]});
+    let places = |vaults: Vec<Value>| {
+        let data = json!({"accounts": [{"vaults": vaults}]}).to_string();
+        let i = read(Cursor::new(pack("export.data", data.as_bytes()))).ok().unwrap();
+        i.items.iter().map(|p| p.shelf.place.clone()).collect::<Vec<_>>()
+    };
+    let long = "n".repeat(limits::TAG_NAME + 1);
+    assert_eq!(places(vec![vault("P", "Private"), vault("U", " Work "), vault("U", &long)]), ["", "Work", ""]);
+    assert_eq!(places(vec![vault("U", "Work")]), [""]);
+}

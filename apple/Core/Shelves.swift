@@ -5,17 +5,17 @@ extension AppModel {
 
     func isListed(_ i: Item) -> Bool { filter.lists(i, lacksCode: { reviews[$0.id]?.lacksCode == true }, needsAttention: needsAttention) }
     public var tags: [String] { items.tags }
-    public var spaces: [String] { items.spaces }
-    /// Those of the owner's own in a space that the person does not have yet.
-    public func shareable(in space: String, with person: Data) -> [Data] {
+    public func space(of item: Item) -> Space? { spaces.first { $0.id == item.shelf.space } }
+    /// Those of the owner's own in a vault that the person does not have yet.
+    public func shareable(in space: Space, with person: Data) -> [Data] {
         let all = sharing
         return items.filter { i in
-            i.shelf.space == space && !i.shelf.isAway && !i.damaged && all.received(i.id) == nil && !all.given.contains { $0.item == i.id && $0.person == person }
+            i.shelf.space == space.id && !i.shelf.isAway && !i.damaged && all.received(i.id) == nil && !all.given.contains { $0.item == i.id && $0.person == person }
         }.map(\.id)
     }
     /// Changes only what this Mac offers by itself, so nothing is asked.
-    public func setQuiet(_ space: String, _ on: Bool) async {
-        await asking.quietly { [self] in try await keepQuiet(space, on) }
+    public func setQuiet(_ space: Space, _ on: Bool) async {
+        await asking.quietly { [self] in try await keepQuiet(space.id, on) }
         await refreshQuiet()
     }
 
@@ -26,6 +26,24 @@ extension AppModel {
         guard new != item.shelf else { return }
         let done = await asking.quietly { [self] in try await arrange(item, new) }
         if done, let said { asking.say(said) }
+    }
+    /// A new one comes into view, so that what is added next belongs there.
+    public func nameAsked(_ draft: SpaceName, with asking: Asking) async -> Bool {
+        await asking.quietly { [self] in
+            let id = try await name(draft.space, draft.result)
+            if draft.space == nil, let new = spaces.first(where: { $0.id == id }) { filter = .space(new) }
+        }
+    }
+    public func moveAsked(_ item: Item, _ draft: SpaceDraft, with asking: Asking) async -> Bool {
+        await asking.quietly { [self] in
+            var shelf = item.shelf
+            // It may have been made by a try that got no further.
+            shelf.space = if let there = draft.result ?? spaces.first(where: { $0.name == draft.typed })?.id { there } else { try await name(nil, draft.typed) }
+            if shelf != item.shelf { try await arrange(item, shelf) }
+        }
+    }
+    public func dropAsked(_ space: Space, trash: Bool) async {
+        await asking.quietly { [self] in try await drop(space, trash: trash) }
     }
     public func archiveAsked(_ item: Item) async {
         let away = !item.shelf.archived

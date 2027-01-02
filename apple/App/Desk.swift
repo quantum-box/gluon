@@ -11,7 +11,9 @@ final class Desk {
         case rule(Item, Rule?), makeKey(name: String), git(Item), terminal
         case backup, verify
         case share(Item), tags(Item), space(Item)
-        case shareSpace(String)
+        /// Nil is a new one.
+        case nameSpace(Space?)
+        case dropSpace(Space), shareSpace(Space)
         /// Something that is shown already, in letters that can be read from afar.
         case large(SecretPart)
         case made, emptyTrash
@@ -32,6 +34,8 @@ final class Desk {
             case .share: "share"
             case .tags: "tags"
             case .space: "space"
+            case .nameSpace: "nameSpace"
+            case .dropSpace: "dropSpace"
             case .shareSpace: "shareSpace"
             case .large: "large"
             case .made: "made"
@@ -114,8 +118,13 @@ final class Desk {
     func toggleArchive() { if canSave, let item { Task { await model.archiveAsked(item) } } }
     func editTags() { if canSave, let item { sheet = .tags(item) } }
     func chooseSpace() { if canSave, let item { sheet = .space(item) } }
-    /// All that is in the part of the vault that is in view.
-    func shareSpace() { if canSave, case .space(let s) = model.filter { sheet = .shareSpace(s) } }
+    /// The vault in view.
+    var space: Space? { if case .space(let s) = model.filter { s } else { nil } }
+    func newSpace() { if canSave { sheet = .nameSpace(nil) } }
+    func renameSpace() { if canSave, let space { sheet = .nameSpace(space) } }
+    func dropSpace() { if canSave, let space, !space.isFirst { sheet = .dropSpace(space) } }
+    /// All that is in it.
+    func shareSpace() { if canSave, let space { sheet = .shareSpace(space) } }
     func forgetEarlier() { if canSave, let item { Task { await model.forgetEarlierAsked(item) } } }
     func share() { if canSave, let item { sheet = .share(item) } }
     /// Asks nothing, but what they have seen they have seen.
@@ -205,6 +214,8 @@ struct VaultCommands: Commands {
                 // In every phase with a vault: locking twice does no harm, but one that nobody can lock would.
                 .disabled(setup.step != .ready || !model.canLock)
             Divider()
+            SpaceItems(desk: desk)
+            Divider()
             CareItems(desk: desk)
             Divider()
             Button(L("First Steps")) { showFirstSteps() }.disabled(desk?.busy ?? true)
@@ -237,11 +248,26 @@ struct ShelfItems: View {
         Group {
             Button(shelf.favorite ? L("Remove from Favorites") : L("Add to Favorites")) { desk?.toggleFavorite() }
             Button(L("Tags…")) { desk?.editTags() }
-            Button(L("Move to a Space…")) { desk?.chooseSpace() }
+            Button(L("Move to Another Vault…")) { desk?.chooseSpace() }
             Button(shelf.archived ? L("Take Out of the Archive") : L("Move to the Archive")) { desk?.toggleArchive() }
         }
         .disabled(desk?.canSave != true || desk?.item == nil || shelf.trashed != nil)
         Button(L("Put Back")) { desk?.putBack() }.disabled(desk?.canSave != true || shelf.trashed == nil)
+    }
+}
+
+/// The vaults that the items are sorted into, in the menu of the list and in the menu bar.
+struct SpaceItems: View {
+    let desk: Desk?
+    var body: some View {
+        Group {
+            Button(L("New Vault…")) { desk?.newSpace() }
+            if let space = desk?.space {
+                Button(L("Rename “\(space.name.short(24))”…")) { desk?.renameSpace() }
+                if !space.isFirst { Button(L("Delete “\(space.name.short(24))”…")) { desk?.dropSpace() } }
+            }
+        }
+        .disabled(desk?.canSave != true)
     }
 }
 

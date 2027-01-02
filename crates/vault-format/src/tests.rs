@@ -163,6 +163,21 @@ fn shelved() -> ItemPayload {
     p
 }
 
+#[test]
+fn the_name_of_a_vault_needs_schema_6() {
+    let mut p = ItemPayload::new(ItemKind::Vault, "仕事");
+    p.username = "0123".into();
+    let b = p.encode().unwrap();
+    assert_eq!(p.schema(), 6);
+    assert!(*ItemPayload::decode(6, &b).unwrap().encode().unwrap() == *b);
+    for schema in 1..6 {
+        assert!(ItemPayload::decode(schema, &b).is_err());
+    }
+    for lower in [shelved(), full_item()] {
+        assert!(ItemPayload::decode(6, &lower.encode().unwrap()).is_err());
+    }
+}
+
 /// Everything of schema 5 that an item which the owner sees can have.
 fn placed() -> ItemPayload {
     let mut p = shelved();

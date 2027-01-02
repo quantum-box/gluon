@@ -10,6 +10,7 @@ mod kept;
 mod password;
 mod signing;
 mod sync;
+mod vaults;
 mod wire;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -424,10 +425,21 @@ pub enum Op {
     OwnPasskeyWanted = 100,
     /// `[secret, box]` → `[session, status, device secret]`, like `UnlockEnrolling`.
     UnlockOwnPasskey = 101,
+    /// The vaults that the items are sorted into (docs/adr/0017-vaults.md), from here to `DropVault`. What
+    /// `Shelves` and `Arrange` call the place of an item names one of them.
+    ///
+    /// `[session]` → `[[vault, name, items]...]`, by name. First the one that everybody has, which is called nothing and has
+    /// no name until the owner gives it one. Without those in the archive or the trash.
+    Vaults = 102,
+    /// `[session, vault?, name]` → `[vault]`: names it, or makes a new one. `AlreadyExists` if another one is called that.
+    NameVault = 103,
+    /// `[session, vault, trash]` → `[how many]`: what is in it goes to the one that everybody has, with `trash` into the trash,
+    /// and then it is gone.
+    DropVault = 104,
 }
 
 impl Op {
-    pub const ALL: [Op; 101] = [
+    pub const ALL: [Op; 104] = [
         Op::Open, Op::Close, Op::Create, Op::Unlock, Op::Lock, Op::State, Op::List, Op::Reveal, Op::OneTimeCode, Op::Add, Op::Edit,
         Op::Delete, Op::PrepareRecovery, Op::ConfirmRecovery, Op::PrepareRotation, Op::Rotate, Op::CancelRotation, Op::Backup,
         Op::VerifyBackup, Op::Restore, Op::PreviewImport, Op::CommitImport, Op::CheckPassword, Op::SuggestPassword,
@@ -444,6 +456,7 @@ impl Op {
         Op::Duplicate, Op::EmptyTrash, Op::KeepMade, Op::ListMade, Op::LeakPrefixes, Op::LeakCount,
         Op::Files, Op::AddFile, Op::SaveFile, Op::RemoveFile,
         Op::OwnPasskeyNew, Op::OwnPasskeyKeep, Op::OwnPasskeyWanted, Op::UnlockOwnPasskey,
+        Op::Vaults, Op::NameVault, Op::DropVault,
     ];
 
     fn from_number(n: u32) -> Option<Self> {
@@ -749,6 +762,7 @@ fn keep_import(slot: &Mutex<Slot>, claimed: u64, import: Import) -> Outcome<Repl
     let mut slot = guard(slot);
     let session = slot.current(claimed)?;
     let vault = slot.vault.as_ref().ok_or(Code::SessionExpired)?;
+    vaults::arriving(vault, session, &mut items)?;
     let mut here = HashSet::new();
     for id in vault.items(session)? {
         match vault.look(session, id) {
@@ -1447,6 +1461,25 @@ impl Slot {
                     return Err(Code::BadRequest);
                 }
                 saved(item, vault.put(session, request, item, Some(base), &p)?)
+            }
+            Op::Vaults => {
+                expects(1)?;
+                r.end()?;
+                vaults::list(vault, session)
+            }
+            Op::NameVault => {
+                expects(3)?;
+                let (which, name) = (r.some(|r| r.text(limits::SHORT_FIELD))?, r.text(limits::SHORT_FIELD)?);
+                r.end()?;
+                let which = vaults::name(vault, session, which, name)?;
+                reply(1, limits::SHORT_FIELD, |w| _ = w.text(&which))
+            }
+            Op::DropVault => {
+                expects(3)?;
+                let (which, trash) = (r.text(limits::SHORT_FIELD)?, r.flag()?);
+                r.end()?;
+                let moved = vaults::drop(vault, session, which, trash)?;
+                reply(1, 16, |w| _ = w.u64(moved as u64))
             }
             Op::SshAnswer => {
                 expects(3)?;

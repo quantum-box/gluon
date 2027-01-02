@@ -21,10 +21,11 @@ struct ItemPage: View {
                         Text(verbatim: item.name).styled(.title, .semibold).lineLimit(3).fixedSize(horizontal: false, vertical: true)
                             .help(Text(verbatim: item.name)).accessibilityAddTraits(.isHeader)
                         Text(item.onlyPasskey ? L("Login (only a passkey)") : item.kind.name).foregroundStyle(Color.soft)
-                        if !item.shelf.space.isEmpty {
-                            Label { Text(verbatim: item.shelf.space.visible).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: "square.stack") }
+                        // Nothing to tell apart while there is only one.
+                        if model.spaces.count > 1, let space = model.space(of: item) {
+                            Label { Text(verbatim: space.name).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: "square.stack") }
                                 .styled(.callout).foregroundStyle(Color.soft).accessibilityElement(children: .ignore)
-                                .accessibilityLabel(L("Space: \(item.shelf.space.visible)"))
+                                .accessibilityLabel(L("Vault: \(space.name)"))
                         }
                         if !item.shelf.tags.isEmpty {
                             Label { Text(verbatim: item.shelf.tags.map(\.visible).joined(separator: ", ")).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: "tag") }
