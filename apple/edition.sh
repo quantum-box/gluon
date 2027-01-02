@@ -19,9 +19,9 @@ esac
 # It must be right in the first version that anybody gets: the later ones are found there.
 gluon_feed=https://github.com/quantum-box/gluon/releases/latest/download/appcast.xml
 gluon_downloads=https://github.com/quantum-box/gluon/releases/download
-# The public half of the key that signs the versions. Empty until the owner has made it (docs/release.md): until then
-# the app looks for nothing, and release.sh makes nothing.
-gluon_update_key=
+# The public half of the key that signs the versions. The other half is only in the owner's keychain (docs/release.md).
+# An app that somebody has takes only versions signed with that one, so this must not change.
+gluon_update_key='6GMZZD+C5oRnHI1ozU6gWu6MDHLAmYCk7aokehTSzK8='
 # The Chrome extension that may ask. The store gives the released one another ID; see chrome/store.md.
 gluon_extension=pncglncehonaijjdkgdmelnngjejmcgk
 export EDITION
