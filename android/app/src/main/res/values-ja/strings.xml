@@ -234,7 +234,7 @@
     <string name="share_all">相手には、メモも含めて、この項目の中身がすべて見えます。</string>
     <string name="share_all_passkeys">相手には、メモも含めて、この項目の中身がすべて見えます。パスキーも渡るので、相手はあなたとしてサインインできます。</string>
     <string name="share_later">あとで取り消せます。ただし、パスワードを見た人は、サイトで変えるまで使い続けられます。</string>
-    <string name="share_trial">共有はお試し版です。専門家が暗号を確かめるまで、ダミーのパスワードだけを共有してください。</string>
+    <string name="share_dummies">専門家が暗号を確かめるまで、ダミーのパスワードだけを共有してください。</string>
     <string name="share_yes">共有する</string>
     <string name="share_ending">取り消し中</string>
     <string name="share_reads">読むことができます</string>

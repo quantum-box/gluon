@@ -130,7 +130,7 @@ public struct Sharing: Equatable, Sendable {
         guard let role = Role(rawValue: number & ~4) else { return nil }
         return role == .none && number > 0 ? nil : (role, number > 4)
     }
-    /// The vault takes no more during the trial.
+    /// The vault takes no more.
     public static let mostPeople = 8
     /// To each person.
     public static let mostItems = 10

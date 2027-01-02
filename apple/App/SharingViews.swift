@@ -153,7 +153,7 @@ struct ShareSheet: View {
                 }
                 Text(sentences(L("They see everything in this item, the notes too."), item.passkeys.isEmpty ? "" : L("That includes its passkeys, with which they can sign in as you."))).fixedSize(horizontal: false, vertical: true)
                 Text(L("You can take it back later. But whoever has seen a password can go on using it until you change it at the site.")).help()
-                Text(L("This is a trial. Until experts have checked the encryption, share only made-up passwords.")).foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true)
+                Text(L("Until experts have checked the encryption, share only made-up passwords.")).foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true)
             }
         } buttons: {
             SideButton(L("Cancel"), key: "esc") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -240,7 +240,7 @@ struct ShareSpaceSheet: View {
                 Text(L("They see everything in this vault, also notes, passkeys and what you add to it later. Files are not shared.")).fixedSize(horizontal: false, vertical: true)
                 Text(role == .changes ? L("They can also add items and move yours to the trash, where you can take them out again.") : L("They cannot add, change or delete anything in it.")).help()
                 Text(L("You can take it back later. But whoever has seen a password can go on using it until you change it at the site.")).help()
-                Text(L("This is a trial. Until experts have checked the encryption, share only made-up passwords.")).foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true)
+                Text(L("Until experts have checked the encryption, share only made-up passwords.")).foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true)
             }
         } buttons: {
             SideButton(L("Cancel"), key: "esc") { dismiss() }.keyboardShortcut(.cancelAction)

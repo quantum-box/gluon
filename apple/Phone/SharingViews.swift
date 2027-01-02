@@ -246,7 +246,7 @@ struct SharePage: View {
                     } footer: {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("You can take it back later. But whoever has seen a password can go on using it until you change it at the site.")
-                            Text("Sharing is a trial. Until experts have checked the encryption, share only made-up passwords.")
+                            Text("Until experts have checked the encryption, share only made-up passwords.")
                         }
                     }
                 }
@@ -341,7 +341,7 @@ struct ShareSpacePage: View {
                     } footer: {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("You can take it back later. But whoever has seen a password can go on using it until you change it at the site.")
-                            Text("Sharing is a trial. Until experts have checked the encryption, share only made-up passwords.")
+                            Text("Until experts have checked the encryption, share only made-up passwords.")
                         }
                     }
                 }

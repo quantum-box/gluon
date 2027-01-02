@@ -42,7 +42,7 @@ android {
         minSdk = 31 // the first that can keep this kind of key
         targetSdk = 37
         versionCode = providers.environmentVariable("BUILD").orNull?.toInt() ?: 1 // Android refuses to go back to a lower one
-        versionName = "0.1"
+        versionName = "0.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         for (name in listOf("fcmProject", "fcmApp", "fcmKey", "fcmSender"))
             buildConfigField("String", name, "\"${fcm[name].orEmpty()}\"")

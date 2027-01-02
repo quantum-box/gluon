@@ -235,7 +235,7 @@
     <string name="share_all">They see everything in this item, the notes too.</string>
     <string name="share_all_passkeys">They see everything in this item, the notes too. That includes its passkeys, with which they can sign in as you.</string>
     <string name="share_later">You can take it back later. But whoever has seen a password can go on using it until you change it at the site.</string>
-    <string name="share_trial">Sharing is a trial. Until experts have checked the encryption, share only made-up passwords.</string>
+    <string name="share_dummies">Until experts have checked the encryption, share only made-up passwords.</string>
     <string name="share_yes">Share</string>
     <string name="share_ending">Being taken back</string>
     <string name="share_reads">Can read it</string>

@@ -1,6 +1,6 @@
 # 配布版を作る
 
-普段使いの版（配布版、Gluon）を、Mac、iPhone、Androidに作る手順。Macでは、ほかの人にも渡せるファイル（`Gluon-版.dmg`）と、更新の一覧（`appcast.xml`）ができる。決めた理由は[adr/0010](adr/0010-distribution.md)にある。Macの版は、Developer IDの署名まで確かめた（2027年1月2日）。**公証と、iPhoneの配布版は、まだ一度も試していない。**
+普段使いの版（配布版、Gluon）を、Mac、iPhone、Androidに作る手順。Macでは、ほかの人にも渡せるファイル（`Gluon-版.dmg`）と、更新の一覧（`appcast.xml`）ができる。決めた理由は[adr/0010](adr/0010-distribution.md)にある。Macの版は、Developer IDの署名と公証まで、iPhoneの版は、作って署名するところまで確かめた（2027年1月2日）。**自動更新は、まだ一度も試していない。**
 
 自分で使うだけなら、1、2、5の順に進め、最後に開発版から移す。4の公開は要らない。
 

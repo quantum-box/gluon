@@ -12013,12 +12013,12 @@
         }
       }
     },
-    "This is a trial. Until experts have checked the encryption, share only made-up passwords.": {
+    "Until experts have checked the encryption, share only made-up passwords.": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "これは試作です。暗号の専門家の確認が終わるまで、共有するのは作り物のパスワードだけにしてください。"
+            "value": "暗号の専門家の確認が終わるまで、共有するのは作り物のパスワードだけにしてください。"
           }
         }
       }

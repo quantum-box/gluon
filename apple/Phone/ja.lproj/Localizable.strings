@@ -187,7 +187,7 @@
 "Shared. It arrives when Gluon is open on the other side." = "共有しました。相手がGluonを開いているときに届きます。";
 "Share…" = "共有…";
 "Sharing" = "共有";
-"Sharing is a trial. Until experts have checked the encryption, share only made-up passwords." = "共有はお試し版です。専門家が暗号を確かめるまで、ダミーのパスワードだけを共有してください。";
+"Until experts have checked the encryption, share only made-up passwords." = "専門家が暗号を確かめるまで、ダミーのパスワードだけを共有してください。";
 "Show a code" = "コードを出す";
 "Show a new code" = "新しいコードを出す";
 "Take back" = "取り消す";
