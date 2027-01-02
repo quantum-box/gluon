@@ -63,7 +63,7 @@ struct PairSheet: View {
 
     var body: some View {
         SheetPage(title: L("Add a phone"), width: 460) {
-            Text(L("Open “Gluon Dev” on your phone (Android or iPhone) and scan this QR code. After that, you confirm on this Mac that it is you.")).fixedSize(horizontal: false, vertical: true)
+            Text(L("Open “\(Edition.name)” on your phone (Android or iPhone) and scan this QR code. After that, you confirm on this Mac that it is you.")).fixedSize(horizontal: false, vertical: true)
             if let picture = code.flatMap(Self.picture) {
                 Image(nsImage: picture).interpolation(.none).resizable().frame(width: 220, height: 220).padding(12).background(.white, in: .rect(cornerRadius: 8))
                     .frame(maxWidth: .infinity).accessibilityLabel(L("QR code to scan with your phone"))

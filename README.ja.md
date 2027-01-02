@@ -67,7 +67,7 @@ DEVELOPMENT_TEAM=チームID apple/install.sh
 
 署名した版を実機で確かめる手順は、[docs/tryout.md](docs/tryout.md)にあります。
 
-ここまでは、自分のMacで試すための開発版（Gluon Dev）です。ほかの人に渡す配布版は別のアプリで、作り方と、開発版からの移し方は[docs/release.md](docs/release.md)にあります。まだ配っていません。
+ここまでは、自分のMacで試すための開発版（Gluon Dev）です。普段使いの配布版（Gluon）はMac、iPhone、Androidとも別のアプリで、作り方と、開発版からの移し方は[docs/release.md](docs/release.md)にあります。まだ配っていません。
 
 ```bash
 apple/build.sh build test

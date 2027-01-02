@@ -3,7 +3,12 @@
 // The locked screen shows it, so it says nothing about the question. Each phone has it in its own language:
 // Apple's looks it up under these words, Google's under a name, and only if no text is sent along.
 const TEXT = "Your Mac has a question for you";
-const TOPIC = "com.quantum-box.gluon-dev.phone";
+// The app that it wakes, and what the phone calls it. Each of the two Gluons has its own relay (release.js).
+const APPS = {
+  dev: { topic: "com.quantum-box.gluon-dev.phone", title: "Gluon Dev" },
+  release: { topic: "com.quantum-box.gluon.phone", title: "Gluon" },
+};
+const app = (env) => APPS[env.EDITION ?? "dev"];
 
 /** Whether the relay was given what this kind of phone takes. */
 export const canWake = (env, kind) => Boolean(kind === "fcm" ? env.FCM_ACCOUNT : env.APNS_KEY && env.APNS_KEY_ID && env.APNS_TEAM);
@@ -46,7 +51,7 @@ async function wakeAndroid(env, token, send) {
   return send(`https://fcm.googleapis.com/v1/projects/${account.project_id}/messages:send`, {
     method: "POST",
     headers: { authorization: `Bearer ${access}`, "content-type": "application/json" },
-    body: JSON.stringify({ message: { token, notification: { title: "Gluon Dev" }, android: { priority: "high", ttl: "100s", notification: { body_loc_key: "push", channel_id: "questions", tag: "question" } } } }),
+    body: JSON.stringify({ message: { token, notification: { title: app(env).title }, android: { priority: "high", ttl: "100s", notification: { body_loc_key: "push", channel_id: "questions", tag: "question" } } } }),
   });
 }
 
@@ -57,9 +62,9 @@ async function wakeApple(env, token, send) {
   return send(`https://${env.APNS_HOST ?? "api.sandbox.push.apple.com"}/3/device/${token}`, {
     method: "POST",
     headers: {
-      authorization: `bearer ${bearer}`, "apns-topic": TOPIC, "apns-push-type": "alert", "apns-priority": "10",
+      authorization: `bearer ${bearer}`, "apns-topic": app(env).topic, "apns-push-type": "alert", "apns-priority": "10",
       "apns-expiration": String(Math.floor(Date.now() / 1000) + 100), "apns-collapse-id": "question",
     },
-    body: JSON.stringify({ aps: { alert: { title: "Gluon Dev", body: TEXT, "loc-key": TEXT }, sound: "default" } }),
+    body: JSON.stringify({ aps: { alert: { title: app(env).title, body: TEXT, "loc-key": TEXT }, sound: "default" } }),
   });
 }

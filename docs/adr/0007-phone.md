@@ -34,7 +34,7 @@ AIがMacで働いている間、`vlt read`は毎回、持ち主の確認を求�
 
 ## 中継サーバーの置き場所
 
-Tachyon Cloud Appに置く（`tachyon.yml`の`gluon-relay-dev`、`https://gluon-relay-dev.txcloud.app`）。`main`に入ると公開される。
+Tachyon Cloud Appに置く（`tachyon.yml`の`gluon-relay-dev`、`https://gluon-relay-dev.txcloud.app`）。`main`に入ると公開される。普段使いの版には、別の`gluon-relay`を使う（[0010](0010-distribution.md)）。
 
 - 設定は`tachyon.yml`に書き、配るときにCloud Appが`wrangler`の設定を作る。最初は`relay/wrangler.jsonc`を使っていたが、その形では秘密の値を渡せないので変えた。自分のCloudflareに置くときの設定は`relay/own/wrangler.jsonc`にある。
 - `txcloud.app`の入口を通ると、全員が同じアドレスから来たように見える。入口が教える本当のアドレスを、入口の印（`TXCLOUD_ORIGIN_TOKEN`）が合うときだけ使って、回数を1人ずつ数える。

@@ -5,6 +5,14 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Which of the two Gluons, as in apple/edition.sh: the phone takes them for two apps, so neither touches the other's vault.
+val daily = when (val e = providers.environmentVariable("EDITION").orNull ?: "dev") {
+    "dev" -> false
+    "release" -> true
+    else -> error("EDITION is neither dev nor release: $e")
+}
+val id = if (daily) "com.quantumbox.gluon" else "com.quantumbox.gluon.dev"
+
 // Names of our Firebase project, no secrets. From the file that Firebase gives for this app: android/google-services.json.
 // Without it the app works, but cannot be woken.
 @Suppress("UNCHECKED_CAST")
@@ -12,7 +20,7 @@ val fcm: Map<String, String> = providers.fileContents(rootProject.layout.project
     val all = JsonSlurper().parseText(text) as Map<String, Any>
     val project = all["project_info"] as Map<String, String>
     val app = (all["client"] as List<Map<String, Any>>).single { c ->
-        ((c["client_info"] as Map<String, Any>)["android_client_info"] as Map<String, String>)["package_name"] == "com.quantumbox.gluon.dev"
+        ((c["client_info"] as Map<String, Any>)["android_client_info"] as Map<String, String>)["package_name"] == id
     }
     mapOf(
         "fcmProject" to project.getValue("project_id"), "fcmSender" to project.getValue("project_number"),
@@ -29,10 +37,11 @@ android {
     namespace = "com.quantumbox.gluon.dev"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
     defaultConfig {
-        applicationId = "com.quantumbox.gluon.dev"
+        applicationId = id
+        manifestPlaceholders["name"] = if (daily) "Gluon" else "Gluon Dev"
         minSdk = 31 // the first that can keep this kind of key
         targetSdk = 37
-        versionCode = 1
+        versionCode = providers.environmentVariable("BUILD").orNull?.toInt() ?: 1 // Android refuses to go back to a lower one
         versionName = "0.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         for (name in listOf("fcmProject", "fcmApp", "fcmKey", "fcmSender"))
