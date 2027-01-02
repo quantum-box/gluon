@@ -10,10 +10,14 @@ import SwiftUI
     private enum Answer { case made(Data, good: Bool), secret(Data) }
     private var waiting: CheckedContinuation<Answer, any Error>?
     private var controller: ASAuthorizationController?
+    /// Gluon's own window, under macOS's. Kept from the making of a passkey to its first use: right after the first
+    /// question, the key window is the one of macOS that is closing, and a second question on that goes away with it, unanswered.
+    private var window: NSWindow?
 
     private static func random(_ size: SymmetricKeySize) -> Data { SymmetricKey(size: size).bytes }
 
     func make(for domain: String) async throws -> Data {
+        window = Self.front
         // Each Mac has one of its own. With the same user ID, a new one would take the place of another Mac's.
         let request = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: domain).createCredentialRegistrationRequest(
             challenge: Self.random(.bits256), name: Host.current().localizedName ?? "Mac", userID: Self.random(.bits128))
@@ -25,6 +29,8 @@ import SwiftUI
     }
 
     func answer(of passkey: Data, for domain: String, to salt: Data) async throws -> Data {
+        defer { window = nil }
+        if window?.isVisible != true { window = Self.front }
         // Nobody checks the signature, so the challenge is of no use. What counts is the secret.
         let request = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: domain).createCredentialAssertionRequest(challenge: Self.random(.bits256))
         request.allowedCredentials = [ASAuthorizationPlatformPublicKeyCredentialDescriptor(credentialID: passkey)]
@@ -36,14 +42,36 @@ import SwiftUI
         return secret
     }
 
+    private static var front: NSWindow? { NSApplication.shared.keyWindow ?? NSApplication.shared.mainWindow }
+
+    /// Until macOS has taken its last question off the window.
+    static func settled(_ window: NSWindow) async throws {
+        do {
+            for _ in 0..<100 where window.attachedSheet != nil { try await Task.sleep(for: .milliseconds(50)) }
+            guard window.attachedSheet == nil else { throw Failure.passkeyUnavailable }
+            try await Task.sleep(for: .milliseconds(200)) // it is let go before it has faded out
+        } catch is CancellationError { throw Failure.notConfirmed }
+    }
+
     private func perform(_ request: ASAuthorizationRequest) async throws -> Answer {
+        if let window { try await Self.settled(window) }
         guard waiting == nil else { throw Failure.promptOpen }
+        guard !Task.isCancelled else { throw Failure.notConfirmed }
         let c = ASAuthorizationController(authorizationRequests: [request])
         (c.delegate, c.presentationContextProvider, controller) = (self, self, c)
-        return try await withCheckedThrowingContinuation {
-            waiting = $0
-            c.performRequests()
-        }
+        let this = ObjectIdentifier(c)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation {
+                waiting = $0
+                c.performRequests()
+            }
+        } onCancel: { Task { @MainActor in self.stop(this) } }
+    }
+    /// Does not wait for macOS to agree: its window may never have come up.
+    private func stop(_ one: ObjectIdentifier) {
+        guard let c = controller, ObjectIdentifier(c) == one else { return }
+        end(.failure(Failure.notConfirmed))
+        c.cancel()
     }
     private func end(_ result: Result<Answer, any Error>) {
         let one = waiting
@@ -53,9 +81,10 @@ import SwiftUI
 }
 
 extension SystemPasskeys: ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {
-    func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor { NSApplication.shared.keyWindow ?? NSApplication.shared.mainWindow ?? ASPresentationAnchor() }
+    func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor { window ?? ASPresentationAnchor() }
 
     func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization authorization: ASAuthorization) {
+        guard controller === self.controller else { return } // stopped before
         switch authorization.credential {
         case let c as ASAuthorizationPlatformPublicKeyCredentialRegistration: end(.success(.made(c.credentialID, good: c.prf?.isSupported == true)))
         case let c as ASAuthorizationPlatformPublicKeyCredentialAssertion: end(.success(.secret(c.prf?.first.bytes ?? Data())))
@@ -63,6 +92,7 @@ extension SystemPasskeys: ASAuthorizationControllerDelegate, ASAuthorizationCont
         }
     }
     func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: any Error) {
+        guard controller === self.controller else { return }
         end(.failure((error as? ASAuthorizationError)?.code == .canceled ? Failure.notConfirmed : .passkeyUnavailable))
     }
 }
@@ -110,6 +140,7 @@ struct AddPasskeySheet: View {
     @State private var password = ""
     @State private var problem: Trouble?
     @State private var busy = false
+    @State private var adding: Task<Void, Never>?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -119,19 +150,21 @@ struct AddPasskeySheet: View {
             if let problem { Problem(problem) }
             Text(L("Keep it in Apple’s Passwords, not in Gluon. What is inside Gluon cannot open Gluon.")).help()
         } buttons: {
-            SideButton(L("Cancel"), key: "esc") { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)
+            // Also while macOS asks: its window may be hidden, or not come up at all.
+            SideButton(L("Cancel"), key: "esc") { if let adding { adding.cancel() } else { dismiss() } }.keyboardShortcut(.cancelAction)
             MainButton(L("Continue"), key: "↩", busy: busy, action: add).disabled(busy || password.isEmpty)
         }
         .quittable(!busy)
         .onChange(of: model.phase) { if model.phase != .open { dismiss() } }
+        .onDisappear { adding?.cancel() }
     }
 
     private func add() {
         guard !busy, !password.isEmpty else { return }
         let typed = password
         (busy, password, problem) = (true, "", nil)
-        Task {
-            defer { busy = false }
+        adding = Task {
+            defer { (busy, adding) = (false, nil) }
             do {
                 try await model.addOwnPasskey(password: typed)
                 dismiss()
