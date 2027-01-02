@@ -128,7 +128,7 @@ import XCTest
         let (own, first) = (window(), window())
         own.orderFront(nil)
         defer { own.close() }
-        own.beginSheet(first)
+        own.beginSheet(first, completionHandler: nil)
         let second = Task { try await SystemPasskeys.settled(own); self.asked = true }
         try await Task.sleep(for: .milliseconds(500))
         XCTAssertFalse(asked)
@@ -137,7 +137,7 @@ import XCTest
         try await second.value
         XCTAssertNil(own.attachedSheet)
         // Who gives up meanwhile is not kept waiting.
-        own.beginSheet(first)
+        own.beginSheet(first, completionHandler: nil)
         let stopped = Task { try await SystemPasskeys.settled(own) }
         stopped.cancel()
         await assertThrows(.notConfirmed) { try await stopped.value }
