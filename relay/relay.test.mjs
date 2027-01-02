@@ -33,7 +33,7 @@ beforeEach(() => { pushed = []; status = 200; });
 
 let n = 0;
 const place = () => (++n).toString(16).padStart(32, "0");
-const call = (path, method = "GET", body) => fetch(new URL(`/v1/${path}`, url), { method, body });
+const call = (path, method = "GET", body) => fetch(new URL(`/v1/${path}`, url), { method, body, headers: { connection: "close" } }); // see `call` in sync.test.mjs
 const until = async (yes) => { for (let i = 0; i < 200 && !yes(); i++) await new Promise((r) => setTimeout(r, 10)); assert.ok(yes()); };
 
 test("a letter is kept, replaced and removed", async () => {
@@ -159,7 +159,7 @@ test("behind the proxy each sender has a limit of its own, and nobody else can c
   const one = start({ bindings: { TXCLOUD_ORIGIN_TOKEN: "proxy" } });
   try {
     const at = await one.ready;
-    const from = async (ip, token) => (await fetch(new URL(`/v1/${place()}`, at), { headers: { "x-txcloud-client-ip": ip, "x-txcloud-origin-token": token } })).status;
+    const from = async (ip, token) => (await fetch(new URL(`/v1/${place()}`, at), { headers: { connection: "close", "x-txcloud-client-ip": ip, "x-txcloud-origin-token": token } })).status;
     const refused = async (count, ip, token) => {
       const all = [];
       while (all.length < count) all.push(...await Promise.all(Array.from({ length: Math.min(31, count - all.length) }, (_, i) => from(ip(all.length + i), token)))); // more at once, and the computer drops some

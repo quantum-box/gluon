@@ -12,8 +12,9 @@ const frames = (...all) => Buffer.concat(all.flatMap((m) => { const b = Buffer.f
 const unframe = (b) => { const out = []; for (let at = 0; at < b.length; ) { const n = b.readUInt32BE(at); out.push(b.subarray(at + 4, at + 4 + n).toString()); at += 4 + n; } return out; };
 const access = (roles) => Object.entries(roles).map(([may, d]) => [d].flat().map((x) => `${may}:${x.who}`)).flat().join(",");
 
+// A new connection each time: on a slow computer, one is used again just as the server closes it after 5 idle seconds.
 async function call(group, d, method, at, body, roles, from = `10.0.0.${++address % 250}`) {
-  const headers = { "x-txcloud-origin-token": "door", "x-txcloud-client-ip": from };
+  const headers = { connection: "close", "x-txcloud-origin-token": "door", "x-txcloud-client-ip": from };
   if (d) headers.authorization = `Bearer ${d.pass}`;
   if (roles) headers["x-access"] = typeof roles === "string" ? roles : access(roles);
   const r = await fetch(new URL(`/v1/${group}${at === undefined ? "" : `?at=${at}`}`, url), { method, headers, body });
@@ -212,7 +213,7 @@ test("a group can be removed by who manages it", async () => {
 });
 
 async function box(place, d, method, body, fetch) {
-  const headers = { "x-txcloud-origin-token": "door", "x-txcloud-client-ip": `10.1.0.${++address % 250}` };
+  const headers = { connection: "close", "x-txcloud-origin-token": "door", "x-txcloud-client-ip": `10.1.0.${++address % 250}` };
   if (d) headers.authorization = `Bearer ${d.pass}`;
   if (fetch) headers["x-fetch"] = fetch.who ?? fetch;
   const r = await fetch_(new URL(`/v1/box/${place}`, url), { method, headers, body });
