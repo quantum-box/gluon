@@ -3,6 +3,8 @@
 //
 //   node relay/check-keys.mjs android <service account>.json
 //   node relay/check-keys.mjs iphone AuthKey_<key ID>.p8 <key ID> <team ID>
+//
+// EDITION=release asks for the Gluon in daily use. A key of Apple can be for one of the two apps only.
 import { readFileSync } from "node:fs";
 import http2 from "node:http2";
 import { fileURLToPath } from "node:url";
@@ -46,7 +48,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.exit(2);
   }
   const key = readFileSync(file, "utf8");
-  const wrong = phone === "android" ? await trouble("fcm", { FCM_ACCOUNT: key }) : await trouble("apns", { APNS_KEY: key, APNS_KEY_ID: id, APNS_TEAM: team }, overHttp2);
+  const wrong = phone === "android" ? await trouble("fcm", { FCM_ACCOUNT: key, EDITION: process.env.EDITION }) : await trouble("apns", { APNS_KEY: key, APNS_KEY_ID: id, APNS_TEAM: team, EDITION: process.env.EDITION }, overHttp2);
   console.log(wrong ? `この鍵は使えません: ${wrong}` : "この鍵は使えます");
   process.exit(wrong ? 1 : 0);
 }

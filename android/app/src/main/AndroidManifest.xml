@@ -29,7 +29,7 @@
         android:allowBackup="false"
         android:dataExtractionRules="@xml/no_backup"
         android:icon="@mipmap/ic_launcher"
-        android:label="Gluon Dev"
+        android:label="${name}"
         android:theme="@style/Theme.Gluon"
         android:usesCleartextTraffic="false">
         <activity
@@ -44,7 +44,7 @@
         <service
             android:name=".FillService"
             android:exported="true"
-            android:label="Gluon Dev"
+            android:label="${name}"
             android:permission="android.permission.BIND_AUTOFILL_SERVICE">
             <intent-filter><action android:name="android.service.autofill.AutofillService" /></intent-filter>
             <meta-data android:name="android.autofill" android:resource="@xml/fill" />
@@ -63,7 +63,7 @@
         <service
             android:name=".PasskeyService"
             android:exported="true"
-            android:label="Gluon Dev"
+            android:label="${name}"
             android:permission="android.permission.BIND_CREDENTIAL_PROVIDER_SERVICE"
             tools:targetApi="34">
             <intent-filter><action android:name="android.service.credentials.CredentialProviderService" /></intent-filter>

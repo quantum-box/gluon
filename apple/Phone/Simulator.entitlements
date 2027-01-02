@@ -4,10 +4,10 @@
 <dict>
 	<!-- Without a group of its own, an app gets no keychain, also in the simulator. No Apple account is needed for this there. -->
 	<key>application-identifier</key>
-	<string>com.quantum-box.gluon-dev.phone</string>
+	<string>$(GLUON_ID).phone</string>
 	<key>keychain-access-groups</key>
 	<array>
-		<string>com.quantum-box.gluon-dev.phone</string>
+		<string>$(GLUON_ID).phone</string>
 	</array>
 </dict>
 </plist>

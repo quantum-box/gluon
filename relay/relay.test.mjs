@@ -93,6 +93,25 @@ test("an iPhone is woken, and one that is gone is forgotten", async () => {
   assert.equal(pushed.length, 1);
 });
 
+test("the relay of the Gluon in daily use wakes that one", async () => {
+  const sent = [];
+  const one = start({
+    bindings: { APNS_KEY: pem(ec), APNS_KEY_ID: "KID", APNS_TEAM: "TEAM" },
+    outboundService: async (r) => { sent.push({ topic: r.headers.get("apns-topic"), body: await r.json() }); return new Response(null, { status: 200 }); },
+  }, "release.js");
+  try {
+    const at = new URL(`/v1/${place()}`, await one.ready);
+    assert.equal((await fetch(`${at}/phone`, { method: "PUT", body: JSON.stringify({ kind: "apns", token: "ab".repeat(32) }) })).status, 204);
+    assert.equal((await fetch(at, { method: "PUT", body: "sealed" })).status, 204);
+    assert.equal(await (await fetch(at)).text(), "sealed");
+    await until(() => sent.length === 1);
+    assert.equal(sent[0].topic, "com.quantum-box.gluon.phone");
+    assert.equal(sent[0].body.aps.alert.title, "Gluon");
+  } finally {
+    await one.dispose();
+  }
+});
+
 test("a phone that the relay has no key for is told so", async () => {
   const one = start({ bindings: { APNS_KEY: pem(ec), APNS_KEY_ID: "KID", APNS_TEAM: "TEAM" } });
   try {

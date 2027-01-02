@@ -1,14 +1,18 @@
 # Which of the two Gluons is built. For the scripts beside it, which load this file.
 #
-# "dev" is for trying things out on the owner's own Mac. "release" is the one for other people. macOS takes them for
-# two different apps, so neither can touch the other's vault, notes in the keychain, or settings.
+# "dev" is for trying things out on the owner's own Mac. "release" is the one for daily use. macOS, iOS and Android
+# take them for two different apps, so neither can touch the other's vault, notes in the keychain, or settings.
 #
 # A new product name changes the values here, in Core/Edition.swift and under "settings" in project.yml. check.sh
 # fails if they do not agree.
 EDITION=${EDITION:-dev}
 case $EDITION in
-    dev) gluon_id=com.quantum-box.gluon-dev gluon_name='Gluon Dev' gluon_chrome=com.quantum_box.gluon_dev ;;
-    release) gluon_id=com.quantum-box.gluon gluon_name=Gluon gluon_chrome=com.quantum_box.gluon ;;
+    dev) gluon_id=com.quantum-box.gluon-dev gluon_name='Gluon Dev' gluon_chrome=com.quantum_box.gluon_dev
+        gluon_relay='' gluon_sync='' ;; # only those in RELAY and SYNC
+    # Its own servers (tachyon.yml), so that trying something out never touches what is in daily use. Every Gluon that
+    # somebody has asks for them under these names, so they must stay.
+    release) gluon_id=com.quantum-box.gluon gluon_name=Gluon gluon_chrome=com.quantum_box.gluon
+        gluon_relay=https://gluon-relay.txcloud.app gluon_sync=https://gluon-sync.txcloud.app ;;
     *) echo "EDITION is neither dev nor release: $EDITION" >&2; exit 1 ;;
 esac
 # Where the Gluon for other people looks for new versions. Of GitHub, so that it stays when the product name changes.

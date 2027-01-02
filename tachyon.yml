@@ -1,4 +1,5 @@
-# On Tachyon Cloud Apps: the relay between the Mac and the phone, and the sync server. Only a Worker described here
+# On Tachyon Cloud Apps: the relay between the Mac and the phone, and the sync server, each once for
+# trying things out and once for daily use. Only a Worker described here
 # can be given secrets, and then no wrangler.jsonc may lie beside it: relay/own and sync/own have the ones for a
 # Cloudflare account of one's own. The relay's secrets are the keys for waking phones (docs/adr/0007-phone.md). They
 # are kept there under their names, not here.
@@ -43,6 +44,71 @@ spec:
         nodeVersion: "24"
     # Holds sealed messages only (docs/adr/0008-sync.md). Only secrets that can be replaced, until the cryptography has been reviewed.
     - name: gluon-sync-dev
+      repository:
+        url: https://github.com/quantum-box/gluon
+        owner: quantum-box
+        name: gluon
+        defaultBranch: main
+      rootDirectory: sync
+      framework: worker
+      deploymentTarget: cloudflare_workers
+      worker:
+        generateConfig: true
+        main: worker.js
+        compatibilityDate: "2026-07-30"
+        durableObjects:
+          - binding: GROUPS
+            className: Group
+        migrations:
+          - tag: v1
+            newSqliteClasses: [Group]
+        # Who writes when must not be kept anywhere else.
+        observability:
+          enabled: false
+      pullRequestPreview: false
+      readinessProof:
+        path: /healthz
+        expectedBody: ok
+      watchPaths:
+        - sync/**
+      build:
+        installCommand: npm ci
+        command: npm test
+        nodeVersion: "24"
+    # The same two for the Gluon in daily use. Its apps have these names inside (apple/edition.sh), so they must stay.
+    - name: gluon-relay
+      repository:
+        url: https://github.com/quantum-box/gluon
+        owner: quantum-box
+        name: gluon
+        defaultBranch: main
+      rootDirectory: relay
+      framework: worker
+      deploymentTarget: cloudflare_workers
+      worker:
+        generateConfig: true
+        main: release.js
+        compatibilityDate: "2026-07-30"
+        durableObjects:
+          - binding: PLACES
+            className: Place
+        migrations:
+          - tag: v1
+            newSqliteClasses: [Place]
+        # The names of places must not be kept. Errors carry none.
+        observability:
+          enabled: false
+      pullRequestPreview: false
+      readinessProof:
+        path: /healthz
+        expectedBody: ok
+      watchPaths:
+        - relay/**
+      build:
+        installCommand: npm ci
+        command: npm test
+        nodeVersion: "24"
+    - name: gluon-sync
       repository:
         url: https://github.com/quantum-box/gluon
         owner: quantum-box
