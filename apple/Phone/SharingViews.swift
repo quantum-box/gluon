@@ -205,7 +205,7 @@ struct SharePage: View {
         NavigationStack {
             Form {
                 if people.isEmpty {
-                    Section { Text("There’s nobody yet whom you can share this with. Choose “Sync with your Mac” in the menu, then “Add someone”. The other person has to confirm the digits too.") }
+                    Section { Text("There’s nobody yet whom you can share this with. In Settings, choose “Sync with your Mac”, then “Add someone”. The other person has to confirm the digits too.") }
                 } else {
                     Section {
                         Picker("Person", selection: $person) { ForEach(people) { Text(verbatim: $0.name.visible).tag(Optional($0.id)) } }

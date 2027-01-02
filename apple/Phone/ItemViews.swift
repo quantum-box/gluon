@@ -11,13 +11,20 @@ struct ItemList: View {
         let found = Index(model.items.filter(model.isListed)).found(search)
         let first = model.filter == .all && search.isEmpty ? found.filter(\.shelf.favorite) : []
         List {
+            if model.filter == .all, search.isEmpty, !model.items.isEmpty { Section { NavigationLink(value: Stop.check) { CheckRow(count: model.items.filter { !$0.damaged && !model.advice($0).isEmpty }.count) } } }
             if first.isEmpty { Section { rows(found) } footer: { note } } else {
                 Section { rows(first) } header: { Text(verbatim: Filter.favorites.name) }
                 Section { rows(found.filter { !$0.shelf.favorite }) } header: { Text("Other items") } footer: { note }
             }
         }
         // By its number, so that a page stays open when its row moves or leaves the list.
-        .navigationDestination(for: Data.self) { id in if let item = model.items.first(where: { $0.id == id }) { ItemPage(model: model, item: item) } }
+        .navigationDestination(for: Stop.self) { stop in
+            switch stop {
+            case .item(let id): if let item = model.items.first(where: { $0.id == id }) { ItemPage(model: model, item: item) }
+            case .check: CheckPage(model: model)
+            }
+        }
+        .refreshable { await model.syncNow() }
         .overlay {
             if model.items.isEmpty { ContentUnavailableView("No items", systemImage: "key", description: model.sync == nil ? Text("The backup had no items in it.") : Text("Items from your Mac appear here once you connect it and it’s unlocked.")) } else if found.isEmpty {
                 if search.isEmpty { ContentUnavailableView("Nothing here", systemImage: "tray") } else { ContentUnavailableView.search(text: search) }
@@ -28,7 +35,15 @@ struct ItemList: View {
         .onChange(of: model.filter) { model.touched() }
     }
 
-    private func rows(_ items: [Item]) -> some View { ForEach(items) { item in NavigationLink(value: item.id) { ItemRow(item: item) } } }
+    private func rows(_ items: [Item]) -> some View {
+        ForEach(items) { item in
+            NavigationLink(value: Stop.item(item.id)) { ItemRow(item: item, model: model) }
+                .contextMenu { ItemActions(model: model, item: item) }
+                .swipeActions(edge: .leading) {
+                    if item.hasSecret, !item.damaged { Button("Copy", systemImage: "doc.on.doc") { Task { await model.copy(item, .secret) } }.tint(Color.fill) }
+                }
+        }
+    }
     @ViewBuilder private var note: some View { if search.isEmpty { TrialNote().padding(.top, 8) } }
 }
 
@@ -64,19 +79,40 @@ struct FilterMenu: View {
     private func row(_ f: Filter, _ symbol: String) -> some View { Label { Text(verbatim: f.name) } icon: { Image(systemName: symbol) }.tag(f) }
 }
 
-private struct ItemRow: View {
-    let item: Item
+/// How the passwords are, in one line.
+private struct CheckRow: View {
+    let count: Int
     var body: some View {
         HStack(spacing: 14) {
-            Image(systemName: item.picture).foregroundStyle(Color.mark).frame(width: 28).accessibilityHidden(true)
+            Image(systemName: count == 0 ? "checkmark.shield" : "exclamationmark.shield").font(.title3).foregroundStyle(count == 0 ? Color.mark : .orange).frame(width: 36).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Security check")
+                (count == 0 ? Text("No problems found") : Text("Items to look at: \(String(count))")).font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+struct ItemRow: View {
+    let item: Item
+    /// Only where it also offers what to do with the item.
+    var model: VaultModel?
+    var body: some View {
+        HStack(spacing: 14) {
+            ItemBadge(item: item)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: item.name).lineLimit(1)
                 let more = item.username.isEmpty ? item.sites.first?.parts.host ?? "" : item.username.visible
                 if !more.isEmpty { Text(verbatim: more).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
             }
+            Spacer(minLength: 8)
             if item.shelf.favorite {
-                Spacer(minLength: 8)
                 Image(systemName: "star.fill").imageScale(.small).foregroundStyle(Color.mark).accessibilityLabel("Favorite")
+            }
+            if let model, !item.damaged {
+                Menu("Actions", systemImage: "ellipsis") { ItemActions(model: model, item: item) }
+                    .labelStyle(BigIcon()).buttonStyle(.borderless).foregroundStyle(.secondary)
             }
         }
         .padding(.vertical, 2)
@@ -120,7 +156,7 @@ struct ItemPage: View {
         List {
             Section {
                 HStack(spacing: 14) {
-                    Image(systemName: item.picture).font(.title).foregroundStyle(Color.mark).accessibilityHidden(true)
+                    ItemBadge(item: item, size: 48)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: item.name).font(.title3.bold())
                         if !item.damaged { Text(verbatim: item.kind.name).font(.subheadline).foregroundStyle(.secondary) }
@@ -226,12 +262,12 @@ struct ItemPage: View {
     }
 
     private func plain(_ name: Text, _ value: String, copying: String) -> some View {
-        row(name) { Text(verbatim: value).textSelection(.enabled) } actions: { copyButton { model.put(copying) } }
+        row(name) { Text(verbatim: value).textSelection(.enabled) } tap: { model.put(copying) } actions: { copyButton { model.put(copying) } }
     }
     private func secret(_ part: SecretPart, _ name: Text? = nil) -> some View {
         row(name ?? Text(verbatim: item.name(of: part))) {
             if let s = shown[part] { Text(verbatim: s).font(part == .notes ? .body : .body.monospaced()).textSelection(.enabled) } else { Dots() }
-        } actions: {
+        } tap: { Task { await model.copy(item, part) } } actions: {
             Button(shown[part] == nil ? "Show" : "Hide", systemImage: shown[part] == nil ? "eye" : "eye.slash") {
                 if shown[part] != nil { shown[part] = nil } else {
                     Task {
@@ -392,13 +428,13 @@ struct TagPage: View {
     }
 }
 
-@MainActor private func row(_ name: Text, @ViewBuilder _ value: () -> some View, @ViewBuilder actions: () -> some View) -> some View {
+@MainActor private func row(_ name: Text, @ViewBuilder _ value: () -> some View, tap: @escaping () -> Void, @ViewBuilder actions: () -> some View) -> some View {
     HStack(spacing: 4) {
         VStack(alignment: .leading, spacing: 4) {
             name.font(.subheadline).foregroundStyle(.secondary)
             value()
         }
-        Spacer(minLength: 8)
+        .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect).onTapGesture(perform: tap)
         // Each as large as a finger.
         HStack(spacing: 0, content: actions).labelStyle(BigIcon()).buttonStyle(.borderless)
     }
@@ -417,25 +453,9 @@ private struct CodeRow: View {
 
     var body: some View {
         row(Text("One-time code")) {
-            if let code {
-                TimelineView(.periodic(from: .now, by: 1)) { t in
-                    let left = max(0, Int(code.until.timeIntervalSince(t.date).rounded(.up)))
-                    HStack(spacing: 10) {
-                        Text(verbatim: code.text.spaced).font(.title3.monospacedDigit()).accessibilityLabel(Text(verbatim: code.text))
-                        Text(verbatim: String(left)).font(.subheadline.monospacedDigit()).foregroundStyle(left <= 5 ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
-                    }
-                }
-            } else { Dots() }
-        } actions: { copyButton { Task { if let c = await model.code(item) { model.put(c.text) } } } }
-        .task(id: item.revision) {
-            while !Task.isCancelled, let c = await model.code(item) {
-                code = c
-                try? await Task.sleep(for: .seconds(max(0.2, c.until.timeIntervalSinceNow)))
-            }
-            code = nil
-        }
+            if let code { CodeText(code: code) } else { Dots() }
+        } tap: { copy() } actions: { copyButton { copy() } }
+        .task(id: item.revision) { await model.follow(item) { code = $0 } }
     }
-}
-private extension String {
-    var spaced: String { count == 6 ? prefix(3) + " " + suffix(3) : self }
+    private func copy() { Task { await model.copyCode(item) } }
 }

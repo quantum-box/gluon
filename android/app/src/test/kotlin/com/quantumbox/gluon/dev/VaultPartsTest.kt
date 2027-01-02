@@ -66,6 +66,24 @@ class VaultPartsTest {
         for (n in 12..40) assertEquals(n, Editing.password(n, n % 2 == 0).length)
     }
 
+    @Test fun `the check names each thing once, the worst first`() {
+        fun login(n: Byte, title: String, site: String = "https://$n.example.com", shelf: Shelf = Shelf()) = Item(Bytes(byteArrayOf(n)), Item.LOGIN, title, "", listOf(site), true, false, false, shelf = shelf)
+        val all = listOf(login(1, "Leaked"), login(2, "Plain", "http://example.com"), login(3, "Away", shelf = Shelf(archived = true)), login(4, "Fine"))
+        val reviews = mapOf(all[0].id to Review(true, 1, isLeaked = true), all[2].id to Review(true, 1), all[3].id to Review(false, 0, lacksCode = true))
+        assertEquals(
+            listOf(R.string.check_leaked to "Leaked", R.string.check_same to "Leaked", R.string.check_weak to "Leaked", R.string.check_open to "Plain", R.string.check_code to "Fine"),
+            findings(all, reviews).map { it.name to it.items.single().title })
+        assertEquals(emptyList<Finding>(), findings(all.drop(2).take(1), reviews))
+    }
+
+    @Test fun `a badge has the first letter, and always the same color`() {
+        fun item(title: String, kind: Int = Item.LOGIN) = Item(Bytes(byteArrayOf(1)), kind, title, "", emptyList(), true, false, false)
+        assertEquals(listOf("G", "3", null, null), listOf(item("「github"), item("3D"), item("…"), item("Visa", Item.CARD)).map { it.letter })
+        assertEquals(hue("GitHub"), hue("github"))
+        for (n in listOf("", "GitHub", "x".repeat(200))) assertEquals(true, hue(n) in 0f..330f)
+        for (n in 4..12) assertEquals(true, Regex("[0-9]{$n}").matches(pin(n)))
+    }
+
     @Test fun `a card and an address have a place for each of their parts`() {
         val none = emptyList<Any>()
         val new = Editing()

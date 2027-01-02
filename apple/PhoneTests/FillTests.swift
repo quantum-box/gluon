@@ -13,10 +13,10 @@ import XCTest
         try Latch(try await vault.unlock(password: Self.onPhone)).save(home)
         await vault.close()
     }
-    private func ask(_ request: FillModel.Ask) async throws -> FillModel {
+    private func ask(_ request: FillModel.Ask, item: Data? = nil) async throws -> FillModel {
         let model = FillModel(home, nil)
         filled = nil
-        model.start(request) { self.filled = $0 }
+        model.start(request, item: item) { self.filled = $0 }
         if request.saves {
             guard case .offer = model.step else { return model }
             model.look()
@@ -67,6 +67,41 @@ import XCTest
         let other = try await ask(.signIn(.init(site: "example.net", hash: hash, allowed: []), orAt: nil))
         XCTAssertEqual(choices(other), [])
         other.leave()
+    }
+
+    /// iOS gives back what it was told, and the vault still decides.
+    func testANameFromAboveTheKeyboardLeadsToItsItem() async throws {
+        try await ready(Self.usual + [Entry(title: "GitHub at work", user: "work@example.com", secret: "dummy-work-5", site: "https://github.com")])
+        let vault = PhoneVault(home)
+        _ = try await vault.look()
+        _ = try await vault.unlock(password: Self.onPhone)
+        let all = try await vault.suggestions()
+        await vault.close()
+        XCTAssertEqual(Set(all.filter { $0.kind == .password }.map(\.site)), ["https://github.com", "https://bank.example.com"])
+        XCTAssertEqual(all.filter { $0.kind == .code }.map(\.user), ["hanako@example.com"])
+        let work = try XCTUnwrap(all.first { $0.user == "work@example.com" })
+        XCTAssertEqual(PhoneNames.identity(work).recordIdentifier, Record(work.item).text)
+
+        let model = try await ask(.fill(.password, .address(work.site)), item: work.item)
+        XCTAssertEqual(choices(model).map(\.item), [work.item])
+        XCTAssertEqual(model.suggestedFor, "github.com")
+        model.fill(try XCTUnwrap(choices(model).first))
+        try await wait("the password") { filled != nil }
+        guard case .password("work@example.com", "dummy-work-5") = filled else { return XCTFail("\(String(describing: filled))") }
+
+        // An item that no longer fits is not given out for its name.
+        let bank = try await ask(.fill(.password, .address("https://bank.example.com")), item: work.item)
+        XCTAssertFalse(choices(bank).map(\.item).contains(work.item))
+        bank.leave()
+
+        let key = try XCTUnwrap(all.first { $0.site == "example.org" })
+        guard case .passkey(let credential, let handle) = key.kind else { return XCTFail("\(key)") }
+        XCTAssertEqual(handle, Data([7, 7]))
+        filled = nil
+        let signing = FillModel(home, nil)
+        signing.start(.signIn(.init(site: "example.org", hash: Data(SHA256.hash(data: Data("made up".utf8))), allowed: [credential]), orAt: nil), item: key.item) { self.filled = $0 }
+        try await wait("the signature, without another choice") { filled != nil }
+        guard case .signedIn = filled else { return XCTFail("no signature") }
     }
 
     /// The next backup from the Mac would undo it.
